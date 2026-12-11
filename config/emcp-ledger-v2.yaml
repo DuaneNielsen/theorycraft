@@ -1,0 +1,52 @@
+# emcp-ledger-v2 configuration (framework-v2 port of Theorycraft). Every key can also be set as
+# EMCP_LEDGER__<SECTION>__<KEY>. The values below are example defaults: a deployment sets its own bind and absolute app
+# paths (environment or its own copy of this file); never point a test run at a production ledger file.
+server:
+  rest:
+    bind: 127.0.0.1:4391          # --listen of the standalone server
+  mcp:
+    session_mode: stateless       # blue-green: any colour serves any request
+
+storage:
+  busy_timeout: 5000              # ms; the ledger connection and the framework store
+
+shutdown:
+  drain: 3000                     # ms /_emcp/health answers 503 draining while still serving
+  grace: 120000                   # ms; must exceed the slowest scorer plugin run
+
+# Multi-user: the framework's bearer-token auth. Off by default: the ledger is single-user exactly as before
+# (every request is auth.default_user, which owns the rows written before multi-user). To turn multi-user on, set
+# enabled: true and resource to the public MCP URL (also registered as the WorkOS Resource Indicator, so the token's
+# aud matches). mode: optional keeps reads, whoami, tools/list, SSE and the viewer open; every write (create_question,
+# create_benchmark, submit_theory, submit_run, certify_run, record_run, ...) answers 401 with the protected-resource
+# metadata challenge until the caller signs in. Identity provider: WorkOS AuthKit (any OIDC issuer works;
+# see the efficient-mcp framework-v2 auth guide); the workos preset derives the issuer https://<authkit_domain>. Check the
+# setup with `emcp-ledger-v2 auth-check` (https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/auth.md). Runner tokens: docs/runner-tokens.md.
+auth:
+  enabled: false                  # true = multi-user
+  mode: optional                  # no token = unauthenticated reader; a bad token = 401; writes need a token
+  provider: workos
+  authkit_domain: your-environment.authkit.app   # your AuthKit domain; issuer: https://your-environment.authkit.app
+  resource: ""                    # public MCP URL, e.g. https://theorycraft.example.com/mcp; the audience defaults to it (empty: request origin)
+  protect: [mcp, rest]
+  # Runner tokens: a signed-in user mints a personal API token for unattended research runners with the MCP tool
+  # create_api_token {label: "research runners <host>"} (also list_api_tokens, revoke_api_token; REST POST
+  # /v1/<tool>). The plaintext is shown once. A token acts as its minter but may only read and submit runs
+  # (record_run, submit_run, append_run_outcomes, complete_run, set_run_evidence, update_run_status); every other
+  # write answers 403 with error code RUNNER_TOKEN_FORBIDDEN. Revocation applies on the next request. No lifetime set: a token lasts
+  # until revoked. Inert while auth is off (the tools are listed but refuse without a user JWT).
+  api_tokens:
+    enabled: true
+
+app:
+  db_file: emcp_ledger.sqlite     # relative = under data_dir (./data); an absolute path serves an existing ledger file
+  scorers_dir: ./scorers
+  ui_dir: ./ui
+  # Code hosts besides GitHub for the multi-user code check (docs/code-hosts.md): a code_ref on a self-hosted
+  # GitLab (git@forge:group/name, http://forge:8929/group/name, or code_ref.host "forge") is checked there. Private repos
+  # need the token variable set in the environment; unset, this host is left unchecked (a warning at start).
+  code_hosts:
+    - kind: gitlab
+      url: http://forge:8929
+      hosts: [forge]
+      token_env: THEORYCRAFT_GITLAB_TOKEN

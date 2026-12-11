@@ -1,0 +1,282 @@
+//! Error mapping for the framework-v2 port.
+//!
+//! Today's server answers every refusal as HTTP 400 `{"error": msg}`. On framework-v2 the two kinds of failure
+//! are separated on purpose:
+//!
+//! - a **semantic refusal** (the hygiene, status-rule and validation checks in `service.rs`: `LedgerError::BadRequest`)
+//!   is a normal answer: REST 200 / MCP `isError: false` with
+//!   `{"ok": false, "applied": false, "code": "UPPER_SNAKE", "reason": "<message>", "details": {..}}`;
+//! - a **protocol fault** uses the framework's `AppError` envelope: unknown ids are 404 `NOT_FOUND`, id clashes are
+//!   409 `CONFLICT`, input that does not match the schema (malformed JSON, missing field) is 400 `INVALID_INPUT`,
+//!   storage failures are 500 `INTERNAL`.
+//!
+//! The refusal code is derived from the service's message (the messages are stable strings the parity suite
+//! already pins), so `service.rs` stays unchanged. `CODES` is the code table; `docs/port-errors.md` lists it.
+use serde_json::{Value, json};
+
+use crate::models::{LedgerError, LedgerResult};
+use emcp::{AppError, AppResult};
+
+/// (code, what the refusal means). Order is the order `classify` tries them in.
+pub const CODES: &[(&str, &str)] = &[
+    ("DELTA_MIN_INVALID", "delta_min must be a finite number >= 0 (or null to clear)"),
+    ("DELTA_MIN_MODE_INVALID", "delta_min mode must be 'absolute' or 'relative'"),
+    ("DELTA_MIN_RELATIVE_RANGE", "a relative delta_min is a fraction of the CONTROL median (0 < x < 10)"),
+    ("SCORER_PLUGIN_UNKNOWN", "no scorer plugin of that id exists in the scorers directory"),
+    ("STATUS_CITED_RUN_FOREIGN", "a run cited for a theory status is neither a run of that theory nor a control"),
+    ("STATUS_CITED_RUN_NOT_OK", "a run cited for a theory status does not have status ok"),
+    ("STATUS_NEEDS_SCORED_CELL", "a status needs a scored treatment run and a scored control in one benchmark/model cell"),
+    ("STATUS_NO_WINNING_CELL", "accepting a theory needs at least one cell where it beats its control"),
+    ("owner_required", "owner_question_id is required"),
+    ("THEORY_STATUS_INITIAL", "a new theory starts at status 'testing'"),
+    ("THEORY_STATUS_INVALID", "theory status is not one of testing, accepted, rejected, inconclusive, retired"),
+    ("engine_invalid", "inference_engine must be welch_t, hodges_lehmann, cluster_bootstrap, hodges_lehmann_1sample or cluster_bootstrap_1sample"),
+    ("control_type_invalid", "control_type must be stochastic or deterministic"),
+    ("class_required", "measurement_class is required on a new benchmark"),
+    ("class_invalid", "measurement_class must be binary_battery, continuous or judge_rubric"),
+    ("class_scorer_mismatch", "the official scorer does not fit the benchmark's measurement_class"),
+    ("question_required", "tags.question is required"),
+    ("unknown_question", "tags.question must name a registered question"),
+    ("invalid_stage", "tags.stage must be screener, pilot, smoke or scored"),
+    ("RUN_STATUS_INVALID", "run status is not one of running, ok, invalid, timeout"),
+    ("STATUS_LOG_REQUIRED", "changing a theory status requires status_log {author, run_ids, body}"),
+    ("STATUS_LOG_RUN_IDS_REQUIRED", "status_log.run_ids must cite the runs the status rests on"),
+    ("STATUS_LOG_RUN_UNKNOWN", "status_log cites a run_id that does not exist"),
+    ("EVIDENCE_PATH_EMPTY", "evidence_path must not be empty"),
+    ("STATUS_UNGATED", "status cites an ungated run or relies on an ungated cell"),
+    ("GATE_SCOPE_INVALID", "gate scope is incomplete or mismatches a cited run"),
+    ("GATE_KIND_INVALID", "gate kind must be smoke or canary"),
+    ("INVALID_CAUSE", "invalidations require a supported cause"),
+    ("ANALYSIS_REF_REQUIRED", "instrument_defect requires analysis_ref"),
+    ("INVALIDATE_SCOPE_REQUIRED", "invalidate needs run_ids or a wave (it refuses to invalidate every run)"),
+    ("ID_INVALID", "an id does not satisfy the id grammar"),
+    ("FIELD_REQUIRED", "a required text field is missing or blank; details.field names it"),
+    ("already_owned", "the question or benchmark id already exists; details.owner names its owner (never overwritten)"),
+    ("not_owner", "only the owner of the question or benchmark may change it; details.owner and details.caller"),
+    ("unknown_benchmark", "a benchmark id names no benchmark, or is not linked to the question; details names them"),
+    ("scorer_not_registered", "the metric is not registered on the benchmark; details.owner (who registers it) and details.registered"),
+    ("already_exists", "submit_theory / submit_run: the theory or run id exists; never overwritten (details.theory_id or details.run_id)"),
+    ("already_certified", "certify_run: a run is certified once; details.certified_by"),
+    ("code_not_found", "the repo or commit a benchmark, scorer or run names is not on its code host (GitHub, or a configured GitLab: details.host); details.repo and details.commit"),
+    ("model_required", "a read that answers for one model (score_runs) was given none; details.models lists the models with data on details.benchmark_id"),
+    ("RUNS_QUERY_INVALID", "list_runs: an unknown field name in fields, or an order other than asc or desc"),
+    ("REFUSED", "any other validation refusal (fallback)"),
+];
+
+/// The codes the service returns as typed refusals (`models::refused`), not derived from a message by `classify`.
+pub const TYPED_CODES: &[&str] = &[
+    "already_owned", "not_owner", "unknown_benchmark", "scorer_not_registered", "unknown_question", "already_exists",
+    "already_certified", "code_not_found", "model_required",
+];
+
+/// Classifies a `BadRequest` message into (code, details).
+pub fn classify(msg: &str) -> (&'static str, Value) {
+    if msg.starts_with("unknown tags.question:") {
+        return ("unknown_question", json!({"field": "tags.question"}));
+    }
+    if msg.starts_with("list_runs: unknown field") {
+        return ("RUNS_QUERY_INVALID", json!({"field": "fields"}));
+    }
+    if msg.starts_with("list_runs: order") {
+        return ("RUNS_QUERY_INVALID", json!({"field": "order"}));
+    }
+    let has = |s: &str| msg.contains(s);
+    let code = if has("delta_min must be") {
+        "DELTA_MIN_INVALID"
+    } else if has("mode must be") {
+        "DELTA_MIN_MODE_INVALID"
+    } else if has("relative delta_min is a fraction") {
+        "DELTA_MIN_RELATIVE_RANGE"
+    } else if has("unknown scorer plugin") {
+        "SCORER_PLUGIN_UNKNOWN"
+    } else if has("neither a run of this theory nor a control") {
+        "STATUS_CITED_RUN_FOREIGN"
+    } else if has("not ok") && has("cited run") {
+        "STATUS_CITED_RUN_NOT_OK"
+    } else if has("needs a scored treatment run") {
+        "STATUS_NEEDS_SCORED_CELL"
+    } else if has("no benchmark cell beats its control") {
+        "STATUS_NO_WINNING_CELL"
+    } else if has("a new theory starts at status") {
+        "THEORY_STATUS_INITIAL"
+    } else if msg.starts_with("tags.stage must be") {
+        "invalid_stage"
+    } else if has("run status '") && has("is not one of") {
+        "RUN_STATUS_INVALID"
+    } else if has("is not one of") {
+        "THEORY_STATUS_INVALID"
+    } else if has("requires status_log") {
+        "STATUS_LOG_REQUIRED"
+    } else if has("status_log.run_ids must cite") {
+        "STATUS_LOG_RUN_IDS_REQUIRED"
+    } else if has("status_log cites unknown run_id") {
+        "STATUS_LOG_RUN_UNKNOWN"
+    } else if has("evidence_path must not be empty") {
+        "EVIDENCE_PATH_EMPTY"
+    } else if msg.starts_with("ungated evidence:") {
+        "STATUS_UNGATED"
+    } else if msg.starts_with("gate scope") {
+        "GATE_SCOPE_INVALID"
+    } else if msg.starts_with("gate kind") {
+        "GATE_KIND_INVALID"
+    } else if msg.starts_with("invalidation cause ") {
+        "INVALID_CAUSE"
+    } else if msg == "instrument_defect requires analysis_ref" {
+        "ANALYSIS_REF_REQUIRED"
+    } else if has("refusing to invalidate every run") {
+        "INVALIDATE_SCOPE_REQUIRED"
+    } else if msg == "tags.question is required" {
+        return ("question_required", json!({"field": "tags.question"}));
+    } else if msg.starts_with("control_type must be one of") {
+        return ("control_type_invalid", json!({"field": "control_type"}));
+    } else if msg.starts_with("inference_engine must be one of") {
+        return ("engine_invalid", json!({"field": "inference_engine"}));
+    } else if msg == "measurement_class is required" {
+        return ("class_required", json!({"field": "measurement_class"}));
+    } else if msg.starts_with("measurement_class must be one of") {
+        return ("class_invalid", json!({"field": "measurement_class"}));
+    } else if msg.contains("does not fit measurement_class") {
+        return ("class_scorer_mismatch", json!({}));
+    } else if msg == "owner_question_id is required" {
+        return ("owner_required", json!({"field": "owner_question_id"}));
+    } else if msg.starts_with("code_ref {") && has(" is required") {
+        return ("FIELD_REQUIRED", json!({"field": "code_ref"}));
+    } else if msg.ends_with(" is required") {
+        let field = msg.trim_end_matches(" is required");
+        return ("FIELD_REQUIRED", json!({"field": field}));
+    } else if has("invalid id") || has("bad id") {
+        "ID_INVALID"
+    } else {
+        "REFUSED"
+    };
+    (code, json!({}))
+}
+
+/// The refusal object that validation failures return as a successful tool result.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct Refusal {
+    #[schemars(extend("const" = false))]
+    ok: bool,
+    #[schemars(extend("const" = false))]
+    applied: bool,
+    code: &'static str,
+    reason: String,
+    details: Value,
+}
+
+impl Refusal {
+    fn new(reason: String) -> Self {
+        let (code, details) = classify(&reason);
+        Self { ok: false, applied: false, code, reason, details }
+    }
+}
+
+pub fn refusal(msg: &str) -> Value {
+    json!(Refusal::new(msg.to_string()))
+}
+
+/// A handler's successful result or its semantic refusal, both objects on the wire.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+#[schemars(extend("type" = "object"))]
+pub enum Answer<T> {
+    Result(T),
+    Refusal(Refusal),
+}
+
+/// Maps a service result to a successful answer, a semantic refusal, or a protocol fault.
+pub fn lift_typed<T>(r: LedgerResult<T>) -> AppResult<Answer<T>> {
+    match r {
+        Ok(v) => Ok(Answer::Result(v)),
+        Err(LedgerError::BadRequest(m)) if m.starts_with("json error") => Err(AppError::invalid_input(m)),
+        Err(LedgerError::BadRequest(m)) => Ok(Answer::Refusal(Refusal::new(m))),
+        Err(LedgerError::NotFound(m)) => Err(AppError::not_found(m)),
+        Err(LedgerError::Conflict(m)) => Err(AppError::conflict(m)),
+        Err(e @ LedgerError::Internal(_)) => Err(AppError::internal(e)),
+    }
+}
+
+pub fn lift(r: LedgerResult<Value>) -> AppResult<Value> {
+    Ok(match lift_typed(r)? {
+        Answer::Result(v) => v,
+        Answer::Refusal(r) => json!(r),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_code_is_reachable_or_the_fallback() {
+        let samples = [
+            ("delta_min must be a finite number >= 0 (or null to clear)", "DELTA_MIN_INVALID"),
+            ("mode must be 'absolute' or 'relative'", "DELTA_MIN_MODE_INVALID"),
+            ("a relative delta_min is a fraction of the CONTROL median, e.g. 0.10 for 10%", "DELTA_MIN_RELATIVE_RANGE"),
+            ("unknown scorer plugin: x", "SCORER_PLUGIN_UNKNOWN"),
+            ("cannot mark T accepted: cited run r is neither a run of this theory nor a control (arm a, theory b)", "STATUS_CITED_RUN_FOREIGN"),
+            ("cannot mark T accepted: cited run r has status 'invalid', not ok", "STATUS_CITED_RUN_NOT_OK"),
+            ("cannot mark T accepted: needs a scored treatment run and a scored control in the same cell", "STATUS_NEEDS_SCORED_CELL"),
+            ("cannot accept T: no benchmark cell beats its control baseline", "STATUS_NO_WINNING_CELL"),
+            ("a new theory starts at status 'testing', not 'accepted'; create it", "THEORY_STATUS_INITIAL"),
+            ("status 'x' is not one of testing, accepted", "THEORY_STATUS_INVALID"),
+            ("run status 'x' is not one of running, ok (failed counts as invalid)", "RUN_STATUS_INVALID"),
+            ("changing status to 'accepted' requires status_log {author, run_ids, body}", "STATUS_LOG_REQUIRED"),
+            ("status_log.run_ids must cite the runs the status rests on", "STATUS_LOG_RUN_IDS_REQUIRED"),
+            ("status_log cites unknown run_id: r", "STATUS_LOG_RUN_UNKNOWN"),
+            ("evidence_path must not be empty", "EVIDENCE_PATH_EMPTY"),
+            ("give run_ids or a wave (refusing to invalidate every run)", "INVALIDATE_SCOPE_REQUIRED"),
+            ("invalidation cause must be instrument_defect, infra_failure, leak or protocol_violation", "INVALID_CAUSE"),
+            ("instrument_defect requires analysis_ref", "ANALYSIS_REF_REQUIRED"),
+            ("reason is required", "FIELD_REQUIRED"),
+            ("ungated evidence:", "STATUS_UNGATED"),
+            ("gate scope", "GATE_SCOPE_INVALID"),
+            ("gate kind", "GATE_KIND_INVALID"),
+            ("list_runs: unknown field(s) x; fields is all, compact, or a comma-separated list of: run_id", "RUNS_QUERY_INVALID"),
+            ("list_runs: order must be asc or desc, not 'up'", "RUNS_QUERY_INVALID"),
+            ("something unforeseen", "REFUSED"),
+        ];
+        for (msg, code) in samples {
+            assert_eq!(classify(msg).0, code, "{msg}");
+            assert!(CODES.iter().any(|(c, _)| *c == code), "{code} missing from CODES");
+        }
+        assert_eq!(classify("reason is required").1, json!({"field": "reason"}));
+    }
+
+    #[test]
+    fn typed_refusals_are_listed_and_pass_through_lift_as_200_results() {
+        for code in TYPED_CODES {
+            assert!(CODES.iter().any(|(c, _)| c == code), "{code} missing from CODES");
+            let v = crate::models::refused(code, "why", json!({"owner": "duane"}));
+            assert_eq!(lift(Ok(v.clone())).unwrap(), v);
+            assert_eq!(v, json!({"ok": false, "applied": false, "code": code, "reason": "why", "details": {"owner": "duane"}}));
+        }
+    }
+
+    #[test]
+    fn multi_user_required_fields_name_their_field() {
+        for (msg, field) in [
+            ("github_repo is required", "github_repo"),
+            ("unit is required", "unit"),
+            ("question_id is required", "question_id"),
+            ("code_ref {repo, commit, path} is required: it is the scorer plugin that computes the score", "code_ref"),
+            ("code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying", "code_ref"),
+        ] {
+            assert_eq!(classify(msg), ("FIELD_REQUIRED", json!({"field": field})), "{msg}");
+        }
+    }
+
+    #[test]
+    fn refusal_shape() {
+        let v = refusal("arm is required");
+        assert_eq!(v, json!({"ok": false, "applied": false, "code": "FIELD_REQUIRED", "reason": "arm is required", "details": {"field": "arm"}}));
+    }
+
+    #[test]
+    fn lift_separates_refusals_from_faults() {
+        assert!(lift(Err(LedgerError::BadRequest("reason is required".into()))).unwrap()["ok"] == false);
+        assert!(lift(Err(LedgerError::NotFound("x".into()))).is_err());
+        assert!(lift(Err(LedgerError::Conflict("x".into()))).is_err());
+        assert!(lift(Err(LedgerError::BadRequest("json error: bad".into()))).is_err());
+    }
+}

@@ -1,0 +1,142 @@
+# The ledger on PostgreSQL
+
+The ledger's data layer (`src/db.rs`) is on framework-v2's portable database API (`emcp::db`), so one
+`emcp-ledger-v2` binary runs on SQLite or PostgreSQL by configuration. This is the app half of blue-green with Postgres as
+the backend; the framework half (its event, session and ticket store on the same database) is EMCP's.
+Read `https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/database.md` for the API.
+
+## Configuration
+
+```yaml
+storage:
+  backend: postgres          # default sqlite
+# storage.url comes from the environment, never the file: EMCP_LEDGER__STORAGE__URL=postgresql://user:pass@host:5432/db
+```
+
+- SQLite: the ledger is `app.db_file` under the data directory, as before.
+- PostgreSQL: the ledger is the app schema of the logical database `ledger` (`StartContext::open_db("ledger", ...)`);
+  `app.db_file` is unused. The role needs to create schemas and tables. Both colours point at the same URL.
+- Create the database with the C collation (`CREATE DATABASE ... LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`, or
+  initdb `--locale=C`). Lists are ordered with ORDER BY on ids and ISO-8601 timestamps; SQLite compares bytes, and only C
+  collation gives PostgreSQL the same order. The ledger logs a warning at start when the database collation is not C.
+
+## Schema and migrations
+
+`db::MIGRATIONS` is registered with `AppBuilder::database_migrations("ledger", ...)` and applied by `open_db` (the
+standalone server and tests apply it in `LedgerDb::from_db`). The journal is `emcp_migrations`.
+
+| version | name | what |
+|---|---|---|
+| 1 | ledger_schema | tables, added columns, indexes; no-op on a pre-journal ledger |
+| 2 | legacy_run_stage | keyed backfill: screener/pilot waves get a stage |
+| 3 | theory_owners | keyed backfill: single-question theories get an owner |
+| 4 | benchmark_measurement_class | keyed backfill: the classes settled on 2026-12-08 |
+| 5 | theory_benchmarks_retired | the unread retired per-theory list, so `db copy` finds it |
+| 6 | users | the `users` table: a display name per user id, recorded from a signed-in caller's token claims |
+
+- Step 1 is `CREATE TABLE/INDEX IF NOT EXISTS` plus `add_column_if_missing` for every column added since the tables were
+  created (an older SQLite file gains what it lacks; today's file is unchanged). Booleans are BOOLEAN on new ledgers and
+  stay INTEGER 0/1 on older SQLite files; both read back the same.
+- Step 6 creates `users (user_id, display_name, updated_at)`. A signed-in (JWT) caller's write, and its `whoami`, records
+  the name its token claims carry (`name`, else `email`); reads (`owner_name`, `submitted_by_name`, leaderboard
+  `submitters`) join it and fall back to the user id. A runner token carries no claims and acts as its minter, so its
+  runs show the minter's name. Nothing calls the identity provider; a user with no recorded name shows as their id.
+- Steps 2-4 claim their `ledger_migrations` key first, so a ledger that recorded the key before the journal existed never
+  reruns them. `multi_user_owners` is not a numbered step (its owner is `app.legacy_owner` from configuration): it runs
+  after open, keyed the same way.
+- Step 5 creates `theory_benchmarks_retired` (theory_id, benchmark_id; key both) IF NOT EXISTS. A SQLite ledger from
+  before questions owned benchmarks has it already (step 1 renamed `theory_benchmarks` to it) and is unchanged; every other ledger,
+  PostgreSQL included, gets it empty. Without it `db copy` refused a real ledger: "source table
+  theory_benchmarks_retired is missing from the target schema".
+- Expand-only: add nullable or defaulted columns in a new numbered step; never edit a shipped step.
+
+## Moving a ledger to PostgreSQL
+
+Changing `storage.backend` selects a database; it does not move data. The move is two steps at upgrade time:
+
+1. **Copy:** `emcp-ledger-v2 db copy ...`, the framework's built-in copy (pending). It copies every ledger table
+   (including `ledger_migrations`, so keyed backfills never rerun, and `id_sequences`) into the app schema of the logical
+   database `ledger` and verifies it by per-table row count and checksum. The copy migrates the target only as far as
+   the source's journal, so the source must have been opened by the current `emcp-ledger-v2` (journal through step 5):
+   `emcp-ledger-v2 db copy --from <backup> --to <url> --databases ledger --framework-store skip`. Timestamps stay ISO-8601 TEXT and JSON stays
+   TEXT; the boolean columns `runs.timed_out` and `theories.tool_mediated` are 0/1 on SQLite and BOOLEAN on PostgreSQL.
+2. **Read-back parity:** `emcp-ledger-v2 parity-check` (`src/parity.rs`) checks what the two ledgers *serve*.
+
+Framework-store state (events, sessions, tickets) is not copied: the event stream restarts on PostgreSQL, and SSE clients
+resuming with an old `Last-Event-ID` get a gap.
+
+### parity-check
+
+```bash
+PARITY_A=/path/to/final.backup.sqlite PARITY_B="$EMCP_LEDGER__STORAGE__URL" \
+  emcp-ledger-v2 parity-check --legacy-owner <app.legacy_owner> --report parity.json
+# or --a <ledger> --b <ledger>; a ledger is a SQLite file or a postgresql:// URL (prefer the env vars for a URL with a password)
+```
+
+It starts `emcp-ledger-v2` once on each ledger (loopback ports, no config file, scorers from `--scorers-dir`, default
+`./scorers`) and compares, as canonical JSON (object keys sorted), the REST answers of `list_benchmarks`,
+`list_theories`, `list_questions`, `top_theories` and `question_leaderboard` for every question and each of its linked
+benchmarks. It prints a table of reads and, for each read that differs, up to 20 JSON pointers with both values; exit 0
+when every read matches, 1 when one differs, 2 on a usage or start error. The canonical JSON of both answers to every read
+is kept under `<work dir>/reads` when something differs (or always, with `--work-dir`).
+
+- A SQLite ledger is never served in place: it is copied with `VACUUM INTO` through a read-only connection and the copy
+  is served. A PostgreSQL ledger is served as is (a server applies pending migrations and the per-start normalisation at
+  start, as any colour starting on it would).
+- `--legacy-owner`: pass the colours' `app.legacy_owner` when the source predates multi-user (no `multi_user_owners` key
+  in `ledger_migrations`). Both servers then backfill the same owner; otherwise each side would default to its own
+  `auth.default_user`.
+- It compares reads, not rows: a cached score (`run_scores`) is served as cached, so an outcome changed behind the
+  ledger's back does not show until the cache is invalidated. Row content is the copy's own count/checksum verification.
+- Tests: `tests/parity_check.rs` (a copy of a generated ledger matches; a copy with one theory renamed fails, naming the
+  field). Checked on 2026-12-10 on two copies of the rehearsal snapshot `rehearsal-20261210-144616.sqlite`: 26/26 reads
+  match (4 lists + 22 question leaderboards); against a copy with one theory renamed, 7 reads differ, each naming
+  `/theories/0/name` or `/rankings/<n>/name`.
+
+### Runbook
+
+1. **Stop the writers:** stop both colours (and any `emcp-ledger` standalone unit) so nothing writes the SQLite ledger.
+2. **Final backup:** `sqlite3 <live ledger> ".backup /path/to/final.backup.sqlite"`. Everything below reads the backup,
+   never the live file.
+3. **Prepare the target:** an empty PostgreSQL database created with the C collation (see Configuration); the role can
+   create schemas and tables.
+4. **Copy:** `emcp-ledger-v2 db copy ...` (framework) from the backup into `storage.url`; it must report every
+   table's count and checksum equal.
+5. **Verify reads:** `emcp-ledger-v2 parity-check --a /path/to/final.backup.sqlite --b <storage.url>` (with
+   `--legacy-owner` for a pre-multi-user backup); it must exit 0. On a mismatch, read the diff and the kept JSON before
+   going further; the SQLite ledger is untouched, so stopping here loses nothing.
+6. **Start the colours on PostgreSQL:** set `storage.backend: postgres` and `EMCP_LEDGER__STORAGE__URL` on both colours,
+   start one, check `/api/v1/health` reports `postgres`, switch traffic, start the other. Keep the backup until the
+   PostgreSQL ledger has served for a while.
+
+## Concurrency
+
+Every read-modify-write in `LedgerDb` is one `Db::transaction` (IMMEDIATE on SQLite, SERIALIZABLE on PostgreSQL, retried
+whole on a serialization failure), with network calls, scorer subprocesses and event publication outside it.
+`tests/concurrent_writers.rs` races two handles (two colours) on one ledger.
+
+Known gap (pre-existing, not introduced by the port): a score computed by a scorer subprocess is cached after the
+subprocess returns, outside any transaction, so a run rewritten while its score is being computed can get a stale cache
+entry until its next write invalidates it.
+
+## Tests on PostgreSQL
+
+The suites run on SQLite by default. The nextest `pg` profile runs them on PostgreSQL 16 in a throwaway podman container
+(`ci/postgres-fixture.py`: random loopback port, removed when nextest exits; never a shared or live database):
+
+```bash
+cargo nextest run --profile pg --lib --bins --test ledger_integration --test concurrent_writers \
+  --test multi_user_leaderboard --test multi_user_migration --test multi_user_names --test multi_user_ownership --test multi_user_submission --test model_scope --test parity --test code_hosts
+PARITY_TARGET=v2 cargo nextest run --profile pg --test parity --test v2_protocol --test v2_auth --test v2_runner_tokens \
+  --test ledger_pg_copy
+```
+
+`tests/ledger_pg_copy.rs` is PostgreSQL-only (`test = false`, run under the `pg` profile): it builds a pre-port,
+pre-question-owned-benchmarks ledger file with retired rows, opens it with today's code, runs `emcp-ledger-v2 db copy` into a private
+database in the container and checks every table's rows and checksum, `theory_benchmarks_retired` included.
+
+`tests/support/backend.rs` picks the backend. Tests that build or upgrade a pre-port SQLite ledger file stay on SQLite on
+both runs (`pre_cause_database_migrates_and_reads_invalid_as_unspecified`, `retired_theory_benchmarks_table_is_kept_unread`,
+`the_retired_table_migration_leaves_an_existing_sqlite_table_alone`,
+`an_old_schema_ledger_migrates_and_is_backfilled_per_the_ruling_once`, and the three v2_protocol tests that serve an existing
+`db_file`): a PostgreSQL ledger starts at the journal, so there is no such file to upgrade.

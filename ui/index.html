@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Theorycraft — Experiment Ledger</title>
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark">◆</span>
+        <span class="brand-name">Theorycraft</span>
+        <span class="brand-tag">READ-ONLY</span>
+      </div>
+      <nav class="nav-tabs" role="tablist" aria-label="Primary views">
+        <button class="nav-tab active" data-tab="questions" role="tab" aria-selected="true">Questions</button>
+        <button class="nav-tab" data-tab="leaderboard" role="tab" aria-selected="false">Leaderboard</button>
+        <button class="nav-tab" data-tab="benchmark" role="tab" aria-selected="false">Benchmark View</button>
+        <button class="nav-tab" data-tab="benchmarks" role="tab" aria-selected="false">Benchmarks &amp; Controls</button>
+        <button class="nav-tab" data-tab="theories" role="tab" aria-selected="false">Theories</button>
+        <button class="nav-tab" data-tab="scorers" role="tab" aria-selected="false">Scorers</button>
+        <button class="nav-tab" data-tab="runs" role="tab" aria-selected="false">Runs</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <label class="model-picker">
+        <span class="picker-label">Model</span>
+        <select id="global-model-select" aria-label="Select model">
+          <option value="gemini-4-hydrogen-medium">gemini-4-hydrogen-medium</option>
+          <option value="gemini-4-neon-medium">gemini-4-neon-medium</option>
+          <option value="gpt-6-luna">gpt-6-luna</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+        </select>
+      </label>
+
+      <button id="help-btn" class="help-btn" type="button" title="Open Metrics &amp; Charts Quick Reference">
+        <span>?</span>
+        <span>Help</span>
+      </button>
+
+      <button id="sse-pill" class="sse-pill connecting" type="button" title="Open Live SSE Event Feed">
+        <span class="sse-dot"></span>
+        <span id="sse-status-text">SSE Connecting</span>
+        <span id="sse-count-badge" class="sse-count">0</span>
+      </button>
+    </div>
+
+    <button id="connect-btn" class="connect-btn" type="button" aria-haspopup="dialog" aria-controls="connect-dialog">Sign in / Sign up</button>
+  </header>
+
+  <main class="main-shell">
+    <!-- View 1: Leaderboard -->
+    <section id="view-leaderboard" class="view-section" aria-label="Leaderboard">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <label class="toggle-chip">
+            <input type="checkbox" id="lb-sig-only" checked>
+            <span>Significant Gains Only</span>
+          </label>
+          <label class="toggle-chip" title="Narrow runs and controls to the ones each benchmark's owner certified">
+            <input type="checkbox" id="lb-certified-only">
+            <span>Certified only</span>
+          </label>
+          <label class="select-chip">
+            <span>Top N</span>
+            <select id="lb-top-n">
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="all" selected>All</option>
+            </select>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="lb-show-quarantined">
+            <span>Show Quarantined/Saturated</span>
+          </label>
+        </div>
+        <div class="toolbar-meta" id="lb-summary-meta"></div>
+      </div>
+      <div id="leaderboard-cards" class="cards-stack"></div>
+    </section>
+
+    <!-- View 1A: Research Questions (FantasticML Question Grouping + Normalized Log-Gap Progress) -->
+    <section id="view-questions" class="view-section active" aria-label="Research Questions">
+      <div class="section-header">
+        <div>
+          <h2>Research Questions &amp; Normalized Log-Gap Progress</h2>
+          <p class="subtitle">Each research question groups competing theories and benchmarks onto one anchor-free <code>0–100</code> Log-Gap Closure scale (<code>log_gap_score</code>, FantasticML Eq. 1).</p>
+        </div>
+        <div class="toolbar-meta" id="questions-meta"></div>
+      </div>
+      <div class="toolbar" id="q-filters" aria-label="Filter questions">
+        <div class="toolbar-group">
+          <input type="search" id="q-f-text" class="search-input" placeholder="Search questions (text or id)…" autocomplete="off" aria-label="Search questions">
+          <button type="button" class="ghost-btn" id="q-f-clear">Clear</button>
+        </div>
+        <span class="toolbar-meta" id="q-f-count" aria-live="polite"></span>
+      </div>
+      <div id="q-f-none" class="empty-state hidden">No question matches this search.</div>
+      <div id="questions-list" class="cards-stack"></div>
+    </section>
+
+    <!-- View 1B: Dedicated Single-Benchmark View (Scatter Plot + Full Leaderboard) -->
+    <section id="view-benchmark" class="view-section" aria-label="Single Benchmark View">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <label class="select-chip">
+            <span>Benchmark</span>
+            <select id="bv-benchmark-select"></select>
+          </label>
+          <label class="select-chip">
+            <span>Scorer</span>
+            <select id="bv-scorer-select"></select>
+          </label>
+          <a href="#" id="bv-scorer-link" class="scorer-link" title="How this scorer calculates its score">how it is scored ↗</a>
+          <label class="select-chip">
+            <span>X-Axis</span>
+            <select id="bv-x-axis">
+              <option value="tokens" selected>Tokens</option>
+              <option value="agent_time_s">Agent Time (s)</option>
+            </select>
+          </label>
+          <label class="select-chip">
+            <span>Y-Scale</span>
+            <select id="bv-y-scale">
+              <option value="linear" selected>Linear</option>
+              <option value="log">Log</option>
+            </select>
+          </label>
+        </div>
+        <div class="toolbar-meta" id="bv-meta"></div>
+      </div>
+
+      <div id="bv-scatter-card" class="bench-card" style="margin-bottom:16px;"></div>
+      <div id="bv-leaderboard-card"></div>
+    </section>
+
+    <!-- View 2: Benchmarks & Controls -->
+    <section id="view-benchmarks" class="view-section" aria-label="Benchmarks and Controls">
+      <div class="split-layout" id="benchmarks-split">
+        <div class="split-main">
+          <div class="section-header">
+            <div>
+              <h2>Per-Model Controls &amp; Variance Matrix</h2>
+              <p class="subtitle">Click any benchmark to inspect status, version history, scorers, and rerun candidates.</p>
+            </div>
+            <div class="legend-row">
+              <span class="cv-badge cv-low">low &lt;5%</span>
+              <span class="cv-badge cv-moderate">mod 5–15%</span>
+              <span class="cv-badge cv-high">high &gt;15%</span>
+              <span class="cv-badge cv-missing">missing</span>
+            </div>
+          </div>
+          <div class="toolbar" id="bm-filters" aria-label="Filter benchmarks">
+            <label class="toolbar-group"><span>Search</span><input type="search" id="bm-f-q" placeholder="id, description, scorer…" autocomplete="off"></label>
+            <label class="toolbar-group"><span>Status</span><select id="bm-f-status"><option value="">all</option></select></label>
+            <label class="toolbar-group"><span>Class</span><select id="bm-f-class"><option value="">all</option></select></label>
+            <label class="toolbar-group"><span>Scorer</span><select id="bm-f-scorer"><option value="">all</option></select></label>
+            <label class="toolbar-group"><span>Control variance</span><select id="bm-f-band"><option value="">any</option><option value="low">low</option><option value="moderate">moderate</option><option value="high">high</option></select></label>
+            <label class="toolbar-group"><span>Controls</span><select id="bm-f-ctrl"><option value="">any</option><option value="has">has controls</option><option value="none">no controls</option><option value="model">selected model has</option></select></label>
+            <button type="button" class="ghost-btn" id="bm-f-clear">Clear</button>
+            <span class="toolbar-meta" id="bm-f-count"></span>
+          </div>
+          <div class="table-card">
+            <div id="controls-matrix-wrap" class="table-scroll"></div>
+          </div>
+        </div>
+        <aside id="benchmark-detail-pane" class="detail-pane hidden" aria-label="Benchmark details"></aside>
+      </div>
+    </section>
+
+    <!-- Scorers: how each score is calculated -->
+    <section id="view-scorers" class="view-section" aria-label="Scorers">
+      <div class="section-header">
+        <div>
+          <h2>Scorers</h2>
+          <p class="subtitle">Every scorer plugin in use: how its score is calculated, its scale and its meaningful zero, and the benchmarks that use it.</p>
+        </div>
+      </div>
+      <div id="scorers-wrap"></div>
+    </section>
+
+    <!-- View 3: Theories -->
+    <section id="view-theories" class="view-section" aria-label="Theories">
+      <div class="section-header">
+        <div>
+          <h2>Theories &amp; Supporting Benchmarks</h2>
+          <p class="subtitle">Each theory shows its hypothesis and only the relevant benchmarks with evidence for it. Click any theory to expand details and logs.</p>
+        </div>
+        <div class="legend-row">
+          <span class="verdict-pill verdict-gain">GAIN</span>
+          <span class="verdict-pill verdict-harm">HARM</span>
+          <span class="verdict-pill verdict-noise">NOISE</span>
+          <span class="verdict-pill verdict-needs">NEEDS_RUNS</span>
+        </div>
+      </div>
+      <div id="theories-matrix-wrap"></div>
+    </section>
+
+    <!-- View 4: Runs -->
+    <section id="view-runs" class="view-section" aria-label="Runs">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" data-subtab="ledger" type="button">Raw Runs Ledger</button>
+      </div>
+
+      <!-- Sub-tab: Raw Runs Ledger -->
+      <div id="subview-ledger" class="subview active">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <label class="select-chip">
+              <span>Benchmark</span>
+              <select id="runs-benchmark-select"></select>
+            </label>
+            <label class="select-chip">
+              <span>Arm</span>
+              <select id="runs-arm-select"></select>
+            </label>
+            <label class="select-chip">
+              <span>Status</span>
+              <select id="runs-status-select">
+                <option value="">All</option>
+                <option value="ok">ok</option>
+                <option value="running">running</option>
+                <option value="failed">failed</option>
+                <option value="timeout">timeout</option>
+                <option value="invalid">invalid</option>
+              </select>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="runs-include-failed" checked>
+              <span>Include failed/timeout</span>
+            </label>
+          </div>
+          <div class="toolbar-meta" id="runs-meta"></div>
+        </div>
+
+        <div class="split-layout" id="runs-split">
+          <div class="split-main">
+            <div class="table-card">
+              <div id="runs-table-wrap" class="table-scroll"></div>
+            </div>
+          </div>
+          <aside id="run-outcomes-pane" class="detail-pane hidden" aria-label="Run outcomes"></aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Shared Flyover Backdrop & Global Theory / Help Flyovers -->
+  <div id="detail-flyover-backdrop" class="flyover-backdrop hidden"></div>
+  <aside id="theory-detail-pane" class="detail-pane hidden" aria-label="Theory details"></aside>
+  <aside id="help-flyover-pane" class="detail-pane hidden" aria-label="Metrics and Charts Help">
+    <div class="detail-header">
+      <div>
+        <h3>Metrics &amp; Charts Guide</h3>
+        <div class="muted" style="font-size:12px;margin-top:3px;">How to read histograms, divergence stats, and verdicts</div>
+      </div>
+      <button class="icon-btn" type="button" data-close-help aria-label="Close">✕</button>
+    </div>
+
+    <div class="detail-section">
+      <h4>Aligned Histograms</h4>
+      <div class="detail-box" style="line-height:1.55;">
+        Inside each benchmark card on the <strong>Leaderboard</strong>, every row (<code>[CONTROL]</code> and all theories) shares the <strong>exact same X-axis scale, bin width, and offset</strong>. The dashed grey vertical line marks <code>[CONTROL]</code>'s center so you can visually compare spread and shift row-by-row. Hover any histogram to inspect the exact sample values.
+      </div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Dist. Divergence (p · δ)</h4>
+      <div class="detail-list">
+        <div class="detail-item">
+          <div class="detail-item-head"><strong>p — Mann-Whitney U (two-sided)</strong></div>
+          <div class="detail-item-body">Probability that treatment and control samples came from the <em>same</em> distribution. <code>p ≤ 0.10</code> = ≥90% confidence they come from different distributions (for 3 vs 3 runs, <code>p=0.10</code> is the strongest possible separation). Shows <code>p=?</code> when <code>n &lt; 2</code>.</div>
+        </div>
+        <div class="detail-item">
+          <div class="detail-item-head"><strong>δ — Cliff's Delta (-1.00 to +1.00)</strong></div>
+          <div class="detail-item-body">Non-parametric dominance score (signed so <code>+</code> is always better): <strong><code>+1.00</code></strong> means every treatment run beat every control run; <strong><code>0.00</code></strong> means full overlap; <strong><code>-1.00</code></strong> means every control run beat treatment.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Verdict Pills</h4>
+      <div class="detail-list">
+        <div class="detail-item"><span class="verdict-pill verdict-gain">SIGNIFICANT_GAIN</span> <span class="detail-item-body">90% confidence interval is strictly better than CONTROL.</span></div>
+        <div class="detail-item"><span class="verdict-pill verdict-harm">SIGNIFICANT_HARM</span> <span class="detail-item-body">90% confidence interval is strictly worse than CONTROL.</span></div>
+        <div class="detail-item"><span class="verdict-pill verdict-noise">NOISE</span> <span class="detail-item-body">Interval straddles 0 — cannot distinguish from CONTROL variance.</span></div>
+        <div class="detail-item"><span class="verdict-pill verdict-needs">NEEDS_RUNS</span> <span class="detail-item-body">Fewer than 2 valid runs in either arm (<code>p=?</code>).</span></div>
+      </div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Control Variance (CV%)</h4>
+      <div class="detail-box" style="line-height:1.55;">
+        <strong>CV (Coefficient of Variation)</strong> = <code>SD / |mean| × 100%</code> — measures how noisy the CONTROL baseline is relative to its scale.<br>
+        <strong>&lt;5% (low)</strong>: tight &amp; repeatable (small lifts clear noise fast).<br>
+        <strong>5–15% (moderate)</strong>: noticeable jitter (needs N=3–5 replicates).<br>
+        <strong>&gt;15% (high)</strong>: noisy/bimodal baseline (needs larger N or big lifts).
+      </div>
+    </div>
+  </aside>
+
+  <!-- Slide-over Live SSE Activity Feed Drawer -->
+  <div id="sse-drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="sse-drawer" class="sse-drawer hidden" aria-label="Live SSE Event Feed">
+    <div class="drawer-header">
+      <div>
+        <h3>Live SSE Event Feed</h3>
+        <p class="subtitle">Subscribed to <code>/api/v1/events</code> · auto-refreshes on <code>run.completed</code></p>
+      </div>
+      <div class="drawer-actions">
+        <button id="sse-clear-btn" class="ghost-btn" type="button">Clear</button>
+        <button id="sse-close-btn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div id="sse-feed-list" class="sse-feed-list">
+      <div class="empty-state">Waiting for live <code>run.started</code> / <code>run.completed</code> events…</div>
+    </div>
+  </aside>
+
+  <!-- Sign in / Sign up: how to connect your agent. Reading needs no sign-in. -->
+  <dialog id="connect-dialog" class="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-intro">
+    <div class="detail-header">
+      <div>
+        <h3 id="connect-title">Sign in / Sign up</h3>
+        <p id="connect-intro" class="connect-intro"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close-connect aria-label="Close">✕</button>
+    </div>
+    <div id="connect-tabs" class="connect-tabs" role="tablist" aria-label="Your agent"></div>
+    <div id="connect-panels"></div>
+    <p class="connect-foot muted">MCP server: <code id="connect-url">…</code></p>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

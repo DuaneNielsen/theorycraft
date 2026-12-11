@@ -1,0 +1,5 @@
+/target
+target/
+*.sqlite
+*.sqlite*
+__pycache__/

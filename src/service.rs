@@ -1,0 +1,3739 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use emcp::paging::{ListSpec, PageOrder, PageWindow, PagedList};
+use serde_json::{json, Value};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::db::{now_iso8601, LedgerDb};
+use crate::models::{log_author, refused, CertifyRunReq, ListRunsReq, ConfigureQuestionReq, RunProvenance, StatusLogReq, SubmitRunReq, SubmitTheoryReq};
+use crate::models::{canonical_run_status, canonical_theory_status, InvalidateRunsReq, SetControlTypeReq, SetDeltaMinReq, SetInferenceEngineReq, SetMeasurementClassReq, RUN_STATUSES, THEORY_STATUSES};
+use crate::models::{
+    AttachTheoryLogReq, BenchmarkRanking, BenchmarkRecord, CompleteRunReq, CreateBenchmarkReq,
+    CreateBenchmarkVersionReq, CreateTheoryReq, LedgerError, LedgerResult, OutcomeRecord,
+    RankedTheoryRow, RecordRunReq, RegisterScorerReq, RunRecord, ScorerRecord,
+    SetBenchmarkStatusReq, SetOfficialScorerReq, SseEvent, TheoryLogRecord, TheoryRecord,
+    SetRunEvidenceReq, UpdateRunStatusReq,
+};
+use crate::github::{code_url, host_matches, parse_repo_with, path_ok, CodeHost, NamedCodeHost, RepoRef, Unchecked};
+use crate::scorers::ScorerEngine;
+use crate::stats::{compute_ci90, compute_priors, mean, median, r4, sample_var, variance_band};
+
+/// Why set_theory_benchmarks / create_theory.relevant_benchmarks no longer change anything.
+pub const RELEVANT_BENCHMARKS_RETIRED: &str = "relevant_benchmarks is retired: a theory's benchmarks are its questions' benchmark_ids; \
+link or unlink benchmarks on the question (PUT /api/v1/questions/{id}/links)";
+
+// The enclosing benchmark loop already selects its current revision.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CellGroup {
+    family: String,
+    instrument: String,
+    task_subset: String,
+}
+
+impl CellGroup {
+    fn for_run(r: &RunRecord, versioned: bool) -> Self {
+        let tag = |name: &str, default: &str| {
+            r.tags[name].as_str().filter(|s| versioned && !s.trim().is_empty()).unwrap_or(default).to_owned()
+        };
+        Self {
+            family: crate::advice::model_family(&r.model),
+            instrument: tag("instrument", "unversioned"),
+            task_subset: tag("task_subset", "all"),
+        }
+    }
+}
+
+fn excluded_stage(r: &RunRecord, smoke_counts: bool) -> Option<&str> {
+    match r.tags["stage"].as_str()? {
+        stage @ ("screener" | "pilot") => Some(stage),
+        "smoke" if !smoke_counts => Some("smoke"),
+        _ => None,
+    }
+}
+
+struct ValidityRules {
+    gates: Vec<crate::models::GateRecord>,
+    legacy_waves: BTreeSet<(String, String, String, CellGroup)>,
+    mechanism_runs: BTreeSet<String>,
+    theory_id: String,
+    tool_mediated: bool,
+}
+
+impl ValidityRules {
+    fn legacy(&self, r: &RunRecord) -> bool {
+        r.created_at.as_str() < "2026-12-08" || r.wave.as_ref().is_some_and(|w|
+            self.legacy_waves.contains(&(r.benchmark_id.clone(), r.benchmark_rev.clone(), w.clone(), CellGroup::for_run(r, true))))
+    }
+
+    /// A gate record whose scope covers this run, passed or not.
+    fn scope_covers(&self, g: &crate::models::GateRecord, r: &RunRecord, group: &CellGroup) -> bool {
+        g.benchmark_id == r.benchmark_id
+            && g.theory_id.as_ref().is_none_or(|t| t == &self.theory_id)
+            && g.instrument.as_deref().unwrap_or("unversioned") == group.instrument
+            && g.task_subset.as_deref().unwrap_or("all") == group.task_subset
+            && g.benchmark_rev.as_ref().is_none_or(|v| v == &r.benchmark_rev)
+            && g.model_family.as_ref().is_none_or(|f| f == &group.family)
+            && match &g.wave {
+                Some(w) => r.wave.as_ref() == Some(w),
+                None => g.run_ids.contains(&r.run_id),
+            }
+    }
+
+    /// The gate kinds a run still needs (smoke, then canary for a tool_mediated theory), with the ids of gates in
+    /// its scope that were recorded as not passed. Empty kinds: the run is covered.
+    fn missing(&self, r: &RunRecord) -> (Vec<&'static str>, Vec<String>) {
+        if self.legacy(r) { return (Vec::new(), Vec::new()); }
+        let group = CellGroup::for_run(r, true);
+        let (mut smoke, mut canary, mut failed) = (false, false, Vec::new());
+        for g in self.gates.iter().filter(|g| self.scope_covers(g, r, &group)) {
+            if g.passed {
+                smoke |= g.kind == "smoke";
+                canary |= g.kind == "canary";
+            } else {
+                failed.push(g.gate_id.clone());
+            }
+        }
+        let mut kinds = Vec::new();
+        if !smoke { kinds.push("smoke"); }
+        if self.tool_mediated && !canary { kinds.push("canary"); }
+        (kinds, failed)
+    }
+
+    fn covers(&self, r: &RunRecord) -> bool {
+        self.missing(r).0.is_empty()
+    }
+
+    /// Explain an ungated cell from its runs before select_interleaved. Only post-cutoff treatments can be
+    /// dropped; for each one with an interleaved control, the treatment needs covering, and so do its paired controls
+    /// when none of them is covered. Each needed gate is a scope covers() accepts, grouped by wave (or, for runs
+    /// without a wave, by the cited run ids with this theory).
+    fn ungated_detail(&self, arm: &Scored, ctrl: &Scored, unmatched: &[String]) -> crate::advice::UngatedDetail {
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        struct Scope { benchmark_id: String, benchmark_rev: String, group: CellGroup, wave: Option<String> }
+        let mut scopes = BTreeMap::<Scope, (BTreeSet<&'static str>, BTreeSet<String>, BTreeSet<String>)>::new();
+        let mut need = |r: &RunRecord| {
+            let (kinds, failed) = self.missing(r);
+            if kinds.is_empty() { return; }
+            let scope = Scope {
+                benchmark_id: r.benchmark_id.clone(), benchmark_rev: r.benchmark_rev.clone(), group: CellGroup::for_run(r, true),
+                wave: r.wave.clone().filter(|w| !w.trim().is_empty()),
+            };
+            let entry = scopes.entry(scope).or_default();
+            entry.0.extend(kinds);
+            entry.1.insert(r.run_id.clone());
+            entry.2.extend(failed);
+        };
+        for (t, _) in arm {
+            if predates_interleaving(t) || unmatched.contains(&t.run_id) { continue; }
+            let paired: Vec<&RunRecord> = ctrl.iter().map(|(c, _)| c).filter(|c| interleaves(t, c)).collect();
+            need(t);
+            if !paired.iter().any(|c| self.covers(c)) {
+                for c in paired { need(c); }
+            }
+        }
+        let mut reasons = Vec::new();
+        let mut needed_gates = Vec::new();
+        for (scope, (kinds, run_ids, failed)) in &scopes {
+            let what = match (kinds.contains("smoke"), kinds.contains("canary")) {
+                (true, true) => "no passed smoke gate and no passed canary gate (the theory is tool_mediated)",
+                (false, true) => "no passed canary gate (the theory is tool_mediated: a passed smoke gate covers it, the canary is missing)",
+                _ => "no passed smoke gate",
+            };
+            let target = match &scope.wave {
+                Some(w) => format!("wave {w}"),
+                None => format!("runs {} of theory {}", run_ids.iter().cloned().collect::<Vec<_>>().join(", "), self.theory_id),
+            };
+            let mut reason = format!("{what} for {target} (benchmark {}, rev {}, family {}, instrument {}, subset {})",
+                scope.benchmark_id, scope.benchmark_rev, scope.group.family, scope.group.instrument, scope.group.task_subset);
+            if !failed.is_empty() {
+                let ids: Vec<_> = failed.iter().cloned().collect();
+                reason.push_str(&format!("; recorded but not passed: {}", ids.join(", ")));
+            }
+            reasons.push(reason);
+            for kind in ["smoke", "canary"].into_iter().filter(|k| kinds.contains(k)) {
+                let mut gate = json!({"kind": kind, "benchmark_id": scope.benchmark_id, "benchmark_rev": scope.benchmark_rev,
+                    "model_family": scope.group.family, "instrument": scope.group.instrument, "task_subset": scope.group.task_subset});
+                match &scope.wave {
+                    Some(w) => gate["wave"] = json!(w),
+                    None => {
+                        gate["run_ids"] = json!(run_ids);
+                        gate["theory_id"] = json!(self.theory_id);
+                    }
+                }
+                needed_gates.push(gate);
+            }
+        }
+        if reasons.is_empty() {
+            reasons.push("no treatment run has a covered interleaved control".to_owned());
+        }
+        if !unmatched.is_empty() {
+            reasons.push(format!("{} treatment run(s) have no interleaved control (see no_interleaved_control); a gate does not change that",
+                unmatched.len()));
+        }
+        crate::advice::UngatedDetail { n_control: ctrl.len(), n_treatment: arm.len(), reason: reasons.join("; "), needed_gates }
+    }
+}
+
+type Scored = Vec<(RunRecord, f64)>;
+
+fn interleaves(treatment: &RunRecord, control: &RunRecord) -> bool {
+    if let Some(id) = &treatment.paired_control_run_id {
+        if id != &control.run_id { return false; }
+        let parse = chrono::DateTime::parse_from_rfc3339;
+        return match (parse(&treatment.created_at), parse(&control.created_at)) {
+            (Ok(t), Ok(c)) => (t - c).abs() <= chrono::Duration::hours(6),
+            _ => false,
+        };
+    }
+    treatment.wave.as_ref().is_some_and(|w| !w.trim().is_empty() && Some(w) == control.wave.as_ref())
+}
+
+fn predates_interleaving(run: &RunRecord) -> bool {
+    // Epoch seconds for 2026-12-08T00:00:00Z. Compare instants so timezone offsets work too.
+    const CUTOFF: i64 = 1_796_688_000;
+    chrono::DateTime::parse_from_rfc3339(&run.created_at).is_ok_and(|at| at.timestamp() < CUTOFF)
+}
+
+/// Select controls per treatment. Apply gates to those same comparisons so that the two
+/// covered halves of different launches cannot be combined into a counted cell.
+fn select_interleaved(arm: &mut Scored, ctrl: &mut Scored, rules: &ValidityRules)
+    -> (crate::advice::Interleaving, Vec<String>)
+{
+    use crate::advice::Interleaving;
+    let mut used = BTreeSet::new();
+    let mut unmatched = Vec::new();
+    let mut reused = false;
+    let mut had_match = false;
+    arm.retain(|(t, _)| {
+        let historical = predates_interleaving(t);
+        let treatment_covered = historical || rules.covers(t);
+        let mut matched = false;
+        let mut covered = false;
+        for (c, _) in ctrl.iter() {
+            let paired = interleaves(t, c);
+            matched |= paired;
+            // The historical baseline also includes controls recorded later in ungated waves.
+            if treatment_covered && (historical || (paired && rules.covers(c))) {
+                used.insert(c.run_id.clone());
+                covered = true;
+                reused |= !paired;
+            }
+        }
+        had_match |= matched;
+        if !historical && !matched {
+            unmatched.push(t.run_id.clone());
+        }
+        // Historical treatments without any controls still form a NEEDS_RUNS cell.
+        if historical && ctrl.is_empty() { return treatment_covered; }
+        covered
+    });
+    ctrl.retain(|(c, _)| used.contains(&c.run_id));
+    let decision = if reused { Interleaving::LegacyReused } else if had_match {
+        Interleaving::Matched
+    } else { Interleaving::Missing };
+    (decision, unmatched)
+}
+
+fn has_scored_pair(cell: &Value) -> bool {
+    cell["n_treatment"].as_u64().unwrap_or(0) > 0 && cell["n_control"].as_u64().unwrap_or(0) > 0
+}
+
+fn beats_control(cell: &Value) -> bool {
+    cell["delta_signed"].as_f64().is_some_and(|delta| delta > 0.0)
+}
+
+/// What a benchmark's measurement is, and so which scorers may be its official one.
+pub const MEASUREMENT_CLASSES: &[(&str, &[&str])] = &[
+    ("binary_battery", &["jeffreys_net_bits"]),
+    ("continuous", &["speedup_eval", "bpb_weighted_eval", "log_gap_score", "lit_discovery_eval", "theories_extracted"]),
+    ("judge_rubric", &["lit_discovery_eval"]),
+];
+
+fn check_class_value(class: &str) -> LedgerResult<&'static [&'static str]> {
+    MEASUREMENT_CLASSES.iter().find(|(c, _)| *c == class).map(|(_, s)| *s).ok_or_else(|| {
+        LedgerError::BadRequest(format!("measurement_class must be one of binary_battery, continuous, judge_rubric (got {class})"))
+    })
+}
+
+fn check_class_fit(class: &str, scorer: &str) -> LedgerResult<()> {
+    let allowed = check_class_value(class)?;
+    if allowed.contains(&scorer) {
+        return Ok(());
+    }
+    Err(LedgerError::BadRequest(format!(
+        "scorer {scorer} does not fit measurement_class {class} (allowed: {})",
+        allowed.join(", ")
+    )))
+}
+
+/// Linear-interpolated quantile of an ascending slice.
+fn quantile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() { return 0.0; }
+    let pos = q * (sorted.len() - 1) as f64;
+    let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
+    sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo as f64)
+}
+
+/// What a benchmark's baseline CONTROL runs look like: spread, crash tail, multimodality hint, headroom.
+/// `vals` ascending. A crash is a control below the Tukey low fence (Q1 - 1.5 IQR); the multimodality hint fires when
+/// the largest gap between neighbouring controls exceeds twice the IQR. Headroom is the attainable ceiling of the
+/// scorer minus the control mean (null when the scorer has no known ceiling).
+fn control_profile(
+    vals: &[f64],
+    scorer_id: &str,
+    direction: &str,
+    control_mean: f64,
+    priors: &std::collections::BTreeMap<String, crate::models::ItemPrior>,
+    ctrl_runs: &[crate::models::RunWithOutcomes],
+    sd: f64,
+    delta_min: Option<f64>,
+) -> Value {
+    let (q1, q3) = (quantile(vals, 0.25), quantile(vals, 0.75));
+    let iqr = q3 - q1;
+    let fence = q1 - 1.5 * iqr;
+    let crashes = vals.iter().filter(|v| **v < fence - 1e-12).count();
+    let largest_gap = vals.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    let ceiling = match scorer_id {
+        "overall_pass_rate" | "oracle_pass_rate" | "hidden_s_test" | "lit_discovery_eval" | "log_gap_score" => Some(1.0),
+        "bpb_weighted_eval" => Some(0.0),
+        "jeffreys_net_bits" => ctrl_runs.first().map(|r| {
+            let hidden = r.outcomes.iter().any(|o| o.split == "hidden");
+            r.outcomes.iter()
+                .filter(|o| !hidden || o.split == "hidden")
+                .filter_map(|o| priors.get(&o.item_id).map(|p| p.pass_bits))
+                .sum::<f64>()
+        }),
+        _ => None,
+    };
+    let headroom = ceiling.map(|c| if direction == "lower" { control_mean - c } else { c - control_mean });
+    json!({
+        "n": vals.len(),
+        "q1": r4(q1), "q3": r4(q3), "iqr": r4(iqr),
+        "crash_tail_n": crashes,
+        "crash_tail_rate": if vals.is_empty() { Value::Null } else { json!(r4(crashes as f64 / vals.len() as f64)) },
+        "multimodal_hint": vals.len() >= 4 && iqr > 0.0 && largest_gap > 2.0 * iqr,
+        "headroom": headroom.map(r4),
+        "n_req": n_req(sd, vals.len(), delta_min, if vals.is_empty() { 0.0 } else { crashes as f64 / vals.len() as f64 }),
+    })
+}
+
+/// Estimated treatment trials needed for a CI90 to clear delta_min with about 80% power.
+/// Assumes a treatment worth twice the minimum effect (true effect = 2 x delta_min), normal errors with the CONTROL SD,
+/// and the benchmark's current control size: lower bound d - 1.645 * sd * sqrt(1/n + 1/m) > delta_min fails to clear
+/// with probability 20% when d - delta_min = (1.645 + 0.8416) * sd * sqrt(1/n + 1/m). Solving for n gives
+/// 1/n = ((d - delta_min) / (2.486 * sd))^2 - 1/m. When that is not positive, no number of treatment runs is enough
+/// against this many controls (more controls are needed). A crash-prone control (15% or more below the Tukey low
+/// fence) is always an exhaustive-proof benchmark: the normal estimate understates it.
+fn n_req(sd: f64, n_control: usize, delta_min: Option<f64>, crash_rate: f64) -> Value {
+    const Z_SUM: f64 = 1.645 + 0.8416;
+    let Some(dmin) = delta_min.filter(|d| *d > 0.0) else {
+        return json!({"n_treatment_required": null, "tier": null, "note": "delta_min is not set"});
+    };
+    if n_control < 2 || sd <= 0.0 {
+        return json!({"n_treatment_required": null, "tier": null, "delta_min": dmin, "note": "needs at least 2 controls with spread"});
+    }
+    let assumed_effect = 2.0 * dmin;
+    let inv = ((assumed_effect - dmin) / (Z_SUM * sd)).powi(2) - 1.0 / n_control as f64;
+    let needed = (inv > 0.0).then(|| (1.0 / inv).ceil().max(2.0) as u64);
+    let tier = match needed {
+        Some(n) if n <= 5 && crash_rate < 0.15 => "quick_screening",
+        Some(n) if n <= 12 && crash_rate < 0.15 => "standard",
+        _ => "exhaustive_proof",
+    };
+    json!({
+        "n_treatment_required": needed,
+        "tier": tier,
+        "delta_min": dmin,
+        "assumed_effect": assumed_effect,
+        "control_sd": r4(sd),
+        "control_n": n_control,
+        "note": if needed.is_none() { "no number of treatment runs suffices with this few controls; run more controls" } else { "normal estimate, 80% power, effect assumed 2 x delta_min" },
+    })
+}
+
+/// Which benchmarks count for a theory. Relevance comes from questions only: a theory's benchmarks on a
+/// question are that question's current benchmark_ids. `questions` is None for a theory that belongs to no question
+/// on record (unassigned; status_guard lists it), which keeps the pre-question unscoped reading.
+#[derive(Clone, Debug, Default)]
+pub struct Relevance {
+    pub questions: Option<BTreeMap<String, Vec<String>>>,
+}
+
+impl Relevance {
+    /// Runs on this benchmark count toward the theory's score.
+    pub fn counts(&self, benchmark_id: &str) -> bool {
+        self.questions.as_ref().is_none_or(|qs| qs.values().any(|bs| bs.iter().any(|b| b == benchmark_id)))
+    }
+
+    /// The union of the questions' linked benchmarks (empty when unassigned).
+    pub fn benchmarks(&self) -> Vec<String> {
+        let set: BTreeSet<&String> = self.questions.iter().flat_map(|qs| qs.values().flatten()).collect();
+        set.into_iter().cloned().collect()
+    }
+
+    /// The theory's questions that link this benchmark.
+    pub fn questions_for(&self, benchmark_id: &str) -> Vec<String> {
+        self.questions.iter().flatten().filter(|(_, bs)| bs.iter().any(|b| b == benchmark_id)).map(|(q, _)| q.clone()).collect()
+    }
+
+    pub fn question_benchmarks(&self) -> Value {
+        json!(self.questions.clone().unwrap_or_default())
+    }
+}
+
+pub struct LedgerService {
+    enforce_validity: bool,
+    require_run_question: bool,
+    require_benchmark_class: bool,
+    pub db: Arc<LedgerDb>,
+    pub scorers: Arc<ScorerEngine>,
+    pub events_tx: broadcast::Sender<SseEvent>,
+    /// Optional second sink (framework-v2 port): every emitted event is also queued here, in order and without
+    /// loss, for the forwarder that publishes it to the framework event stream.
+    event_sink: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<SseEvent>>,
+    /// Where the repo and commit a signed-in caller names are checked (multi-user phase 1); `Unchecked` by default.
+    code_host: Arc<dyn CodeHost>,
+    /// The other code hosts (a GitLab such as a self-hosted one, `app.code_hosts`); a repo on a host not listed here is
+    /// recorded unchecked.
+    code_hosts: Vec<NamedCodeHost>,
+    /// Display names already recorded this process, so a signed-in caller's writes record its name once, not per call.
+    recorded_names: std::sync::Mutex<HashMap<String, String>>,
+}
+
+/// A readable name for `id`: its recorded display name, else the id itself.
+pub fn display_name(names: &HashMap<String, String>, id: &str) -> String {
+    names.get(id).cloned().unwrap_or_else(|| id.to_string())
+}
+
+/// `display_name` for an optional id (None stays None).
+fn name_of(names: &HashMap<String, String>, id: Option<&str>) -> Option<String> {
+    id.map(|id| display_name(names, id))
+}
+
+/// The display name a signed-in caller's token claims carry: `name`, else `email` (trimmed, non-empty).
+pub fn claims_display_name(claims: &Value) -> Option<String> {
+    ["name", "email"]
+        .iter()
+        .filter_map(|k| claims.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The certifier with auth off (no signed-in caller): framework-v2's `auth.default_user` default.
+pub const LOCAL_USER: &str = "local";
+
+impl LedgerService {
+    pub fn new(db: Arc<LedgerDb>, scorers: Arc<ScorerEngine>) -> Self {
+        let (events_tx, _) = broadcast::channel(1024);
+        Self {
+            enforce_validity: false,
+            require_run_question: false,
+            require_benchmark_class: false,
+            db,
+            scorers,
+            events_tx,
+            event_sink: std::sync::OnceLock::new(),
+            code_host: Arc::new(Unchecked),
+            code_hosts: Vec::new(),
+            recorded_names: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Records `user_id`'s display name when it differs from the one this process last recorded (a signed-in
+    /// caller's write; the name comes from its token claims, never from the identity provider).
+    pub fn remember_user_name(&self, user_id: &str, name: &str) -> LedgerResult<()> {
+        let mut seen = self.recorded_names.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.get(user_id).map(String::as_str) == Some(name) {
+            return Ok(());
+        }
+        self.db.record_user_name(user_id, name)?;
+        seen.insert(user_id.to_string(), name.to_string());
+        Ok(())
+    }
+
+    /// The code host that checks the repo and commit a signed-in caller names (code_not_found).
+    pub fn with_code_host(mut self, host: Arc<dyn CodeHost>) -> Self {
+        self.code_host = host;
+        self
+    }
+
+    /// Another code host (a GitLab, `app.code_hosts`) whose repos and commits are checked, as GitHub's are.
+    /// A code_ref names it by URL ("git@forge:group/name", "http://forge:8929/group/name"), as "forge/group/name", or by
+    /// `host` with a bare path.
+    pub fn with_named_code_host(mut self, host: NamedCodeHost) -> Self {
+        self.code_hosts.push(host);
+        self
+    }
+
+    /// The phase 1 code check: a github.com repo (and commit, when given) must exist on GitHub, a repo on a configured
+    /// code host (a GitLab) on that host; a repo on any other host is not checked. `host_hint` is the code_ref's own
+    /// `host`, read as a host name in "host/path". Returns the code_not_found refusal naming `what` when it does not
+    /// exist.
+    async fn code_not_found(&self, what: &str, repo: &str, commit: Option<&str>, host_hint: Option<&str>) -> LedgerResult<Option<Value>> {
+        let mut known: Vec<String> = self.code_hosts.iter().flat_map(|h| h.aliases.iter().cloned()).collect();
+        known.extend(host_hint.map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned));
+        let commit_ok = commit.is_none_or(|c| c.chars().all(|x| x.is_ascii_alphanumeric() || matches!(x, '-' | '_' | '.')));
+        let (found, on) = match parse_repo_with(repo, &known) {
+            RepoRef::Malformed => (false, None),
+            RepoRef::GitHub(r) => (commit_ok && self.code_host.exists(&r, commit).await?, None),
+            RepoRef::Other { host, path } => match self.code_hosts.iter().find(|h| host_matches(&host, &h.aliases)) {
+                None => (true, None),
+                Some(h) => (commit_ok && path_ok(&path) && h.host.exists(&path, commit).await?, Some(h.label.clone())),
+            },
+        };
+        Ok((!found).then(|| {
+            let at = commit.map(|c| format!("@{c}")).unwrap_or_default();
+            match on {
+                // GitHub: the refusal is as before, plus where code on another host goes
+                None => refused(
+                    "code_not_found",
+                    format!(
+                        "{what} names {repo}{at}, which is not on GitHub (code on a self-hosted GitLab or another configured host: \
+                         give its URL, e.g. git@forge:group/name, or code_ref.host)"
+                    ),
+                    json!({ "repo": repo, "commit": commit }),
+                ),
+                Some(label) => refused(
+                    "code_not_found",
+                    format!("{what} names {repo}{at}, which is not on {label}"),
+                    json!({ "repo": repo, "commit": commit, "host": label }),
+                ),
+            }
+        }))
+    }
+
+    pub fn with_validity_rules(mut self, require_run_question: bool) -> Self {
+        self.require_run_question = require_run_question;
+        self.enforce_validity = true;
+        self
+    }
+
+    /// Require measurement_class on new benchmarks (rollout switch, like the run question tag).
+    pub fn with_require_benchmark_class(mut self, on: bool) -> Self {
+        self.require_benchmark_class = on;
+        self
+    }
+
+    fn validity_rules(&self, theory: &TheoryRecord, tool_mediated: Option<bool>, smoke_counts: bool) -> LedgerResult<Option<ValidityRules>> {
+        if !self.enforce_validity { return Ok(None); }
+        let mut gates = Vec::new();
+        for gate in self.db.list_gates()? {
+            if gate.benchmark_rev.is_some() || gate.run_ids.is_empty() {
+                gates.push(gate);
+                continue;
+            }
+            // Pre-scope gate records have no stored revision. Recover their covered
+            // cells from the cited runs, including old wave gates citing several cells.
+            let mut covered = BTreeSet::new();
+            for id in &gate.run_ids {
+                if let Some(run) = self.db.get_run(id)? {
+                    covered.insert((CellGroup::for_run(&run, true), run.benchmark_rev));
+                }
+            }
+            for (group, revision) in covered {
+                let mut scoped = gate.clone();
+                scoped.benchmark_rev = Some(revision);
+                scoped.model_family = Some(group.family);
+                scoped.instrument.get_or_insert(group.instrument);
+                scoped.task_subset = Some(group.task_subset);
+                gates.push(scoped);
+            }
+        }
+        Ok(Some(ValidityRules {
+            gates,
+            legacy_waves: self.db.legacy_wave_runs()?.into_iter().filter(|r| excluded_stage(r, smoke_counts).is_none()).map(|r| {
+                let group = CellGroup::for_run(&r, true);
+                (r.benchmark_id, r.benchmark_rev, r.wave.expect("query selects waves"), group)
+            }).collect(),
+            mechanism_runs: self.db.list_theory_logs(&theory.theory_id)?.into_iter()
+                .filter(|log| log.kind == "mechanism").flat_map(|log| log.run_ids).collect(),
+            theory_id: theory.theory_id.clone(),
+            tool_mediated: tool_mediated.unwrap_or(theory.tool_mediated),
+        }))
+    }
+
+    /// A theory's relevance: each of its questions on record with that question's current benchmark_ids.
+    pub fn relevance(&self, theory: &TheoryRecord) -> LedgerResult<Relevance> {
+        let qids = self.db.questions_of_theory(&theory.theory_id, theory.owner_question_id.as_deref())?;
+        if qids.is_empty() {
+            return Ok(Relevance::default());
+        }
+        let mut questions = BTreeMap::new();
+        for q in qids {
+            let bs = self.db.list_question_benchmarks(&q)?;
+            questions.insert(q, bs);
+        }
+        Ok(Relevance { questions: Some(questions) })
+    }
+
+    /// Relevance narrowed to one question the theory competes on (None: all of its questions).
+    fn relevance_on(&self, theory: &TheoryRecord, question_id: Option<&str>) -> LedgerResult<Relevance> {
+        let rel = self.relevance(theory)?;
+        let Some(q) = question_id.map(str::trim).filter(|q| !q.is_empty()) else { return Ok(rel) };
+        let q = crate::db::normalize_id_case(q, "Q");
+        match rel.questions.as_ref().and_then(|qs| qs.get(&q)) {
+            Some(bs) => Ok(Relevance { questions: Some(BTreeMap::from([(q, bs.clone())])) }),
+            None => Err(LedgerError::BadRequest(format!("{} does not compete on question {q}", theory.theory_id))),
+        }
+    }
+
+    pub fn record_gate(&self, mut gate: crate::models::GateRecord) -> LedgerResult<Value> {
+        for (field, value) in [("gate_id", &gate.gate_id), ("benchmark_id", &gate.benchmark_id),
+                               ("evidence_path", &gate.evidence_path), ("reason", &gate.reason)] {
+            if value.trim().is_empty() {
+                return Err(LedgerError::BadRequest(format!("{field} is required")));
+            }
+        }
+        if !matches!(gate.kind.as_str(), "smoke" | "canary") {
+            return Err(LedgerError::BadRequest("gate kind must be smoke or canary".into()));
+        }
+        if gate.wave.iter().chain(&gate.theory_id).chain(&gate.instrument).chain(&gate.task_subset).chain(&gate.model_family).chain(&gate.benchmark_rev).any(|s| s.trim().is_empty())
+            || (gate.wave.is_none() && (gate.theory_id.is_none() || gate.instrument.is_none() || gate.run_ids.is_empty())) {
+            return Err(LedgerError::BadRequest("gate scope needs a wave or theory, instrument and run_ids".into()));
+        }
+        let benchmark = self.db.get_benchmark(&gate.benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {}", gate.benchmark_id)))?;
+        if let Some(t) = &gate.theory_id {
+            if self.db.get_theory(t)?.is_none() {
+                return Err(LedgerError::NotFound(format!("unknown theory: {t}")));
+            }
+        }
+        for id in &gate.run_ids {
+            let run = self.db.get_run(id)?.ok_or_else(|| LedgerError::NotFound(format!("unknown run: {id}")))?;
+            let group = CellGroup::for_run(&run, true);
+            gate.benchmark_rev.get_or_insert(run.benchmark_rev.clone());
+            gate.model_family.get_or_insert(group.family.clone());
+            gate.instrument.get_or_insert(group.instrument.clone());
+            gate.task_subset.get_or_insert(group.task_subset.clone());
+            if run.benchmark_id != gate.benchmark_id || gate.wave.as_ref().is_some_and(|w| run.wave.as_ref() != Some(w))
+                || gate.instrument.as_ref() != Some(&group.instrument) || gate.task_subset.as_ref() != Some(&group.task_subset)
+                || gate.benchmark_rev.as_ref() != Some(&run.benchmark_rev) || gate.model_family.as_ref() != Some(&group.family)
+                || (run.arm != "CONTROL" && gate.theory_id.as_ref().is_some_and(|t| run.theory_id.as_ref() != Some(t))) {
+                return Err(LedgerError::BadRequest(format!("gate scope does not cover cited run {id}")));
+            }
+        }
+        if gate.model_family.is_none() && (gate.instrument.as_deref().unwrap_or("unversioned") != "unversioned"
+            || gate.task_subset.as_deref().unwrap_or("all") != "all") {
+            return Err(LedgerError::BadRequest("gate scope needs model_family or cited runs for a tagged cell".into()));
+        }
+        gate.benchmark_rev.get_or_insert(benchmark.current_version);
+        self.db.record_gate(&gate)?;
+        self.emit("ledger.updated", &gate.benchmark_id, json!({"entity":"gate","id":gate.gate_id}));
+        Ok(serde_json::to_value(gate)?)
+    }
+
+    /// Installs the ordered event sink (once).
+    pub fn set_event_sink(&self, tx: tokio::sync::mpsc::UnboundedSender<SseEvent>) {
+        let _ = self.event_sink.set(tx);
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<SseEvent> {
+        self.events_tx.subscribe()
+    }
+
+    fn emit(&self, event_type: &str, benchmark_id: &str, payload: Value) {
+        let ev = SseEvent {
+            event_type: event_type.to_string(),
+            benchmark_id: benchmark_id.to_string(),
+            payload,
+        };
+        if let Some(sink) = self.event_sink.get() {
+            let _ = sink.send(ev.clone());
+        }
+        let _ = self.events_tx.send(ev);
+    }
+
+    // --- Benchmarks ---
+
+    pub fn list_benchmarks(
+        &self,
+        status: Option<&str>,
+        bench_type: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let list = self.db.list_benchmarks(status, bench_type)?;
+        let names = self.db.user_names()?;
+        let mut out = Vec::with_capacity(list.len());
+        for b in list {
+            out.push(self.benchmark_view(b, &names)?);
+        }
+        Ok(json!({ "benchmarks": out }))
+    }
+
+    /// One benchmark, the same object as its `list_benchmarks` row (GET /api/v1/benchmarks/{id}).
+    pub fn get_benchmark(&self, benchmark_id: &str) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("benchmark not found: {benchmark_id}")))?;
+        let names = self.db.user_names()?;
+        self.benchmark_view(b, &names)
+    }
+
+    fn benchmark_view(&self, b: crate::models::BenchmarkRecord, names: &HashMap<String, String>) -> LedgerResult<Value> {
+        let ok_runs = self.db.count_ok_runs(&b.benchmark_id, &b.current_version)?;
+        let versions = self.db.list_benchmark_versions(&b.benchmark_id)?;
+        let scorers = self.db.list_scorers(&b.benchmark_id)?;
+        let owner = self.db.benchmark_owner(&b.benchmark_id)?.flatten();
+        Ok(json!({
+            "benchmark_id": b.benchmark_id,
+            "owner": owner,
+            "owner_name": name_of(names, owner.as_deref()),
+            "type": b.bench_type,
+            "benchmark_rev": b.current_version,
+            "version": b.current_version,
+            "status": b.status,
+            "status_reason": b.status_reason,
+            "description": b.description,
+            "official_scorer": b.official_scorer,
+            "measurement_class": self.db.get_measurement_class(&b.benchmark_id)?,
+            "inference_engine": self.db.get_inference_engine(&b.benchmark_id)?,
+            "control_type": self.db.get_control_type(&b.benchmark_id)?,
+            "delta_min": self.db.get_delta_min(&b.benchmark_id)?,
+            "delta_min_mode": self.db.get_delta_min_meta(&b.benchmark_id)?.0,
+            "delta_min_note": self.db.get_delta_min_meta(&b.benchmark_id)?.1,
+            "delta_min_set_at": self.db.get_delta_min_meta(&b.benchmark_id)?.2,
+            "prior_flawed_version": b.prior_flawed_version,
+            "ok_runs": ok_runs,
+            "versions": versions,
+            "scorers": scorers,
+        }))
+    }
+
+    pub fn set_benchmark_delta_min(&self, id: &str, req: SetDeltaMinReq) -> LedgerResult<Value> {
+        if let Some(d) = req.delta_min
+            && (!d.is_finite() || d < 0.0)
+        {
+            return Err(LedgerError::BadRequest("delta_min must be a finite number >= 0 (or null to clear)".into()));
+        }
+        let mode = req.mode.as_deref().map(|m| m.trim().to_ascii_lowercase()).unwrap_or_else(|| "absolute".to_string());
+        if mode != "absolute" && mode != "relative" {
+            return Err(LedgerError::BadRequest("mode must be 'absolute' or 'relative'".into()));
+        }
+        if mode == "relative" && req.delta_min.is_some_and(|d| d <= 0.0 || d >= 10.0) {
+            return Err(LedgerError::BadRequest(
+                "a relative delta_min is a fraction of the CONTROL median, e.g. 0.10 for 10%".into(),
+            ));
+        }
+        let note = req.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        self.db.set_delta_min(id, req.delta_min, &mode, note)?;
+        self.emit("ledger.updated", id, json!({ "entity": "benchmark", "id": id }));
+        Ok(json!({ "benchmark_id": id, "delta_min": req.delta_min, "mode": mode, "note": note }))
+    }
+
+    pub async fn create_benchmark(&self, req: CreateBenchmarkReq) -> LedgerResult<Value> {
+        self.create_benchmark_as(req, None).await
+    }
+
+    /// `create_benchmark` on behalf of `caller`. Authenticated, the caller owns the new benchmark, an existing id is
+    /// refused with already_owned (never overwritten) and measurement_class is required. None (auth off) upserts as
+    /// before multi-user.
+    pub async fn create_benchmark_as(&self, req: CreateBenchmarkReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if caller.is_some()
+            && let Some(owner) = self.db.benchmark_owner(req.benchmark_id.trim())?
+        {
+            return Ok(already_owned("benchmark_id", req.benchmark_id.trim(), owner));
+        }
+        if req.benchmark_id.trim().is_empty() {
+            return Err(LedgerError::BadRequest("benchmark_id is required".into()));
+        }
+        if req.official_scorer.trim().is_empty() {
+            return Err(LedgerError::BadRequest(
+                "official_scorer is required".into(),
+            ));
+        }
+
+        match req.measurement_class.as_deref() {
+            Some(class) => check_class_fit(class, &req.official_scorer)?,
+            None if self.require_benchmark_class || caller.is_some() => {
+                return Err(LedgerError::BadRequest("measurement_class is required".into()));
+            }
+            None => {}
+        }
+        if let Some(ct) = req.control_type.as_deref() {
+            check_control_type(ct)?;
+        }
+        let github_repo = req.github_repo.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        if caller.is_some() {
+            let Some(repo) = github_repo.as_deref() else {
+                return Err(LedgerError::BadRequest("github_repo is required".into()));
+            };
+            if let Some(r) = self.code_not_found("the benchmark", repo, None, None).await? {
+                return Ok(r);
+            }
+        }
+        let mut direction = req.official_scorer_direction.clone();
+        let mut unit = req.official_scorer_unit.clone();
+        let mut description = req.official_scorer_description.clone();
+        let probe_scorer = ScorerRecord {
+            benchmark_id: req.benchmark_id.clone(),
+            scorer_id: req.official_scorer.clone(),
+            direction: direction.clone(),
+            unit: unit.clone(),
+            description: description.clone(),
+            plugin_path: None,
+            floor_kind: "none".to_string(),
+            floor: None,
+            ceiling: None,
+        };
+        let (mut floor_kind, mut floor, mut ceiling) = ("none".to_string(), None, None);
+        if let Ok(path) = self.scorers.resolve_plugin_path(&probe_scorer)
+            && let Ok(meta) = self.scorers.describe_plugin(&path).await
+        {
+            meta.check_bounds()?;
+            floor_kind = meta.floor_kind.clone();
+            floor = meta.floor;
+            ceiling = meta.ceiling;
+            if direction.is_empty() {
+                direction = meta.direction;
+            }
+            if unit.is_empty() {
+                unit = meta.unit;
+            }
+            if description.is_empty() {
+                description = meta.description;
+            }
+        }
+        if direction.is_empty() {
+            direction = "higher".to_string();
+        }
+
+        let now = now_iso8601();
+        let bench = BenchmarkRecord {
+            benchmark_id: req.benchmark_id.clone(),
+            bench_type: req.bench_type,
+            current_version: req.version,
+            status: req.status,
+            status_reason: req.reason,
+            description: req.description,
+            official_scorer: req.official_scorer.clone(),
+            prior_flawed_version: None,
+            created_at: now.clone(),
+            updated_at: now,
+            measurement_class: req.measurement_class.clone(),
+        };
+        let scorer = ScorerRecord {
+            benchmark_id: req.benchmark_id,
+            scorer_id: req.official_scorer,
+            direction,
+            unit,
+            description,
+            plugin_path: None,
+            floor_kind,
+            floor,
+            ceiling,
+        };
+        match caller {
+            None => self.db.upsert_benchmark(&bench, &scorer)?,
+            Some(who) => {
+                if let Some(owner) = self.db.create_benchmark_owned(&bench, &scorer, who, github_repo.as_deref())? {
+                    return Ok(already_owned("benchmark_id", &bench.benchmark_id, owner));
+                }
+            }
+        }
+        if caller.is_none()
+            && let Some(repo) = github_repo.as_deref()
+        {
+            self.db.set_benchmark_github_repo(&bench.benchmark_id, repo)?;
+        }
+        if let Some(class) = req.measurement_class.as_deref() {
+            self.db.set_measurement_class(&bench.benchmark_id, Some(class))?;
+        }
+        if let Some(ct) = req.control_type.as_deref() {
+            self.db.set_control_type(&bench.benchmark_id, ct)?;
+        }
+        if let Some(d) = req.delta_min {
+            self.set_benchmark_delta_min(
+                &bench.benchmark_id,
+                SetDeltaMinReq { delta_min: Some(d), mode: req.delta_min_mode.clone(), note: req.delta_min_note.clone() },
+            )?;
+        }
+        let mut out = json!({
+            "benchmark_id": bench.benchmark_id,
+            "type": bench.bench_type,
+            "current_version": bench.current_version,
+            "status": bench.status,
+            "official_scorer": bench.official_scorer,
+            "measurement_class": req.measurement_class,
+        });
+        if let Some(who) = caller {
+            out["ok"] = json!(true);
+            out["applied"] = json!(true);
+            out["owner"] = json!(who);
+            out["github_repo"] = json!(github_repo);
+            out["control_type"] = json!(self.db.get_control_type(&bench.benchmark_id)?);
+        }
+        Ok(out)
+    }
+
+    /// The benchmark-owner guard on every call that changes a benchmark: an authenticated caller who does not own the
+    /// benchmark is refused with not_owner. Auth off (None) and an unknown benchmark pass (the call's own answer for
+    /// an unknown id stands).
+    pub fn benchmark_guard(&self, benchmark_id: &str, caller: Option<&str>) -> LedgerResult<Option<Value>> {
+        let Some(who) = caller else { return Ok(None) };
+        match self.db.benchmark_owner(benchmark_id)? {
+            None => Ok(None),
+            Some(owner) if owner.as_deref() == Some(who) => Ok(None),
+            Some(owner) => Ok(Some(refused(
+                "not_owner",
+                format!("{benchmark_id} is owned by {}; only the owner may change it", owner.as_deref().unwrap_or("nobody")),
+                json!({"benchmark_id": benchmark_id, "owner": owner, "caller": who}),
+            ))),
+        }
+    }
+
+    pub fn set_benchmark_delta_min_as(&self, id: &str, req: SetDeltaMinReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_benchmark_delta_min(id, req)
+    }
+
+    pub fn set_control_type_as(&self, id: &str, req: SetControlTypeReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_control_type(id, req)
+    }
+
+    pub fn set_inference_engine_as(&self, id: &str, req: SetInferenceEngineReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_inference_engine(id, req)
+    }
+
+    pub fn set_measurement_class_as(&self, id: &str, req: SetMeasurementClassReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_measurement_class(id, req)
+    }
+
+    pub fn set_benchmark_status_as(&self, id: &str, req: SetBenchmarkStatusReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_benchmark_status(id, req)
+    }
+
+    pub fn create_benchmark_version_as(
+        &self,
+        id: &str,
+        req: CreateBenchmarkVersionReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.create_benchmark_version(id, req)
+    }
+
+    /// `register_scorer` on behalf of `caller`. Authenticated: benchmark owner only (not_owner), `unit` and
+    /// `code_ref {repo, commit, path}` are required and the repo and commit must exist on their code host, GitHub or a
+    /// configured GitLab (code_not_found). A given code_ref is recorded either way, its `host` folded into `repo`.
+    pub async fn register_scorer_as(&self, id: &str, req: RegisterScorerReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        let host_hint = req.code_ref.as_ref().and_then(|c| c.host.clone());
+        let code = req.code_ref.as_ref().map(|c| c.qualified());
+        if caller.is_some() {
+            if req.unit.trim().is_empty() {
+                return Err(LedgerError::BadRequest("unit is required".into()));
+            }
+            let path_ok = code.as_ref().and_then(|c| c.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
+            let Some((repo, commit)) = code.as_ref().and_then(|c| c.repo_commit()).filter(|_| path_ok) else {
+                return Err(LedgerError::BadRequest(
+                    "code_ref {repo, commit, path} is required: it is the scorer plugin that computes the score".into(),
+                ));
+            };
+            if let Some(r) = self.code_not_found("the scorer", repo, Some(commit), host_hint.as_deref()).await? {
+                return Ok(r);
+            }
+        }
+        let scorer_id = req.scorer_id.clone();
+        let mut out = self.register_scorer(id, req).await?;
+        if let Some(c) = code.as_ref().filter(|c| c.repo_commit().is_some()) {
+            self.db.set_scorer_code_ref(id, &scorer_id, c)?;
+            out["code_ref"] = json!(self.db.scorer_code_ref(id, &scorer_id)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn set_official_scorer_as(
+        &self,
+        id: &str,
+        req: SetOfficialScorerReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if let Some(r) = self.benchmark_guard(id, caller)? {
+            return Ok(r);
+        }
+        self.set_official_scorer(id, req).await
+    }
+
+    /// Say whether the benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed
+    /// reference program with a single value). A deterministic control is read with the 1-sample engines.
+    pub fn set_control_type(&self, id: &str, req: SetControlTypeReq) -> LedgerResult<Value> {
+        check_control_type(&req.control_type)?;
+        self.db.set_control_type(id, &req.control_type)?;
+        Ok(json!({ "benchmark_id": id, "control_type": req.control_type }))
+    }
+
+    /// Choose the engine that turns a cell's runs into its interval (see inference.rs). welch_t is the default.
+    pub fn set_inference_engine(&self, id: &str, req: SetInferenceEngineReq) -> LedgerResult<Value> {
+        if !crate::inference::ENGINES.contains(&req.inference_engine.as_str()) {
+            return Err(LedgerError::BadRequest(format!(
+                "inference_engine must be one of {} (got {})",
+                crate::inference::ENGINES.join(", "),
+                req.inference_engine
+            )));
+        }
+        self.db.set_inference_engine(id, &req.inference_engine)?;
+        Ok(json!({ "benchmark_id": id, "inference_engine": req.inference_engine }))
+    }
+
+    /// Classify a benchmark. The current official scorer must fit the class (change the scorer first, or both together
+    /// by promoting a fitting scorer before the class).
+    pub fn set_measurement_class(&self, id: &str, req: SetMeasurementClassReq) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {id}")))?;
+        check_class_fit(&req.measurement_class, &b.official_scorer)?;
+        self.db.set_measurement_class(id, Some(&req.measurement_class))?;
+        Ok(json!({ "benchmark_id": id, "measurement_class": req.measurement_class, "official_scorer": b.official_scorer }))
+    }
+
+    pub fn set_benchmark_status(
+        &self,
+        benchmark_id: &str,
+        req: SetBenchmarkStatusReq,
+    ) -> LedgerResult<Value> {
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return Err(LedgerError::BadRequest("reason is required".into()));
+        }
+        let b = self
+            .db
+            .set_benchmark_status(benchmark_id, &req.status, reason)?;
+        Ok(json!({
+            "benchmark_id": b.benchmark_id,
+            "version": b.current_version,
+            "status": b.status,
+            "status_reason": b.status_reason,
+        }))
+    }
+
+    pub fn create_benchmark_version(
+        &self,
+        benchmark_id: &str,
+        req: CreateBenchmarkVersionReq,
+    ) -> LedgerResult<Value> {
+        if req.version.trim().is_empty() {
+            return Err(LedgerError::BadRequest("version is required".into()));
+        }
+        let (b, prev) = self.db.create_benchmark_version(
+            benchmark_id,
+            req.version.trim(),
+            req.reason.trim(),
+        )?;
+        let versions = self.db.list_benchmark_versions(benchmark_id)?;
+        Ok(json!({
+            "benchmark_id": b.benchmark_id,
+            "current_version": b.current_version,
+            "prior_version": prev,
+            "versions": versions,
+        }))
+    }
+
+    pub async fn list_rerun_candidates(
+        &self,
+        benchmark_id: &str,
+        from_version: Option<&str>,
+        model: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        let from_rev = from_version
+            .map(str::to_string)
+            .or_else(|| b.prior_flawed_version.clone())
+            .unwrap_or_else(|| b.current_version.clone());
+        // No model: every model with runs on the benchmark answers, never a silent default.
+        let models = match model {
+            Some(m) => vec![m.to_string()],
+            None => self.models_with_data(std::slice::from_ref(&b.benchmark_id))?,
+        };
+        let mut by_model = Vec::with_capacity(models.len());
+        for m in &models {
+            let old_rank = self
+                .rank_benchmark(benchmark_id, Some(&b.official_scorer), m, Some(&from_rev))
+                .await?;
+            let candidates: Vec<Value> = old_rank
+                .rankings
+                .into_iter()
+                .filter(|r| r.ci.verdict == "NOISE" || r.ci.verdict == "SIGNIFICANT_HARM")
+                .map(|r| {
+                    json!({
+                        "theory_id": r.theory_id,
+                        "name": r.name,
+                        "old_verdict": r.ci.verdict,
+                        "delta_signed": r.ci.delta_signed,
+                        "ci90": r.ci.ci90,
+                    })
+                })
+                .collect();
+            by_model.push(json!({"model": m, "rerun_candidates": candidates}));
+        }
+        let mut out = json!({
+            "benchmark_id": b.benchmark_id,
+            "from_version": from_rev,
+            "target_version": b.current_version,
+        });
+        match model {
+            Some(m) => {
+                out["model"] = json!(m);
+                out["rerun_candidates"] = by_model.pop().map(|v| v["rerun_candidates"].clone()).unwrap_or(json!([]));
+            }
+            None => {
+                out["models"] = json!(models);
+                out["by_model"] = json!(by_model);
+            }
+        }
+        Ok(out)
+    }
+
+    // --- Model scope (a read that omits model answers for every model with data, or refuses naming them) ---
+
+    /// The models the ledger holds runs for on any of `benchmark_ids`, sorted.
+    pub fn models_with_data(&self, benchmark_ids: &[String]) -> LedgerResult<Vec<String>> {
+        let set: BTreeSet<String> = self
+            .db
+            .run_models_by_benchmark()?
+            .into_iter()
+            .filter(|(b, _)| benchmark_ids.iter().any(|x| x == b))
+            .map(|(_, m)| m)
+            .collect();
+        Ok(set.into_iter().collect())
+    }
+
+    /// The models a theory has runs for, sorted.
+    pub fn theory_models(&self, theory_id: &str) -> LedgerResult<Vec<String>> {
+        let set: BTreeSet<String> = self
+            .db
+            .list_runs(None, None, None, None, Some(theory_id), None, None)?
+            .into_iter()
+            .map(|r| r.model)
+            .collect();
+        Ok(set.into_iter().collect())
+    }
+
+    /// The `model_required` refusal of a read that answers for exactly one model when none was given. It lists the
+    /// models with data (details.models) so the caller can pick one; it never picks one itself.
+    pub fn model_required(&self, what: &str, benchmark_id: &str) -> LedgerResult<Value> {
+        let models = self.models_with_data(&[benchmark_id.to_string()])?;
+        let list = if models.is_empty() { "none".to_string() } else { models.join(", ") };
+        Ok(refused(
+            "model_required",
+            format!("{what} answers for one model: pass model (models with data on {benchmark_id}: {list})"),
+            json!({"benchmark_id": benchmark_id, "models": models}),
+        ))
+    }
+
+    /// score_runs: one benchmark ranked through one scorer for one model. With no model it refuses (model_required).
+    pub async fn score_runs(&self, benchmark_id: &str, req: &crate::models::ScoreRunsReq) -> LedgerResult<Value> {
+        if self.db.get_benchmark(benchmark_id)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")));
+        }
+        let Some(model) = req.model.as_deref() else {
+            return self.model_required("score_runs", benchmark_id);
+        };
+        let ranking = self
+            .rank_benchmark_filtered(benchmark_id, Some(&req.scorer_id), model, req.version.as_deref(), req.certified_only == Some(true))
+            .await?;
+        Ok(serde_json::to_value(&ranking)?)
+    }
+
+    // --- Scorers & Ranking ---
+
+    /// Re-read every registered scorer's `--describe` and store its current bounds contract, so a plugin that gained
+    /// (or changed) its meaningful zero is picked up at startup without re-registering it. Returns how many changed.
+    pub async fn refresh_scorer_contracts(&self) -> LedgerResult<usize> {
+        let mut changed = 0;
+        for mut s in self.db.all_scorers()? {
+            let Ok(path) = self.scorers.resolve_plugin_path(&s) else { continue };
+            let Ok(meta) = self.scorers.describe_plugin(&path).await else { continue };
+            if meta.check_bounds().is_err() {
+                continue;
+            }
+            if (s.floor_kind.as_str(), s.floor, s.ceiling) != (meta.floor_kind.as_str(), meta.floor, meta.ceiling) {
+                s.floor_kind = meta.floor_kind;
+                s.floor = meta.floor;
+                s.ceiling = meta.ceiling;
+                self.db.register_scorer(&s)?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Every distinct scorer plugin in use, with its live `--describe` (including its explanation of how the score is
+    /// calculated) and the benchmarks that use it.
+    pub async fn list_scorers(&self) -> LedgerResult<Value> {
+        let official: std::collections::HashMap<String, String> = self
+            .db
+            .list_benchmarks(None, None)?
+            .into_iter()
+            .map(|b| (b.benchmark_id, b.official_scorer))
+            .collect();
+        let mut by_id: std::collections::BTreeMap<String, Vec<ScorerRecord>> = std::collections::BTreeMap::new();
+        for s in self.db.all_scorers()? {
+            by_id.entry(s.scorer_id.clone()).or_default().push(s);
+        }
+        let mut out = Vec::with_capacity(by_id.len());
+        for (id, records) in by_id {
+            let first = &records[0];
+            let meta = match self.scorers.resolve_plugin_path(first) {
+                Ok(path) => self.scorers.describe_plugin(&path).await.ok(),
+                Err(_) => None,
+            };
+            let benchmarks: Vec<Value> = records
+                .iter()
+                .map(|r| json!({"benchmark_id": r.benchmark_id, "official": official.get(&r.benchmark_id) == Some(&id)}))
+                .collect();
+            out.push(json!({
+                "scorer_id": id,
+                "direction": meta.as_ref().map(|m| m.direction.clone()).unwrap_or_else(|| first.direction.clone()),
+                "unit": meta.as_ref().map(|m| m.unit.clone()).unwrap_or_else(|| first.unit.clone()),
+                "description": meta.as_ref().map(|m| m.description.clone()).unwrap_or_else(|| first.description.clone()),
+                "explanation": meta.as_ref().map(|m| m.explanation.clone()).unwrap_or_default(),
+                "doc": meta.as_ref().map(|m| m.doc.clone()).unwrap_or(Value::Null),
+                "applies_to": meta.as_ref().map(|m| m.applies_to.clone()).unwrap_or_default(),
+                "floor_kind": first.floor_kind,
+                "floor": first.floor,
+                "ceiling": first.ceiling,
+                "plugin_found": meta.is_some(),
+                "benchmarks": benchmarks,
+            }));
+        }
+        Ok(json!({ "scorers": out }))
+    }
+
+    /// Run a scorer plugin on a small hand-made batch (the viewer's "try it" widget). Nothing is stored. The item priors
+    /// are computed from the batch's control runs exactly as the ledger does for real runs.
+    pub async fn try_scorer(&self, scorer_id: &str, req: crate::models::TryScorerReq) -> LedgerResult<Value> {
+        let record = self
+            .db
+            .all_scorers()?
+            .into_iter()
+            .find(|s| s.scorer_id == scorer_id)
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown scorer: {scorer_id}")))?;
+        let path = self.scorers.resolve_plugin_path(&record)?;
+        let outcomes_of = |run: &Value| run["outcomes"].as_array().map(|a| a.len()).unwrap_or(0);
+        let total: usize = req.runs.iter().chain(req.control_runs.iter()).map(outcomes_of).sum();
+        if req.runs.len() + req.control_runs.len() > 40 || total > 2000 {
+            return Err(LedgerError::BadRequest("too large for a trial: at most 40 runs and 2000 outcomes".into()));
+        }
+        // Jeffreys-smoothed pass probability and bits per item, from the control runs (as stats::compute_priors does).
+        let mut item_ids = std::collections::BTreeSet::new();
+        for r in &req.control_runs {
+            for o in r["outcomes"].as_array().into_iter().flatten() {
+                if let Some(id) = o["item_id"].as_str() {
+                    item_ids.insert(id.to_string());
+                }
+            }
+        }
+        let n = req.control_runs.len();
+        let r4 = |x: f64| (x * 10000.0).round() / 10000.0;
+        let mut priors = serde_json::Map::new();
+        for id in item_ids {
+            let k = req
+                .control_runs
+                .iter()
+                .filter(|r| r["outcomes"].as_array().into_iter().flatten().any(|o| o["item_id"] == id.as_str() && o["status"] == "passed"))
+                .count();
+            let p = (k as f64 + 0.5) / (n as f64 + 1.0);
+            priors.insert(
+                id.clone(),
+                json!({"item_id": id, "n_controls": n, "k_passed": k, "p_hat": r4(p),
+                       "pass_bits": r4((1.0 / p).log2()), "fail_bits": r4(-(1.0 / (1.0 - p)).log2())}),
+            );
+        }
+        let text = |k: &str, d: &str| req.benchmark.as_ref().and_then(|b| b[k].as_str()).unwrap_or(d).to_string();
+        let payload = json!({
+            "benchmark": {
+                "benchmark_id": "try-it",
+                "type": text("type", "spec_fidelity"),
+                "official_scorer": text("official_scorer", scorer_id),
+                "measurement_class": text("measurement_class", ""),
+                "current_version": "v1",
+            },
+            "priors": priors,
+            "control_runs": req.control_runs,
+            "runs": req.runs,
+        });
+        let output = self.scorers.run_raw(&path, &payload).await?;
+        Ok(json!({ "ok": true, "input": payload, "output": output }))
+    }
+
+    pub async fn register_scorer(
+        &self,
+        benchmark_id: &str,
+        req: RegisterScorerReq,
+    ) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+
+        let mut scorer = ScorerRecord {
+            benchmark_id: b.benchmark_id.clone(),
+            scorer_id: req.scorer_id.clone(),
+            direction: req.direction.clone(),
+            unit: req.unit.clone(),
+            description: req.description.clone(),
+            plugin_path: req.plugin_path.clone(),
+            floor_kind: "none".to_string(),
+            floor: None,
+            ceiling: None,
+        };
+
+        // Verify plugin exists on disk
+        let plugin_path = self.scorers.resolve_plugin_path(&scorer).map_err(|_| {
+            LedgerError::BadRequest(format!("unknown scorer plugin: {}", req.scorer_id))
+        })?;
+        if let Ok(meta) = self.scorers.describe_plugin(&plugin_path).await {
+            meta.check_bounds()?;
+            scorer.floor_kind = meta.floor_kind.clone();
+            scorer.floor = meta.floor;
+            scorer.ceiling = meta.ceiling;
+            if scorer.unit.is_empty() {
+                scorer.unit = meta.unit;
+            }
+            if scorer.description.is_empty() {
+                scorer.description = meta.description;
+            }
+        }
+
+        self.db.register_scorer(&scorer)?;
+        let scorers = self.db.list_scorers(&b.benchmark_id)?;
+        Ok(json!({
+            "benchmark_id": b.benchmark_id,
+            "official_scorer": b.official_scorer,
+            "scorers": scorers,
+        }))
+    }
+
+    pub async fn rank_benchmark(
+        &self,
+        benchmark_id: &str,
+        scorer_id_override: Option<&str>,
+        model: &str,
+        rev_override: Option<&str>,
+    ) -> LedgerResult<BenchmarkRanking> {
+        self.rank_benchmark_filtered(benchmark_id, scorer_id_override, model, rev_override, false).await
+    }
+
+    /// `rank_benchmark`, optionally narrowed to certified runs. Every run counts by default; `certified_only` keeps only
+    /// the runs (controls included) the benchmark's owner certified. Each row says how many of its runs are certified and
+    /// who reproduced the theory.
+    pub async fn rank_benchmark_filtered(
+        &self,
+        benchmark_id: &str,
+        scorer_id_override: Option<&str>,
+        model: &str,
+        rev_override: Option<&str>,
+        certified_only: bool,
+    ) -> LedgerResult<BenchmarkRanking> {
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        let scorer_id = scorer_id_override.unwrap_or(&b.official_scorer);
+        let scorer = self
+            .db
+            .get_scorer(&b.benchmark_id, scorer_id)?
+            .ok_or_else(|| {
+                LedgerError::NotFound(format!(
+                    "scorer {scorer_id} not registered on {benchmark_id}"
+                ))
+            })?;
+        let rev = rev_override.unwrap_or(&b.current_version);
+        let mut ok_runs = self
+            .db
+            .load_runs_with_outcomes(&b.benchmark_id, rev, model, "ok")?;
+        let certs = self.db.run_certifications(&b.benchmark_id)?;
+        let certified = |run_id: &str| certs.get(run_id).is_some_and(|c| c.0);
+        if certified_only {
+            ok_runs.retain(|r| certified(&r.run.run_id));
+        }
+
+        let ctrl_runs: Vec<_> = ok_runs
+            .iter()
+            .filter(|r| r.run.arm == "CONTROL")
+            .cloned()
+            .collect();
+        let priors = compute_priors(&ctrl_runs);
+
+        let score_map = self
+            .scorers
+            .score_runs_batch(&self.db, &b, &scorer, &priors, &ctrl_runs, &ok_runs)
+            .await?;
+
+        let ctrl_scored: Vec<(&RunRecord, f64)> = ok_runs
+            .iter()
+            .filter(|r| r.run.arm == "CONTROL")
+            .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+            .collect();
+
+        let mut ctrl_vals: Vec<f64> = ctrl_scored.iter().map(|(_, v)| r4(*v)).collect();
+        ctrl_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+
+        let control_mean = if !ctrl_vals.is_empty() {
+            Some(r4(mean(&ctrl_vals)))
+        } else {
+            None
+        };
+        let control_median = if !ctrl_vals.is_empty() {
+            Some(r4(median(&ctrl_vals)))
+        } else {
+            None
+        };
+
+        // Count failed/timeout/invalid runs per theory for this (benchmark, rev, model)
+        let mut all_model_runs = self
+            .db
+            .list_runs(Some(&b.benchmark_id), Some(rev), Some(model), None, None, None, None)?;
+        if certified_only {
+            all_model_runs.retain(|r| certified(&r.run_id));
+        }
+        let mut fail_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for r in &all_model_runs {
+            if r.status != "ok" && r.status != "running" {
+                if let Some(ref tid) = r.theory_id {
+                    *fail_counts.entry(tid.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let mut theory_ids = BTreeSet::new();
+        for r in &ok_runs {
+            if let Some(ref tid) = r.run.theory_id {
+                theory_ids.insert(tid.clone());
+            }
+        }
+
+        #[allow(clippy::type_complexity)]
+        #[allow(clippy::type_complexity)]
+        let mut rows: Vec<(String, String, Option<f64>, Vec<f64>, usize, crate::models::Ci90Result, usize, Vec<String>, BTreeSet<String>)> =
+            Vec::new();
+        for tid in theory_ids {
+            let theory = self.db.get_theory(&tid)?;
+            // A theory is ranked only on its questions' linked benchmarks; other runs stay as history.
+            if let Some(t) = &theory
+                && !self.relevance(t)?.counts(&b.benchmark_id)
+            {
+                continue;
+            }
+            let name = theory.map(|t| t.name).unwrap_or_else(|| tid.clone());
+            let arm_scored: Vec<(&RunRecord, f64)> = ok_runs
+                .iter()
+                .filter(|r| r.run.theory_id.as_deref() == Some(tid.as_str()))
+                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+                .collect();
+            let mut arm_vals: Vec<f64> = arm_scored.iter().map(|(_, v)| r4(*v)).collect();
+            arm_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let arm_median = if !arm_vals.is_empty() {
+                Some(r4(median(&arm_vals)))
+            } else {
+                None
+            };
+            let n_failed = *fail_counts.get(&tid).unwrap_or(&0);
+            let ci = compute_ci90(&scorer.direction, &ctrl_scored, &arm_scored);
+            let theirs = || ok_runs.iter().filter(|r| r.run.theory_id.as_deref() == Some(tid.as_str()));
+            let certified_runs = theirs().filter(|r| certified(&r.run.run_id)).count();
+            let reproduced_by: Vec<String> = theirs()
+                .filter_map(|r| certs.get(&r.run.run_id).and_then(|c| c.1.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let submitters: BTreeSet<String> = theirs().filter_map(|r| r.run.submitted_by.clone()).collect();
+            rows.push((tid, name, arm_median, arm_vals, n_failed, ci, certified_runs, reproduced_by, submitters));
+        }
+
+        rows.sort_by(|a, b| {
+            let da = a.5.delta_signed.unwrap_or(-999.0);
+            let db_v = b.5.delta_signed.unwrap_or(-999.0);
+            db_v.partial_cmp(&da)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let names = self.db.user_names()?;
+        let rankings: Vec<RankedTheoryRow> = rows
+            .into_iter()
+            .enumerate()
+            .map(
+                |(idx, (theory_id, name, treatment_median, treatment_values, n_failed, ci, certified_runs, reproduced_by, submitters))| {
+                    RankedTheoryRow {
+                        rank: idx + 1,
+                        theory_id,
+                        name,
+                        treatment_median,
+                        treatment_values,
+                        n_failed,
+                        certified_runs,
+                        reproduced_by,
+                        submitters: submitters
+                            .into_iter()
+                            .map(|id| crate::models::Person { name: display_name(&names, &id), id })
+                            .collect(),
+                        ci,
+                    }
+                },
+            )
+            .collect();
+
+        let points: Vec<crate::models::RunScorePoint> = all_model_runs
+            .iter()
+            .filter(|r| r.status != "running")
+            .map(|r| crate::models::RunScorePoint {
+                run_id: r.run_id.clone(),
+                arm: r.arm.clone(),
+                theory_id: r.theory_id.clone(),
+                score: score_map.get(&r.run_id).map(|s| r4(s.value)),
+                tokens: r.tokens,
+                agent_time_s: r4(r.agent_time_s),
+                status: r.status.clone(),
+                submitted_by: r.submitted_by.clone(),
+                submitted_by_name: r.submitted_by_name.clone(),
+            })
+            .collect();
+
+        let uncertified_controls: Vec<String> = ctrl_scored
+            .iter()
+            .filter(|(r, _)| !certified(&r.run_id))
+            .map(|(r, _)| r.run_id.clone())
+            .collect();
+
+        Ok(BenchmarkRanking {
+            benchmark_id: b.benchmark_id.clone(),
+            benchmark_rev: rev.to_string(),
+            status: b.status.clone(),
+            scorer_id: scorer.scorer_id.clone(),
+            is_official_scorer: scorer.scorer_id == b.official_scorer,
+            direction: scorer.direction.clone(),
+            control_n: ctrl_scored.len(),
+            control_mean,
+            control_median,
+            control_values: ctrl_vals,
+            uncertified_controls,
+            points,
+            rankings,
+        })
+    }
+
+    pub async fn set_official_scorer(
+        &self,
+        benchmark_id: &str,
+        req: SetOfficialScorerReq,
+    ) -> LedgerResult<Value> {
+        let _b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        if let Some(class) = self.db.get_measurement_class(benchmark_id)? {
+            check_class_fit(&class, &req.scorer_id)?;
+        }
+        if self
+            .db
+            .get_scorer(benchmark_id, &req.scorer_id)?
+            .is_none()
+        {
+            return Err(LedgerError::NotFound(format!(
+                "scorer {} not registered on {}",
+                req.scorer_id, benchmark_id
+            )));
+        }
+        let prev = self.db.set_official_scorer(benchmark_id, &req.scorer_id)?;
+        // The re-rank: the given model's ranking, else every model with runs on the benchmark (by_model).
+        let mut val = match req.model.as_deref() {
+            Some(model) => serde_json::to_value(&self.rank_benchmark(benchmark_id, Some(&req.scorer_id), model, None).await?)?,
+            None => {
+                let models = self.models_with_data(&[benchmark_id.to_string()])?;
+                let mut by_model = Vec::with_capacity(models.len());
+                for m in &models {
+                    let mut r = serde_json::to_value(&self.rank_benchmark(benchmark_id, Some(&req.scorer_id), m, None).await?)?;
+                    r["model"] = json!(m);
+                    by_model.push(r);
+                }
+                json!({"benchmark_id": benchmark_id, "scorer_id": req.scorer_id, "models": models, "by_model": by_model})
+            }
+        };
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("previous_official_scorer".into(), json!(prev));
+            if !req.reason.is_empty() {
+                obj.insert("reason".into(), json!(req.reason));
+            }
+        }
+        Ok(val)
+    }
+
+    // --- Controls & Leaderboard ---
+
+    pub async fn get_controls_summary(
+        &self,
+        model: Option<&str>,
+        benchmark_id: Option<&str>,
+        version: Option<&str>,
+        scorer_id: Option<&str>,
+    ) -> LedgerResult<Value> {
+        self.get_controls_by_model(model, benchmark_id, version, scorer_id, false).await
+    }
+
+    /// One model's baseline controls on one benchmark or on every active one: `{model, controls:[per benchmark]}`. This
+    /// is the old shape of `get_controls_summary`, still served at GET /api/v1/controls until the viewer moves to
+    /// `benchmark_controls`. `certified_only` keeps only the controls the benchmark's owner certified.
+    pub async fn get_controls_by_model(
+        &self,
+        model: Option<&str>,
+        benchmark_id: Option<&str>,
+        version: Option<&str>,
+        scorer_id: Option<&str>,
+        certified_only: bool,
+    ) -> LedgerResult<Value> {
+        let benchmarks = if let Some(bid) = benchmark_id {
+            let b = self
+                .db
+                .get_benchmark(bid)?
+                .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {bid}")))?;
+            vec![b]
+        } else {
+            self.db.list_benchmarks(Some("active"), None)?
+        };
+        // No model: one {model, controls} per model with runs on these benchmarks, never a silent default.
+        let models = match model {
+            Some(m) => vec![m.to_string()],
+            None => self.models_with_data(&benchmarks.iter().map(|b| b.benchmark_id.clone()).collect::<Vec<_>>())?,
+        };
+        let mut by_model = Vec::with_capacity(models.len());
+        for m in &models {
+            let mut controls = Vec::with_capacity(benchmarks.len());
+            for b in &benchmarks {
+                let ver = version.unwrap_or(&b.current_version);
+                let sid = scorer_id.unwrap_or(&b.official_scorer);
+                controls.push(self.control_stats(b, ver, sid, m, certified_only).await?);
+            }
+            by_model.push(json!({"model": m, "controls": controls}));
+        }
+        if model.is_some() {
+            return Ok(by_model.pop().expect("one model"));
+        }
+        Ok(json!({
+            "model": null,
+            "models": models,
+            "by_model": by_model,
+        }))
+    }
+
+    /// One benchmark, every model: the baseline controls and variance of each model the ledger holds runs for, in one
+    /// call (`{benchmark_id, version, scorer_id, models:[{model, n_ok, mean, sd, cv_pct, variance_band, ...}]}`). A
+    /// model with no control on the benchmark reports n_ok 0 and variance_band "missing". `model` narrows to one model,
+    /// `certified_only` to the controls the benchmark's owner certified. Benchmarks are never compared with each other.
+    pub async fn benchmark_controls(
+        &self,
+        benchmark_id: &str,
+        model: Option<&str>,
+        version: Option<&str>,
+        scorer_id: Option<&str>,
+        certified_only: bool,
+    ) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        let ver = version.unwrap_or(&b.current_version);
+        let sid = scorer_id.unwrap_or(&b.official_scorer);
+        let mut models = Vec::new();
+        for m in self.db.run_models()?.into_iter().filter(|m| model.is_none_or(|x| x == m)) {
+            let mut row = self.control_stats(&b, ver, sid, &m, certified_only).await?;
+            if let Some(obj) = row.as_object_mut() {
+                for k in ["benchmark_id", "version", "scorer_id"] {
+                    obj.remove(k);
+                }
+            }
+            row["model"] = json!(m);
+            models.push(row);
+        }
+        Ok(json!({
+            "benchmark_id": b.benchmark_id,
+            "version": ver,
+            "scorer_id": sid,
+            "certified_only": certified_only,
+            "models": models,
+        }))
+    }
+
+    /// The control statistics of one (benchmark, version, scorer, model) cell.
+    async fn control_stats(
+        &self,
+        b: &BenchmarkRecord,
+        ver: &str,
+        sid: &str,
+        model: &str,
+        certified_only: bool,
+    ) -> LedgerResult<Value> {
+        let ok_runs = self
+            .db
+            .load_runs_with_outcomes(&b.benchmark_id, ver, model, "ok")?;
+        let certs = if certified_only { Some(self.db.run_certifications(&b.benchmark_id)?) } else { None };
+        let ctrl_runs: Vec<_> = ok_runs
+            .into_iter()
+            .filter(|r| r.run.arm == "CONTROL")
+            .filter(|r| certs.as_ref().is_none_or(|c| c.get(&r.run.run_id).is_some_and(|x| x.0)))
+            .collect();
+        if ctrl_runs.is_empty() {
+            return Ok(json!({
+                "benchmark_id": b.benchmark_id,
+                "control_type": self.db.get_control_type(&b.benchmark_id)?,
+                "version": ver,
+                "scorer_id": sid,
+                "n_ok": 0,
+                "variance_band": "missing",
+            }));
+        }
+        let scorer = self
+            .db
+            .get_scorer(&b.benchmark_id, sid)?
+            .ok_or_else(|| {
+                LedgerError::NotFound(format!(
+                    "scorer {sid} not registered on {}",
+                    b.benchmark_id
+                ))
+            })?;
+        let priors = compute_priors(&ctrl_runs);
+        let score_map = self
+            .scorers
+            .score_runs_batch(&self.db, b, &scorer, &priors, &ctrl_runs, &ctrl_runs)
+            .await?;
+        let mut vals: Vec<f64> = ctrl_runs
+            .iter()
+            .filter_map(|r| score_map.get(&r.run.run_id).map(|s| r4(s.value)))
+            .collect();
+        vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let n_ok = vals.len();
+        let m = mean(&vals);
+        let med = median(&vals);
+        let sd = sample_var(&vals).sqrt();
+        let cv_pct = if n_ok >= 2 && m.abs() > 1e-9 {
+            Some(r4((sd / m.abs()) * 100.0))
+        } else {
+            None
+        };
+        let min_v = vals.first().copied().unwrap_or(0.0);
+        let max_v = vals.last().copied().unwrap_or(0.0);
+        let tok_vals: Vec<f64> = ctrl_runs
+            .iter()
+            .filter(|r| r.run.tokens > 0)
+            .map(|r| r.run.tokens as f64)
+            .collect();
+        let time_vals: Vec<f64> = ctrl_runs
+            .iter()
+            .filter(|r| r.run.agent_time_s > 0.0)
+            .map(|r| r.run.agent_time_s)
+            .collect();
+        let band = variance_band(n_ok, cv_pct);
+        let dmin_spec = self.db.get_delta_min(&b.benchmark_id)?;
+        let (dmin_mode, _, _) = self.db.get_delta_min_meta(&b.benchmark_id)?;
+        let dmin = match (dmin_spec, dmin_mode.as_str()) {
+            (Some(f), "relative") => Some(f * med.abs()),
+            (s, _) => s,
+        };
+        let profile = control_profile(&vals, sid, &scorer.direction, m, &priors, &ctrl_runs, sd, dmin);
+        // The scorer's meaningful zero for these controls: progress runs 0 (floor) to 1 (ceiling).
+        let bounds = ctrl_runs.iter().find_map(|r| score_map.get(&r.run.run_id).and_then(|s| crate::scorers::score_bounds(&scorer, s)));
+        let progress = bounds.map(|bd| {
+            let p = |v: f64| r4(crate::scorers::progress_of(v, bd));
+            json!({
+                "floor": r4(bd.0), "ceiling": r4(bd.1),
+                "control_median": p(med), "control_mean": p(m),
+                "control_min": vals.iter().map(|v| p(*v)).fold(f64::INFINITY, f64::min),
+                "control_max": vals.iter().map(|v| p(*v)).fold(f64::NEG_INFINITY, f64::max),
+                "control_q1": p(quantile(&vals, 0.25)), "control_q3": p(quantile(&vals, 0.75)),
+            })
+        });
+        Ok(json!({
+            "floor_kind": scorer.floor_kind,
+            "progress": progress,
+            "control_profile": profile,
+            "control_type": self.db.get_control_type(&b.benchmark_id)?,
+            "benchmark_id": b.benchmark_id,
+            "version": ver,
+            "scorer_id": sid,
+            "n_ok": n_ok,
+            "mean": r4(m),
+            "median": r4(med),
+            "sd": r4(sd),
+            "cv_pct": cv_pct,
+            "min": r4(min_v),
+            "max": r4(max_v),
+            "values": vals,
+            "median_tokens": if tok_vals.is_empty() { None } else { Some(r4(median(&tok_vals))) },
+            "median_agent_time_s": if time_vals.is_empty() { None } else { Some(r4(median(&time_vals))) },
+            "variance_band": band,
+        }))
+    }
+
+    pub async fn top_theories(
+        &self,
+        model: Option<&str>,
+        limit: Option<usize>,
+        only_significant: Option<bool>,
+        question_id: Option<&str>,
+    ) -> LedgerResult<Value> {
+        self.top_theories_filtered(model, limit, only_significant, question_id, false).await
+    }
+
+    /// `top_theories`, optionally ranked on certified runs only (`certified_only`: the runs and controls the benchmark's
+    /// owner certified). With no model it answers for every model with runs on the active (question-linked) benchmarks,
+    /// one `{model, by_benchmark}` each under `by_model`; it never picks a default model. Each benchmark lists,
+    /// beside `top`, the theories it left out under `excluded`, each with its reason.
+    pub async fn top_theories_filtered(
+        &self,
+        model: Option<&str>,
+        limit: Option<usize>,
+        only_significant: Option<bool>,
+        question_id: Option<&str>,
+        certified_only: bool,
+    ) -> LedgerResult<Value> {
+        let limit = limit.unwrap_or(5);
+        let only_sig = only_significant.unwrap_or(true);
+        let mut active = self.db.list_benchmarks(Some("active"), None)?;
+        // One question's leaderboard: its linked benchmarks, its theories.
+        let question = match question_id.map(str::trim).filter(|q| !q.is_empty()) {
+            Some(q) => {
+                let q = crate::db::normalize_id_case(q, "Q");
+                self.db.get_question(&q)?.ok_or_else(|| LedgerError::NotFound(format!("unknown question: {q}")))?;
+                let linked = self.db.list_question_benchmarks(&q)?;
+                active.retain(|b| linked.contains(&b.benchmark_id));
+                let theories: BTreeSet<String> = self.db.theories_of_question(&q)?.into_iter().collect();
+                Some((q, theories))
+            }
+            None => None,
+        };
+        let models = match model {
+            Some(m) => vec![m.to_string()],
+            None => self.models_with_data(&active.iter().map(|b| b.benchmark_id.clone()).collect::<Vec<_>>())?,
+        };
+        let mut by_model = Vec::with_capacity(models.len());
+        for m in &models {
+            let mut by_benchmark = Vec::with_capacity(active.len());
+            for b in &active {
+                let ranked = self
+                    .rank_benchmark_filtered(&b.benchmark_id, Some(&b.official_scorer), m, None, certified_only)
+                    .await?;
+                let mut top: Vec<RankedTheoryRow> = Vec::new();
+                let mut excluded: Vec<Value> = Vec::new();
+                let mut seen: BTreeSet<String> = BTreeSet::new();
+                for r in ranked.rankings {
+                    if question.as_ref().is_some_and(|(_, ts)| !ts.contains(&r.theory_id)) {
+                        continue;
+                    }
+                    seen.insert(r.theory_id.clone());
+                    let reason = match top_exclusion(&r, only_sig) {
+                        Some(why) => why,
+                        None if top.len() >= limit => format!("beyond limit {limit}"),
+                        None => {
+                            top.push(r);
+                            continue;
+                        }
+                    };
+                    excluded.push(json!({
+                        "theory_id": r.theory_id,
+                        "name": r.name,
+                        "verdict": r.ci.verdict,
+                        "n_control": r.ci.n_control,
+                        "n_treatment": r.ci.n_treatment,
+                        "delta_signed": r.ci.delta_signed,
+                        "ci90": r.ci.ci90,
+                        "reason": reason,
+                    }));
+                }
+                // A question's theory with no ok run on this benchmark for this model is excluded too, and says so.
+                if let Some((_, ts)) = &question {
+                    for t in ts.iter().filter(|t| !seen.contains(*t)) {
+                        excluded.push(json!({
+                            "theory_id": t,
+                            "verdict": "NEEDS_RUNS",
+                            "n_control": ranked.control_n,
+                            "n_treatment": 0,
+                            "reason": format!("needs runs: no ok run on this benchmark for {m} (n_control {}, n_treatment 0)", ranked.control_n),
+                        }));
+                    }
+                }
+                by_benchmark.push(json!({
+                    "benchmark_id": b.benchmark_id,
+                    "version": b.current_version,
+                    "official_scorer": b.official_scorer,
+                    "top": top,
+                    "excluded": excluded,
+                }));
+            }
+            by_model.push(json!({"model": m, "by_benchmark": by_benchmark}));
+        }
+        let mut out = match model {
+            Some(_) => by_model.pop().expect("one model"),
+            None => json!({"model": null, "models": models, "by_model": by_model}),
+        };
+        if let Some((q, _)) = question {
+            out["question_id"] = json!(q);
+        }
+        if certified_only {
+            out["certified_only"] = json!(true);
+        }
+        Ok(out)
+    }
+
+    /// A question's leaderboard on one of its linked benchmarks (only a linked benchmark has one), ranked by
+    /// the question owner's metric for it (default: the benchmark's official scorer) against the owner's baseline model
+    /// (with no baseline configured, every model with runs on the benchmark answers under `by_model`; no default). Every theory and run counts by default; each row says how many of its runs are
+    /// certified and who reproduced it, and the uncertified controls in the baseline are listed. `certified_only`
+    /// narrows the runs and the controls to those the benchmark's owner certified. A certification belongs to the
+    /// benchmark, so it counts in every question that includes it.
+    pub async fn question_leaderboard(
+        &self,
+        question_id: &str,
+        benchmark_id: &str,
+        certified_only: bool,
+    ) -> LedgerResult<Value> {
+        let q = question_id.trim();
+        let owner = self
+            .db
+            .question_owner(q)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {q}")))?;
+        let linked = self.db.list_question_benchmarks(q)?;
+        if !linked.iter().any(|b| b == benchmark_id) {
+            return Err(LedgerError::NotFound(format!("{benchmark_id} is not a benchmark of {q}")));
+        }
+        let b = self
+            .db
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        let (baseline, scoring) = self.db.question_config(q)?;
+        let scorer = scoring.get(&b.benchmark_id).map(String::as_str);
+        let names = self.db.user_names()?;
+        let benchmark_owner = self.db.benchmark_owner(&b.benchmark_id)?.flatten();
+        let mut out = json!({
+            "question_id": q,
+            "owner": owner,
+            "owner_name": name_of(&names, owner.as_deref()),
+            "benchmark_id": b.benchmark_id,
+            "benchmark_owner_name": name_of(&names, benchmark_owner.as_deref()),
+            "benchmark_owner": benchmark_owner,
+            "certified_only": certified_only,
+            "baseline": baseline,
+        });
+        match &baseline {
+            Some(base) => {
+                let cell = self.leaderboard_cell(&b, scorer, &base.model, certified_only).await?;
+                for (k, v) in cell.as_object().into_iter().flatten() {
+                    out[k.as_str()] = v.clone();
+                }
+            }
+            // No baseline configured: every model with runs on the benchmark answers, never a silent default.
+            None => {
+                let models = self.models_with_data(std::slice::from_ref(&b.benchmark_id))?;
+                let mut by_model = Vec::with_capacity(models.len());
+                for m in &models {
+                    by_model.push(self.leaderboard_cell(&b, scorer, m, certified_only).await?);
+                }
+                out["model"] = json!(null);
+                out["models"] = json!(models);
+                out["by_model"] = json!(by_model);
+            }
+        }
+        Ok(out)
+    }
+
+    /// One model's part of a question leaderboard on one benchmark: its ranking and the baseline's uncertified controls.
+    async fn leaderboard_cell(&self, b: &BenchmarkRecord, scorer: Option<&str>, model: &str, certified_only: bool) -> LedgerResult<Value> {
+        let ranked = self
+            .rank_benchmark_filtered(&b.benchmark_id, scorer, model, None, certified_only)
+            .await?;
+        let uncertified_controls: Vec<String> = if certified_only {
+            Vec::new()
+        } else {
+            let certs = self.db.run_certifications(&b.benchmark_id)?;
+            self.db
+                .list_runs(Some(&b.benchmark_id), Some(&b.current_version), Some(model), Some("CONTROL"), None, Some("ok"), None)?
+                .into_iter()
+                .filter(|r| !certs.get(&r.run_id).is_some_and(|c| c.0))
+                .map(|r| r.run_id)
+                .collect()
+        };
+        Ok(json!({
+            "model": model,
+            "benchmark_rev": ranked.benchmark_rev,
+            "scorer_id": ranked.scorer_id,
+            "is_official_scorer": ranked.is_official_scorer,
+            "direction": ranked.direction,
+            "control_n": ranked.control_n,
+            "control_mean": ranked.control_mean,
+            "uncertified_controls": uncertified_controls,
+            "rankings": ranked.rankings,
+        }))
+    }
+
+    // --- Research Questions ---
+
+    pub fn list_questions(&self, status: Option<&str>) -> LedgerResult<Value> {
+        let qs = self.db.list_questions(status)?;
+        let names = self.db.user_names()?;
+        let mut out = Vec::with_capacity(qs.len());
+        for q in qs {
+            let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
+            let theory_ids = self.db.list_question_theories(&q.question_id)?;
+            let owner = self.db.question_owner(&q.question_id)?.flatten();
+            out.push(json!({
+                "question_id": q.question_id,
+                "owner": owner,
+                "owner_name": name_of(&names, owner.as_deref()),
+                "title": q.title,
+                "question": q.question,
+                "status": q.status,
+                "created_at": q.created_at,
+                "benchmark_ids": benchmark_ids,
+                "theory_ids": theory_ids,
+            }));
+        }
+        Ok(json!({ "questions": out }))
+    }
+
+    pub fn create_question(&self, req: crate::models::CreateQuestionReq) -> LedgerResult<Value> {
+        self.create_question_as(req, None)
+    }
+
+    /// `create_question` on behalf of `caller`. Authenticated, the caller owns the new question, an existing id is
+    /// refused with already_owned (`overwrite` included) and every linked benchmark must exist. None (auth off)
+    /// creates or overwrites as before multi-user.
+    pub fn create_question_as(&self, req: crate::models::CreateQuestionReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if req.title.trim().is_empty() {
+            return Err(LedgerError::BadRequest("title is required".into()));
+        }
+        if caller.is_some() {
+            let unknown = self.db.missing_benchmarks(&req.benchmark_ids)?;
+            if !unknown.is_empty() {
+                return Ok(unknown_benchmarks(unknown));
+            }
+        }
+        let mut rec = crate::models::QuestionRecord {
+            question_id: req.question_id.trim().to_string(),
+            title: req.title.trim().to_string(),
+            question: req.question,
+            status: req.status,
+            created_at: now_iso8601(),
+        };
+        match caller {
+            None => self.db.create_or_update_question_atomic(&mut rec, req.overwrite)?,
+            Some(who) => {
+                if let Some(owner) = self.db.create_question_owned(&mut rec, who)? {
+                    return Ok(already_owned("question_id", &rec.question_id, owner));
+                }
+            }
+        }
+        if !req.benchmark_ids.is_empty() {
+            self.db.set_question_benchmarks(&rec.question_id, &req.benchmark_ids)?;
+        }
+        if !req.theory_ids.is_empty() {
+            self.db.set_question_theories(&rec.question_id, &req.theory_ids)?;
+        }
+        let benchmark_ids = self.db.list_question_benchmarks(&rec.question_id)?;
+        let theory_ids = self.db.list_question_theories(&rec.question_id)?;
+        self.emit(
+            "ledger.updated",
+            "",
+            json!({ "entity": "question", "id": rec.question_id }),
+        );
+        let mut out = json!({
+            "question_id": rec.question_id,
+            "title": rec.title,
+            "question": rec.question,
+            "status": rec.status,
+            "benchmark_ids": benchmark_ids,
+            "theory_ids": theory_ids,
+        });
+        if let Some(who) = caller {
+            out["ok"] = json!(true);
+            out["applied"] = json!(true);
+            out["owner"] = json!(who);
+        }
+        Ok(out)
+    }
+
+    /// The question-owner guard: an authenticated caller must own the question. Refuses unknown_question for a missing
+    /// question and not_owner for someone else's; `what` finishes the not_owner reason.
+    fn question_guard(&self, question_id: &str, caller: Option<&str>, what: &str) -> LedgerResult<Option<Value>> {
+        let Some(owner) = self.db.question_owner(question_id)? else {
+            return Ok(Some(refused(
+                "unknown_question",
+                format!("no question {question_id}"),
+                json!({"question_id": question_id}),
+            )));
+        };
+        match caller {
+            Some(who) if owner.as_deref() != Some(who) => Ok(Some(refused(
+                "not_owner",
+                format!("{question_id} is owned by {}; only the owner {what}", owner.as_deref().unwrap_or("nobody")),
+                json!({"question_id": question_id, "owner": owner, "caller": who}),
+            ))),
+            _ => Ok(None),
+        }
+    }
+
+    /// `set_question_links` on behalf of `caller`. Authenticated: question owner only (not_owner), a missing question
+    /// is refused unknown_question and every benchmark must exist (unknown_benchmark). A dropped benchmark loses the
+    /// question's metric for it. None (auth off) behaves as before multi-user.
+    pub fn set_question_links_as(
+        &self,
+        question_id: &str,
+        req: crate::models::SetQuestionLinksReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if caller.is_none() {
+            return self.set_question_links(question_id, req);
+        }
+        if let Some(r) = self.question_guard(question_id, caller, "decides which benchmarks are in it")? {
+            return Ok(r);
+        }
+        if let Some(bids) = req.benchmark_ids.as_deref() {
+            let unknown = self.db.missing_benchmarks(bids)?;
+            if !unknown.is_empty() {
+                return Ok(unknown_benchmarks(unknown));
+            }
+        }
+        let mut out = self.set_question_links(question_id, req)?;
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        Ok(out)
+    }
+
+    /// The question owner picks the metric one linked benchmark is ranked by for this question and, optionally, the
+    /// question's baseline (control arm and model). Refusals: unknown_question, not_owner (authenticated caller who
+    /// does not own the question), unknown_benchmark (not linked to the question), scorer_not_registered (the metric
+    /// is not registered on the benchmark; its owner registers it). Auth off (None) passes the owner guard.
+    pub fn configure_question(
+        &self,
+        question_id: &str,
+        req: ConfigureQuestionReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if let Some(r) = self.question_guard(question_id, caller, "picks its baseline and scoring metric")? {
+            return Ok(r);
+        }
+        let linked = self.db.list_question_benchmarks(question_id)?;
+        if !linked.iter().any(|b| b == &req.benchmark_id) {
+            return Ok(refused(
+                "unknown_benchmark",
+                format!("{} is not a benchmark of {question_id}", req.benchmark_id),
+                json!({"question_id": question_id, "benchmarks": linked}),
+            ));
+        }
+        let registered: Vec<String> =
+            self.db.list_scorers(&req.benchmark_id)?.into_iter().map(|s| s.scorer_id).collect();
+        if !registered.contains(&req.scorer_id) {
+            let owner = self.db.benchmark_owner(&req.benchmark_id)?.flatten();
+            return Ok(refused(
+                "scorer_not_registered",
+                format!("{} is not registered on {}; its owner registers it", req.scorer_id, req.benchmark_id),
+                json!({"benchmark_id": req.benchmark_id, "owner": owner, "registered": registered}),
+            ));
+        }
+        if let Some(b) = req.baseline.as_ref() {
+            for (field, v) in [("baseline.arm", &b.arm), ("baseline.model", &b.model)] {
+                if v.trim().is_empty() {
+                    return Err(LedgerError::BadRequest(format!("{field} is required")));
+                }
+            }
+        }
+        let baseline = req.baseline.as_ref().map(|b| (b.arm.trim(), b.model.trim()));
+        self.db.configure_question(question_id, &req.benchmark_id, &req.scorer_id, baseline)?;
+        let (baseline, scoring) = self.db.question_config(question_id)?;
+        self.emit("ledger.updated", "", json!({ "entity": "question_config", "id": question_id }));
+        Ok(json!({
+            "ok": true,
+            "applied": true,
+            "question_id": question_id,
+            "baseline": baseline,
+            "scoring": scoring,
+        }))
+    }
+
+    pub fn set_question_links(
+        &self,
+        question_id: &str,
+        req: crate::models::SetQuestionLinksReq,
+    ) -> LedgerResult<Value> {
+        self.db
+            .get_question(question_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {question_id}")))?;
+        if let Some(ref bids) = req.benchmark_ids {
+            self.db.set_question_benchmarks(question_id, bids)?;
+        }
+        if let Some(ref tids) = req.theory_ids {
+            self.db.set_question_theories(question_id, tids)?;
+        }
+        self.emit(
+            "ledger.updated",
+            "",
+            json!({ "entity": "question_links", "id": question_id }),
+        );
+        Ok(json!({
+            "question_id": question_id,
+            "benchmark_ids": self.db.list_question_benchmarks(question_id)?,
+            "theory_ids": self.db.list_question_theories(question_id)?,
+        }))
+    }
+
+    // --- Theories ---
+
+    pub fn list_theories(&self, status: Option<&str>) -> LedgerResult<Value> {
+        self.list_theories_by_owner(status, None)
+    }
+
+    pub fn list_theories_by_owner(&self, status: Option<&str>, owner: Option<&str>) -> LedgerResult<Value> {
+        let status = status.map(canonical_theory_status);
+        let theories = self.db.list_theories(status.as_deref())?;
+        let mut out = Vec::with_capacity(theories.len());
+        for t in theories {
+            if let Some(owner) = owner {
+                let wanted = (owner != "unassigned").then_some(owner);
+                if t.owner_question_id.as_deref() != wanted { continue; }
+            }
+            // Run history (benchmarks_tested) is kept apart from relevance, which comes from the questions only.
+            let benchmarks_tested = self.db.benchmarks_tested_by_theory(&t.theory_id)?;
+            let rel = self.relevance(&t)?;
+            let log_count = self.db.count_theory_logs(&t.theory_id)?;
+            out.push(json!({
+                "theory_id": t.theory_id,
+                "owner_question_id": t.owner_question_id,
+                "tool_mediated": t.tool_mediated,
+                "name": t.name,
+                "hypothesis": t.hypothesis,
+                "status": t.status,
+                "reference_url": t.reference_url,
+                "reference_citation": t.reference_citation,
+                "created_at": t.created_at,
+                "relevant_benchmarks": rel.benchmarks(),
+                "question_benchmarks": rel.question_benchmarks(),
+                "benchmarks_tested": benchmarks_tested,
+                "log_count": log_count,
+            }));
+        }
+        Ok(json!({ "theories": out }))
+    }
+
+    /// Light hygiene before a theory is marked accepted or rejected (the full status rule is advice only):
+    /// cited runs are ok runs of this theory or controls; the theory has a scored treatment and a scored
+    /// control in the same cell (or a cited cross-model comparison); and accepted needs a cell that beats its control.
+    async fn check_status_hygiene(&self, theory: &TheoryRecord, status: &str, sl: &StatusLogReq, tool_mediated: Option<bool>, scope: &crate::models::TheoryScope) -> LedgerResult<()> {
+        let theory_id = theory.theory_id.as_str();
+        let smoke_counts = scope.smoke_counts.unwrap_or(true);
+        let rules = self.validity_rules(theory, tool_mediated, smoke_counts)?;
+        let mut cited_cells = BTreeSet::new();
+        let rel = self.relevance(theory)?;
+        for rid in &sl.run_ids {
+            let Some(run) = self.db.get_run(rid)? else { continue };
+            if !rel.counts(&run.benchmark_id) {
+                return Err(LedgerError::BadRequest(format!(
+                    "cannot mark {theory_id} {status}: cited run {rid} is on benchmark {}, which none of the theory's questions links",
+                    run.benchmark_id
+                )));
+            }
+            if run.arm != "CONTROL" && run.theory_id.as_deref() != Some(theory_id) {
+                return Err(LedgerError::BadRequest(format!(
+                    "cannot mark {theory_id} {status}: cited run {rid} is neither a run of this theory nor a control (arm {}, theory {})",
+                    run.arm,
+                    run.theory_id.as_deref().unwrap_or("none")
+                )));
+            }
+            if self.enforce_validity && excluded_stage(&run, smoke_counts).is_some() {
+                return Err(LedgerError::BadRequest(format!("cannot mark {theory_id} {status}: needs a scored treatment run and eligible control; cited run {rid} has an excluded stage")));
+            }
+            if run.status != "ok" {
+                return Err(LedgerError::BadRequest(format!(
+                    "cannot mark {theory_id} {status}: cited run {rid} has status '{}', not ok",
+                    run.status
+                )));
+            }
+            let group = CellGroup::for_run(&run, self.enforce_validity);
+            cited_cells.insert((run.benchmark_id.clone(), run.benchmark_rev.clone(), group.family, group.instrument, group.task_subset));
+            if rules.as_ref().is_some_and(|v| !v.covers(&run)) {
+                return Err(LedgerError::BadRequest(format!("ungated evidence: cited run {rid} lacks a required validity gate")));
+            }
+        }
+        let cross_model = sl.comparison.as_deref().is_some_and(|c| !c.trim().is_empty());
+        let advice = self.rule_advice_inner(theory_id, false, tool_mediated, Some(scope.clone())).await?;
+        if let Some(notes) = advice["no_interleaved_control"].as_array() {
+            for id in notes.iter().filter_map(|n| n["treatment_run_ids"].as_array()).flatten() {
+                if id.as_str().is_some_and(|rid| sl.run_ids.iter().any(|r| r == rid)) {
+                    return Err(LedgerError::BadRequest(format!(
+                        "cannot mark {theory_id} {status}: needs a scored treatment run with an interleaved control; cited run {id} has none"
+                    )));
+                }
+            }
+        }
+        let mut cells = advice["cells"].as_array().cloned().unwrap_or_default();
+        for c in &cells {
+            let field = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
+            let cited = cited_cells.contains(&(field("benchmark_id"), field("benchmark_rev"), field("model_family"),
+                                               field("instrument"), field("task_subset")));
+            if cited && c["verdict"] == "ungated" {
+                return Err(LedgerError::BadRequest("ungated evidence: cited cell lacks a required validity gate".into()));
+            }
+        }
+        let has_ungated = cells.iter().any(|c| c["verdict"] == "ungated");
+        cells.retain(|c| c["verdict"] != "ungated");
+        if has_ungated && cells.is_empty() {
+            return Err(LedgerError::BadRequest("ungated evidence: no cell has the required validity gates".into()));
+        }
+        let backed: Vec<&Value> = cells
+            .iter()
+            .filter(|c| has_scored_pair(c))
+            .collect();
+        if cells.is_empty() || (backed.is_empty() && !cross_model) {
+            return Err(LedgerError::BadRequest(format!(
+                "cannot mark {theory_id} {status}: needs a scored treatment run and a scored control in the same (benchmark, model family) cell; \
+                 a cross-model theory must cite its scored comparison in status_log.comparison"
+            )));
+        }
+        if status == "accepted"
+            && !cross_model
+            && !backed.iter().any(|c| beats_control(c))
+        {
+            return Err(LedgerError::BadRequest(format!(
+                "cannot accept {theory_id}: no benchmark cell beats its control baseline (delta <= 0 or too few runs to compare, in all {} cell(s))",
+                backed.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Anyone submits a theory against a question (multi-user); `question_id` becomes its first link. Wraps
+    /// `create_theory` but never updates: an existing id is refused with already_exists, a missing question with
+    /// unknown_question. Authenticated, the caller is recorded as its submitter.
+    pub async fn submit_theory_as(&self, req: SubmitTheoryReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(req.question_id.trim(), "Q");
+        if qid.is_empty() {
+            return Err(LedgerError::BadRequest("question_id is required".into()));
+        }
+        let tid = crate::db::normalize_id_case(req.theory_id.trim(), "TH-");
+        if !tid.is_empty()
+            && !tid.eq_ignore_ascii_case("auto")
+            && self.db.get_theory(&tid)?.is_some()
+        {
+            let by = self.db.theory_submitted_by(&tid)?;
+            return Ok(refused(
+                "already_exists",
+                format!("{tid} exists, submitted by {}", by.as_deref().unwrap_or("nobody on record")),
+                json!({ "theory_id": tid }),
+            ));
+        }
+        if self.db.get_question(&qid)?.is_none() {
+            return Ok(refused("unknown_question", format!("no question {qid}"), json!({ "question_id": qid })));
+        }
+        let mut out = self
+            .create_theory_as(
+                CreateTheoryReq {
+                    owner_question_id: Some(qid.clone()),
+                    tool_mediated: None,
+                    theory_id: tid,
+                    name: req.name,
+                    hypothesis: req.hypothesis,
+                    status: None,
+                    reference_url: req.reference_url,
+                    reference_citation: req.reference_citation,
+                    relevant_benchmarks: Vec::new(),
+                    overwrite: false,
+                    status_log: None,
+                    scope: None,
+                },
+                caller,
+            )
+            .await?;
+        let theory_id = out["theory_id"].as_str().unwrap_or_default().to_string();
+        if let Some(who) = caller {
+            self.db.set_theory_submitted_by(&theory_id, who)?;
+        }
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        out["question_id"] = json!(qid);
+        out["submitted_by"] = json!(self.db.theory_submitted_by(&theory_id)?);
+        Ok(out)
+    }
+
+    pub async fn create_theory(&self, req: CreateTheoryReq) -> LedgerResult<Value> {
+        self.create_theory_as(req, None).await
+    }
+
+    /// `create_theory` on behalf of `caller` (None: unauthenticated, single-user). The caller is only the default
+    /// author of the status-change log.
+    pub async fn create_theory_as(&self, req: CreateTheoryReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if req.name.trim().is_empty() {
+            return Err(LedgerError::BadRequest("name is required".into()));
+        }
+        let id_in = req.theory_id.trim();
+        let existing = if id_in.is_empty() || id_in.eq_ignore_ascii_case("auto") {
+            None
+        } else {
+            self.db.get_theory(&crate::db::normalize_id_case(id_in, "TH-"))?
+        };
+        let new_status = match req.status.as_deref() {
+            Some(s) => canonical_theory_status(s),
+            None => existing
+                .as_ref()
+                .map(|e| canonical_theory_status(&e.status))
+                .unwrap_or_else(|| "testing".to_string()),
+        };
+        if !THEORY_STATUSES.contains(&new_status.as_str()) {
+            return Err(LedgerError::BadRequest(format!(
+                "status '{new_status}' is not one of {}",
+                THEORY_STATUSES.join(", ")
+            )));
+        }
+        let changed_from = match &existing {
+            Some(e) if canonical_theory_status(&e.status) != new_status => {
+                Some(canonical_theory_status(&e.status))
+            }
+            Some(_) => None,
+            None if new_status != "testing" => {
+                return Err(LedgerError::BadRequest(format!(
+                    "a new theory starts at status 'testing', not '{new_status}'; create it, then change its status with a status_log citing run ids"
+                )));
+            }
+            None => None,
+        };
+        if changed_from.is_some() {
+            let Some(sl) = req.status_log.as_ref().filter(|l| !l.body.trim().is_empty()) else {
+                return Err(LedgerError::BadRequest(format!(
+                    "changing status to '{new_status}' requires status_log {{author, run_ids, body}}"
+                )));
+            };
+            if sl.run_ids.is_empty() && new_status != "retired" {
+                return Err(LedgerError::BadRequest(
+                    "status_log.run_ids must cite the runs the status rests on".into(),
+                ));
+            }
+            for rid in &sl.run_ids {
+                if self.db.get_run(rid)?.is_none() {
+                    return Err(LedgerError::BadRequest(format!(
+                        "status_log cites unknown run_id: {rid}"
+                    )));
+                }
+            }
+            if new_status == "accepted" || new_status == "rejected" {
+                let scope = req.scope.clone().or(self.db.get_theory_scope(&req.theory_id)?).unwrap_or_default();
+                self.check_status_hygiene(existing.as_ref().expect("status changed on existing theory"), &new_status, sl, req.tool_mediated, &scope).await?;
+            }
+        }
+        let owner_question_id = req.owner_question_id.as_deref().map(str::trim);
+        if self.enforce_validity && (existing.is_none() || owner_question_id.is_some())
+            && owner_question_id.is_none_or(str::is_empty) {
+            return Err(LedgerError::BadRequest("owner_question_id is required".into()));
+        }
+        let mut rec = TheoryRecord {
+            owner_question_id: owner_question_id.filter(|s| !s.is_empty()).map(str::to_owned),
+            theory_id: req.theory_id.trim().to_string(),
+            tool_mediated: req.tool_mediated.unwrap_or_else(|| existing.as_ref().is_some_and(|t| t.tool_mediated)),
+            name: req.name.trim().to_string(),
+            hypothesis: req.hypothesis,
+            status: new_status.clone(),
+            reference_url: req.reference_url,
+            reference_citation: req.reference_citation,
+            created_at: now_iso8601(),
+        };
+        self.db
+            .create_or_update_theory_atomic(&mut rec, req.overwrite, req.tool_mediated)?;
+        if let (Some(from), Some(sl)) = (changed_from, req.status_log) {
+            self.db.insert_theory_log(&TheoryLogRecord {
+                log_id: format!("log-{}", Uuid::new_v4().simple()),
+                theory_id: rec.theory_id.clone(),
+                kind: "status_change".to_string(),
+                author: log_author(sl.author, caller),
+                run_ids: sl.run_ids,
+                body: format!("status {from} -> {new_status}: {}", sl.body.trim()),
+                created_at: now_iso8601(),
+            })?;
+        }
+        if let Some(mut scope) = req.scope {
+            if !self.enforce_validity {
+                scope.instrument = None;
+                scope.task_subset = None;
+                scope.smoke_counts = None;
+            }
+            scope.benchmarks.sort();
+            scope.benchmarks.dedup();
+            scope.model_families = scope.model_families.iter().map(|f| f.trim().to_ascii_lowercase()).collect();
+            scope.model_families.sort();
+            scope.model_families.dedup();
+            let before = self.db.get_theory_scope(&rec.theory_id)?.unwrap_or_default();
+            if before != scope {
+                self.db.set_theory_scope(&rec.theory_id, &scope)?;
+                let show = |s: &crate::models::TheoryScope| {
+                    if s == &crate::models::TheoryScope::default() {
+                        "all".to_string()
+                    } else {
+                        format!("benchmarks={:?} model_families={:?} instrument={:?} task_subset={:?} smoke_counts={}", s.benchmarks, s.model_families, s.instrument, s.task_subset, s.smoke_counts.unwrap_or(true))
+                    }
+                };
+                self.db.insert_theory_log(&TheoryLogRecord {
+                    log_id: format!("log-{}", Uuid::new_v4().simple()),
+                    theory_id: rec.theory_id.clone(),
+                    kind: "scope_change".to_string(),
+                    author: "ledger".to_string(),
+                    run_ids: Vec::new(),
+                    body: format!("scope {} -> {}", show(&before), show(&scope)),
+                    created_at: now_iso8601(),
+                })?;
+            }
+        }
+        let saved = self.db.get_theory(&rec.theory_id)?.unwrap_or(rec);
+        let rel = self.relevance(&saved)?;
+        self.emit(
+            "ledger.updated",
+            "",
+            json!({ "entity": "theory", "id": saved.theory_id }),
+        );
+        let mut out = json!({
+            "theory_id": saved.theory_id,
+            "owner_question_id": saved.owner_question_id,
+            "tool_mediated": saved.tool_mediated,
+            "name": saved.name,
+            "hypothesis": saved.hypothesis,
+            "status": saved.status,
+            "reference_url": saved.reference_url,
+            "reference_citation": saved.reference_citation,
+            "relevant_benchmarks": rel.benchmarks(),
+            "question_benchmarks": rel.question_benchmarks(),
+            "scope": self.db.get_theory_scope(&saved.theory_id)?.unwrap_or_default(),
+        });
+        if !req.relevant_benchmarks.is_empty() {
+            out["warnings"] = json!([RELEVANT_BENCHMARKS_RETIRED]);
+        }
+        Ok(out)
+    }
+
+    /// Deprecated no-op: a theory's benchmarks are its questions' benchmark_ids. Reports the derived
+    /// relevance and changes nothing; link or unlink benchmarks on the question (PUT /api/v1/questions/{id}/links).
+    pub fn set_theory_benchmarks(
+        &self,
+        theory_id: &str,
+        _benchmark_ids: &[String],
+    ) -> LedgerResult<Value> {
+        let th = self
+            .db
+            .get_theory(theory_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {theory_id}")))?;
+        let rel = self.relevance(&th)?;
+        Ok(json!({
+            "theory_id": th.theory_id,
+            "deprecated": true,
+            "applied": false,
+            "reason": RELEVANT_BENCHMARKS_RETIRED,
+            "relevant_benchmarks": rel.benchmarks(),
+            "question_benchmarks": rel.question_benchmarks(),
+        }))
+    }
+
+    /// A theory's CI90 confidence on its questions' linked active benchmarks for one model, or, with no model, for every
+    /// model the theory has runs for (`by_model`): never for a silently chosen default model.
+    pub async fn check_theory_confidence(
+        &self,
+        theory_id: &str,
+        model: Option<&str>,
+        question_id: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if let Some(m) = model {
+            return self.theory_confidence_one(theory_id, m, question_id).await;
+        }
+        let th = self
+            .db
+            .get_theory(theory_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {theory_id}")))?;
+        let rel = self.relevance_on(&th, question_id)?;
+        let models = self.theory_models(&th.theory_id)?;
+        let mut by_model = Vec::with_capacity(models.len());
+        for m in &models {
+            by_model.push(self.theory_confidence_one(theory_id, m, question_id).await?);
+        }
+        Ok(json!({
+            "theory_id": th.theory_id,
+            "model": null,
+            "models": models,
+            "question_benchmarks": rel.question_benchmarks(),
+            "by_model": by_model,
+        }))
+    }
+
+    async fn theory_confidence_one(
+        &self,
+        theory_id: &str,
+        model: &str,
+        question_id: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let th = self
+            .db
+            .get_theory(theory_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {theory_id}")))?;
+        let rel = self.relevance_on(&th, question_id)?;
+        let mut active = self.db.list_benchmarks(Some("active"), None)?;
+        active.retain(|b| rel.counts(&b.benchmark_id));
+
+        let mut details = Vec::new();
+        let mut confident = Vec::new();
+        let mut needs_conf = Vec::new();
+
+        for b in active {
+            let scorer = self
+                .db
+                .get_scorer(&b.benchmark_id, &b.official_scorer)?
+                .ok_or_else(|| {
+                    LedgerError::NotFound(format!(
+                        "scorer {} not registered on {}",
+                        b.official_scorer, b.benchmark_id
+                    ))
+                })?;
+            let ok_runs =
+                self.db
+                    .load_runs_with_outcomes(&b.benchmark_id, &b.current_version, model, "ok")?;
+            let ctrl_runs: Vec<_> = ok_runs
+                .iter()
+                .filter(|r| r.run.arm == "CONTROL")
+                .cloned()
+                .collect();
+            let priors = compute_priors(&ctrl_runs);
+            let score_map = self
+                .scorers
+                .score_runs_batch(&self.db, &b, &scorer, &priors, &ctrl_runs, &ok_runs)
+                .await?;
+
+            let ctrl_scored: Vec<(&RunRecord, f64)> = ok_runs
+                .iter()
+                .filter(|r| r.run.arm == "CONTROL")
+                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+                .collect();
+            let arm_scored: Vec<(&RunRecord, f64)> = ok_runs
+                .iter()
+                .filter(|r| r.run.theory_id.as_deref() == Some(th.theory_id.as_str()))
+                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+                .collect();
+            let ci = compute_ci90(&scorer.direction, &ctrl_scored, &arm_scored);
+
+            if ci.has_confidence {
+                confident.push(json!({
+                    "benchmark_id": b.benchmark_id,
+                    "verdict": ci.verdict,
+                    "delta_signed": ci.delta_signed,
+                    "ci90": ci.ci90,
+                }));
+            } else {
+                needs_conf.push(json!({
+                    "benchmark_id": b.benchmark_id,
+                    "verdict": ci.verdict,
+                    "n_treatment": ci.n_treatment,
+                }));
+            }
+
+            let mut detail = serde_json::to_value(&ci)?;
+            if let Some(obj) = detail.as_object_mut() {
+                obj.insert("benchmark_id".into(), json!(b.benchmark_id));
+                obj.insert("version".into(), json!(b.current_version));
+                obj.insert("official_scorer".into(), json!(b.official_scorer));
+                if rel.questions.is_some() {
+                    obj.insert("question_ids".into(), json!(rel.questions_for(&b.benchmark_id)));
+                }
+            }
+            details.push(detail);
+        }
+
+        // Per question: each question's view is the details on its own linked benchmarks.
+        let by_question: Vec<Value> = rel.questions.iter().flatten().map(|(q, bs)| {
+            let pick = |list: &Vec<Value>| -> Vec<Value> {
+                list.iter().filter(|v| v["benchmark_id"].as_str().is_some_and(|b| bs.iter().any(|x| x == b))).cloned().collect()
+            };
+            json!({
+                "question_id": q,
+                "benchmark_ids": bs,
+                "confident_benchmarks": pick(&confident),
+                "needs_confidence_benchmarks": pick(&needs_conf),
+            })
+        }).collect();
+
+        Ok(json!({
+            "theory_id": th.theory_id,
+            "model": model,
+            "question_benchmarks": rel.question_benchmarks(),
+            "by_question": by_question,
+            "confident_benchmarks": confident,
+            "needs_confidence_benchmarks": needs_conf,
+            "details": details,
+        }))
+    }
+
+    /// Audit the currently stored status against eligible in-scope comparisons.
+    pub async fn status_guard(&self) -> LedgerResult<Value> {
+        let mut unbacked = Vec::new();
+        let mut unassigned = Vec::new();
+        for theory in self.db.list_theories(None)? {
+            if theory.owner_question_id.is_none() { unassigned.push(theory.theory_id.clone()); }
+            let status = canonical_theory_status(&theory.status);
+            if !matches!(status.as_str(), "accepted" | "rejected") { continue; }
+            let advice = self.rule_advice(&theory.theory_id).await?;
+            let backed = advice["cells"].as_array().is_some_and(|cells| cells.iter().any(|cell| {
+                if !has_scored_pair(cell) || matches!(cell["verdict"].as_str(), Some("ungated" | "VOIDED")) {
+                    return false;
+                }
+                // Saturation excludes null verdicts, while explained harm still counts.
+                if status == "accepted" {
+                    beats_control(cell) && (cell["saturated"] != true || cell["verdict"] == "ACCEPT")
+                } else {
+                    cell["saturated"] != true || cell["significant_harm"] == true
+                }
+            }));
+            if !backed {
+                unbacked.push(json!({"theory_id": theory.theory_id, "current_status": status, "owner_question_id": theory.owner_question_id,
+                    "flags": advice["flags"], "reasons": advice["reasons"]}));
+            }
+        }
+        let unclassified: Vec<String> = self.db.list_benchmarks(Some("active"), None)?.into_iter()
+            .filter(|b| self.db.get_measurement_class(&b.benchmark_id).ok().flatten().is_none())
+            .map(|b| b.benchmark_id).collect();
+        Ok(json!({"unbacked": unbacked, "unassigned": unassigned, "unclassified": unclassified}))
+    }
+
+    /// Advice on the status the research rule implies for a theory (see advice.rs). Read-only.
+    pub async fn rule_advice(&self, theory_id: &str) -> LedgerResult<Value> {
+        self.rule_advice_inner(theory_id, true, None, None).await
+    }
+
+    /// `with_excluded` adds the invalid-run accounting (excluded_invalid, VOIDED cells). The status-rule
+    /// gate in set-status passes false so a VOIDED cell never counts as a cell the status rests on.
+    async fn rule_advice_inner(&self, theory_id: &str, with_excluded: bool, tool_mediated: Option<bool>, scope: Option<crate::models::TheoryScope>) -> LedgerResult<Value> {
+        let th = self
+            .db
+            .get_theory(theory_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {theory_id}")))?;
+        let mut scope = scope.or(self.db.get_theory_scope(&th.theory_id)?).unwrap_or_default();
+        if !self.enforce_validity {
+            scope.instrument = None;
+            scope.task_subset = None;
+            scope.smoke_counts = None;
+        }
+        let smoke_counts = scope.smoke_counts.unwrap_or(true);
+        let eligible = |r: &RunRecord| !self.enforce_validity || excluded_stage(r, smoke_counts).is_none();
+        let rules = self.validity_rules(&th, tool_mediated, smoke_counts)?;
+        let mut empty_tags = BTreeMap::new();
+        if self.enforce_validity {
+            empty_tags.insert("untagged".to_owned(), 0);
+            for question in self.db.list_questions(None)? {
+                empty_tags.insert(question.question_id, 0);
+            }
+        }
+        let mut stage_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut excluded_cells = Vec::new();
+        let mut cells = Vec::new();
+        let mut no_interleaved_control = Vec::new();
+        let rel = self.relevance(&th)?;
+        let mut unlinked: BTreeSet<String> = BTreeSet::new();
+        for b in self.db.list_benchmarks(None, None)? {
+            // Only the theory's questions' linked benchmarks count; runs elsewhere stay as history.
+            if !rel.counts(&b.benchmark_id) {
+                if self.db.list_runs(Some(&b.benchmark_id), None, None, None, Some(&th.theory_id), None, None)?
+                    .iter().any(|r| r.status == "ok") {
+                    unlinked.insert(b.benchmark_id.clone());
+                }
+                continue;
+            }
+            let Some(scorer) = self.db.get_scorer(&b.benchmark_id, &b.official_scorer)? else {
+                continue;
+            };
+            let runs = self.db.list_runs(Some(&b.benchmark_id), Some(&b.current_version), None, None, None, None, None)?;
+            let group = |r: &RunRecord| CellGroup::for_run(r, self.enforce_validity);
+            let is_treatment = |r: &RunRecord| r.theory_id.as_deref() == Some(&th.theory_id);
+            let groups: BTreeSet<_> = runs.iter().filter(|r| is_treatment(r)).map(&group).collect();
+            if groups.is_empty() { continue; }
+            let mut stage_ids = BTreeMap::<CellGroup, BTreeMap<&str, Vec<&str>>>::new();
+            let mut accounting = BTreeMap::<CellGroup, (BTreeMap<String, usize>, Vec<String>)>::new();
+            let mut theory_runs = Vec::new();
+            let mut inv_t: BTreeMap<CellGroup, Vec<RunRecord>> = BTreeMap::new();
+            let mut inv_c: BTreeMap<CellGroup, Vec<RunRecord>> = BTreeMap::new();
+            for r in &runs {
+                let key = group(r);
+                if !is_treatment(r) && !(r.arm == "CONTROL" && groups.contains(&key)) { continue; }
+                if let Some(stage) = excluded_stage(r, smoke_counts).filter(|_| self.enforce_validity) {
+                    *stage_counts.entry(stage.to_owned()).or_default() += 1;
+                    stage_ids.entry(key).or_default().entry(stage).or_default().push(&r.run_id);
+                } else if r.status == "ok" {
+                    if self.enforce_validity {
+                        let (counts, ids) = accounting.entry(key).or_insert_with(|| (empty_tags.clone(), Vec::new()));
+                        let question = r.tags["question"].as_str().unwrap_or("untagged");
+                        *counts.entry(question.to_owned()).or_default() += 1;
+                        ids.push(r.run_id.clone());
+                    }
+                    if is_treatment(r) { theory_runs.push(r); }
+                } else if with_excluded && r.status == "invalid" {
+                    let invalid = if is_treatment(r) { &mut inv_t } else { &mut inv_c };
+                    invalid.entry(key).or_default().push(r.clone());
+                }
+            }
+            for (key, ids) in stage_ids {
+                excluded_cells.push(json!({"benchmark_id":b.benchmark_id, "benchmark_rev":b.current_version,
+                    "model_family":key.family,"instrument":key.instrument,"task_subset":key.task_subset,"run_ids":ids}));
+            }
+            if theory_runs.is_empty() && inv_t.is_empty() {
+                continue;
+            }
+            let treatment_models: BTreeSet<_> = theory_runs.iter().map(|r| (group(r), r.model.clone())).collect();
+            let mut models: BTreeSet<_> = theory_runs.iter().map(|r| r.model.clone()).collect();
+            let mut extra_controls = BTreeSet::new();
+            if self.enforce_validity {
+                // Preserve the existing model baselines. A named control can also belong to a
+                // control-only model variant in the same family.
+                for t in &theory_runs {
+                    if let Some(id) = &t.paired_control_run_id {
+                        if let Some(c) = self.db.get_run(id)? {
+                            if c.arm == "CONTROL" && c.benchmark_id == b.benchmark_id && c.benchmark_rev == b.current_version
+                                && c.status == "ok" && eligible(&c) && group(&c) == group(t)
+                                && interleaves(t, &c) {
+                                extra_controls.insert(c.run_id);
+                                models.insert(c.model);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut outcomes = BTreeMap::<CellGroup, crate::saturation::CellOutcomes>::new();
+            let comparison_models = models.clone();
+            if self.enforce_validity {
+                // Another arm, including one on a different model variant in this family,
+                // can demonstrate that a case is attainable without joining the comparison.
+                let groups: BTreeSet<_> = theory_runs.iter().map(|r| group(r)).collect();
+                models.extend(runs.iter().filter(|r| r.status == "ok" && eligible(r) && groups.contains(&group(r))).map(|r| r.model.clone()));
+            }
+            let mut all_scores: Vec<f64> = Vec::new();
+            let mut timeouts = BTreeMap::<CellGroup, crate::advice::TimeoutCounts>::new();
+            let mut bounds_by_family = BTreeMap::<CellGroup, (f64, f64)>::new();
+            let mut by_family: BTreeMap<CellGroup, (Vec<String>, Scored, Scored, Scored)> = BTreeMap::new();
+            for model in models {
+                let ok_runs = self.db.load_runs_with_outcomes(&b.benchmark_id, &b.current_version, &model, "ok")?;
+                let full_batch = ok_runs.iter().all(|r| eligible(&r.run));
+                let mut batches = BTreeMap::<_, Vec<_>>::new();
+                for run in ok_runs.into_iter().filter(|r| eligible(&r.run)) {
+                    batches.entry(group(&run.run)).or_default().push(run);
+                }
+                let cache = (full_batch && batches.len() == 1).then_some(self.db.as_ref());
+                for (key, ok_runs) in batches {
+                    let ctrl_runs: Vec<_> = ok_runs.iter().filter(|r| r.run.arm == "CONTROL").cloned().collect();
+                    let priors = compute_priors(&ctrl_runs);
+                    let score_map = self
+                        .scorers
+                        .score_batch(cache, &b, &scorer, &priors, &ctrl_runs, &ok_runs)
+                        .await?;
+                    if self.enforce_validity {
+                        outcomes.entry(key.clone()).or_default().observe_batch(&scorer.scorer_id, &ok_runs, &score_map, priors);
+                    }
+                    if !comparison_models.contains(&model) { continue; }
+                    all_scores.extend(ok_runs.iter().filter(|r| rules.as_ref().is_none_or(|v| v.covers(&r.run)))
+                        .filter_map(|r| score_map.get(&r.run.run_id).map(|s| s.value)));
+                    let has_treatment = treatment_models.contains(&(key.clone(), model.clone()));
+                    for r in &ok_runs {
+                        if !has_treatment && !extra_controls.contains(&r.run.run_id) { continue; }
+                        let counts = timeouts.entry(key.clone()).or_default();
+                        let entry = by_family.entry(key.clone()).or_default();
+                        if entry.0.last() != Some(&model) { entry.0.push(model.clone()); }
+                        if r.run.timed_out {
+                            if r.run.arm == "CONTROL" {
+                                counts.control += 1;
+                            } else if r.run.theory_id.as_deref() == Some(&th.theory_id) {
+                                counts.treatment += 1;
+                            }
+                        }
+                        let Some(s) = score_map.get(&r.run.run_id) else { continue };
+                        if let Some(bd) = crate::scorers::score_bounds(&scorer, s) {
+                            bounds_by_family.entry(key.clone()).or_insert(bd);
+                        }
+                        if r.run.arm == "CONTROL" {
+                            entry.1.push((r.run.clone(), s.value));
+                        } else if r.run.theory_id.as_deref() == Some(th.theory_id.as_str()) {
+                            entry.2.push((r.run.clone(), s.value));
+                        } else if r.run.theory_id.as_deref() == Some("TH-116") {
+                            entry.3.push((r.run.clone(), s.value));
+                        }
+                    }
+                }
+            }
+            let delta_min_spec = self.db.get_delta_min(&b.benchmark_id)?;
+            let (delta_min_mode, _, _) = self.db.get_delta_min_meta(&b.benchmark_id)?;
+            let engine = self.db.get_inference_engine(&b.benchmark_id)?;
+            all_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let granularity = all_scores
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d > 1e-9)
+                .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |x| x.min(d))));
+            for (family, runs) in &inv_t {
+                timeouts.entry(family.clone()).or_default().treatment += runs.iter().filter(|r| r.timed_out).count();
+            }
+            for (family, runs) in &inv_c {
+                timeouts.entry(family.clone()).or_default().control += runs.iter().filter(|r| r.timed_out).count();
+            }
+            let excluded_for = |family: &CellGroup| -> Option<crate::advice::Excluded> {
+                let t = inv_t.get(family).map_or(&[][..], |v| v.as_slice());
+                let c = inv_c.get(family).map_or(&[][..], |v| v.as_slice());
+                crate::advice::Excluded::from_runs(t, c)
+            };
+            // Families whose only treatment runs are invalid become VOIDED cells (no stats).
+            let voided_families: Vec<CellGroup> = inv_t
+                .keys()
+                .filter(|f| by_family.get(*f).is_none_or(|(_, _, arm, _)| arm.is_empty()))
+                .cloned()
+                .collect();
+            if !voided_families.is_empty() {
+                let ok_ctrl: Vec<_> = runs.iter().filter(|r| r.arm == "CONTROL" && r.status == "ok" && eligible(r)).collect();
+                for family in voided_families {
+                    let models: BTreeSet<String> = inv_t[&family].iter().map(|r| r.model.clone()).collect();
+                    let n_ctrl = ok_ctrl.iter().filter(|r| group(r) == family).count();
+                    let mut timed_out = timeouts.get(&family).copied().unwrap_or_default();
+                    timed_out.control = inv_c.get(&family).map_or(0, |runs| runs.iter().filter(|r| r.timed_out).count())
+                        + ok_ctrl.iter().filter(|r| r.timed_out && group(r) == family).count();
+                    let (question_tags, run_ids) = accounting.remove(&family).unwrap_or_else(|| (empty_tags.clone(), Vec::new()));
+                    cells.push(crate::advice::CellIn {
+                        engine: engine.clone(), inference: None, cliffs_delta: None,
+                        question_tags, run_ids,
+                        interleaving: self.enforce_validity.then_some(crate::advice::Interleaving::Missing),
+                        timed_out,
+                        benchmark_id: b.benchmark_id.clone(),
+                        family: family.family.clone(),
+                        benchmark_rev: b.current_version.clone(),
+                        instrument: family.instrument.clone(),
+                        task_subset: family.task_subset.clone(),
+                        models: models.into_iter().collect(),
+                        delta_min: delta_min_spec,
+                        delta_min_mode: delta_min_mode.clone(),
+                        delta_min_spec,
+                        attainable_ceiling: None, headroom: None,
+                        // only the count is reported for a VOIDED cell: ok controls, no stats
+                        ctrl_vals: vec![0.0; n_ctrl],
+                        arm_vals: Vec::new(),
+                        granularity,
+                        ci: voided_ci(n_ctrl),
+                        bon2: None,
+                        excluded: excluded_for(&family),
+                        voided: true,
+                        ungated: false, ungated_detail: None, legacy: false, mechanism: false,
+                        bounds: None,
+                    });
+                }
+            }
+            for (family, (models, mut ctrl, mut arm, mut bon2)) in by_family {
+                if arm.is_empty() {
+                    continue;
+                }
+                let mut interleaving = None;
+                let mut ungated_detail = None;
+                if let Some(v) = &rules {
+                    let n_control = ctrl.len();
+                    let n_treatment = arm.len();
+                    let before = (arm.clone(), ctrl.clone());
+                    let (decision, unmatched) = select_interleaved(&mut arm, &mut ctrl, v);
+                    if arm.is_empty() && unmatched.len() < n_treatment {
+                        ungated_detail = Some(v.ungated_detail(&before.0, &before.1, &unmatched));
+                    }
+                    interleaving = Some(decision);
+                    if !unmatched.is_empty() {
+                        no_interleaved_control.push(json!({
+                            "benchmark_id": b.benchmark_id, "model_family": family.family, "interleaved": false,
+                            "benchmark_rev": b.current_version, "instrument": family.instrument, "task_subset": family.task_subset,
+                            "n_treatment": unmatched.len(), "n_control": n_control, "treatment_run_ids": unmatched,
+                        }));
+                        if unmatched.len() == n_treatment { continue; }
+                    }
+                    bon2.retain(|(r, _)| v.covers(r));
+                }
+                let ungated = arm.is_empty();
+                let legacy = rules.as_ref().is_some_and(|v| ctrl.iter().chain(&arm).any(|(r, _)| v.legacy(r)));
+                let mechanism = rules.as_ref().is_none_or(|v| ctrl.iter().chain(&arm).any(|(r, _)| v.mechanism_runs.contains(&r.run_id)));
+                let ctrl_refs: Vec<(&RunRecord, f64)> = ctrl.iter().map(|(r, v)| (r, *v)).collect();
+                let arm_refs: Vec<(&RunRecord, f64)> = arm.iter().map(|(r, v)| (r, *v)).collect();
+                let bon2_refs: Vec<(&RunRecord, f64)> = bon2.iter().map(|(r, v)| (r, *v)).collect();
+                let mut ci = compute_ci90(&scorer.direction, &ctrl_refs, &arm_refs);
+                let ctrl_vals_v: Vec<f64> = ctrl.iter().map(|(_, v)| *v).collect();
+                let arm_vals_v: Vec<f64> = arm.iter().map(|(_, v)| *v).collect();
+                let sign = if scorer.direction == "lower" { -1.0 } else { 1.0 };
+                let inference = crate::inference::run(&engine, &arm_vals_v, &ctrl_vals_v, sign);
+                if let Some(inf) = &inference {
+                    ci.delta_signed = Some(r4(inf.effect));
+                    ci.ci90 = Some([r4(inf.ci90[0]), r4(inf.ci90[1])]);
+                    ci.method = Some(inf.method.to_string());
+                    ci.df = None;
+                    ci.verdict = if inf.ci90[0] > 0.0 { "SIGNIFICANT_GAIN" } else if inf.ci90[1] < 0.0 { "SIGNIFICANT_HARM" } else { "NOISE" }.to_string();
+                    ci.has_confidence = ci.verdict != "NOISE";
+                }
+                let cliffs = (!ctrl_vals_v.is_empty() && !arm_vals_v.is_empty()).then(|| sign * crate::inference::cliffs_delta(&arm_vals_v, &ctrl_vals_v));
+                let bon2_ci = (!bon2_refs.is_empty() && th.theory_id != "TH-116")
+                    .then(|| compute_ci90(&scorer.direction, &bon2_refs, &arm_refs));
+                // A relative delta_min is a fraction of this cell's CONTROL median (multiplicative scorers).
+                let ctrl_median = median(&ctrl.iter().map(|(_, v)| *v).collect::<Vec<_>>());
+                let delta_min = match (delta_min_spec, delta_min_mode.as_str()) {
+                    (Some(f), "relative") if !ctrl.is_empty() => Some(f * ctrl_median.abs()),
+                    (s, _) => s,
+                };
+                let attainable_ceiling = outcomes.get(&family).and_then(|o| o.ceiling(&scorer.scorer_id));
+                let headroom = attainable_ceiling.filter(|_| !ctrl.is_empty()).map(|best| {
+                    let control_mean = ctrl.iter().map(|(_, value)| value).sum::<f64>() / ctrl.len() as f64;
+                    if scorer.direction == "lower" { control_mean - best } else { best - control_mean }
+                });
+                let excluded = excluded_for(&family);
+                let timed_out = timeouts.get(&family).copied().unwrap_or_default();
+                let (question_tags, run_ids) = accounting.remove(&family).unwrap_or_default();
+                let cell_bounds = bounds_by_family.get(&family).copied();
+                cells.push(crate::advice::CellIn {
+                    engine: engine.clone(), inference, cliffs_delta: cliffs,
+                    question_tags, run_ids,
+                    benchmark_id: b.benchmark_id.clone(),
+                    family: family.family,
+                    benchmark_rev: b.current_version.clone(),
+                    instrument: family.instrument,
+                    task_subset: family.task_subset,
+                    models,
+                    attainable_ceiling, headroom,
+                    delta_min,
+                    delta_min_mode: delta_min_mode.clone(),
+                    delta_min_spec,
+                    ctrl_vals: ctrl.iter().map(|(_, v)| *v).collect(),
+                    arm_vals: arm.iter().map(|(_, v)| *v).collect(),
+                    granularity,
+                    ci,
+                    bon2: bon2_ci,
+                    excluded,
+                    timed_out,
+                    voided: false,
+                    ungated, ungated_detail, legacy, mechanism, interleaving,
+                    bounds: cell_bounds,
+                });
+            }
+        }
+        let mut out = crate::advice::evaluate(&th.theory_id, &th.status, th.theory_id == "TH-116", &scope, cells, self.enforce_validity);
+        out["question_benchmarks"] = rel.question_benchmarks();
+        out["unlinked_benchmarks"] = json!(unlinked);
+        if self.enforce_validity {
+            out["owner_question_id"] = json!(th.owner_question_id);
+            out["no_interleaved_control"] = json!(no_interleaved_control);
+            out["excluded_stage"] = json!({
+                "screener": stage_counts.get("screener").copied().unwrap_or_default(),
+                "pilot": stage_counts.get("pilot").copied().unwrap_or_default(),
+                "smoke": stage_counts.get("smoke").copied().unwrap_or_default(),
+                "cells": excluded_cells,
+            });
+        }
+        let cur = canonical_theory_status(&th.status);
+        let backed = out["cells"].as_array().is_some_and(|cs| {
+            cs.iter().any(|c| c["n_treatment"].as_u64().unwrap_or(0) > 0 && c["n_control"].as_u64().unwrap_or(0) > 0)
+        });
+        if (cur == "accepted" || cur == "rejected") && !backed {
+            if let Some(flags) = out["flags"].as_array_mut() {
+                flags.push(json!(format!(
+                    "status '{cur}' has no scored treatment + control cell behind it (a cross-model comparison must be cited in the status log)"
+                )));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn attach_theory_log(
+        &self,
+        theory_id: &str,
+        req: AttachTheoryLogReq,
+    ) -> LedgerResult<Value> {
+        self.attach_theory_log_as(theory_id, req, None)
+    }
+
+    /// `attach_theory_log` on behalf of `caller`, the default author (None: unauthenticated, "analyst").
+    pub fn attach_theory_log_as(
+        &self,
+        theory_id: &str,
+        req: AttachTheoryLogReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if self.db.get_theory(theory_id)?.is_none() {
+            return Err(LedgerError::NotFound(format!(
+                "unknown theory: {theory_id}"
+            )));
+        }
+        if req.body.trim().is_empty() {
+            return Err(LedgerError::BadRequest("body is required".into()));
+        }
+        let log = TheoryLogRecord {
+            log_id: format!("log-{}", Uuid::new_v4().simple()),
+            theory_id: theory_id.to_string(),
+            kind: req.kind,
+            author: log_author(req.author, caller),
+            run_ids: req.run_ids,
+            body: req.body,
+            created_at: now_iso8601(),
+        };
+        self.db.insert_theory_log(&log)?;
+        Ok(serde_json::to_value(&log)?)
+    }
+
+    pub async fn get_theory_results(
+        &self,
+        theory_id: &str,
+        model: Option<&str>,
+        question_id: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let th = self
+            .db
+            .get_theory(theory_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {theory_id}")))?;
+        let rel = self.relevance_on(&th, question_id)?;
+        let logs = self.db.list_theory_logs(theory_id)?;
+        let confidence = self.check_theory_confidence(theory_id, model, question_id).await?;
+        // `runs` is the theory's full history; `counted_run_ids` are the ok runs on its questions' linked
+        // benchmarks, the only ones that count toward its score (invalid runs never count).
+        let runs = self
+            .db
+            .list_runs(None, None, model, None, Some(theory_id), None, None)?;
+        let counted: Vec<&str> = runs.iter().filter(|r| r.status == "ok" && rel.counts(&r.benchmark_id)).map(|r| r.run_id.as_str()).collect();
+        // No model: the confidence answers per model (by_model) and `models` names every model the theory has runs for.
+        let models = match model {
+            Some(m) => vec![m.to_string()],
+            None => self.theory_models(theory_id)?,
+        };
+        Ok(json!({
+            "theory": th,
+            "models": models,
+            "logs": logs,
+            "question_benchmarks": rel.question_benchmarks(),
+            "confidence": confidence,
+            "counted_run_ids": counted,
+            "runs": runs,
+        }))
+    }
+
+    // --- Runs & High-Resolution Outcomes ---
+
+    pub fn record_run(&self, req: RecordRunReq) -> LedgerResult<Value> {
+        Ok(self.write_run(req, None)?.expect("record_run upserts"))
+    }
+
+    /// `record_run` on behalf of `caller`: a signed-in caller (a runner token acts as its minter) is recorded as the
+    /// run's submitter when the run has none yet. None (auth off) records as before.
+    pub fn record_run_as(&self, req: RecordRunReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let out = self.record_run(req)?;
+        if let (Some(who), Some(run_id)) = (caller, out["run_id"].as_str()) {
+            self.db.set_run_submitter(run_id, who)?;
+        }
+        Ok(out)
+    }
+
+    /// record_run's body. With a submission (submit_run) the run's provenance is written in the same transaction, an
+    /// existing run id answers None (already_exists) and tags.question is not required (a supplied one is checked).
+    fn write_run(&self, req: RecordRunReq, sub: Option<&RunProvenance>) -> LedgerResult<Option<Value>> {
+        if self.enforce_validity && req.tags.get("stage").is_some_and(|stage|
+            !matches!(stage.as_str(), Some("screener" | "pilot" | "smoke" | "scored"))) {
+            return Err(LedgerError::BadRequest("tags.stage must be screener, pilot, smoke or scored".into()));
+        }
+        if req.arm.trim().is_empty() {
+            return Err(LedgerError::BadRequest("arm is required".into()));
+        }
+        let b = self
+            .db
+            .get_benchmark(&req.benchmark_id)?
+            .ok_or_else(|| {
+                LedgerError::NotFound(format!("unknown benchmark: {}", req.benchmark_id))
+            })?;
+        let (run_status, cause) = checked_run(&req.status, req.cause.as_deref(), req.analysis_ref.as_deref())?;
+        let now = now_iso8601();
+        let completed_at = if run_status == "running" {
+            None
+        } else {
+            Some(now.clone())
+        };
+        if self.enforce_validity {
+            match req.tags.get("question") {
+                None if self.require_run_question && sub.is_none() => return Err(LedgerError::BadRequest("tags.question is required".into())),
+                Some(value) => {
+                    let known = match value.as_str() {
+                        Some(id) => self.db.get_question(id)?.is_some(),
+                        None => false,
+                    };
+                    if !known {
+                        return Err(LedgerError::BadRequest(format!("unknown tags.question: {value}")));
+                    }
+                }
+                None => {}
+            }
+        }
+        let mut rec = RunRecord {
+            run_id: req.run_id.clone(),
+            benchmark_id: b.benchmark_id.clone(),
+            benchmark_rev: req.benchmark_rev.unwrap_or(b.current_version),
+            arm: req.arm.clone(),
+            theory_id: req.theory_id.clone(),
+            model: req.model.clone(),
+            wave: req.wave,
+            status: run_status.clone(),
+            failure_reason: req.failure_reason,
+            failure_category: req.failure_category,
+            cause: cause.map(str::to_owned),
+            analysis_ref: req.analysis_ref,
+            timed_out: req.timed_out || req.status.trim().eq_ignore_ascii_case("timeout"),
+            tokens: req.tokens,
+            agent_time_s: req.agent_time_s,
+            paired_control_run_id: req.paired_control_run_id,
+            evidence_path: req.evidence_path.filter(|p| !p.trim().is_empty()),
+            tags: req.tags,
+            created_at: now,
+            completed_at,
+            submitted_by: None,
+            submitted_by_name: None,
+        };
+        let count = match sub {
+            None => self.db.allocate_and_upsert_run_with_outcomes(&mut rec, &req.outcomes, req.overwrite)?,
+            Some(p) => match self.db.insert_submitted_run(&mut rec, &req.outcomes, p)? {
+                Some(n) => n,
+                None => return Ok(None),
+            },
+        };
+
+        if self.enforce_validity && rec.tags.get("question").is_none() {
+            tracing::warn!(code = "question_required", run_id = %rec.run_id, benchmark_id = %rec.benchmark_id,
+                "accepted run without tags.question during rollout");
+        }
+        let event_name = if rec.status == "running" {
+            "run.started"
+        } else {
+            "run.completed"
+        };
+        self.emit(
+            event_name,
+            &rec.benchmark_id,
+            json!({
+                "run_id": rec.run_id,
+                "benchmark_id": rec.benchmark_id,
+                "benchmark_rev": rec.benchmark_rev,
+                "arm": rec.arm,
+                "theory_id": rec.theory_id,
+                "model": rec.model,
+                "status": rec.status,
+                "tokens": rec.tokens,
+                "agent_time_s": rec.agent_time_s,
+                "total_outcomes": count,
+            }),
+        );
+        let event_emitted: Option<&str> = Some(event_name);
+
+        Ok(Some(json!({
+            "run_id": rec.run_id,
+            "benchmark_id": rec.benchmark_id,
+            "benchmark_rev": rec.benchmark_rev,
+            "status": rec.status,
+            "cause": rec.cause,
+            "tags": rec.tags,
+            "timed_out": rec.timed_out,
+            "outcome_count": count,
+            "event_emitted": event_emitted,
+        })))
+    }
+
+    /// Anyone submits a run with the exact code it ran (multi-user). A theory run's arm is its theory; `control: true`
+    /// submits a control run (arm CONTROL, no theory). The run is complete (status ok), starts uncertified and ranks at
+    /// once; a run of a theory someone else submitted is labelled reproduced_by the caller. Refusals: already_exists
+    /// (the run id exists; never overwritten), code_not_found. Authenticated, `code_ref {repo, commit}` is required and
+    /// checked on its code host (GitHub, or a configured GitLab; `host` is folded into the recorded repo). tags.question defaults to the theory's question and is not required (a control serves every
+    /// question that links the benchmark). With auth off (None) nobody is recorded and nothing is checked.
+    pub async fn submit_run_as(&self, req: SubmitRunReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(req.benchmark_id.trim())?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {}", req.benchmark_id)))?;
+        let theory_id = req.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let theory = match (req.control, theory_id) {
+            (true, Some(_)) => return Err(LedgerError::BadRequest("a control run (control: true) takes no theory_id".into())),
+            (true, None) => None,
+            (false, None) => return Err(LedgerError::BadRequest("theory_id is required (or control: true for a control run)".into())),
+            (false, Some(tid)) => Some(
+                self.db
+                    .get_theory(&crate::db::normalize_id_case(tid, "TH-"))?
+                    .ok_or_else(|| LedgerError::NotFound(format!("unknown theory: {tid}")))?,
+            ),
+        };
+        let run_id = req.run_id.trim().to_string();
+        if !run_id.is_empty() && !run_id.eq_ignore_ascii_case("auto") && self.db.get_run(&run_id)?.is_some() {
+            return Ok(run_exists(&run_id));
+        }
+        let qualified = req.code_ref.as_ref().map(|c| c.qualified());
+        let code = qualified.as_ref().and_then(|c| c.repo_commit());
+        let host_hint = req.code_ref.as_ref().and_then(|c| c.host.as_deref());
+        if caller.is_some() {
+            let Some((repo, commit)) = code else {
+                return Err(LedgerError::BadRequest(
+                    "code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying".into(),
+                ));
+            };
+            if let Some(r) = self.code_not_found("the run", repo, Some(commit), host_hint).await? {
+                return Ok(r);
+            }
+        }
+        let theory_submitted_by = match &theory {
+            Some(t) => self.db.theory_submitted_by(&t.theory_id)?,
+            None => None,
+        };
+        let reproduced_by = match (caller, &theory) {
+            (Some(who), Some(_)) if theory_submitted_by.as_deref() != Some(who) => Some(who.to_string()),
+            _ => None,
+        };
+        let mut tags = req.tags;
+        if !tags.is_object() {
+            tags = json!({});
+        }
+        if tags.get("question").is_none()
+            && let Some(q) = theory.as_ref().and_then(|t| t.owner_question_id.clone())
+        {
+            tags["question"] = json!(q);
+        }
+        let sub = RunProvenance {
+            submitted_by: caller.map(str::to_owned),
+            code_repo: code.map(|(r, _)| r.to_owned()),
+            code_commit: code.map(|(_, c)| c.to_owned()),
+            reproduced_by: reproduced_by.clone(),
+            ..Default::default()
+        };
+        let rec = RecordRunReq {
+            run_id: run_id.clone(),
+            benchmark_id: b.benchmark_id.clone(),
+            benchmark_rev: None,
+            arm: theory.as_ref().map(|t| t.theory_id.clone()).unwrap_or_else(|| "CONTROL".to_string()),
+            theory_id: theory.as_ref().map(|t| t.theory_id.clone()),
+            model: req.model,
+            wave: None,
+            status: "ok".to_string(),
+            failure_reason: None,
+            failure_category: None,
+            cause: None,
+            analysis_ref: None,
+            timed_out: false,
+            tokens: req.tokens,
+            agent_time_s: req.agent_time_s,
+            overwrite: false,
+            paired_control_run_id: None,
+            evidence_path: None,
+            tags,
+            outcomes: req.outcomes,
+        };
+        let Some(mut out) = self.write_run(rec, Some(&sub))? else {
+            return Ok(run_exists(&run_id));
+        };
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        out["certification"] = json!("uncertified");
+        out["submitted_by"] = json!(caller);
+        if theory.is_none() {
+            out["control"] = json!(true);
+        }
+        if let Some(who) = reproduced_by {
+            out["reproduced_by"] = json!(who);
+            out["theory_submitted_by"] = json!(theory_submitted_by);
+        }
+        Ok(out)
+    }
+
+    /// The benchmark's owner certifies a run on it: an attestation (they may rerun the submitted commit, read the code
+    /// or trust the submitter); the ledger records who, when and an optional note and keeps the submitted score.
+    /// Refusals: not_owner (an authenticated caller who does not own the run's benchmark, the question owner
+    /// included), already_certified (a run is certified once). With auth off the local user certifies.
+    pub fn certify_run(&self, run_id: &str, req: CertifyRunReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let run = self
+            .db
+            .get_run(run_id.trim())?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
+        let owner = self.db.benchmark_owner(&run.benchmark_id)?.flatten();
+        if let Some(who) = caller
+            && owner.as_deref() != Some(who)
+        {
+            return Ok(refused(
+                "not_owner",
+                format!(
+                    "only the owner of {} ({}) certifies runs on it",
+                    run.benchmark_id,
+                    owner.as_deref().unwrap_or("nobody")
+                ),
+                json!({"benchmark_id": run.benchmark_id, "owner": owner, "caller": who}),
+            ));
+        }
+        let by = caller.unwrap_or(LOCAL_USER);
+        let note = req.note.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(already) = self.db.certify_run(&run.run_id, by, note)? {
+            return Ok(refused(
+                "already_certified",
+                format!("{} is already certified", run.run_id),
+                json!({"run_id": run.run_id, "certified_by": already}),
+            ));
+        }
+        self.emit("ledger.updated", &run.benchmark_id, json!({ "entity": "run_certification", "id": run.run_id }));
+        Ok(json!({
+            "ok": true,
+            "applied": true,
+            "run_id": run.run_id,
+            "certification": "certified",
+            "certified_by": by,
+            "note": note,
+        }))
+    }
+
+    pub fn append_run_outcomes(
+        &self,
+        run_id: &str,
+        outcomes: &[OutcomeRecord],
+    ) -> LedgerResult<Value> {
+        let total = self.db.append_outcomes(run_id, outcomes)?;
+        let benchmark_id = self
+            .db
+            .get_run(run_id)?
+            .map(|r| r.benchmark_id)
+            .unwrap_or_default();
+        self.emit(
+            "run.outcomes",
+            &benchmark_id,
+            json!({
+                "run_id": run_id,
+                "benchmark_id": benchmark_id,
+                "appended": outcomes.len(),
+                "total_outcomes": total,
+            }),
+        );
+        Ok(json!({
+            "run_id": run_id,
+            "appended": outcomes.len(),
+            "total_outcomes": total,
+        }))
+    }
+
+    pub fn complete_run(&self, run_id: &str, req: CompleteRunReq) -> LedgerResult<Value> {
+        let (status, cause) = checked_run(&req.status, req.cause.as_deref(), req.analysis_ref.as_deref())?;
+        // A failed run is a bad experiment: it is stored as invalid, with a reason.
+        let failure_reason = match (&status[..], req.failure_reason.as_deref().map(str::trim)) {
+            ("invalid", None | Some("")) => Some("run failed (no reason recorded)"),
+            (_, r) => r,
+        };
+        let (run, total_outcomes) = self.db.complete_run(
+            run_id,
+            &status,
+            req.tokens,
+            req.agent_time_s,
+            failure_reason,
+            req.failure_category.as_deref(),
+            cause,
+            req.analysis_ref.as_deref(),
+            req.evidence_path.as_deref().filter(|p| !p.trim().is_empty()),
+            if req.status.trim().eq_ignore_ascii_case("timeout") { Some(true) } else { req.timed_out },
+        )?;
+        self.emit(
+            "run.completed",
+            &run.benchmark_id,
+            json!({
+                "run_id": run.run_id,
+                "benchmark_id": run.benchmark_id,
+                "benchmark_rev": run.benchmark_rev,
+                "arm": run.arm,
+                "theory_id": run.theory_id,
+                "model": run.model,
+                "status": run.status,
+                "tokens": run.tokens,
+                "agent_time_s": run.agent_time_s,
+                "total_outcomes": total_outcomes,
+            }),
+        );
+        Ok(json!({
+            "run_id": run.run_id,
+            "status": run.status,
+            "cause": run.cause,
+            "timed_out": run.timed_out,
+            "total_outcomes": total_outcomes,
+            "event_emitted": "run.completed",
+        }))
+    }
+
+    pub fn set_run_evidence(&self, run_id: &str, req: SetRunEvidenceReq) -> LedgerResult<Value> {
+        if req.evidence_path.trim().is_empty() {
+            return Err(LedgerError::BadRequest("evidence_path must not be empty".into()));
+        }
+        let run = self.db.set_run_evidence(run_id, req.evidence_path.trim())?;
+        self.emit(
+            "run.updated",
+            &run.benchmark_id,
+            json!({"run_id": run.run_id, "benchmark_id": run.benchmark_id, "evidence_path": run.evidence_path}),
+        );
+        Ok(json!({"ok": true, "run": run}))
+    }
+
+    pub fn invalidate_runs(&self, req: InvalidateRunsReq) -> LedgerResult<Value> {
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return Err(LedgerError::BadRequest("reason is required".into()));
+        }
+        if req.run_ids.is_empty() && req.wave.as_deref().is_none_or(|w| w.trim().is_empty()) {
+            return Err(LedgerError::BadRequest(
+                "give run_ids or a wave (refusing to invalidate every run)".into(),
+            ));
+        }
+        let cause = invalidation_cause(req.cause.as_deref(), req.analysis_ref.as_deref())?;
+        let mut ids: Vec<String> = req.run_ids.iter().map(|s| s.trim().to_string()).collect();
+        if let Some(wave) = req.wave.as_deref().filter(|w| !w.trim().is_empty()) {
+            let status = req.status.as_deref().map(canonical_run_status);
+            for r in self.db.list_runs(
+                req.benchmark_id.as_deref(),
+                None,
+                None,
+                req.arm.as_deref(),
+                req.theory_id.as_deref(),
+                status.as_deref(),
+                Some(wave.trim()),
+            )? {
+                ids.push(r.run_id);
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        let (runs, already) = self.db.invalidate_runs(
+            &ids, reason, req.failure_category.as_deref(), cause, req.analysis_ref.as_deref(),
+        )?;
+        for run in &runs {
+            self.emit(
+                "run.updated",
+                &run.benchmark_id,
+                json!({"run_id": run.run_id, "benchmark_id": run.benchmark_id, "status": run.status}),
+            );
+        }
+        Ok(json!({
+            "invalidated": runs.iter().map(|r| r.run_id.clone()).collect::<Vec<_>>(),
+            "already_invalid": already,
+            "count": runs.len(),
+            "reason": reason,
+        }))
+    }
+
+    pub fn update_run_status(&self, run_id: &str, req: UpdateRunStatusReq) -> LedgerResult<Value> {
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return Err(LedgerError::BadRequest("reason is required".into()));
+        }
+        let (status, cause) = checked_run(&req.status, req.cause.as_deref(), req.analysis_ref.as_deref())?;
+        let run = self.db.update_run_status(
+            run_id,
+            &status,
+            reason,
+            req.failure_category.as_deref(),
+            cause,
+            req.analysis_ref.as_deref(),
+            req.status.trim().eq_ignore_ascii_case("timeout"),
+        )?;
+        self.emit(
+            "run.updated",
+            &run.benchmark_id,
+            json!({
+                "run_id": run.run_id,
+                "benchmark_id": run.benchmark_id,
+                "status": run.status,
+            }),
+        );
+        Ok(serde_json::to_value(&run)?)
+    }
+
+    pub fn query_run_outcomes(
+        &self,
+        run_id: &str,
+        status: Option<&str>,
+        split: Option<&str>,
+        category: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if self.db.get_run(run_id)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")));
+        }
+        let outcomes = self.db.query_outcomes(run_id, status, split, category)?;
+        Ok(json!({
+            "run_id": run_id,
+            "total_matching": outcomes.len(),
+            "outcomes": outcomes,
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_run(&self, run_id: &str) -> LedgerResult<Value> {
+        let run = self.db.get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
+        // The same object as the run's fields=all list row, score included.
+        let mut out = serde_json::to_value(run)?;
+        out["score"] = json!(self.db.cached_official_score(run_id)?);
+        out["code_ref"] = self.run_code_ref(run_id)?;
+        Ok(out)
+    }
+
+    /// The code a run ran, {repo, commit, url}: the repo as recorded, the commit, and the web page of that commit on its
+    /// host (null when the host is not one the ledger knows). Null when the run recorded no code.
+    fn run_code_ref(&self, run_id: &str) -> LedgerResult<Value> {
+        let code = self.db.run_provenance(run_id)?.and_then(|p| Some((p.code_repo?, p.code_commit?)));
+        Ok(match code.filter(|(r, c)| !r.trim().is_empty() && !c.trim().is_empty()) {
+            Some((repo, commit)) => json!({ "repo": repo, "commit": commit, "url": code_url(&repo, &commit, &self.code_hosts) }),
+            None => Value::Null,
+        })
+    }
+
+    /// GET /api/v1/runs and the MCP tool `list_runs`: one page of the matching runs in the requested fields,
+    /// `{runs, total, limit, offset, next, fields}`. `next` is the offset of the next page, null on the last one.
+    pub fn list_runs(&self, q: &ListRunsReq) -> LedgerResult<Value> {
+        Ok(serde_json::to_value(self.runs_page(q)?)?)
+    }
+
+    pub fn runs_page(&self, q: &ListRunsReq) -> LedgerResult<PagedList<RunList>> {
+        let fields = run_fields(q.fields.as_deref())?;
+        let order = PageOrder::parse(q.order.as_deref())
+            .map_err(|e| LedgerError::BadRequest(format!("list_runs: {e}")))?;
+        let window = PageWindow::new(q.limit, q.offset);
+        let (rows, total) = self.db.list_runs_page(q, window.limit, window.offset, order == PageOrder::Desc)?;
+        let runs = rows.into_iter().map(|(run, score)| {
+            let run_id = run.run_id.clone();
+            let mut row = serde_json::to_value(run)?;
+            row["score"] = json!(score);
+            row["code_ref"] = self.run_code_ref(&run_id)?;
+            Ok(row)
+        }).collect::<LedgerResult<Vec<_>>>()?;
+        Ok(window.finish::<RunList>(runs, total, fields))
+    }
+}
+
+pub use emcp::paging::{DEFAULT_LIMIT as RUNS_PAGE_DEFAULT, MAX_LIMIT as RUNS_PAGE_MAX};
+
+/// The fields a run list returns by default: enough to pick a run, small enough to page through.
+pub const RUN_FIELDS_COMPACT: &[&str] = &[
+    "run_id", "benchmark_id", "theory_id", "model", "arm", "status", "score", "wave", "created_at", "completed_at",
+    "submitted_by_name",
+];
+
+/// Every field a run list can return (`fields=all`): the run record plus `score`, the official scorer's last cached
+/// value. A unit test keeps it in step with `RunRecord`.
+pub const RUN_FIELDS_ALL: &[&str] = &[
+    "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "wave", "status", "failure_reason",
+    "failure_category", "cause", "analysis_ref", "timed_out", "tokens", "agent_time_s", "paired_control_run_id",
+    "evidence_path", "tags", "created_at", "completed_at", "submitted_by", "submitted_by_name", "score",
+    "code_ref",
+];
+
+pub struct RunList;
+
+impl ListSpec for RunList {
+    const ROWS: &'static str = "runs";
+    const COMPACT: &'static [&'static str] = RUN_FIELDS_COMPACT;
+    const ALL: &'static [&'static str] = RUN_FIELDS_ALL;
+    const ALWAYS: &'static [&'static str] = &["run_id"];
+}
+
+pub fn run_fields(spec: Option<&str>) -> LedgerResult<Vec<&'static str>> {
+    RunList::select(spec).map_err(|e| LedgerError::BadRequest(format!("list_runs: {e}")))
+}
+
+fn invalidation_cause<'a>(cause: Option<&'a str>, analysis: Option<&str>) -> LedgerResult<&'a str> {
+    match cause {
+        Some("instrument_defect") if analysis.is_none_or(|s| s.trim().is_empty()) => {
+            Err(LedgerError::BadRequest("instrument_defect requires analysis_ref".into()))
+        }
+        Some(c @ ("instrument_defect" | "infra_failure" | "leak" | "protocol_violation")) => Ok(c),
+        _ => Err(LedgerError::BadRequest(
+            "invalidation cause must be instrument_defect, infra_failure, leak or protocol_violation".into(),
+        )),
+    }
+}
+
+fn checked_run<'a>(raw: &str, cause: Option<&'a str>, analysis: Option<&str>) -> LedgerResult<(String, Option<&'a str>)> {
+    let status = canonical_run_status(raw);
+    if !RUN_STATUSES.contains(&status.as_str()) {
+        return Err(LedgerError::BadRequest(format!(
+            "run status '{status}' is not one of {} (failed counts as invalid)", RUN_STATUSES.join(", ")
+        )));
+    }
+    if status == "invalid" {
+        let default = raw.trim().eq_ignore_ascii_case("failed").then_some("infra_failure");
+        return Ok((status, Some(invalidation_cause(cause.or(default), analysis)?)));
+    }
+    if cause.is_some() {
+        return Err(LedgerError::BadRequest("invalidation cause requires invalid or failed status".into()));
+    }
+    Ok((if status == "timeout" { "ok".into() } else { status }, None))
+}
+
+/// Stat-free CI placeholder for a VOIDED advice cell (no ok treatment runs).
+/// Why `top_theories` leaves a ranked theory out of `top` (None: it qualifies). Reasons name the numbers behind them.
+fn top_exclusion(r: &RankedTheoryRow, only_sig: bool) -> Option<String> {
+    let ci = &r.ci;
+    let delta = ci.delta_signed.map_or("none".to_string(), |d| format!("{d:+.4}"));
+    let interval = ci.ci90.map_or("none".to_string(), |[lo, hi]| format!("[{lo:.4}, {hi:.4}]"));
+    let qualifies = if only_sig { ci.verdict == "SIGNIFICANT_GAIN" } else { ci.delta_signed.unwrap_or(0.0) > 0.0 };
+    if qualifies {
+        return None;
+    }
+    Some(match ci.verdict.as_str() {
+        "NEEDS_RUNS" => format!("needs runs: n_control {}, n_treatment {}", ci.n_control, ci.n_treatment),
+        "SIGNIFICANT_HARM" => format!("significant harm: delta {delta}, CI90 {interval}"),
+        "NOISE" if only_sig => format!("not significant: CI90 {interval} includes 0 (n_control {}, n_treatment {})", ci.n_control, ci.n_treatment),
+        v => format!("no gain: delta {delta} ({v})"),
+    })
+}
+
+fn voided_ci(n_control: usize) -> crate::models::Ci90Result {
+    crate::models::Ci90Result {
+        n_control,
+        n_treatment: 0,
+        control_mean: None,
+        treatment_mean: None,
+        delta_signed: None,
+        ci90: None,
+        df: None,
+        method: None,
+        verdict: "VOIDED".into(),
+        has_confidence: false,
+        token_ratio: None,
+        mean_agent_time_s: None,
+    }
+}
+
+/// The already_owned refusal for an existing question or benchmark id (`key` names the id field).
+fn already_owned(key: &str, id: &str, owner: Option<String>) -> Value {
+    refused(
+        "already_owned",
+        format!("{id} already exists and is owned by {}", owner.as_deref().unwrap_or("nobody")),
+        json!({ key: id, "owner": owner }),
+    )
+}
+
+/// The already_exists refusal for a submitted run whose id is taken (never overwritten).
+fn run_exists(run_id: &str) -> Value {
+    refused("already_exists", format!("run {run_id} exists"), json!({ "run_id": run_id }))
+}
+
+/// The unknown_benchmark refusal naming every benchmark id that does not exist.
+fn unknown_benchmarks(unknown: Vec<String>) -> Value {
+    refused("unknown_benchmark", format!("no benchmark {}", unknown.join(", ")), json!({ "unknown": unknown }))
+}
+
+fn check_control_type(control_type: &str) -> LedgerResult<()> {
+    if matches!(control_type, "stochastic" | "deterministic") {
+        Ok(())
+    } else {
+        Err(LedgerError::BadRequest(format!("control_type must be one of stochastic, deterministic (got {control_type})")))
+    }
+}

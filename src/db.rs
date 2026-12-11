@@ -1,0 +1,2399 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use emcp::db::{Db, DbError, DbResult, DbTx, Migration, MigrationTx, Row, Value};
+use serde_json::Value as Json;
+
+use crate::models::{
+    BenchmarkRecord, BenchmarkVersionRecord, CachedScore, LedgerError, LedgerResult, OutcomeRecord,
+    RunRecord, RunWithOutcomes, ScorerRecord, TheoryLogRecord, TheoryRecord,
+};
+
+/// Bind values for one statement, in placeholder order (bare `?`, repeated per use).
+macro_rules! args {
+    ($($e:expr),* $(,)?) => { &[$(Value::from($e)),*] };
+}
+
+pub fn now_iso8601() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    // Howard Hinnant civil_from_days algorithm for exact UTC ISO-8601
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    let sec = rem % 60;
+
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+/// The busy timeout of a ledger the standalone server or a test opens itself (the framework uses storage.busy_timeout).
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// The ledger's numbered schema migrations, registered with the framework (`AppBuilder::database_migrations`) and run
+/// by `LedgerDb::from_db`. Expand-only: blue and green colours may overlap. Step 1 is the schema every ledger had
+/// before the journal existed (idempotent on such a file); steps 2-4 are the one-time backfills keyed in
+/// `ledger_migrations`, so a ledger that already recorded a key never runs that backfill again. Step 5 gives every
+/// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
+/// is the `users` table of display names.
+pub static MIGRATIONS: [Migration; 6] = [
+    Migration::new(1, "ledger_schema", ledger_schema),
+    Migration::new(2, "legacy_run_stage", backfill_run_stage),
+    Migration::new(3, "theory_owners", backfill_theory_owners),
+    Migration::new(4, "benchmark_measurement_class", backfill_benchmark_classes),
+    Migration::new(5, "theory_benchmarks_retired", retired_theory_benchmarks),
+    Migration::new(6, "users", users_table),
+];
+
+/// Migration 6: readable names for user ids. A signed-in caller's display name (its token's `name` claim, else
+/// `email`) is recorded when it writes; reads join it and fall back to the id. Nothing here calls the identity provider.
+fn users_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )",
+        &[],
+    )?;
+    Ok(())
+}
+
+/// The ledger's tables as first created. Columns added later are in `ADDED_COLUMNS` (an older file lacks them).
+pub const TABLES: [&str; 14] = [
+    "CREATE TABLE IF NOT EXISTS benchmarks (
+        benchmark_id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        current_version TEXT NOT NULL,
+        status TEXT NOT NULL,
+        status_reason TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        official_scorer TEXT NOT NULL,
+        prior_flawed_version TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS benchmark_versions (
+        benchmark_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        status TEXT NOT NULL,
+        parent_version TEXT,
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (benchmark_id, version)
+    )",
+    "CREATE TABLE IF NOT EXISTS scorers (
+        benchmark_id TEXT NOT NULL,
+        scorer_id TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        unit TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        plugin_path TEXT,
+        floor_kind TEXT NOT NULL DEFAULT 'none',
+        floor REAL,
+        ceiling REAL,
+        PRIMARY KEY (benchmark_id, scorer_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS theories (
+        theory_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        hypothesis TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'testing',
+        reference_url TEXT NOT NULL DEFAULT '',
+        reference_citation TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS questions (
+        question_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        question TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS question_benchmarks (
+        question_id TEXT NOT NULL,
+        benchmark_id TEXT NOT NULL,
+        PRIMARY KEY (question_id, benchmark_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS question_theories (
+        question_id TEXT NOT NULL,
+        theory_id TEXT NOT NULL,
+        PRIMARY KEY (question_id, theory_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS validity_gates (
+        gate_id TEXT PRIMARY KEY,
+        record_json TEXT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS theory_logs (
+        log_id TEXT PRIMARY KEY,
+        theory_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        author TEXT NOT NULL,
+        run_ids_json TEXT NOT NULL DEFAULT '[]',
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS id_sequences (
+        name TEXT PRIMARY KEY,
+        next_val INTEGER NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS runs (
+        run_id TEXT PRIMARY KEY,
+        benchmark_id TEXT NOT NULL,
+        benchmark_rev TEXT NOT NULL,
+        arm TEXT NOT NULL,
+        theory_id TEXT,
+        model TEXT NOT NULL,
+        wave TEXT,
+        status TEXT NOT NULL,
+        failure_reason TEXT,
+        failure_category TEXT,
+        tokens INTEGER NOT NULL DEFAULT 0,
+        agent_time_s REAL NOT NULL DEFAULT 0.0,
+        paired_control_run_id TEXT,
+        evidence_path TEXT,
+        tags_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS outcomes (
+        run_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        split TEXT NOT NULL DEFAULT 'eval',
+        category TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        numeric_value REAL,
+        weight REAL,
+        duration_ms REAL,
+        error TEXT,
+        PRIMARY KEY (run_id, item_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS run_scores (
+        run_id TEXT NOT NULL,
+        scorer_id TEXT NOT NULL,
+        plugin_sha256 TEXT NOT NULL,
+        value REAL NOT NULL,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        computed_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, scorer_id, plugin_sha256)
+    )",
+    // One-time data backfills, keyed by name (the keys predate the migration journal).
+    "CREATE TABLE IF NOT EXISTS ledger_migrations (name TEXT PRIMARY KEY)",
+];
+
+/// Columns added to the tables after they were first created: (table, column, definition). Booleans are in
+/// `ADDED_FLAGS`.
+const ADDED_COLUMNS: [(&str, &str, &str); 35] = [
+    ("benchmarks", "description", "TEXT NOT NULL DEFAULT ''"),
+    ("theories", "reference_url", "TEXT NOT NULL DEFAULT ''"),
+    ("theories", "reference_citation", "TEXT NOT NULL DEFAULT ''"),
+    ("runs", "cause", "TEXT"),
+    ("scorers", "floor_kind", "TEXT NOT NULL DEFAULT 'none'"),
+    ("scorers", "floor", "REAL"),
+    ("scorers", "ceiling", "REAL"),
+    ("runs", "analysis_ref", "TEXT"),
+    ("runs", "evidence_path", "TEXT"),
+    ("benchmarks", "delta_min", "REAL"),
+    ("benchmarks", "measurement_class", "TEXT"),
+    ("benchmarks", "inference_engine", "TEXT"),
+    ("benchmarks", "control_type", "TEXT"),
+    ("theories", "scope_json", "TEXT"),
+    ("theories", "owner_question_id", "TEXT"),
+    ("benchmarks", "delta_min_mode", "TEXT"),
+    ("benchmarks", "delta_min_note", "TEXT"),
+    ("benchmarks", "delta_min_set_at", "TEXT"),
+    // Multi-user: who owns a question or benchmark; who submitted
+    // a theory or run.
+    ("questions", "owner", "TEXT"),
+    ("benchmarks", "owner", "TEXT"),
+    ("theories", "submitted_by", "TEXT"),
+    ("runs", "submitted_by", "TEXT"),
+    // The question owner's baseline (arm, model) and per-benchmark metric (NULL = the official scorer).
+    ("questions", "baseline_arm", "TEXT"),
+    ("questions", "baseline_model", "TEXT"),
+    ("question_benchmarks", "scorer_id", "TEXT"),
+    // Where the code lives: a benchmark's GitHub repo, a run's and a scorer's code ref.
+    ("benchmarks", "github_repo", "TEXT"),
+    ("runs", "code_repo", "TEXT"),
+    ("runs", "code_commit", "TEXT"),
+    ("scorers", "code_repo", "TEXT"),
+    ("scorers", "code_commit", "TEXT"),
+    ("scorers", "code_path", "TEXT"),
+    // Certification: a run is certified when certified_by is set (by the benchmark owner); uncertified otherwise.
+    ("runs", "certified_by", "TEXT"),
+    ("runs", "certified_at", "TEXT"),
+    ("runs", "certification_note", "TEXT"),
+    // A run of someone else's theory: the submitter who reproduced it.
+    ("runs", "reproduced_by", "TEXT"),
+];
+
+/// Boolean columns added after creation. A SQLite ledger created before the port declares them INTEGER (0/1); new
+/// ledgers declare BOOLEAN. Both read back through `flag`.
+const ADDED_FLAGS: [(&str, &str); 2] = [("runs", "timed_out"), ("theories", "tool_mediated")];
+
+const INDEXES: [&str; 5] = [
+    "CREATE INDEX IF NOT EXISTS idx_outcomes_run_status ON outcomes(run_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_outcomes_item_status ON outcomes(item_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_runs_bench_rev_model ON runs(benchmark_id, benchmark_rev, model, status)",
+    "CREATE INDEX IF NOT EXISTS idx_runs_theory ON runs(theory_id)",
+    "CREATE INDEX IF NOT EXISTS idx_theory_logs_theory ON theory_logs(theory_id)",
+];
+
+/// Whether `table` exists. PostgreSQL answers from information_schema; SQLite has no information_schema, so the
+/// probe fails there (a failed statement does not abort a SQLite transaction) and a zero-row select decides.
+fn has_table(tx: &DbTx, table: &str) -> DbResult<bool> {
+    match tx.query(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?",
+        args![table],
+    ) {
+        Ok(rows) => Ok(!rows.is_empty()),
+        // Unquoted on purpose: SQLite reads an unknown double-quoted name as a string literal. The names are constants.
+        Err(_) => Ok(tx.query(&format!("SELECT 1 FROM {table} LIMIT 0"), &[]).is_ok()),
+    }
+}
+
+/// Whether `table`.`column` exists (see `has_table` for how each backend answers).
+fn has_column(tx: &DbTx, table: &str, column: &str) -> DbResult<bool> {
+    match tx.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?",
+        args![table, column],
+    ) {
+        Ok(rows) => Ok(!rows.is_empty()),
+        Err(_) => Ok(tx.query(&format!("SELECT {column} FROM {table} LIMIT 0"), &[]).is_ok()),
+    }
+}
+
+/// Records a one-time backfill's key; false when a ledger already ran it.
+fn claim(tx: &DbTx, key: &str) -> DbResult<bool> {
+    Ok(tx.insert_ignore("ledger_migrations", &["name"], args![key], &["name"])? == 1)
+}
+
+/// Migration 1: the schema. On a ledger written before the journal (every table and column present) nothing changes;
+/// an older file gains the columns it lacks, as the per-start ALTERs used to do.
+fn ledger_schema(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    for sql in TABLES {
+        tx.execute(sql, &[])?;
+    }
+    for (table, column, definition) in ADDED_COLUMNS {
+        tx.add_column_if_missing(table, column, definition)?;
+    }
+    for (table, column) in ADDED_FLAGS {
+        if !has_column(tx, table, column)? {
+            tx.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT FALSE"), &[])?;
+            if column == "timed_out" {
+                // A ledger from before timed_out recorded a timeout only as its status.
+                tx.execute("UPDATE runs SET timed_out = TRUE WHERE status = 'timeout'", &[])?;
+            }
+        }
+    }
+    for sql in INDEXES {
+        tx.execute(sql, &[])?;
+    }
+    // a theory's benchmarks are its questions' benchmark_ids. A ledger still holding the per-theory list keeps
+    // its rows, unread, as theory_benchmarks_retired.
+    if has_table(tx, "theory_benchmarks")? {
+        if has_table(tx, "theory_benchmarks_retired")? {
+            tx.execute(
+                "INSERT INTO theory_benchmarks_retired (theory_id, benchmark_id)
+                 SELECT theory_id, benchmark_id FROM theory_benchmarks WHERE TRUE
+                 ON CONFLICT (theory_id, benchmark_id) DO NOTHING",
+                &[],
+            )?;
+            tx.dialect_sql("DROP TABLE theory_benchmarks", "DROP TABLE theory_benchmarks")?;
+        } else {
+            tx.dialect_sql(
+                "ALTER TABLE theory_benchmarks RENAME TO theory_benchmarks_retired",
+                "ALTER TABLE theory_benchmarks RENAME TO theory_benchmarks_retired",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Migration 5: the retired per-theory benchmark list, with the columns and key of the SQLite table step 1
+/// renames (`theory_benchmarks` as created before questions owned benchmarks). A SQLite ledger from before questions owned benchmarks already has it (step 1
+/// renamed it) and is unchanged; every other ledger, PostgreSQL included, gets it empty, so `db copy` finds the table
+/// a SQLite source holds in the target schema. Nothing reads it.
+fn retired_theory_benchmarks(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS theory_benchmarks_retired (
+        theory_id TEXT NOT NULL,
+        benchmark_id TEXT NOT NULL,
+        PRIMARY KEY (theory_id, benchmark_id)
+    )",
+        &[],
+    )?;
+    Ok(())
+}
+
+/// Migration 2 (key `legacy_run_stage`): runs of a screener or pilot wave whose tags name no stage are screeners.
+/// The tags are JSON text, so the match is in Rust; the wave match is ASCII case-insensitive, as SQLite's LIKE was.
+fn backfill_run_stage(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    if !claim(tx, "legacy_run_stage")? {
+        return Ok(());
+    }
+    let mut changed = 0;
+    for row in tx.query("SELECT run_id, wave, tags_json FROM runs WHERE wave IS NOT NULL ORDER BY run_id", &[])? {
+        let wave = row.get::<String>("wave")?.to_ascii_lowercase();
+        if !(wave.contains("screener") || wave.contains("pilot")) {
+            continue;
+        }
+        let Ok(Json::Object(mut tags)) = serde_json::from_str::<Json>(&row.get::<String>("tags_json")?) else {
+            continue;
+        };
+        if tags.contains_key("stage") {
+            continue;
+        }
+        tags.insert("stage".into(), Json::from("screener"));
+        let text = serde_json::to_string(&tags).map_err(|e| DbError::Other(e.to_string()))?;
+        changed += tx.execute("UPDATE runs SET tags_json = ? WHERE run_id = ?", args![text, row.get::<String>("run_id")?])?;
+    }
+    tracing::info!(changed, "backfilled screener run stages");
+    Ok(())
+}
+
+/// Migration 3 (key `theory_owners`): a theory linked from exactly one question is owned by it.
+fn backfill_theory_owners(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    if !claim(tx, "theory_owners")? {
+        return Ok(());
+    }
+    // The owner explicitly assigned TH-065 to Q2 despite its two question links.
+    tx.execute("UPDATE theories SET owner_question_id = 'Q2' WHERE theory_id = 'TH-065' AND owner_question_id IS NULL", &[])?;
+    tx.execute(
+        "UPDATE theories SET owner_question_id = links.question_id
+         FROM (SELECT theory_id, MIN(question_id) AS question_id
+               FROM question_theories GROUP BY theory_id HAVING COUNT(*) = 1) AS links
+         WHERE theories.theory_id = links.theory_id AND theories.owner_question_id IS NULL",
+        &[],
+    )?;
+    Ok(())
+}
+
+/// Migration 4 (key `benchmark_measurement_class`): the benchmarks whose measurement was settled with their owners
+/// (2026-12-08). Everything else stays unclassified until its owner confirms.
+fn backfill_benchmark_classes(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    if !claim(tx, "benchmark_measurement_class")? {
+        return Ok(());
+    }
+    let classes = [
+        ("binary_battery", &["scb-file_backup", "scb-dag_execution", "ircv3", "smt-uflra", "frontier-spec-ab", "bitemp-policy", "frontier-plan-engine", "mvcc-ssi"][..]),
+        ("continuous", &["algotune-burgers", "algotune-vanderpol", "algotune-vertex-cover", "fcs-189", "fcs-207", "lossy-dna"][..]),
+    ];
+    for (class, ids) in classes {
+        for id in ids {
+            tx.execute(
+                "UPDATE benchmarks SET measurement_class = ? WHERE benchmark_id = ? AND measurement_class IS NULL",
+                args![class, *id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A boolean column: BOOLEAN on PostgreSQL and on new SQLite ledgers, INTEGER 0/1 on older SQLite files (any non-zero
+/// integer is true, as rusqlite read it).
+fn flag(r: &Row, column: &str) -> DbResult<bool> {
+    match r.value(emcp::db::ColumnIndex::index(column, r)?)? {
+        Value::Bool(b) => Ok(*b),
+        Value::Integer(n) => Ok(*n != 0),
+        Value::Null => Ok(false),
+        other => Err(DbError::Other(format!("{column}: expected a boolean, found {other:?}"))),
+    }
+}
+
+/// A transaction closure's failure: the database's (the framework retries a Retryable one, found through `source`) or
+/// the ledger's own refusal, which rolls the transaction back and is returned as is.
+#[derive(Debug)]
+enum TxError {
+    Db(DbError),
+    Ledger(LedgerError),
+}
+
+impl std::fmt::Display for TxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TxError::Db(e) => write!(f, "{e}"),
+            TxError::Ledger(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for TxError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            TxError::Db(e) => Some(e),
+            TxError::Ledger(_) => None,
+        }
+    }
+}
+
+impl From<DbError> for TxError {
+    fn from(e: DbError) -> Self {
+        TxError::Db(e)
+    }
+}
+
+impl From<LedgerError> for TxError {
+    fn from(e: LedgerError) -> Self {
+        TxError::Ledger(e)
+    }
+}
+
+impl From<serde_json::Error> for TxError {
+    fn from(e: serde_json::Error) -> Self {
+        TxError::Ledger(e.into())
+    }
+}
+
+impl From<emcp_ids::portable::IdError> for TxError {
+    fn from(e: emcp_ids::portable::IdError) -> Self {
+        match e {
+            emcp_ids::portable::IdError::Database(e) => TxError::Db(e),
+            other => TxError::Ledger(other.into()),
+        }
+    }
+}
+
+impl From<TxError> for LedgerError {
+    fn from(e: TxError) -> Self {
+        match e {
+            TxError::Db(e) => e.into(),
+            TxError::Ledger(e) => e,
+        }
+    }
+}
+
+type TxResult<T> = Result<T, TxError>;
+
+fn opt<T>(tx: &DbTx, sql: &str, args: &[Value], f: impl FnOnce(&Row) -> DbResult<T>) -> DbResult<Option<T>> {
+    tx.query_optional(sql, args)?.map(|r| f(&r)).transpose()
+}
+
+fn benchmark_row(r: &Row) -> DbResult<BenchmarkRecord> {
+    Ok(BenchmarkRecord {
+        benchmark_id: r.get(0)?,
+        bench_type: r.get(1)?,
+        current_version: r.get(2)?,
+        status: r.get(3)?,
+        status_reason: r.get(4)?,
+        description: r.get(5)?,
+        official_scorer: r.get(6)?,
+        prior_flawed_version: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+        measurement_class: r.get(10)?,
+    })
+}
+
+fn scorer_row(r: &Row) -> DbResult<ScorerRecord> {
+    Ok(ScorerRecord {
+        benchmark_id: r.get(0)?,
+        scorer_id: r.get(1)?,
+        direction: r.get(2)?,
+        unit: r.get(3)?,
+        description: r.get(4)?,
+        plugin_path: r.get(5)?,
+        floor_kind: r.get(6)?,
+        floor: r.get(7)?,
+        ceiling: r.get(8)?,
+    })
+}
+
+fn theory_row(r: &Row) -> DbResult<TheoryRecord> {
+    Ok(TheoryRecord {
+        owner_question_id: r.get(8)?,
+        tool_mediated: flag(r, "tool_mediated")?,
+        theory_id: r.get(0)?,
+        name: r.get(1)?,
+        hypothesis: r.get(2)?,
+        status: r.get(3)?,
+        reference_url: r.get(4)?,
+        reference_citation: r.get(5)?,
+        created_at: r.get(6)?,
+    })
+}
+
+fn question_row(r: &Row) -> DbResult<crate::models::QuestionRecord> {
+    Ok(crate::models::QuestionRecord {
+        question_id: r.get(0)?,
+        title: r.get(1)?,
+        question: r.get(2)?,
+        status: r.get(3)?,
+        created_at: r.get(4)?,
+    })
+}
+
+fn outcome_row(r: &Row) -> DbResult<OutcomeRecord> {
+    Ok(OutcomeRecord {
+        item_id: r.get(0)?,
+        split: r.get(1)?,
+        category: r.get(2)?,
+        status: r.get(3)?,
+        numeric_value: r.get(4)?,
+        weight: r.get(5)?,
+        duration_ms: r.get(6)?,
+        error: r.get(7)?,
+    })
+}
+
+/// Upserts one outcome of `run_id`.
+fn write_outcome(tx: &DbTx, run_id: &str, o: &OutcomeRecord) -> DbResult<u64> {
+    tx.execute(
+        "INSERT INTO outcomes
+            (run_id, item_id, split, category, status, numeric_value, weight, duration_ms, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_id, item_id) DO UPDATE SET
+            split = excluded.split,
+            category = excluded.category,
+            status = excluded.status,
+            numeric_value = excluded.numeric_value,
+            weight = excluded.weight,
+            duration_ms = excluded.duration_ms,
+            error = excluded.error",
+        args![run_id, &o.item_id, &o.split, &o.category, &o.status, o.numeric_value, o.weight, o.duration_ms, o.error.as_deref()],
+    )
+}
+
+/// Drops the cached scores a write to a run invalidates: a CONTROL run's change reaches every run of its
+/// (benchmark, rev, model), because prior-dependent scorers (like jeffreys_net_bits) depend on control outcomes.
+fn invalidate_cell_scores(tx: &DbTx, benchmark_id: &str, benchmark_rev: &str, model: &str) -> DbResult<u64> {
+    tx.execute(
+        "DELETE FROM run_scores WHERE run_id IN (
+            SELECT run_id FROM runs WHERE benchmark_id = ? AND benchmark_rev = ? AND model = ?
+        )",
+        args![benchmark_id, benchmark_rev, model],
+    )
+}
+
+fn count_outcomes(tx: &DbTx, run_id: &str) -> DbResult<i64> {
+    tx.query_one("SELECT COUNT(*) FROM outcomes WHERE run_id = ?", args![run_id])?.get(0)
+}
+
+/// Upserts a run row (every column the run record carries).
+fn write_run_row(tx: &DbTx, run: &RunRecord, tags_json: &str) -> DbResult<u64> {
+    tx.execute(
+        "INSERT INTO runs
+            (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+             failure_reason, failure_category, tokens, agent_time_s, paired_control_run_id,
+             tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_id) DO UPDATE SET
+            benchmark_id = excluded.benchmark_id,
+            benchmark_rev = excluded.benchmark_rev,
+            arm = excluded.arm,
+            theory_id = excluded.theory_id,
+            model = excluded.model,
+            wave = excluded.wave,
+            status = excluded.status,
+            failure_reason = excluded.failure_reason,
+            failure_category = excluded.failure_category,
+            cause = excluded.cause,
+            analysis_ref = excluded.analysis_ref,
+            timed_out = excluded.timed_out,
+            tokens = excluded.tokens,
+            agent_time_s = excluded.agent_time_s,
+            paired_control_run_id = excluded.paired_control_run_id,
+            tags_json = excluded.tags_json,
+            completed_at = COALESCE(excluded.completed_at, runs.completed_at),
+            evidence_path = COALESCE(excluded.evidence_path, runs.evidence_path)",
+        args![
+            &run.run_id,
+            &run.benchmark_id,
+            &run.benchmark_rev,
+            &run.arm,
+            run.theory_id.as_deref(),
+            &run.model,
+            run.wave.as_deref(),
+            &run.status,
+            run.failure_reason.as_deref(),
+            run.failure_category.as_deref(),
+            run.tokens,
+            run.agent_time_s,
+            run.paired_control_run_id.as_deref(),
+            tags_json,
+            &run.created_at,
+            run.completed_at.as_deref(),
+            run.evidence_path.as_deref(),
+            run.cause.as_deref(),
+            run.analysis_ref.as_deref(),
+            run.timed_out,
+        ],
+    )
+}
+
+/// Before 2026-12-08 (UTC), as SQLite's julianday read the stored text: an ISO-8601 date or date-time with an optional
+/// zone (Z or +hh:mm); anything else is no date and never before the cutoff.
+fn before_validity_cutoff(created_at: &str) -> bool {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime};
+    let s = created_at.trim();
+    let cutoff = NaiveDate::from_ymd_opt(2026, 12, 8).and_then(|d| d.and_hms_opt(0, 0, 0)).expect("valid cutoff");
+    let utc = DateTime::parse_from_rfc3339(s)
+        .map(|t| t.naive_utc())
+        .ok()
+        .or_else(|| {
+            ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"]
+                .iter()
+                .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
+        })
+        .or_else(|| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)));
+    utc.is_some_and(|t| t < cutoff)
+}
+
+/// The ledger's data layer on the framework's portable database (SQLite or PostgreSQL, by storage.backend). Every
+/// read-modify-write is one `Db::transaction` (IMMEDIATE on SQLite, SERIALIZABLE and retried on PostgreSQL), so two
+/// colours writing one ledger see each other's commits whole.
+pub struct LedgerDb {
+    db: Db,
+    backend: &'static str,
+}
+
+impl LedgerDb {
+    /// Opens (creating it if needed) a SQLite ledger file outside the framework: the standalone server and tests.
+    pub fn open<P: AsRef<Path>>(path: P) -> LedgerResult<Self> {
+        Self::from_db(Db::open_sqlite(path.as_ref(), BUSY_TIMEOUT)?)
+    }
+
+    /// A private in-memory SQLite ledger (tests).
+    pub fn open_in_memory() -> LedgerResult<Self> {
+        Self::from_db(Db::open_sqlite(Path::new(":memory:"), BUSY_TIMEOUT)?)
+    }
+
+    /// The ledger on an open database: applies the migrations not yet in its journal (the framework already has when it
+    /// opened the database with them registered) and the per-start normalisation.
+    pub fn from_db(db: Db) -> LedgerResult<Self> {
+        db.migrate(&MIGRATIONS)?;
+        // Theory status rule (research README item 5): "confirmed" and "accepted" are one status.
+        db.execute("UPDATE theories SET status = 'accepted' WHERE status = 'confirmed'", &[])?;
+        // Db does not name its backend; only PostgreSQL has information_schema.
+        let backend = if db.query("SELECT table_name FROM information_schema.tables LIMIT 1", &[]).is_ok() { "postgres" } else { "sqlite" };
+        if backend == "postgres" {
+            // Lists sort ids and ISO-8601 timestamps with ORDER BY; SQLite compares bytes, so PostgreSQL should too.
+            let collation: Option<String> = db
+                .query_optional("SELECT datcollate FROM pg_database WHERE datname = current_database()", &[])?
+                .map(|r| r.get(0))
+                .transpose()?;
+            if let Some(c) = collation.filter(|c| !matches!(c.as_str(), "C" | "POSIX" | "C.UTF-8" | "C.utf8")) {
+                tracing::warn!(collation = %c, "the ledger's PostgreSQL database does not sort text by byte (C collation): \
+                    list order can differ from SQLite; see docs/postgres.md");
+            }
+        }
+        Ok(Self { db, backend })
+    }
+
+    /// Opens the ledger on the framework's database handle (`StartContext::open_db`). `legacy_owner` is the subject that owns
+    /// the rows written before multi-user (see `backfill_multi_user`).
+    pub fn open_app(db: Db, legacy_owner: &str) -> LedgerResult<Self> {
+        let ledger = Self::from_db(db)?;
+        ledger.backfill_multi_user(legacy_owner)?;
+        Ok(ledger)
+    }
+
+    /// "sqlite" or "postgres" (health reports it).
+    pub fn backend(&self) -> &'static str {
+        self.backend
+    }
+
+    /// The underlying database (tests and tools that seed or inspect rows through the portable API).
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    fn tx<T>(&self, f: impl FnMut(&mut DbTx<'_>) -> TxResult<T>) -> LedgerResult<T> {
+        Ok(self.db.transaction_with(f)?)
+    }
+
+    fn one<T>(&self, sql: &str, args: &[Value], f: impl FnOnce(&Row) -> DbResult<T>) -> LedgerResult<Option<T>> {
+        Ok(self.db.query_optional(sql, args)?.map(|r| f(&r)).transpose()?)
+    }
+
+    fn all<T>(&self, sql: &str, args: &[Value], f: impl FnMut(&Row) -> DbResult<T>) -> LedgerResult<Vec<T>> {
+        Ok(self.db.query(sql, args)?.iter().map(f).collect::<DbResult<Vec<T>>>()?)
+    }
+
+    /// One-time (key `multi_user_owners`): the rows that predate multi-user belong to `owner` (the owner's ruling at
+    /// the multi-user migration). Every question and benchmark is owned by `owner`, every theory and run was submitted
+    /// by `owner`, and every run that is not invalid is certified by `owner`; invalid runs stay uncertified. Existing
+    /// benchmarks keep no `github_repo` and existing runs and scorers no code ref (grandfathered). Returns whether the
+    /// backfill ran (false once the key is recorded). Not a numbered migration: the owner comes from configuration.
+    pub fn backfill_multi_user(&self, owner: &str) -> LedgerResult<bool> {
+        let now = now_iso8601();
+        let done = self.tx(|tx| {
+            if !claim(tx, "multi_user_owners")? {
+                return Ok(None);
+            }
+            let questions = tx.execute("UPDATE questions SET owner = ? WHERE owner IS NULL", args![owner])?;
+            let benchmarks = tx.execute("UPDATE benchmarks SET owner = ? WHERE owner IS NULL", args![owner])?;
+            let theories = tx.execute("UPDATE theories SET submitted_by = ? WHERE submitted_by IS NULL", args![owner])?;
+            tx.execute("UPDATE runs SET submitted_by = ? WHERE submitted_by IS NULL", args![owner])?;
+            let certified = tx.execute(
+                "UPDATE runs SET certified_by = ?, certified_at = ?,
+                        certification_note = 'certified at the multi-user migration'
+                 WHERE status != 'invalid' AND certified_by IS NULL",
+                args![owner, &now],
+            )?;
+            Ok(Some((questions, benchmarks, theories, certified)))
+        })?;
+        let Some((questions, benchmarks, theories, certified)) = done else {
+            return Ok(false);
+        };
+        tracing::info!(owner, questions, benchmarks, theories, certified, "backfilled multi-user owners");
+        Ok(true)
+    }
+
+    // --- Benchmarks ---
+
+    pub fn upsert_benchmark(
+        &self,
+        bench: &BenchmarkRecord,
+        initial_scorer: &ScorerRecord,
+    ) -> LedgerResult<()> {
+        self.tx(|tx| Ok(Self::write_benchmark(tx, bench, initial_scorer)?))
+    }
+
+    /// Records `who` as the run's submitter when it has none (a signed-in record_run).
+    pub fn set_run_submitter(&self, run_id: &str, who: &str) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute("UPDATE runs SET submitted_by = ? WHERE run_id = ? AND submitted_by IS NULL", args![who, run_id])?;
+            Ok(())
+        })
+    }
+
+    // --- Users (display names) ---
+
+    /// Records `user_id`'s display name (from a signed-in caller's token claims), replacing an older one.
+    pub fn record_user_name(&self, user_id: &str, display_name: &str) -> LedgerResult<()> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            tx.upsert(
+                "users",
+                &["user_id", "display_name", "updated_at"],
+                args![user_id, display_name, &now],
+                &["user_id"],
+                &["display_name", "updated_at"],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Every recorded display name, by user id.
+    pub fn user_names(&self) -> LedgerResult<std::collections::HashMap<String, String>> {
+        Ok(self
+            .all("SELECT user_id, display_name FROM users ORDER BY user_id", &[], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .into_iter()
+            .collect())
+    }
+
+    /// The owner of a benchmark: None when there is no such benchmark, Some(None) for one with no owner on record.
+    pub fn benchmark_owner(&self, benchmark_id: &str) -> LedgerResult<Option<Option<String>>> {
+        self.one("SELECT owner FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))
+    }
+
+    /// Creates a benchmark owned by `owner`, never overwriting: an existing id is left untouched and its owner
+    /// returned (`Some(owner)`, the caller refuses with already_owned). The check and the write are one transaction.
+    pub fn create_benchmark_owned(
+        &self,
+        bench: &BenchmarkRecord,
+        initial_scorer: &ScorerRecord,
+        owner: &str,
+        github_repo: Option<&str>,
+    ) -> LedgerResult<Option<Option<String>>> {
+        self.tx(|tx| {
+            let have: Option<Option<String>> =
+                opt(tx, "SELECT owner FROM benchmarks WHERE benchmark_id = ?", args![&bench.benchmark_id], |r| r.get(0))?;
+            if have.is_some() {
+                return Ok(have);
+            }
+            Self::write_benchmark(tx, bench, initial_scorer)?;
+            tx.execute(
+                "UPDATE benchmarks SET owner = ?, github_repo = ? WHERE benchmark_id = ?",
+                args![owner, github_repo, &bench.benchmark_id],
+            )?;
+            Ok(None)
+        })
+    }
+
+    /// The GitHub repo recorded for a benchmark (None for an unknown benchmark or one with no repo on record).
+    pub fn benchmark_github_repo(&self, benchmark_id: &str) -> LedgerResult<Option<String>> {
+        Ok(self
+            .one("SELECT github_repo FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get::<Option<String>>(0))?
+            .flatten())
+    }
+
+    pub fn set_benchmark_github_repo(&self, benchmark_id: &str, repo: &str) -> LedgerResult<()> {
+        self.db.execute("UPDATE benchmarks SET github_repo = ? WHERE benchmark_id = ?", args![repo, benchmark_id])?;
+        Ok(())
+    }
+
+    /// Records a scorer plugin's code {repo, commit, path}.
+    pub fn set_scorer_code_ref(&self, benchmark_id: &str, scorer_id: &str, code: &crate::models::CodeRef) -> LedgerResult<()> {
+        self.db.execute(
+            "UPDATE scorers SET code_repo = ?, code_commit = ?, code_path = ? WHERE benchmark_id = ? AND scorer_id = ?",
+            args![code.repo.trim(), code.commit.trim(), code.path.as_deref().map(str::trim), benchmark_id, scorer_id],
+        )?;
+        Ok(())
+    }
+
+    /// A scorer's code {repo, commit, path}, when one is on record.
+    pub fn scorer_code_ref(&self, benchmark_id: &str, scorer_id: &str) -> LedgerResult<Option<crate::models::CodeRef>> {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = self.one(
+            "SELECT code_repo, code_commit, code_path FROM scorers WHERE benchmark_id = ? AND scorer_id = ?",
+            args![benchmark_id, scorer_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok(row.and_then(|(repo, commit, path)| Some(crate::models::CodeRef { repo: repo?, commit: commit?, path, host: None })))
+    }
+
+    fn write_benchmark(tx: &DbTx, bench: &BenchmarkRecord, initial_scorer: &ScorerRecord) -> DbResult<()> {
+        tx.execute(
+            "INSERT INTO benchmarks
+                (benchmark_id, type, current_version, status, status_reason, description, official_scorer, prior_flawed_version, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(benchmark_id) DO UPDATE SET
+                type = excluded.type,
+                current_version = excluded.current_version,
+                status = excluded.status,
+                status_reason = CASE WHEN excluded.status_reason != '' THEN excluded.status_reason ELSE benchmarks.status_reason END,
+                description = CASE WHEN excluded.description != '' THEN excluded.description ELSE benchmarks.description END,
+                official_scorer = excluded.official_scorer,
+                prior_flawed_version = COALESCE(excluded.prior_flawed_version, benchmarks.prior_flawed_version),
+                updated_at = excluded.updated_at",
+            args![
+                &bench.benchmark_id,
+                &bench.bench_type,
+                &bench.current_version,
+                &bench.status,
+                &bench.status_reason,
+                &bench.description,
+                &bench.official_scorer,
+                bench.prior_flawed_version.as_deref(),
+                &bench.created_at,
+                &bench.updated_at,
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO benchmark_versions
+                (benchmark_id, version, status, parent_version, reason, created_at)
+             VALUES (?, ?, ?, NULL, ?, ?)
+             ON CONFLICT(benchmark_id, version) DO NOTHING",
+            args![
+                &bench.benchmark_id,
+                &bench.current_version,
+                &bench.status,
+                &bench.status_reason,
+                &bench.created_at,
+            ],
+        )?;
+        Self::write_scorer(tx, initial_scorer)?;
+        Ok(())
+    }
+
+    fn write_scorer(tx: &DbTx, scorer: &ScorerRecord) -> DbResult<u64> {
+        tx.execute(
+            "INSERT INTO scorers (benchmark_id, scorer_id, direction, unit, description, plugin_path, floor_kind, floor, ceiling)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(benchmark_id, scorer_id) DO UPDATE SET
+                direction = excluded.direction,
+                unit = excluded.unit,
+                description = excluded.description,
+                plugin_path = COALESCE(excluded.plugin_path, scorers.plugin_path),
+                floor_kind = excluded.floor_kind,
+                floor = excluded.floor,
+                ceiling = excluded.ceiling",
+            args![
+                &scorer.benchmark_id,
+                &scorer.scorer_id,
+                &scorer.direction,
+                &scorer.unit,
+                &scorer.description,
+                scorer.plugin_path.as_deref(),
+                &scorer.floor_kind,
+                scorer.floor,
+                scorer.ceiling,
+            ],
+        )
+    }
+
+    pub fn get_theory_scope(&self, theory_id: &str) -> LedgerResult<Option<crate::models::TheoryScope>> {
+        let raw: Option<Option<String>> =
+            self.one("SELECT scope_json FROM theories WHERE theory_id = ?", args![theory_id], |r| r.get(0))?;
+        Ok(raw.flatten().and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn set_theory_scope(&self, theory_id: &str, scope: &crate::models::TheoryScope) -> LedgerResult<()> {
+        let json = if scope == &crate::models::TheoryScope::default() {
+            None
+        } else {
+            Some(serde_json::to_string(scope)?)
+        };
+        self.db.execute("UPDATE theories SET scope_json = ? WHERE theory_id = ?", args![json, theory_id])?;
+        Ok(())
+    }
+
+    /// stochastic unless the benchmark says its control is a fixed reference program.
+    pub fn get_control_type(&self, benchmark_id: &str) -> LedgerResult<String> {
+        let v: Option<Option<String>> =
+            self.one("SELECT control_type FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+        Ok(v.flatten().unwrap_or_else(|| "stochastic".to_string()))
+    }
+
+    /// Sets one benchmark column; NotFound for an unknown benchmark.
+    fn set_benchmark_field(&self, sql: &str, value: Value, benchmark_id: &str) -> LedgerResult<()> {
+        let n = self.db.execute(sql, &[value, benchmark_id.into()])?;
+        if n == 0 {
+            return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")));
+        }
+        Ok(())
+    }
+
+    pub fn set_control_type(&self, benchmark_id: &str, control_type: &str) -> LedgerResult<()> {
+        self.set_benchmark_field("UPDATE benchmarks SET control_type = ? WHERE benchmark_id = ?", control_type.into(), benchmark_id)
+    }
+
+    /// The cell inference engine; benchmarks that never chose one use welch_t.
+    pub fn get_inference_engine(&self, benchmark_id: &str) -> LedgerResult<String> {
+        let v: Option<Option<String>> =
+            self.one("SELECT inference_engine FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+        Ok(v.flatten().unwrap_or_else(|| "welch_t".to_string()))
+    }
+
+    pub fn set_inference_engine(&self, benchmark_id: &str, engine: &str) -> LedgerResult<()> {
+        self.set_benchmark_field("UPDATE benchmarks SET inference_engine = ? WHERE benchmark_id = ?", engine.into(), benchmark_id)
+    }
+
+    pub fn get_measurement_class(&self, benchmark_id: &str) -> LedgerResult<Option<String>> {
+        let v: Option<Option<String>> =
+            self.one("SELECT measurement_class FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+        Ok(v.flatten())
+    }
+
+    pub fn set_measurement_class(&self, benchmark_id: &str, class: Option<&str>) -> LedgerResult<()> {
+        self.set_benchmark_field("UPDATE benchmarks SET measurement_class = ? WHERE benchmark_id = ?", class.into(), benchmark_id)
+    }
+
+    pub fn get_delta_min(&self, benchmark_id: &str) -> LedgerResult<Option<f64>> {
+        let v: Option<Option<f64>> =
+            self.one("SELECT delta_min FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+        Ok(v.flatten())
+    }
+
+    /// (mode, note, set_at) alongside delta_min; mode defaults to "absolute".
+    pub fn get_delta_min_meta(&self, benchmark_id: &str) -> LedgerResult<(String, Option<String>, Option<String>)> {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = self.one(
+            "SELECT delta_min_mode, delta_min_note, delta_min_set_at FROM benchmarks WHERE benchmark_id = ?",
+            args![benchmark_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let (mode, note, at) = row.unwrap_or((None, None, None));
+        Ok((mode.unwrap_or_else(|| "absolute".to_string()), note, at))
+    }
+
+    pub fn set_delta_min(
+        &self,
+        benchmark_id: &str,
+        delta_min: Option<f64>,
+        mode: &str,
+        note: Option<&str>,
+    ) -> LedgerResult<()> {
+        let n = self.db.execute(
+            "UPDATE benchmarks SET delta_min = ?, delta_min_mode = ?, delta_min_note = ?, delta_min_set_at = ?
+             WHERE benchmark_id = ?",
+            args![delta_min, mode, note, now_iso8601(), benchmark_id],
+        )?;
+        if n == 0 {
+            return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")));
+        }
+        Ok(())
+    }
+
+    pub fn get_benchmark(&self, benchmark_id: &str) -> LedgerResult<Option<BenchmarkRecord>> {
+        self.one(
+            "SELECT benchmark_id, type, current_version, status, status_reason, description, official_scorer,
+                    prior_flawed_version, created_at, updated_at, measurement_class
+             FROM benchmarks WHERE benchmark_id = ?",
+            args![benchmark_id],
+            benchmark_row,
+        )
+    }
+
+    pub fn list_benchmarks(
+        &self,
+        status: Option<&str>,
+        bench_type: Option<&str>,
+    ) -> LedgerResult<Vec<BenchmarkRecord>> {
+        self.all(
+            "SELECT benchmark_id, type, current_version, status, status_reason, description, official_scorer,
+                    prior_flawed_version, created_at, updated_at, measurement_class
+             FROM benchmarks
+             WHERE (CAST(? AS TEXT) IS NULL OR status = ?)
+               AND (CAST(? AS TEXT) IS NULL OR type = ?)
+             ORDER BY benchmark_id ASC",
+            args![status, status, bench_type, bench_type],
+            benchmark_row,
+        )
+    }
+
+    pub fn list_benchmark_versions(
+        &self,
+        benchmark_id: &str,
+    ) -> LedgerResult<Vec<BenchmarkVersionRecord>> {
+        self.all(
+            "SELECT benchmark_id, version, status, parent_version, reason, created_at
+             FROM benchmark_versions
+             WHERE benchmark_id = ?
+             ORDER BY created_at ASC, version ASC",
+            args![benchmark_id],
+            |r| {
+                Ok(BenchmarkVersionRecord {
+                    benchmark_id: r.get(0)?,
+                    version: r.get(1)?,
+                    status: r.get(2)?,
+                    parent_version: r.get(3)?,
+                    reason: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            },
+        )
+    }
+
+    pub fn set_benchmark_status(
+        &self,
+        benchmark_id: &str,
+        status: &str,
+        reason: &str,
+    ) -> LedgerResult<BenchmarkRecord> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let cur_ver: Option<String> =
+                opt(tx, "SELECT current_version FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+            let Some(cur_ver) = cur_ver else {
+                return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")).into());
+            };
+            tx.execute(
+                "UPDATE benchmarks SET status = ?, status_reason = ?, updated_at = ? WHERE benchmark_id = ?",
+                args![status, reason, &now, benchmark_id],
+            )?;
+            tx.execute(
+                "UPDATE benchmark_versions SET status = ?, reason = ? WHERE benchmark_id = ? AND version = ?",
+                args![status, reason, benchmark_id, cur_ver],
+            )?;
+            Ok(())
+        })?;
+        self.get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))
+    }
+
+    pub fn create_benchmark_version(
+        &self,
+        benchmark_id: &str,
+        version: &str,
+        reason: &str,
+    ) -> LedgerResult<(BenchmarkRecord, String)> {
+        let now = now_iso8601();
+        let prev_ver = self.tx(|tx| {
+            let prev_ver: Option<String> =
+                opt(tx, "SELECT current_version FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+            let Some(prev_ver) = prev_ver else {
+                return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")).into());
+            };
+            tx.execute(
+                "UPDATE benchmarks
+                 SET prior_flawed_version = ?,
+                     current_version = ?,
+                     status = 'active',
+                     status_reason = ?,
+                     updated_at = ?
+                 WHERE benchmark_id = ?",
+                args![&prev_ver, version, reason, &now, benchmark_id],
+            )?;
+            tx.execute(
+                "INSERT INTO benchmark_versions (benchmark_id, version, status, parent_version, reason, created_at)
+                 VALUES (?, ?, 'active', ?, ?, ?)
+                 ON CONFLICT(benchmark_id, version) DO UPDATE SET
+                    status = 'active',
+                    parent_version = excluded.parent_version,
+                    reason = excluded.reason",
+                args![benchmark_id, version, &prev_ver, reason, &now],
+            )?;
+            Ok(prev_ver)
+        })?;
+        let bench = self
+            .get_benchmark(benchmark_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+        Ok((bench, prev_ver))
+    }
+
+    // --- Scorers ---
+
+    pub fn register_scorer(&self, scorer: &ScorerRecord) -> LedgerResult<()> {
+        self.tx(|tx| Ok(Self::write_scorer(tx, scorer)?))?;
+        Ok(())
+    }
+
+    /// Every registered scorer (all benchmarks), for refreshing what each plugin now declares.
+    pub fn all_scorers(&self) -> LedgerResult<Vec<ScorerRecord>> {
+        self.all(
+            "SELECT benchmark_id, scorer_id, direction, unit, description, plugin_path, floor_kind, floor, ceiling FROM scorers
+             ORDER BY benchmark_id ASC, scorer_id ASC",
+            &[],
+            scorer_row,
+        )
+    }
+
+    pub fn list_scorers(&self, benchmark_id: &str) -> LedgerResult<Vec<ScorerRecord>> {
+        self.all(
+            "SELECT benchmark_id, scorer_id, direction, unit, description, plugin_path, floor_kind, floor, ceiling
+             FROM scorers WHERE benchmark_id = ? ORDER BY scorer_id ASC",
+            args![benchmark_id],
+            scorer_row,
+        )
+    }
+
+    pub fn get_scorer(
+        &self,
+        benchmark_id: &str,
+        scorer_id: &str,
+    ) -> LedgerResult<Option<ScorerRecord>> {
+        self.one(
+            "SELECT benchmark_id, scorer_id, direction, unit, description, plugin_path, floor_kind, floor, ceiling
+             FROM scorers WHERE benchmark_id = ? AND scorer_id = ?",
+            args![benchmark_id, scorer_id],
+            scorer_row,
+        )
+    }
+
+    pub fn set_official_scorer(&self, benchmark_id: &str, scorer_id: &str) -> LedgerResult<String> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let prev: Option<String> =
+                opt(tx, "SELECT official_scorer FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+            let Some(prev) = prev else {
+                return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")).into());
+            };
+            tx.execute(
+                "UPDATE benchmarks SET official_scorer = ?, updated_at = ? WHERE benchmark_id = ?",
+                args![scorer_id, &now, benchmark_id],
+            )?;
+            Ok(prev)
+        })
+    }
+
+    /// Runs that establish the pre-cutoff exemption for their wave and cell: created before 2026-12-08 (the date is
+    /// compared in Rust, see `before_validity_cutoff`).
+    pub fn legacy_wave_runs(&self) -> LedgerResult<Vec<RunRecord>> {
+        let runs = self.all(
+            "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                    failure_reason, failure_category, tokens, agent_time_s, paired_control_run_id, tags_json, created_at,
+                    completed_at, evidence_path, cause, analysis_ref, timed_out, runs.submitted_by,
+                    users.display_name AS submitted_by_name
+             FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
+             WHERE wave IS NOT NULL ORDER BY created_at ASC, run_id ASC",
+            &[],
+            map_run_row,
+        )?;
+        Ok(runs.into_iter().filter(|r| before_validity_cutoff(&r.created_at)).collect())
+    }
+
+    pub fn record_gate(&self, gate: &crate::models::GateRecord) -> LedgerResult<()> {
+        let inserted = self.db.execute(
+            "INSERT INTO validity_gates (gate_id, record_json) VALUES (?, ?) ON CONFLICT(gate_id) DO NOTHING",
+            args![&gate.gate_id, serde_json::to_string(gate)?],
+        )?;
+        if inserted == 0 {
+            return Err(LedgerError::Conflict(format!("gate already exists: {}", gate.gate_id)));
+        }
+        Ok(())
+    }
+
+    pub fn list_gates(&self) -> LedgerResult<Vec<crate::models::GateRecord>> {
+        let rows = self.all("SELECT record_json FROM validity_gates ORDER BY gate_id", &[], |r| r.get::<String>(0))?;
+        let mut gates = Vec::with_capacity(rows.len());
+        for row in rows {
+            gates.push(serde_json::from_str(&row)?);
+        }
+        Ok(gates)
+    }
+
+    // --- Theories & Logs ---
+
+    pub fn create_or_update_theory_atomic(
+        &self,
+        theory: &mut TheoryRecord,
+        overwrite: bool,
+        tool_mediated: Option<bool>,
+    ) -> LedgerResult<()> {
+        let req_id = normalize_id_case(theory.theory_id.trim(), "TH-");
+        let name = theory.name.clone();
+        let same = move |r: &Row| {
+            r.get::<String>(0)
+                .map(|prev| prev.trim().eq_ignore_ascii_case(name.trim()))
+                .unwrap_or(false)
+        };
+        let guard = if overwrite {
+            emcp_ids::portable::Collision::Overwrite
+        } else {
+            emcp_ids::portable::Collision::SameIdentity(&same)
+        };
+        let t = &*theory;
+        let id = self.tx(|tx| {
+            let id = emcp_ids::portable::resolve_id(
+                tx,
+                &emcp_ids::portable::SequenceTable::default(),
+                &emcp_ids::portable::Entity {
+                    sequence: "theory",
+                    format: emcp_ids::IdFormat::new("TH-").width(3),
+                    collection: "theory",
+                    lookup_sql: "SELECT name FROM theories WHERE theory_id = ?",
+                    ids_sql: "SELECT theory_id FROM theories",
+                },
+                &emcp_ids::IdRequest::from_wire(Some(&req_id)),
+                "",
+                &guard,
+            )?;
+            tx.execute(
+                "INSERT INTO theories (theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, FALSE), ?)
+                 ON CONFLICT(theory_id) DO UPDATE SET
+                    owner_question_id = COALESCE(excluded.owner_question_id, theories.owner_question_id),
+                    name = excluded.name,
+                    hypothesis = CASE WHEN excluded.hypothesis != '' THEN excluded.hypothesis ELSE theories.hypothesis END,
+                    status = excluded.status,
+                    tool_mediated = COALESCE(?, theories.tool_mediated),
+                    reference_url = CASE WHEN excluded.reference_url != '' THEN excluded.reference_url ELSE theories.reference_url END,
+                    reference_citation = CASE WHEN excluded.reference_citation != '' THEN excluded.reference_citation ELSE theories.reference_citation END",
+                args![
+                    &id,
+                    &t.name,
+                    &t.hypothesis,
+                    &t.status,
+                    &t.reference_url,
+                    &t.reference_citation,
+                    &t.created_at,
+                    tool_mediated,
+                    t.owner_question_id.as_deref(),
+                    tool_mediated,
+                ],
+            )?;
+            Ok(id)
+        })?;
+        theory.theory_id = id;
+        Ok(())
+    }
+
+    pub fn upsert_theory(&self, theory: &TheoryRecord) -> LedgerResult<()> {
+        self.db.execute(
+            "INSERT INTO theories (theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(theory_id) DO UPDATE SET
+                owner_question_id = COALESCE(excluded.owner_question_id, theories.owner_question_id),
+                name = excluded.name,
+                hypothesis = CASE WHEN excluded.hypothesis != '' THEN excluded.hypothesis ELSE theories.hypothesis END,
+                status = excluded.status,
+                tool_mediated = excluded.tool_mediated,
+                reference_url = CASE WHEN excluded.reference_url != '' THEN excluded.reference_url ELSE theories.reference_url END,
+                reference_citation = CASE WHEN excluded.reference_citation != '' THEN excluded.reference_citation ELSE theories.reference_citation END",
+            args![
+                &theory.theory_id,
+                &theory.name,
+                &theory.hypothesis,
+                &theory.status,
+                &theory.reference_url,
+                &theory.reference_citation,
+                &theory.created_at,
+                theory.tool_mediated,
+                theory.owner_question_id.as_deref(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Who submitted a theory (None for an unknown theory or one with no submitter on record).
+    pub fn theory_submitted_by(&self, theory_id: &str) -> LedgerResult<Option<String>> {
+        Ok(self
+            .one("SELECT submitted_by FROM theories WHERE theory_id = ?", args![theory_id], |r| r.get::<Option<String>>(0))?
+            .flatten())
+    }
+
+    /// Records the submitter of a theory that has none on record.
+    pub fn set_theory_submitted_by(&self, theory_id: &str, who: &str) -> LedgerResult<()> {
+        self.db.execute(
+            "UPDATE theories SET submitted_by = ? WHERE theory_id = ? AND submitted_by IS NULL",
+            args![who, theory_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_theory(&self, theory_id: &str) -> LedgerResult<Option<TheoryRecord>> {
+        self.one(
+            "SELECT theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id
+             FROM theories WHERE theory_id = ?",
+            args![theory_id],
+            theory_row,
+        )
+    }
+
+    pub fn list_theories(&self, status: Option<&str>) -> LedgerResult<Vec<TheoryRecord>> {
+        self.all(
+            "SELECT theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id
+             FROM theories
+             WHERE (CAST(? AS TEXT) IS NULL OR status = ?)
+             ORDER BY theory_id ASC",
+            args![status, status],
+            theory_row,
+        )
+    }
+
+    /// The questions on record a theory competes on: its owner question and every question listing it in theory_ids.
+    pub fn questions_of_theory(&self, theory_id: &str, owner_question_id: Option<&str>) -> LedgerResult<Vec<String>> {
+        self.all(
+            "SELECT question_id FROM questions
+             WHERE question_id = ? OR question_id IN (SELECT question_id FROM question_theories WHERE theory_id = ?)
+             ORDER BY question_id ASC",
+            args![owner_question_id, theory_id],
+            |r| r.get(0),
+        )
+    }
+
+    /// The theories competing on a question: those it lists in theory_ids and those it owns.
+    pub fn theories_of_question(&self, question_id: &str) -> LedgerResult<Vec<String>> {
+        self.all(
+            "SELECT theory_id FROM question_theories WHERE question_id = ?
+             UNION SELECT theory_id FROM theories WHERE owner_question_id = ?
+             ORDER BY 1 ASC",
+            args![question_id, question_id],
+            |r| r.get(0),
+        )
+    }
+
+    // --- Research Questions ---
+
+    pub fn create_or_update_question_atomic(
+        &self,
+        q: &mut crate::models::QuestionRecord,
+        overwrite: bool,
+    ) -> LedgerResult<()> {
+        let req_id = normalize_id_case(q.question_id.trim(), "Q");
+        let title = q.title.clone();
+        let same = move |r: &Row| {
+            r.get::<String>(0)
+                .map(|prev| prev.trim().eq_ignore_ascii_case(title.trim()))
+                .unwrap_or(false)
+        };
+        let guard = if overwrite {
+            emcp_ids::portable::Collision::Overwrite
+        } else {
+            emcp_ids::portable::Collision::SameIdentity(&same)
+        };
+        let rec = &*q;
+        let id = self.tx(|tx| {
+            let id = emcp_ids::portable::resolve_id(
+                tx,
+                &emcp_ids::portable::SequenceTable::default(),
+                &question_entity(),
+                &emcp_ids::IdRequest::from_wire(Some(&req_id)),
+                "",
+                &guard,
+            )?;
+            tx.execute(
+                "INSERT INTO questions (question_id, title, question, status, created_at)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(question_id) DO UPDATE SET
+                    title = excluded.title,
+                    question = CASE WHEN excluded.question != '' THEN excluded.question ELSE questions.question END,
+                    status = excluded.status",
+                args![&id, &rec.title, &rec.question, &rec.status, &rec.created_at],
+            )?;
+            Ok(id)
+        })?;
+        q.question_id = id;
+        Ok(())
+    }
+
+    /// Creates a question owned by `owner`, never overwriting: an existing id is left untouched and its owner returned
+    /// (`Some(owner)`, the caller refuses with already_owned). A blank id is allocated. One transaction.
+    pub fn create_question_owned(
+        &self,
+        q: &mut crate::models::QuestionRecord,
+        owner: &str,
+    ) -> LedgerResult<Option<Option<String>>> {
+        let req_id = normalize_id_case(q.question_id.trim(), "Q");
+        let rec = &*q;
+        let (id, have) = self.tx(|tx| {
+            if !req_id.is_empty() {
+                let have: Option<Option<String>> =
+                    opt(tx, "SELECT owner FROM questions WHERE question_id = ?", args![&req_id], |r| r.get(0))?;
+                if have.is_some() {
+                    return Ok((req_id.clone(), have));
+                }
+            }
+            let id = emcp_ids::portable::resolve_id(
+                tx,
+                &emcp_ids::portable::SequenceTable::default(),
+                &question_entity(),
+                &emcp_ids::IdRequest::from_wire(Some(&req_id)),
+                "",
+                &emcp_ids::portable::Collision::Overwrite,
+            )?;
+            tx.execute(
+                "INSERT INTO questions (question_id, title, question, status, created_at, owner) VALUES (?, ?, ?, ?, ?, ?)",
+                args![&id, &rec.title, &rec.question, &rec.status, &rec.created_at, owner],
+            )?;
+            Ok((id, None))
+        })?;
+        q.question_id = id;
+        Ok(have)
+    }
+
+    /// The question and benchmark ids `subject` owns, each sorted (whoami). `with_unowned` also counts the rows with no
+    /// owner on record: single-user (auth off) writes record none, and the one user owns everything.
+    pub fn owned_by(&self, subject: &str, with_unowned: bool) -> LedgerResult<(Vec<String>, Vec<String>)> {
+        Ok((
+            self.all(
+                "SELECT question_id FROM questions WHERE owner = ? OR (? AND owner IS NULL) ORDER BY question_id",
+                args![subject, with_unowned],
+                |r| r.get(0),
+            )?,
+            self.all(
+                "SELECT benchmark_id FROM benchmarks WHERE owner = ? OR (? AND owner IS NULL) ORDER BY benchmark_id",
+                args![subject, with_unowned],
+                |r| r.get(0),
+            )?,
+        ))
+    }
+
+    /// The owner of a question: None when there is no such question, Some(None) for one with no owner on record.
+    /// Whether `subject` owns the benchmark, or owns a question that links it (a runner token's gate scope).
+    /// Unowned (legacy) rows grant nothing.
+    pub fn owns_benchmark_or_linking_question(&self, subject: &str, benchmark_id: &str) -> LedgerResult<bool> {
+        let hits: Vec<String> = self.all(
+            "SELECT benchmark_id FROM benchmarks WHERE benchmark_id = ? AND owner = ?
+             UNION
+             SELECT qb.benchmark_id FROM question_benchmarks qb JOIN questions q ON q.question_id = qb.question_id
+             WHERE qb.benchmark_id = ? AND q.owner = ?",
+            args![benchmark_id, subject, benchmark_id, subject],
+            |r| r.get(0),
+        )?;
+        Ok(!hits.is_empty())
+    }
+
+    pub fn question_owner(&self, question_id: &str) -> LedgerResult<Option<Option<String>>> {
+        self.one("SELECT owner FROM questions WHERE question_id = ?", args![question_id], |r| r.get(0))
+    }
+
+    /// The ids in `ids` that name no benchmark (blank ids are ignored, as `set_question_benchmarks` ignores them).
+    pub fn missing_benchmarks(&self, ids: &[String]) -> LedgerResult<Vec<String>> {
+        let mut missing = Vec::new();
+        for id in ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            let found = self.db.query_optional("SELECT benchmark_id FROM benchmarks WHERE benchmark_id = ?", args![id])?.is_some();
+            if !found && !missing.iter().any(|m: &String| m == id) {
+                missing.push(id.to_string());
+            }
+        }
+        Ok(missing)
+    }
+
+    /// Sets the question owner's metric for one linked benchmark and, when given, the question's baseline.
+    pub fn configure_question(
+        &self,
+        question_id: &str,
+        benchmark_id: &str,
+        scorer_id: &str,
+        baseline: Option<(&str, &str)>,
+    ) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute(
+                "UPDATE question_benchmarks SET scorer_id = ? WHERE question_id = ? AND benchmark_id = ?",
+                args![scorer_id, question_id, benchmark_id],
+            )?;
+            if let Some((arm, model)) = baseline {
+                tx.execute(
+                    "UPDATE questions SET baseline_arm = ?, baseline_model = ? WHERE question_id = ?",
+                    args![arm, model, question_id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A question's baseline (arm, model) and its per-benchmark metric choices (benchmark_id -> scorer_id; a linked
+    /// benchmark with no choice is ranked by its official scorer and is absent here).
+    pub fn question_config(
+        &self,
+        question_id: &str,
+    ) -> LedgerResult<(Option<crate::models::QuestionBaseline>, std::collections::BTreeMap<String, String>)> {
+        let baseline = self
+            .one(
+                "SELECT baseline_arm, baseline_model FROM questions WHERE question_id = ?",
+                args![question_id],
+                |r| Ok((r.get::<Option<String>>(0)?, r.get::<Option<String>>(1)?)),
+            )?
+            .and_then(|(arm, model)| Some(crate::models::QuestionBaseline { arm: arm?, model: model? }));
+        let scoring = self
+            .all(
+                "SELECT benchmark_id, scorer_id FROM question_benchmarks WHERE question_id = ? AND scorer_id IS NOT NULL",
+                args![question_id],
+                |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+            )?
+            .into_iter()
+            .collect();
+        Ok((baseline, scoring))
+    }
+
+    pub fn upsert_question(&self, q: &crate::models::QuestionRecord) -> LedgerResult<()> {
+        self.db.execute(
+            "INSERT INTO questions (question_id, title, question, status, created_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(question_id) DO UPDATE SET
+                title = excluded.title,
+                question = CASE WHEN excluded.question != '' THEN excluded.question ELSE questions.question END,
+                status = excluded.status",
+            args![&q.question_id, &q.title, &q.question, &q.status, &q.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_question(&self, question_id: &str) -> LedgerResult<Option<crate::models::QuestionRecord>> {
+        self.one(
+            "SELECT question_id, title, question, status, created_at FROM questions WHERE question_id = ?",
+            args![question_id],
+            question_row,
+        )
+    }
+
+    pub fn list_questions(&self, status: Option<&str>) -> LedgerResult<Vec<crate::models::QuestionRecord>> {
+        self.all(
+            "SELECT question_id, title, question, status, created_at
+             FROM questions
+             WHERE (CAST(? AS TEXT) IS NULL OR status = ?)
+             ORDER BY question_id ASC",
+            args![status, status],
+            question_row,
+        )
+    }
+
+    /// Replaces a question's benchmarks. A benchmark that stays linked keeps the question's metric for it; one that
+    /// is dropped loses it.
+    pub fn set_question_benchmarks(&self, question_id: &str, ids: &[String]) -> LedgerResult<()> {
+        self.tx(|tx| {
+            let kept: HashMap<String, Option<String>> = tx
+                .query("SELECT benchmark_id, scorer_id FROM question_benchmarks WHERE question_id = ?", args![question_id])?
+                .iter()
+                .map(|r| Ok((r.get(0)?, r.get(1)?)))
+                .collect::<DbResult<_>>()?;
+            tx.execute("DELETE FROM question_benchmarks WHERE question_id = ?", args![question_id])?;
+            for id in ids {
+                let t = id.trim();
+                if !t.is_empty() {
+                    tx.insert_ignore(
+                        "question_benchmarks",
+                        &["question_id", "benchmark_id", "scorer_id"],
+                        args![question_id, t, kept.get(t).cloned().flatten()],
+                        &["question_id", "benchmark_id"],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_question_theories(&self, question_id: &str, ids: &[String]) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
+            for id in ids {
+                let t = id.trim();
+                if !t.is_empty() {
+                    tx.insert_ignore(
+                        "question_theories",
+                        &["question_id", "theory_id"],
+                        args![question_id, t],
+                        &["question_id", "theory_id"],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_question_benchmarks(&self, question_id: &str) -> LedgerResult<Vec<String>> {
+        self.all(
+            "SELECT benchmark_id FROM question_benchmarks WHERE question_id = ? ORDER BY benchmark_id ASC",
+            args![question_id],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn list_question_theories(&self, question_id: &str) -> LedgerResult<Vec<String>> {
+        self.all(
+            "SELECT theory_id FROM question_theories WHERE question_id = ? ORDER BY theory_id ASC",
+            args![question_id],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn insert_theory_log(&self, log: &TheoryLogRecord) -> LedgerResult<()> {
+        let run_ids_json = serde_json::to_string(&log.run_ids)?;
+        self.db.execute(
+            "INSERT INTO theory_logs (log_id, theory_id, kind, author, run_ids_json, body, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            args![&log.log_id, &log.theory_id, &log.kind, &log.author, run_ids_json, &log.body, &log.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_theory_logs(&self, theory_id: &str) -> LedgerResult<Vec<TheoryLogRecord>> {
+        self.all(
+            "SELECT log_id, theory_id, kind, author, run_ids_json, body, created_at
+             FROM theory_logs WHERE theory_id = ? ORDER BY created_at ASC, log_id ASC",
+            args![theory_id],
+            |r| {
+                let run_ids_str: String = r.get(4)?;
+                let run_ids: Vec<String> = serde_json::from_str(&run_ids_str).unwrap_or_default();
+                Ok(TheoryLogRecord {
+                    log_id: r.get(0)?,
+                    theory_id: r.get(1)?,
+                    kind: r.get(2)?,
+                    author: r.get(3)?,
+                    run_ids,
+                    body: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            },
+        )
+    }
+
+    pub fn count_theory_logs(&self, theory_id: &str) -> LedgerResult<usize> {
+        let cnt: i64 = self.db.query_one("SELECT COUNT(*) FROM theory_logs WHERE theory_id = ?", args![theory_id])?.get(0)?;
+        Ok(cnt as usize)
+    }
+
+    pub fn benchmarks_tested_by_theory(&self, theory_id: &str) -> LedgerResult<Vec<String>> {
+        self.all(
+            "SELECT DISTINCT benchmark_id FROM runs WHERE theory_id = ? ORDER BY benchmark_id ASC",
+            args![theory_id],
+            |r| r.get(0),
+        )
+    }
+
+    // --- Runs & Outcomes ---
+
+    pub fn allocate_and_upsert_run_with_outcomes(
+        &self,
+        run: &mut RunRecord,
+        outcomes: &[OutcomeRecord],
+        overwrite: bool,
+    ) -> LedgerResult<usize> {
+        Ok(self.write_run(run, outcomes, overwrite, None)?.unwrap_or_default())
+    }
+
+    /// Writes a submitted run (submit_run) with its provenance, in one transaction: an existing run id is left
+    /// untouched and None returned (the caller refuses with already_exists). Otherwise as
+    /// `allocate_and_upsert_run_with_outcomes` (a blank or "auto" id is allocated); returns the outcome count.
+    pub fn insert_submitted_run(
+        &self,
+        run: &mut RunRecord,
+        outcomes: &[OutcomeRecord],
+        sub: &crate::models::RunProvenance,
+    ) -> LedgerResult<Option<usize>> {
+        self.write_run(run, outcomes, false, Some(sub))
+    }
+
+    fn write_run(
+        &self,
+        run: &mut RunRecord,
+        outcomes: &[OutcomeRecord],
+        overwrite: bool,
+        submission: Option<&crate::models::RunProvenance>,
+    ) -> LedgerResult<Option<usize>> {
+        let slug = |s: &str| -> String {
+            s.chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                .collect::<String>()
+                .trim_matches('-')
+                .to_string()
+        };
+        let suffix = format!("-{}-{}", slug(&run.benchmark_id), slug(&run.arm));
+        let (rb, ra, rm) = (run.benchmark_id.clone(), run.arm.clone(), run.model.clone());
+        let same = move |r: &Row| {
+            match (r.get::<String>(0), r.get::<String>(1), r.get::<String>(2)) {
+                (Ok(b), Ok(a), Ok(m)) => b == rb && a == ra && m == rm,
+                _ => false,
+            }
+        };
+        let guard = if overwrite {
+            emcp_ids::portable::Collision::Overwrite
+        } else {
+            emcp_ids::portable::Collision::SameIdentity(&same)
+        };
+        let tags_json = serde_json::to_string(&run.tags)?;
+        let requested = run.run_id.trim().to_string();
+        let mut record = run.clone();
+        let written = self.tx(|tx| {
+            if submission.is_some()
+                && !requested.is_empty()
+                && !requested.eq_ignore_ascii_case("auto")
+                && tx.query_optional("SELECT run_id FROM runs WHERE run_id = ?", args![&requested])?.is_some()
+            {
+                return Ok(None);
+            }
+            record.run_id = emcp_ids::portable::resolve_id(
+                tx,
+                &emcp_ids::portable::SequenceTable::default(),
+                &emcp_ids::portable::Entity {
+                    sequence: "run",
+                    format: emcp_ids::IdFormat::new("run-").width(6),
+                    collection: "run",
+                    lookup_sql: "SELECT benchmark_id, arm, model FROM runs WHERE run_id = ?",
+                    ids_sql: "SELECT run_id FROM runs",
+                },
+                &emcp_ids::IdRequest::from_wire(Some(&requested)),
+                &suffix,
+                &guard,
+            )?;
+            write_run_row(tx, &record, &tags_json)?;
+            for o in outcomes {
+                write_outcome(tx, &record.run_id, o)?;
+            }
+            if record.arm == "CONTROL" {
+                invalidate_cell_scores(tx, &record.benchmark_id, &record.benchmark_rev, &record.model)?;
+            } else {
+                tx.execute("DELETE FROM run_scores WHERE run_id = ?", args![&record.run_id])?;
+            }
+            let count = count_outcomes(tx, &record.run_id)?;
+            if let Some(sub) = submission {
+                tx.execute(
+                    "UPDATE runs SET submitted_by = ?, code_repo = ?, code_commit = ?, reproduced_by = ? WHERE run_id = ?",
+                    args![
+                        sub.submitted_by.as_deref(),
+                        sub.code_repo.as_deref(),
+                        sub.code_commit.as_deref(),
+                        sub.reproduced_by.as_deref(),
+                        &record.run_id,
+                    ],
+                )?;
+            }
+            Ok(Some((record.run_id.clone(), count as usize)))
+        })?;
+        Ok(written.map(|(id, count)| {
+            run.run_id = id;
+            count
+        }))
+    }
+
+    /// Certifies a run as `by`, once: Ok(None) when it is now certified, Ok(Some(certifier)) when it already was (left
+    /// untouched). The check and the write are one statement; the read of an existing certifier shares its transaction.
+    pub fn certify_run(&self, run_id: &str, by: &str, note: Option<&str>) -> LedgerResult<Option<String>> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let n = tx.execute(
+                "UPDATE runs SET certified_by = ?, certified_at = ?, certification_note = ? WHERE run_id = ? AND certified_by IS NULL",
+                args![by, &now, note, run_id],
+            )?;
+            if n == 1 {
+                return Ok(None);
+            }
+            Ok(opt(tx, "SELECT certified_by FROM runs WHERE run_id = ?", args![run_id], |r| r.get::<Option<String>>(0))?.flatten())
+        })
+    }
+
+    /// Each run's certification on one benchmark: run_id -> (certified, reproduced_by). A certification belongs to the
+    /// benchmark, so it is the same in every question that includes it.
+    pub fn run_certifications(&self, benchmark_id: &str) -> LedgerResult<HashMap<String, (bool, Option<String>)>> {
+        Ok(self
+            .all(
+                "SELECT run_id, certified_by, reproduced_by FROM runs WHERE benchmark_id = ?",
+                args![benchmark_id],
+                |r| Ok((r.get::<String>(0)?, (r.get::<Option<String>>(1)?.is_some(), r.get::<Option<String>>(2)?))),
+            )?
+            .into_iter()
+            .collect())
+    }
+
+    /// Every (benchmark_id, model) pair the ledger holds runs for.
+    pub fn run_models_by_benchmark(&self) -> LedgerResult<Vec<(String, String)>> {
+        self.all("SELECT DISTINCT benchmark_id, model FROM runs ORDER BY model, benchmark_id", &[], |r| Ok((r.get(0)?, r.get(1)?)))
+    }
+
+    /// Every model the ledger holds runs for, sorted.
+    pub fn run_models(&self) -> LedgerResult<Vec<String>> {
+        self.all("SELECT DISTINCT model FROM runs ORDER BY model", &[], |r| r.get(0))
+    }
+
+    /// A run's submitter, code, reproduction label and certification (None for an unknown run).
+    pub fn run_provenance(&self, run_id: &str) -> LedgerResult<Option<crate::models::RunProvenance>> {
+        self.one(
+            "SELECT submitted_by, code_repo, code_commit, reproduced_by, certified_by, certified_at, certification_note
+             FROM runs WHERE run_id = ?",
+            args![run_id],
+            |r| {
+                Ok(crate::models::RunProvenance {
+                    submitted_by: r.get(0)?,
+                    code_repo: r.get(1)?,
+                    code_commit: r.get(2)?,
+                    reproduced_by: r.get(3)?,
+                    certified_by: r.get(4)?,
+                    certified_at: r.get(5)?,
+                    certification_note: r.get(6)?,
+                })
+            },
+        )
+    }
+
+    pub fn upsert_run_with_outcomes(
+        &self,
+        run: &RunRecord,
+        outcomes: &[OutcomeRecord],
+    ) -> LedgerResult<usize> {
+        let tags_json = serde_json::to_string(&run.tags)?;
+        let total = self.tx(|tx| {
+            write_run_row(tx, run, &tags_json)?;
+            for o in outcomes {
+                write_outcome(tx, &run.run_id, o)?;
+            }
+            // Invalidate cached scores for this run; if CONTROL, invalidate all runs on this (benchmark, rev, model)
+            // because prior-dependent scorers (like jeffreys_net_bits) depend on control outcomes.
+            if run.arm == "CONTROL" {
+                invalidate_cell_scores(tx, &run.benchmark_id, &run.benchmark_rev, &run.model)?;
+            } else {
+                tx.execute("DELETE FROM run_scores WHERE run_id = ?", args![&run.run_id])?;
+            }
+            Ok(count_outcomes(tx, &run.run_id)?)
+        })?;
+        Ok(total as usize)
+    }
+
+    /// (benchmark_id, benchmark_rev, model, arm) of a run, or NotFound.
+    fn run_cell(tx: &DbTx, run_id: &str) -> TxResult<(String, String, String, String)> {
+        opt(
+            tx,
+            "SELECT benchmark_id, benchmark_rev, model, arm FROM runs WHERE run_id = ?",
+            args![run_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?
+        .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")).into())
+    }
+
+    pub fn append_outcomes(&self, run_id: &str, outcomes: &[OutcomeRecord]) -> LedgerResult<usize> {
+        let total = self.tx(|tx| {
+            let (bench_id, bench_rev, model, arm) = Self::run_cell(tx, run_id)?;
+            for o in outcomes {
+                write_outcome(tx, run_id, o)?;
+            }
+            if arm == "CONTROL" {
+                invalidate_cell_scores(tx, &bench_id, &bench_rev, &model)?;
+            } else {
+                tx.execute("DELETE FROM run_scores WHERE run_id = ?", args![run_id])?;
+            }
+            Ok(count_outcomes(tx, run_id)?)
+        })?;
+        Ok(total as usize)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_run(
+        &self,
+        run_id: &str,
+        status: &str,
+        tokens: Option<i64>,
+        agent_time_s: Option<f64>,
+        failure_reason: Option<&str>,
+        failure_category: Option<&str>,
+        cause: Option<&str>,
+        analysis_ref: Option<&str>,
+        evidence_path: Option<&str>,
+        timed_out: Option<bool>,
+    ) -> LedgerResult<(RunRecord, usize)> {
+        let now = now_iso8601();
+        let total = self.tx(|tx| {
+            let (bench_id, bench_rev, model, arm) = Self::run_cell(tx, run_id)?;
+            tx.execute(
+                "UPDATE runs
+                 SET status = ?,
+                     tokens = COALESCE(?, tokens),
+                     agent_time_s = COALESCE(?, agent_time_s),
+                     failure_reason = ?,
+                     failure_category = COALESCE(?, failure_category),
+                     completed_at = ?,
+                     evidence_path = COALESCE(?, evidence_path), cause = ?, analysis_ref = ?,
+                     timed_out = COALESCE(?, timed_out)
+                 WHERE run_id = ?",
+                args![
+                    status,
+                    tokens,
+                    agent_time_s,
+                    failure_reason,
+                    failure_category,
+                    &now,
+                    evidence_path,
+                    cause,
+                    analysis_ref,
+                    timed_out,
+                    run_id,
+                ],
+            )?;
+            if arm == "CONTROL" {
+                invalidate_cell_scores(tx, &bench_id, &bench_rev, &model)?;
+            }
+            Ok(count_outcomes(tx, run_id)?)
+        })?;
+        let run = self
+            .get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
+        Ok((run, total as usize))
+    }
+
+    pub fn set_run_evidence(&self, run_id: &str, evidence_path: &str) -> LedgerResult<RunRecord> {
+        let n = self.db.execute("UPDATE runs SET evidence_path = ? WHERE run_id = ?", args![evidence_path, run_id])?;
+        if n == 0 {
+            return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")));
+        }
+        self.get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
+    }
+
+    /// Marks the given runs invalid (skipping ones already invalid) and drops cached control scores of
+    /// every (benchmark, rev, model) whose CONTROL runs changed. Returns (invalidated, already_invalid).
+    pub fn invalidate_runs(
+        &self,
+        run_ids: &[String],
+        reason: &str,
+        failure_category: Option<&str>,
+        cause: &str,
+        analysis_ref: Option<&str>,
+    ) -> LedgerResult<(Vec<RunRecord>, Vec<String>)> {
+        let now = now_iso8601();
+        let (changed, already) = self.tx(|tx| {
+            let mut changed: Vec<String> = Vec::new();
+            let mut already: Vec<String> = Vec::new();
+            for id in run_ids {
+                let row: Option<(String, String, String, String, String)> = opt(
+                    tx,
+                    "SELECT benchmark_id, benchmark_rev, model, arm, status FROM runs WHERE run_id = ?",
+                    args![id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )?;
+                let Some((bench_id, bench_rev, model, arm, status)) = row else {
+                    return Err(LedgerError::NotFound(format!("unknown run_id: {id}")).into());
+                };
+                if status == "invalid" {
+                    already.push(id.clone());
+                    continue;
+                }
+                tx.execute(
+                    "UPDATE runs SET status = 'invalid', failure_reason = ?,
+                        failure_category = COALESCE(?, failure_category),
+                        completed_at = COALESCE(completed_at, ?), cause = ?, analysis_ref = ?
+                     WHERE run_id = ?",
+                    args![reason, failure_category, &now, cause, analysis_ref, id],
+                )?;
+                if arm == "CONTROL" {
+                    invalidate_cell_scores(tx, &bench_id, &bench_rev, &model)?;
+                }
+                changed.push(id.clone());
+            }
+            Ok((changed, already))
+        })?;
+        let mut out = Vec::new();
+        for id in changed {
+            if let Some(r) = self.get_run(&id)? {
+                out.push(r);
+            }
+        }
+        Ok((out, already))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_run_status(
+        &self,
+        run_id: &str,
+        status: &str,
+        reason: &str,
+        failure_category: Option<&str>,
+        cause: Option<&str>,
+        analysis_ref: Option<&str>,
+        timed_out: bool,
+    ) -> LedgerResult<RunRecord> {
+        self.tx(|tx| {
+            let (bench_id, bench_rev, model, arm) = Self::run_cell(tx, run_id)?;
+            tx.execute(
+                "UPDATE runs SET status = ?, failure_reason = ?, failure_category = COALESCE(?, failure_category), cause = ?, analysis_ref = ?, timed_out = timed_out OR ?
+                 WHERE run_id = ?",
+                args![status, reason, failure_category, cause, analysis_ref, timed_out, run_id],
+            )?;
+            if arm == "CONTROL" {
+                invalidate_cell_scores(tx, &bench_id, &bench_rev, &model)?;
+            }
+            Ok(())
+        })?;
+        self.get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
+    }
+
+    pub fn get_run(&self, run_id: &str) -> LedgerResult<Option<RunRecord>> {
+        self.one(
+            "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                    failure_reason, failure_category, tokens, agent_time_s,
+                    paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
+             runs.submitted_by, users.display_name AS submitted_by_name
+             FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by WHERE run_id = ?",
+            args![run_id],
+            map_run_row,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_runs(
+        &self,
+        benchmark_id: Option<&str>,
+        benchmark_rev: Option<&str>,
+        model: Option<&str>,
+        arm: Option<&str>,
+        theory_id: Option<&str>,
+        status: Option<&str>,
+        wave: Option<&str>,
+    ) -> LedgerResult<Vec<RunRecord>> {
+        self.all(
+            "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                    failure_reason, failure_category, tokens, agent_time_s,
+                    paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
+             runs.submitted_by, users.display_name AS submitted_by_name
+             FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
+             WHERE (CAST(? AS TEXT) IS NULL OR benchmark_id = ?)
+               AND (CAST(? AS TEXT) IS NULL OR benchmark_rev = ?)
+               AND (CAST(? AS TEXT) IS NULL OR model = ?)
+               AND (CAST(? AS TEXT) IS NULL OR arm = ?)
+               AND (CAST(? AS TEXT) IS NULL OR theory_id = ?)
+               AND (CAST(? AS TEXT) IS NULL OR status = ?)
+               AND (CAST(? AS TEXT) IS NULL OR wave = ?)
+             ORDER BY created_at ASC, run_id ASC",
+            args![
+                benchmark_id, benchmark_id,
+                benchmark_rev, benchmark_rev,
+                model, model,
+                arm, arm,
+                theory_id, theory_id,
+                status, status,
+                wave, wave,
+            ],
+            map_run_row,
+        )
+    }
+
+    /// One page of runs for GET /api/v1/runs and `list_runs`, each with its official scorer's last cached
+    /// score (null until scored), and the count of every run matching the same filters.
+    pub fn list_runs_page(
+        &self,
+        f: &crate::models::ListRunsReq,
+        limit: u64,
+        offset: u64,
+        desc: bool,
+    ) -> LedgerResult<(Vec<(RunRecord, Option<f64>)>, u64)> {
+        let filters: Vec<Value> = [&f.benchmark_id, &f.benchmark_rev, &f.model, &f.arm, &f.theory_id, &f.status, &f.wave]
+            .into_iter()
+            .flat_map(|v| [Value::from(v.as_deref()), Value::from(v.as_deref())])
+            .collect();
+        let order = if desc {
+            "runs.created_at DESC, runs.run_id DESC"
+        } else {
+            "runs.created_at ASC, runs.run_id ASC"
+        };
+        let (rows, total) = self.db.query_page(
+            "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                    failure_reason, failure_category, tokens, agent_time_s,
+                    paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
+             runs.submitted_by, users.display_name AS submitted_by_name,
+             (SELECT rs.value FROM run_scores rs JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
+               WHERE rs.run_id = runs.run_id AND rs.scorer_id = b.official_scorer
+               ORDER BY rs.computed_at DESC LIMIT 1) AS score
+             FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
+             WHERE (CAST(? AS TEXT) IS NULL OR runs.benchmark_id = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.benchmark_rev = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.model = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.arm = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.theory_id = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.status = ?)
+               AND (CAST(? AS TEXT) IS NULL OR runs.wave = ?)",
+            order,
+            &filters,
+            limit,
+            offset,
+        )?;
+        let runs = rows.iter()
+            .map(|r| Ok((map_run_row(r)?, r.get::<Option<f64>>("score")?)))
+            .collect::<DbResult<Vec<_>>>()?;
+        Ok((runs, total))
+    }
+
+    /// The official scorer's last cached score of one run (null until scored): the `score` a run list row carries.
+    pub fn cached_official_score(&self, run_id: &str) -> LedgerResult<Option<f64>> {
+        Ok(self
+            .one(
+                "SELECT rs.value FROM run_scores rs JOIN runs ON runs.run_id = rs.run_id
+                 JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
+                 WHERE rs.run_id = ? AND rs.scorer_id = b.official_scorer
+                 ORDER BY rs.computed_at DESC LIMIT 1",
+                args![run_id],
+                |r| r.get::<f64>(0),
+            )?)
+    }
+
+    pub fn count_ok_runs(&self, benchmark_id: &str, benchmark_rev: &str) -> LedgerResult<usize> {
+        let cnt: i64 = self
+            .db
+            .query_one(
+                "SELECT COUNT(*) FROM runs WHERE benchmark_id = ? AND benchmark_rev = ? AND status = 'ok'",
+                args![benchmark_id, benchmark_rev],
+            )?
+            .get(0)?;
+        Ok(cnt as usize)
+    }
+
+    pub fn query_outcomes(
+        &self,
+        run_id: &str,
+        status: Option<&str>,
+        split: Option<&str>,
+        category: Option<&str>,
+    ) -> LedgerResult<Vec<OutcomeRecord>> {
+        self.all(
+            "SELECT item_id, split, category, status, numeric_value, weight, duration_ms, error
+             FROM outcomes
+             WHERE run_id = ?
+               AND (CAST(? AS TEXT) IS NULL OR status = ?)
+               AND (CAST(? AS TEXT) IS NULL OR split = ?)
+               AND (CAST(? AS TEXT) IS NULL OR category = ?)
+             ORDER BY item_id ASC",
+            args![run_id, status, status, split, split, category, category],
+            outcome_row,
+        )
+    }
+
+    pub fn load_runs_with_outcomes(
+        &self,
+        benchmark_id: &str,
+        benchmark_rev: &str,
+        model: &str,
+        status: &str,
+    ) -> LedgerResult<Vec<RunWithOutcomes>> {
+        let runs = self.list_runs(
+            Some(benchmark_id),
+            Some(benchmark_rev),
+            Some(model),
+            None,
+            None,
+            Some(status),
+            None,
+        )?;
+        let mut result = Vec::with_capacity(runs.len());
+        for run in runs {
+            let outcomes = self.all(
+                "SELECT item_id, split, category, status, numeric_value, weight, duration_ms, error
+                 FROM outcomes WHERE run_id = ? ORDER BY item_id ASC",
+                args![&run.run_id],
+                outcome_row,
+            )?;
+            result.push(RunWithOutcomes { run, outcomes });
+        }
+        Ok(result)
+    }
+
+    // --- Score Cache ---
+
+    pub fn get_cached_scores(
+        &self,
+        scorer_id: &str,
+        plugin_sha256: &str,
+        run_ids: &[String],
+    ) -> LedgerResult<HashMap<String, CachedScore>> {
+        let mut out = HashMap::new();
+        for rid in run_ids {
+            let score = self.one(
+                "SELECT run_id, scorer_id, plugin_sha256, value, details_json, computed_at
+                 FROM run_scores
+                 WHERE run_id = ? AND scorer_id = ? AND plugin_sha256 = ?",
+                args![rid, scorer_id, plugin_sha256],
+                |r| {
+                    let details_str: String = r.get(4)?;
+                    let details: Json =
+                        serde_json::from_str(&details_str).unwrap_or_else(|_| serde_json::json!({}));
+                    Ok(CachedScore {
+                        run_id: r.get(0)?,
+                        scorer_id: r.get(1)?,
+                        plugin_sha256: r.get(2)?,
+                        value: r.get(3)?,
+                        details,
+                        computed_at: r.get(5)?,
+                    })
+                },
+            )?;
+            if let Some(score) = score {
+                out.insert(rid.clone(), score);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn put_cached_scores(&self, scores: &[CachedScore]) -> LedgerResult<()> {
+        if scores.is_empty() {
+            return Ok(());
+        }
+        let rows = scores
+            .iter()
+            .map(|s| Ok((s, serde_json::to_string(&s.details)?)))
+            .collect::<LedgerResult<Vec<_>>>()?;
+        self.tx(|tx| {
+            for (s, details_json) in &rows {
+                tx.upsert(
+                    "run_scores",
+                    &["run_id", "scorer_id", "plugin_sha256", "value", "details_json", "computed_at"],
+                    args![&s.run_id, &s.scorer_id, &s.plugin_sha256, s.value, details_json, &s.computed_at],
+                    &["run_id", "scorer_id", "plugin_sha256"],
+                    &["value", "details_json", "computed_at"],
+                )?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn question_entity() -> emcp_ids::portable::Entity<'static> {
+    emcp_ids::portable::Entity {
+        sequence: "question",
+        format: emcp_ids::IdFormat::new("Q"),
+        collection: "question",
+        lookup_sql: "SELECT title FROM questions WHERE question_id = ?",
+        ids_sql: "SELECT question_id FROM questions",
+    }
+}
+
+fn map_run_row(r: &Row) -> DbResult<RunRecord> {
+    let status: String = r.get(7)?;
+    let cause: Option<String> = r.get(17)?;
+    let cause = cause.or_else(|| (status == "invalid").then(|| "unspecified".into()));
+    let tags_str: String = r.get(13)?;
+    let tags: Json = serde_json::from_str(&tags_str).unwrap_or_else(|_| serde_json::json!({}));
+    let submitted_by: Option<String> = r.get("submitted_by")?;
+    Ok(RunRecord {
+        run_id: r.get(0)?,
+        benchmark_id: r.get(1)?,
+        benchmark_rev: r.get(2)?,
+        arm: r.get(3)?,
+        theory_id: r.get(4)?,
+        model: r.get(5)?,
+        wave: r.get(6)?,
+        status,
+        failure_reason: r.get(8)?,
+        failure_category: r.get(9)?,
+        tokens: r.get(10)?,
+        agent_time_s: r.get(11)?,
+        paired_control_run_id: r.get(12)?,
+        tags,
+        created_at: r.get(14)?,
+        completed_at: r.get(15)?,
+        evidence_path: r.get(16)?,
+        cause,
+        analysis_ref: r.get(18)?,
+        timed_out: flag(r, "timed_out")?,
+        submitted_by_name: r.get::<Option<String>>("submitted_by_name")?.or_else(|| submitted_by.clone()),
+        submitted_by,
+    })
+}
+
+/// Canonical prefix case for ids the ledger has always accepted in either case ("th-007", "q3");
+/// emcp-ids parses the prefix case-sensitively, so fold it before resolving.
+pub fn normalize_id_case(id: &str, prefix: &str) -> String {
+    if id.len() > prefix.len()
+        && id.is_char_boundary(prefix.len())
+        && id[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
+        format!("{prefix}{}", &id[prefix.len()..])
+    } else {
+        id.to_string()
+    }
+}
+
+impl From<emcp_ids::portable::IdError> for LedgerError {
+    fn from(e: emcp_ids::portable::IdError) -> Self {
+        match e {
+            emcp_ids::portable::IdError::Database(e) => LedgerError::from(e),
+            emcp_ids::portable::IdError::Conflict { .. } => LedgerError::Conflict(e.to_string()),
+            emcp_ids::portable::IdError::BadId { .. } => LedgerError::BadRequest(e.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every SQL statement in this file, as written: the string literals that start with a statement keyword. `{table}` and
+    /// `{column}` in the format strings are filled with a sample; the dialect_sql RENAME/DROP variants are exempt
+    /// (the framework checks those itself).
+    fn statements() -> Vec<String> {
+        let source = include_str!("db.rs");
+        let source = &source[..source.find("#[cfg(test)]").expect("test module")];
+        let mut out = Vec::new();
+        let mut rest = source;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('"') else { break };
+            let literal = &after[..end];
+            rest = &after[end + 1..];
+            let head = literal.trim_start().split_whitespace().next().unwrap_or("");
+            if ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER"].contains(&head) && !literal.contains(" RENAME TO ") {
+                out.push(literal.replace("{table}", "runs").replace("{column}", "timed_out"));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_statement_is_portable_sql() {
+        let all = statements();
+        assert!(all.len() > 90, "found only {} statements", all.len());
+        let bad: Vec<String> = all
+            .iter()
+            .filter_map(|sql| emcp::db::lint(sql).err().map(|e| format!("{e}: {sql}")))
+            .collect();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn the_validity_cutoff_reads_dates_as_julianday_did() {
+        for before in ["2026-12-07T23:59:59Z", "2026-12-01", "2026-12-07 10:00:00", "2026-12-08T01:00:00+02:00", "2026-12-07T23:59:59.900Z"] {
+            assert!(before_validity_cutoff(before), "{before}");
+        }
+        for after in ["2026-12-08T00:00:00Z", "2026-12-08", "2026-12-09T00:00:00Z", "2026-12-07T23:00:00-02:00", "", "not a date"] {
+            assert!(!before_validity_cutoff(after), "{after}");
+        }
+    }
+
+    #[test]
+    fn migrations_are_journaled_and_rerun_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("l.sqlite");
+        drop(LedgerDb::open(&path).unwrap());
+        let db = LedgerDb::open(&path).unwrap();
+        let journal: Vec<(i64, String)> = db
+            .all("SELECT version, name FROM emcp_migrations ORDER BY version", &[], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(
+            journal,
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users")]
+                .map(|(v, n)| (v, n.to_string()))
+        );
+        let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
+        assert_eq!(keys, ["benchmark_measurement_class", "legacy_run_stage", "theory_owners"]);
+    }
+}

@@ -1,0 +1,4 @@
+owners:
+  - DuaneNielsen
+contract: "Move Fast and Break"
+description: "Theorycraft (crate `emcp-ledger`): standalone Rust + SQLite experiment ledger, pluggable scorer host, MCP Streamable HTTP server, live SSE event bus, and zero-build read-only PWA viewer."

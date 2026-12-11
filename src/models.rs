@@ -1,0 +1,913 @@
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone)]
+pub enum LedgerError {
+    NotFound(String),
+    BadRequest(String),
+    Conflict(String),
+    Internal(String),
+}
+
+impl LedgerError {
+    pub fn status_code(&self) -> StatusCode {
+        match self {
+            LedgerError::NotFound(_) => StatusCode::NOT_FOUND,
+            LedgerError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            LedgerError::Conflict(_) => StatusCode::CONFLICT,
+            LedgerError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            LedgerError::NotFound(m)
+            | LedgerError::BadRequest(m)
+            | LedgerError::Conflict(m)
+            | LedgerError::Internal(m) => m,
+        }
+    }
+}
+
+impl std::fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message())
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+impl From<emcp::db::DbError> for LedgerError {
+    fn from(e: emcp::db::DbError) -> Self {
+        match e {
+            // A write lost a race for a unique key the transaction could not resolve (the id or row now exists).
+            emcp::db::DbError::UniqueViolation => LedgerError::Conflict(format!("database: {e}")),
+            _ => LedgerError::Internal(format!("database error: {e}")),
+        }
+    }
+}
+
+impl From<serde_json::Error> for LedgerError {
+    fn from(e: serde_json::Error) -> Self {
+        LedgerError::BadRequest(format!("json error: {e}"))
+    }
+}
+
+impl IntoResponse for LedgerError {
+    fn into_response(self) -> Response {
+        let status = self.status_code();
+        let body = json!({ "error": self.message() });
+        (status, Json(body)).into_response()
+    }
+}
+
+pub type LedgerResult<T> = Result<T, LedgerError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SseEvent {
+    pub event_type: String,
+    pub benchmark_id: String,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BenchmarkRecord {
+    pub benchmark_id: String,
+    #[serde(rename = "type")]
+    pub bench_type: String,
+    pub current_version: String,
+    pub status: String,
+    pub status_reason: String,
+    #[serde(default)]
+    pub description: String,
+    pub official_scorer: String,
+    pub prior_flawed_version: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub measurement_class: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BenchmarkVersionRecord {
+    pub benchmark_id: String,
+    pub version: String,
+    pub status: String,
+    pub parent_version: Option<String>,
+    pub reason: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScorerRecord {
+    pub benchmark_id: String,
+    pub scorer_id: String,
+    pub direction: String,
+    pub unit: String,
+    pub description: String,
+    pub plugin_path: Option<String>,
+    /// The scorer's own statement of its meaningful zero (from `--describe`): `fixed` (floor and ceiling declared), `data_dependent`
+    /// (each run's score carries its floor and ceiling) or `none` (no meaningful zero, no progress bar).
+    #[serde(default = "default_floor_kind")]
+    pub floor_kind: String,
+    #[serde(default)]
+    pub floor: Option<f64>,
+    #[serde(default)]
+    pub ceiling: Option<f64>,
+}
+
+pub fn default_floor_kind() -> String {
+    "none".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TheoryRecord {
+    pub owner_question_id: Option<String>,
+    #[serde(default)]
+    pub tool_mediated: bool,
+    pub theory_id: String,
+    pub name: String,
+    pub hypothesis: String,
+    pub status: String,
+    #[serde(default)]
+    pub reference_url: String,
+    #[serde(default)]
+    pub reference_citation: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TheoryLogRecord {
+    pub log_id: String,
+    pub theory_id: String,
+    pub kind: String,
+    pub author: String,
+    pub run_ids: Vec<String>,
+    pub body: String,
+    pub created_at: String,
+}
+
+/// The read of GET /api/v1/runs and the MCP tool `list_runs`: filters, one page, the fields to return.
+/// A page is `{runs, total, limit, offset, next, fields}`: `total` counts every match, `next` is the offset of the
+/// next page (null on the last). Default 50 runs per page (at most 500) in the compact field set.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+pub struct ListRunsReq {
+    pub benchmark_id: Option<String>,
+    /// Benchmark version (v1, v2, ...).
+    pub benchmark_rev: Option<String>,
+    pub model: Option<String>,
+    /// CONTROL or a theory id.
+    pub arm: Option<String>,
+    pub theory_id: Option<String>,
+    /// running, ok, invalid or timeout.
+    pub status: Option<String>,
+    pub wave: Option<String>,
+    #[schemars(transform = emcp::paging::limit_schema)]
+    pub limit: Option<u64>,
+    #[schemars(transform = emcp::paging::offset_schema)]
+    pub offset: Option<u64>,
+    #[schemars(transform = emcp::paging::fields_schema::<crate::service::RunList>)]
+    pub fields: Option<String>,
+    #[schemars(transform = emcp::paging::order_schema)]
+    pub order: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub run_id: String,
+    pub benchmark_id: String,
+    pub benchmark_rev: String,
+    pub arm: String,
+    pub theory_id: Option<String>,
+    pub model: String,
+    pub wave: Option<String>,
+    pub status: String,
+    pub failure_reason: Option<String>,
+    pub failure_category: Option<String>,
+    pub cause: Option<String>,
+    /// Reference to the analysis supporting an instrument defect.
+    pub analysis_ref: Option<String>,
+    #[serde(default)]
+    pub timed_out: bool,
+    pub tokens: i64,
+    pub agent_time_s: f64,
+    pub paired_control_run_id: Option<String>,
+    #[serde(default)]
+    pub evidence_path: Option<String>,
+    pub tags: Value,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+    /// Who submitted the run: a user id (a runner token's runs are its minter's). Null on a run with no submitter.
+    #[serde(default)]
+    pub submitted_by: Option<String>,
+    /// The submitter's display name (recorded from their token claims when they last wrote), else the user id.
+    #[serde(default)]
+    pub submitted_by_name: Option<String>,
+}
+
+/// A user as the viewer shows one: the id and a readable name (the recorded display name, else the id).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OutcomeRecord {
+    pub item_id: String,
+    #[serde(default = "default_split")]
+    pub split: String,
+    #[serde(default)]
+    pub category: String,
+    pub status: String,
+    #[serde(default)]
+    pub numeric_value: Option<f64>,
+    #[serde(default)]
+    pub weight: Option<f64>,
+    #[serde(default)]
+    pub duration_ms: Option<f64>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn default_split() -> String {
+    "eval".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunWithOutcomes {
+    #[serde(flatten)]
+    pub run: RunRecord,
+    pub outcomes: Vec<OutcomeRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedScore {
+    pub run_id: String,
+    pub scorer_id: String,
+    pub plugin_sha256: String,
+    pub value: f64,
+    pub details: Value,
+    pub computed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemPrior {
+    pub item_id: String,
+    pub n_controls: usize,
+    pub k_passed: usize,
+    pub p_hat: f64,
+    pub pass_bits: f64,
+    pub fail_bits: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ci90Result {
+    pub n_control: usize,
+    pub n_treatment: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_mean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub treatment_mean: Option<f64>,
+    pub delta_signed: Option<f64>,
+    pub ci90: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub df: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    pub verdict: String,
+    pub has_confidence: bool,
+    pub token_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean_agent_time_s: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RankedTheoryRow {
+    pub rank: usize,
+    pub theory_id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub treatment_median: Option<f64>,
+    #[serde(default)]
+    pub treatment_values: Vec<f64>,
+    #[serde(default)]
+    pub n_failed: usize,
+    /// How many of the theory's ranked runs the benchmark's owner certified.
+    #[serde(default)]
+    pub certified_runs: usize,
+    /// Who reproduced the theory: the submitters of its ranked runs that are reruns of someone else's theory.
+    #[serde(default)]
+    pub reproduced_by: Vec<String>,
+    /// Who submitted the theory's ranked runs, each with a readable name (sorted by id).
+    #[serde(default)]
+    pub submitters: Vec<Person>,
+    #[serde(flatten)]
+    pub ci: Ci90Result,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunScorePoint {
+    pub run_id: String,
+    pub arm: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theory_id: Option<String>,
+    pub score: Option<f64>,
+    pub tokens: i64,
+    pub agent_time_s: f64,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_by_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BenchmarkRanking {
+    pub benchmark_id: String,
+    pub benchmark_rev: String,
+    pub status: String,
+    pub scorer_id: String,
+    pub is_official_scorer: bool,
+    pub direction: String,
+    pub control_n: usize,
+    pub control_mean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_median: Option<f64>,
+    #[serde(default)]
+    pub control_values: Vec<f64>,
+    /// Run ids of the baseline controls the benchmark's owner has not certified (empty under certified_only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncertified_controls: Vec<String>,
+    #[serde(default)]
+    pub points: Vec<RunScorePoint>,
+    pub rankings: Vec<RankedTheoryRow>,
+}
+
+// --- Request DTOs ---
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CreateBenchmarkReq {
+    pub benchmark_id: String,
+    #[serde(rename = "type", default = "default_bench_type")]
+    pub bench_type: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default = "default_active")]
+    pub status: String,
+    #[serde(default, alias = "status_reason")]
+    pub reason: String,
+    #[serde(default)]
+    pub description: String,
+    pub official_scorer: String,
+    #[serde(default)]
+    pub official_scorer_direction: String,
+    #[serde(default)]
+    pub official_scorer_unit: String,
+    #[serde(default)]
+    pub official_scorer_description: String,
+    /// Pre-registered minimum practically significant effect, in official-scorer units (null = unset).
+    #[serde(default)]
+    pub delta_min: Option<f64>,
+    /// "absolute" (scorer units, default) or "relative" (a fraction of each cell's CONTROL median).
+    #[serde(default)]
+    pub delta_min_mode: Option<String>,
+    #[serde(default)]
+    pub delta_min_note: Option<String>,
+    /// binary_battery | continuous | judge_rubric. Decides which scorers may be official.
+    #[serde(default)]
+    pub measurement_class: Option<String>,
+    /// stochastic (default) | deterministic: the benchmark's control type (as set_control_type).
+    #[serde(default)]
+    pub control_type: Option<String>,
+    /// The repo that holds the benchmark's code: "owner/name" on GitHub, or a repo on a configured GitLab by URL
+    /// ("git@forge:group/name"). Required for a signed-in caller and checked to exist (code_not_found).
+    #[serde(default)]
+    pub github_repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetControlTypeReq {
+    /// stochastic (an LLM baseline across seeds) | deterministic (a fixed reference program with one value c0)
+    pub control_type: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetInferenceEngineReq {
+    /// welch_t | hodges_lehmann | cluster_bootstrap | hodges_lehmann_1sample | cluster_bootstrap_1sample
+    pub inference_engine: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetMeasurementClassReq {
+    /// binary_battery | continuous | judge_rubric
+    pub measurement_class: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetDeltaMinReq {
+    /// null clears it.
+    #[serde(default)]
+    pub delta_min: Option<f64>,
+    /// "absolute" (default) or "relative": delta_min is then a fraction (0.10 = 10%) of each cell's
+    /// CONTROL median, for multiplicative scorers whose control level differs across models.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Rationale / provenance, e.g. "set 2026-12-08 after the fact; binding for future waves".
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn default_bench_type() -> String {
+    "spec_fidelity".to_string()
+}
+fn default_version() -> String {
+    "v1".to_string()
+}
+fn default_active() -> String {
+    "active".to_string()
+}
+fn default_direction() -> String {
+    "higher".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetBenchmarkStatusReq {
+    pub status: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CreateBenchmarkVersionReq {
+    pub version: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// A hand-made batch for a scorer's "try it" widget: lightweight runs ({run_id, outcomes: [...]}) and the control runs that
+/// set the baseline. Nothing is stored.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct TryScorerReq {
+    /// Optional benchmark context a scorer may read: type, official_scorer, measurement_class.
+    #[serde(default)]
+    pub benchmark: Option<serde_json::Value>,
+    #[serde(default)]
+    pub control_runs: Vec<serde_json::Value>,
+    pub runs: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct RegisterScorerReq {
+    pub scorer_id: String,
+    #[serde(default = "default_direction")]
+    pub direction: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub plugin_path: Option<String>,
+    /// The plugin's code {repo, commit, path, host?}. Required (with unit) for a signed-in caller; the repo and commit
+    /// are checked to exist on their host, GitHub or a configured GitLab (code_not_found).
+    #[serde(default)]
+    pub code_ref: Option<CodeRef>,
+}
+
+/// Where code lives: a repo and commit on a code host, plus the file for a scorer plugin. The host is github.com unless
+/// `host` or the repo itself names another (docs/code-hosts.md).
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+pub struct CodeRef {
+    /// "owner/name" on GitHub; on another host its path ("jdoe/research", with `host`) or its clone URL
+    /// ("git@forge:jdoe/research", "http://forge:8929/jdoe/research").
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The code host when `repo` is a bare path: "github.com" (the default) or a configured host ("forge", the local
+    /// GitLab). Folded into `repo` on record ("forge/jdoe/research").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+impl CodeRef {
+    /// The code ref with `host` folded into `repo`: a bare path on a host other than GitHub becomes "host/path", so
+    /// the one recorded repo string names its host. A repo that is already a URL or names a host keeps its form.
+    pub fn qualified(&self) -> CodeRef {
+        let host = self.host.as_deref().map(str::trim).filter(|h| !h.is_empty());
+        let repo = self.repo.trim();
+        let repo = match host {
+            Some(h) if !matches!(h.to_ascii_lowercase().as_str(), "github.com" | "www.github.com" | "github")
+                && !repo.is_empty()
+                && !repo.contains("://")
+                && !repo.split_once(':').is_some_and(|(u, _)| u.contains('@'))
+                && !repo.trim_start_matches('/').to_ascii_lowercase().starts_with(&format!("{}/", h.to_ascii_lowercase())) =>
+            {
+                format!("{}/{}", h.trim_end_matches('/'), repo.trim_start_matches('/'))
+            }
+            _ => repo.to_string(),
+        };
+        CodeRef { repo, commit: self.commit.clone(), path: self.path.clone(), host: None }
+    }
+
+    /// The trimmed (repo, commit), when both are given.
+    pub fn repo_commit(&self) -> Option<(&str, &str)> {
+        let (r, c) = (self.repo.trim(), self.commit.trim());
+        (!r.is_empty() && !c.is_empty()).then_some((r, c))
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SubmitTheoryReq {
+    /// Omit (or "auto") to allocate one; an existing id is refused with already_exists.
+    #[serde(default)]
+    pub theory_id: String,
+    pub name: String,
+    /// The question the theory is submitted against: its first link (unknown_question if there is none).
+    pub question_id: String,
+    #[serde(default)]
+    pub hypothesis: String,
+    #[serde(default)]
+    pub reference_url: String,
+    #[serde(default)]
+    pub reference_citation: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SubmitRunReq {
+    /// Omit (or "auto") to allocate one; an existing id is refused with already_exists.
+    #[serde(default)]
+    pub run_id: String,
+    pub benchmark_id: String,
+    /// The theory the run tests; omit it for a control run (control: true).
+    #[serde(default)]
+    pub theory_id: Option<String>,
+    /// A control run (arm CONTROL, no theory).
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default = "default_model")]
+    pub model: String,
+    /// The exact code the run ran {repo, commit, host?}. Required for a signed-in caller; checked to exist on its host
+    /// (GitHub, or a configured GitLab such as a self-hosted one: host "forge" or repo "git@forge:group/name").
+    #[serde(default)]
+    pub code_ref: Option<CodeRef>,
+    #[serde(default)]
+    pub tokens: i64,
+    #[serde(default)]
+    pub agent_time_s: f64,
+    /// Run tags; tags.question defaults to the theory's question.
+    #[serde(default = "default_tags")]
+    pub tags: Value,
+    #[serde(default)]
+    pub outcomes: Vec<OutcomeRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CertifyRunReq {
+    /// How the benchmark owner satisfied themselves (reran the commit, read the code, trusts the submitter).
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Who submitted a run, with what code, whether it reproduces someone else's theory, and its certification.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct RunProvenance {
+    pub submitted_by: Option<String>,
+    pub code_repo: Option<String>,
+    pub code_commit: Option<String>,
+    pub reproduced_by: Option<String>,
+    pub certified_by: Option<String>,
+    pub certified_at: Option<String>,
+    pub certification_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct ScoreRunsReq {
+    pub scorer_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Rank on certified runs only (the runs and controls the benchmark's owner certified).
+    #[serde(default)]
+    pub certified_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetOfficialScorerReq {
+    pub scorer_id: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct GateRecord {
+    pub gate_id: String,
+    pub wave: Option<String>,
+    pub benchmark_id: String,
+    pub theory_id: Option<String>,
+    pub instrument: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_subset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub benchmark_rev: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_family: Option<String>,
+    pub kind: String,
+    pub passed: bool,
+    pub run_ids: Vec<String>,
+    pub evidence_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CreateTheoryReq {
+    pub owner_question_id: Option<String>,
+    pub tool_mediated: Option<bool>,
+    #[serde(default)]
+    pub theory_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub hypothesis: String,
+    /// Omitted keeps the theory's current status (new theories start at "testing").
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub reference_url: String,
+    #[serde(default)]
+    pub reference_citation: String,
+    #[serde(default)]
+    pub relevant_benchmarks: Vec<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Required when this request changes an existing theory's status: why, and the run ids it rests on.
+    #[serde(default)]
+    pub status_log: Option<StatusLogReq>,
+    /// Declared scope (benchmarks and/or model families); unset leaves it unchanged, {} clears to all.
+    #[serde(default)]
+    pub scope: Option<TheoryScope>,
+}
+
+/// A theory's declared scope: where it claims to hold. Empty/absent list = all.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TheoryScope {
+    /// Absent means clean smoke runs count as scored evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoke_counts: Option<bool>,
+    #[serde(default)]
+    pub benchmarks: Vec<String>,
+    #[serde(default)]
+    pub model_families: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_subset: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct StatusLogReq {
+    // Absent: the caller's subject, else "analyst" (`log_author`). A plain comment keeps the tool schema unchanged.
+    #[serde(default)]
+    #[schemars(with = "String", extend("default" = "analyst"))]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub run_ids: Vec<String>,
+    pub body: String,
+    /// For a cross-model theory (no same-model control cell): where its scored comparison lives, e.g. a
+    /// score_runs result. Lets accepted/rejected stand without a same-cell control.
+    #[serde(default)]
+    pub comparison: Option<String>,
+}
+
+/// The statuses a theory may have (research README measurement standard item 5).
+pub const THEORY_STATUSES: [&str; 5] = ["testing", "accepted", "rejected", "inconclusive", "retired"];
+
+/// Canonical status: trimmed, lowercase, legacy "confirmed" folded into "accepted".
+pub fn canonical_theory_status(s: &str) -> String {
+    let s = s.trim().to_ascii_lowercase();
+    if s == "confirmed" { "accepted".to_string() } else { s }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestionRecord {
+    pub question_id: String,
+    pub title: String,
+    pub question: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CreateQuestionReq {
+    #[serde(default)]
+    pub question_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default = "default_open")]
+    pub status: String,
+    #[serde(default)]
+    pub benchmark_ids: Vec<String>,
+    #[serde(default)]
+    pub theory_ids: Vec<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+fn default_open() -> String {
+    "open".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetQuestionLinksReq {
+    #[serde(default)]
+    pub benchmark_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub theory_ids: Option<Vec<String>>,
+}
+
+/// The question owner's baseline: the control arm and the model its benchmarks are ranked against.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct QuestionBaseline {
+    pub arm: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct ConfigureQuestionReq {
+    /// A benchmark linked to the question.
+    pub benchmark_id: String,
+    /// The scoring metric the question ranks this benchmark by; it must be registered on the benchmark.
+    pub scorer_id: String,
+    /// The question's baseline (control arm and model); absent leaves it unchanged.
+    #[serde(default)]
+    pub baseline: Option<QuestionBaseline>,
+}
+
+/// A semantic refusal decided by the service itself (ownership and link checks), in the shape the v2 layer answers
+/// with: `{ok: false, applied: false, code, reason, details}`. Its codes are listed in `v2/refusal.rs` CODES.
+pub fn refused(code: &str, reason: impl Into<String>, details: Value) -> Value {
+    json!({"ok": false, "applied": false, "code": code, "reason": reason.into(), "details": details})
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetTheoryBenchmarksReq {
+    pub benchmark_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct AttachTheoryLogReq {
+    #[serde(default = "default_note")]
+    pub kind: String,
+    // Absent: the caller's subject, else "analyst" (`log_author`). A plain comment keeps the tool schema unchanged.
+    #[serde(default)]
+    #[schemars(with = "String", extend("default" = "analyst"))]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub run_ids: Vec<String>,
+    pub body: String,
+}
+
+fn default_note() -> String {
+    "note".to_string()
+}
+/// The author of a log written with no author by an unauthenticated caller.
+pub const DEFAULT_AUTHOR: &str = "analyst";
+
+/// A log's author: the one given, else the caller, else `DEFAULT_AUTHOR`.
+pub fn log_author(given: Option<String>, caller: Option<&str>) -> String {
+    given.unwrap_or_else(|| caller.unwrap_or(DEFAULT_AUTHOR).to_string())
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct RecordRunReq {
+    #[serde(default)]
+    pub run_id: String,
+    pub benchmark_id: String,
+    #[serde(default)]
+    pub benchmark_rev: Option<String>,
+    pub arm: String,
+    #[serde(default)]
+    pub theory_id: Option<String>,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default)]
+    pub wave: Option<String>,
+    #[serde(default = "default_ok")]
+    pub status: String,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+    #[serde(default)]
+    pub failure_category: Option<String>,
+    pub cause: Option<String>,
+    /// Reference to the analysis supporting an instrument defect.
+    pub analysis_ref: Option<String>,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub tokens: i64,
+    #[serde(default)]
+    pub agent_time_s: f64,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub paired_control_run_id: Option<String>,
+    #[serde(default)]
+    pub evidence_path: Option<String>,
+    #[serde(default = "default_tags")]
+    pub tags: Value,
+    #[serde(default)]
+    pub outcomes: Vec<OutcomeRecord>,
+}
+
+fn default_model() -> String {
+    "gemini-4-hydrogen-medium".to_string()
+}
+fn default_ok() -> String {
+    "ok".to_string()
+}
+fn default_tags() -> Value {
+    json!({})
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct AppendOutcomesReq {
+    pub outcomes: Vec<OutcomeRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct CompleteRunReq {
+    #[serde(default = "default_ok")]
+    pub status: String,
+    #[serde(default)]
+    pub tokens: Option<i64>,
+    #[serde(default)]
+    pub agent_time_s: Option<f64>,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+    #[serde(default)]
+    pub failure_category: Option<String>,
+    pub cause: Option<String>,
+    /// Reference to the analysis supporting an instrument defect.
+    pub analysis_ref: Option<String>,
+    pub timed_out: Option<bool>,
+    #[serde(default)]
+    pub evidence_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct SetRunEvidenceReq {
+    pub evidence_path: String,
+}
+
+/// Run statuses: "failed" is an alias for "invalid" (a failed run is a bad experiment).
+pub const RUN_STATUSES: [&str; 4] = ["running", "ok", "invalid", "timeout"];
+
+pub fn canonical_run_status(s: &str) -> String {
+    let s = s.trim().to_ascii_lowercase();
+    if s == "failed" { "invalid".to_string() } else { s }
+}
+
+/// Mark a set of runs invalid in one call: explicit run_ids, or every run of a wave (narrowed by the
+/// optional filters). A reason is mandatory.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct InvalidateRunsReq {
+    #[serde(default)]
+    pub run_ids: Vec<String>,
+    #[serde(default)]
+    pub wave: Option<String>,
+    #[serde(default)]
+    pub benchmark_id: Option<String>,
+    #[serde(default)]
+    pub arm: Option<String>,
+    #[serde(default)]
+    pub theory_id: Option<String>,
+    /// Only runs currently in this status (e.g. "running" to clear stale runs).
+    #[serde(default)]
+    pub status: Option<String>,
+    pub reason: String,
+    #[serde(default)]
+    pub failure_category: Option<String>,
+    pub cause: Option<String>,
+    /// Reference to the analysis supporting an instrument defect.
+    pub analysis_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct UpdateRunStatusReq {
+    pub status: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub failure_category: Option<String>,
+    pub cause: Option<String>,
+    /// Reference to the analysis supporting an instrument defect.
+    pub analysis_ref: Option<String>,
+}

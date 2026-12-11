@@ -1,0 +1,3839 @@
+'use strict';
+
+const MODELS = [
+  { id: 'gemini-4-hydrogen-medium', short: 'Hydrogen' },
+  { id: 'gemini-4-neon-medium', short: 'Neon' },
+  { id: 'gpt-6-luna', short: 'Luna' },
+  { id: 'claude-sonnet-5-5', short: 'Sonnet 5.5' },
+  // LLM-free deterministic baselines (CONTROL with no model behind it)
+  { id: 'no-llm-openalex-v1', short: 'No LLM (OpenAlex kw)', deterministic: true },
+  // Stage 1 mechanisms applied to Sonnet 5.5's fixed CONTROL answers (CONTROL = those answers as-is)
+  { id: 'stage1-sonnet-seeds-v1', short: 'Stage 1 (Sonnet seeds)' },
+];
+
+const state = {
+  activeTab: 'questions',
+  activeSubtab: 'ledger',
+  model: 'gemini-4-hydrogen-medium',
+
+  // Shared metadata
+  benchmarks: [],
+  theories: [],
+  questions: [],
+
+  // View 1: Leaderboard
+  lbSigOnly: true,
+  lbCertifiedOnly: false, // narrow runs and controls to the ones each benchmark's owner certified
+  lbTopN: 'all',
+  lbShowQuarantined: false,
+  scorerOverrides: {}, // { [benchmark_id]: scorer_id }
+  rankingCache: {},    // { [`${benchmark_id}::${scorer_id}::${model}`]: BenchmarkRanking }
+
+  // Benchmarks & Controls filters
+  bmFilter: { q: '', status: '', class: '', scorer: '', band: '', ctrl: '' },
+
+  // View 1B: Dedicated Single-Benchmark View
+  bvBenchmarkId: '',
+  bvTheoryFilter: '', // optional theory_id filter (e.g. 'TH-052'); '' = all theories
+  bvXAxis: 'tokens', // 'tokens' | 'agent_time_s'
+  bvYScale: 'linear', // 'linear' | 'log'
+
+  // View 2: Benchmarks & Controls
+  selectedBenchmarkId: null,
+
+  // Scorers tab
+  selectedScorerId: null,
+  scorersData: [],
+  scModel: null,
+
+  // View 3: Theories & Coverage
+  selectedTheoryId: null,
+
+  // View 4B: Raw Runs Ledger
+  runsBenchmarkId: '',
+  runsArm: '',
+  runsStatus: '',
+  runsIncludeFailed: true,
+  selectedRunId: null,
+  runOutcomesFilter: 'all', // 'all' | 'failed' | 'passed'
+
+  // Live SSE
+  sseEvents: [],
+  sseEventCount: 0,
+  sseRefreshTimer: null,
+  sseRefreshInFlight: false,
+  sseRefreshPending: false,
+  sseWasDisconnected: false,
+
+  // Questions tab view held in the URL: ?question=Q4 shows that one card, ?search=text filters the cards.
+  qFocus: '',
+  qSearch: '',
+
+  // Collapsible Research Questions (persisted in localStorage)
+  collapsedQuestions: (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tc_collapsed_questions') || '[]');
+      return new Set(Array.isArray(saved) ? saved : []);
+    } catch {
+      return new Set();
+    }
+  })(),
+};
+
+function saveCollapsedQuestions() {
+  try {
+    localStorage.setItem('tc_collapsed_questions', JSON.stringify([...state.collapsedQuestions]));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// --- Utilities ---
+
+function esc(val) {
+  if (val === null || val === undefined) return '';
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtNum(v, digits = 4) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+  return Number(v).toFixed(digits);
+}
+
+function fmtSigned(v, digits = 4) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  const sign = n > 0 ? '+' : '';
+  return `${sign}${n.toFixed(digits)}`;
+}
+
+function fmtTokens(n) {
+  if (n === null || n === undefined) return '—';
+  const num = Number(n);
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+  return String(num);
+}
+
+function fmtTime(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return '—';
+  const s = Number(sec);
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    const rem = Math.round(s % 60);
+    return `${mins}m ${rem}s`;
+  }
+  return `${s.toFixed(1)}s`;
+}
+
+function fmtIsoShort(iso) {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toISOString().replace('T', ' ').slice(0, 19);
+  } catch {
+    return iso;
+  }
+}
+
+function statusClass(status) {
+  const s = (status || '').toLowerCase();
+  const known = new Set([
+    'active', 'ok', 'accepted', 'passed',
+    'quarantined', 'failed', 'rejected', 'timeout', 'invalid', 'error',
+    'saturated', 'running', 'testing', 'retired', 'superseded',
+  ]);
+  return known.has(s) ? `status-${s}` : 'status-default';
+}
+
+function verdictPillHtml(verdict, compact = false) {
+  if (verdict === 'SIGNIFICANT_GAIN') {
+    return `<span class="verdict-pill verdict-gain" data-tip="SIGNIFICANT_GAIN: 90% confidence interval is strictly better than CONTROL (L > 0).">${compact ? 'GAIN' : 'SIGNIFICANT_GAIN'}</span>`;
+  }
+  if (verdict === 'SIGNIFICANT_HARM') {
+    return `<span class="verdict-pill verdict-harm" data-tip="SIGNIFICANT_HARM: 90% confidence interval is strictly worse than CONTROL (U < 0).">${compact ? 'HARM' : 'SIGNIFICANT_HARM'}</span>`;
+  }
+  if (verdict === 'NOISE') {
+    return `<span class="verdict-pill verdict-noise" data-tip="NOISE: 90% confidence interval straddles 0 — cannot separate this theory from CONTROL run-to-run variance yet.">${compact ? 'NOISE' : 'NOISE'}</span>`;
+  }
+  return `<span class="verdict-pill verdict-needs" data-tip="NEEDS_RUNS: Fewer than 2 valid runs in either CONTROL or this theory — collect at least N≥2 runs to evaluate.">NEEDS_RUNS</span>`;
+}
+
+function cvBadgeHtml(band, cvLabel) {
+  const tips = {
+    low: 'CV (Coefficient of Variation = SD / |mean| × 100%). Low (<5%): tight, repeatable CONTROL baseline — small real improvements stand out quickly.',
+    moderate: 'CV (Coefficient of Variation = SD / |mean| × 100%). Moderate (5–15%): noticeable run-to-run jitter — needs N=3–5 replicates.',
+    high: 'CV (Coefficient of Variation = SD / |mean| × 100%). High (>15%): noisy or bimodal CONTROL baseline — needs more runs or a large lift to clear noise.',
+    missing: 'No valid CONTROL baseline runs recorded yet for this model.',
+  };
+  const tip = tips[band] || tips.low;
+  if (band === 'missing') {
+    return `<span class="cv-badge cv-missing" data-tip="${esc(tip)}">missing</span>`;
+  }
+  return `<span class="cv-badge cv-${esc(band)}" data-tip="${esc(tip)}">CV ${esc(cvLabel)}</span>`;
+}
+
+async function apiGet(path) {
+  const res = await fetch(path, { cache: 'no-store', headers: { Accept: 'application/json' } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `GET ${path} failed (${res.status})`);
+  }
+  return data;
+}
+
+// GET /api/v1/runs pages: {runs, total, limit, offset, next} of at most 500 runs in the compact field set
+// unless fields= asks for more. The viewer's run lists want every matching run, so this walks the pages with next.
+// `fields` is explicit: 'all', or a comma-separated list.
+async function fetchAllRuns(filters = {}, fields = 'all') {
+  const runs = [];
+  let offset = 0;
+  for (;;) {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) {
+      if (v !== undefined && v !== null && v !== '') params.set(k, v);
+    }
+    params.set('fields', fields);
+    params.set('limit', '500');
+    params.set('offset', String(offset));
+    const page = await apiGet(`/api/v1/runs?${params.toString()}`);
+    runs.push(...(page.runs || []));
+    const next = page.next;
+    if (typeof next !== 'number' || next <= offset) return { runs, total: page.total ?? runs.length };
+    offset = next;
+  }
+}
+
+async function apiPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (data.ok === false) throw new Error(`${data.code}: ${data.reason}`);
+  if (!res.ok) {
+    throw new Error(data.error?.message || data.error || `POST ${path} failed (${res.status})`);
+  }
+  return data;
+}
+
+// --- On-the-Fly Non-Parametric Distribution Math & Scaled Histograms ---
+
+function medianOf(vals) {
+  if (!vals || vals.length === 0) return null;
+  const s = [...vals].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 === 1 ? s[m] : 0.5 * (s[m - 1] + s[m]);
+}
+
+function fmtCompactNum(v) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  const a = Math.abs(n);
+  if (a >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  if (a >= 100) return n.toFixed(0);
+  if (a >= 10) return n.toFixed(1);
+  return n.toFixed(3);
+}
+
+/**
+ * Leaderboard "N · median" cell. Voided (invalidated) runs are not failures and are not counted here.
+ * Min and max are two plain numbers shown only from n=2; at n=1 they would just repeat the median.
+ */
+function leaderboardNCellHtml(n, median, vals) {
+  const v = (vals || []).filter((x) => Number.isFinite(x));
+  const med = median !== null && median !== undefined && Number.isFinite(median) ? median : null;
+  const lines = [`<div>n=${Number(n) || 0}</div>`];
+  if (med !== null) lines.push(`<div class="muted" style="font-size:11px;">median ${fmtCompactNum(med)}</div>`);
+  if (v.length >= 2) {
+    lines.push(`<div class="muted" style="font-size:11px;">min ${fmtCompactNum(Math.min(...v))} · max ${fmtCompactNum(Math.max(...v))}</div>`);
+  }
+  return `<td class="num">${lines.join('')}</td>`;
+}
+
+/** Leaderboard divergence cell: p and Cliff's delta only when computable (both arms n>=2), otherwise an empty cell. */
+function leaderboardDivergenceCellHtml(dist) {
+  if (!dist || dist.pValue === null || dist.pValue === undefined || dist.cliffsDelta === null || dist.cliffsDelta === undefined) {
+    return '<td class="num"></td>';
+  }
+  const isDiffDist = dist.pValue <= 0.10 + 1e-9;
+  const cls = isDiffDist ? (dist.cliffsDelta > 0 ? 'pos' : 'neg') : 'muted';
+  const pStr = `p=${dist.pValue < 0.001 ? '<0.001' : dist.pValue.toFixed(2)}`;
+  const tip = `Mann-Whitney U two-sided p=${dist.pValue.toFixed(4)} (chance samples came from same distribution as CONTROL). Cliff's delta=${fmtSigned(dist.cliffsDelta, 2)} (-1 to +1 dominance; +1 = every treatment run beat every control run).`;
+  return `<td class="num" data-tip="${esc(tip)}"><div class="${cls}">${pStr} · Cliff's δ=${fmtSigned(dist.cliffsDelta, 2)}</div><div class="muted" style="font-size:11px;">${isDiffDist ? 'Different dist' : 'Overlaps ctrl'}</div></td>`;
+}
+
+/**
+ * Exact two-sample Mann-Whitney U + Cliff's delta + KS D computed on the fly from raw sample arrays.
+ * Answers: "Are we sampling from a different distribution than CONTROL?"
+ */
+function compareDistributions(ctrlVals, armVals, direction = 'higher') {
+  const c = (ctrlVals || []).filter((x) => Number.isFinite(x));
+  const t = (armVals || []).filter((x) => Number.isFinite(x));
+  const n1 = t.length;
+  const n2 = c.length;
+  if (n1 === 0 || n2 === 0) {
+    return { cliffsDelta: null, pValue: null, ksD: null };
+  }
+
+  let wins = 0;
+  let ties = 0;
+  for (const tv of t) {
+    for (const cv of c) {
+      if (tv > cv) wins += 1;
+      else if (tv === cv) ties += 1;
+    }
+  }
+  const uRaw = wins + 0.5 * ties;
+  const totalPairs = n1 * n2;
+  const rawDelta = (2 * uRaw) / totalPairs - 1;
+  const cliffsDelta = direction === 'lower' ? -rawDelta : rawDelta;
+
+  const allPts = [...new Set([...c, ...t])].sort((a, b) => a - b);
+  let ksD = 0;
+  for (const x of allPts) {
+    const fc = c.filter((v) => v <= x).length / n2;
+    const ft = t.filter((v) => v <= x).length / n1;
+    ksD = Math.max(ksD, Math.abs(ft - fc));
+  }
+
+  let pValue = null;
+  if (n1 >= 2 && n2 >= 2) {
+    const N = n1 + n2;
+    if (N <= 18) {
+      const combined = [...t, ...c];
+      const sorted = [...combined].sort((a, b) => a - b);
+      const ranks = combined.map((val) => {
+        const first = sorted.indexOf(val) + 1;
+        const last = sorted.lastIndexOf(val) + 1;
+        return 0.5 * (first + last);
+      });
+      const obsRankSum = ranks.slice(0, n1).reduce((a, b) => a + b, 0);
+      const meanRankSum = (n1 * (N + 1)) / 2;
+      const obsDist = Math.abs(obsRankSum - meanRankSum) - 1e-9;
+
+      let totalComb = 0;
+      let extreme = 0;
+      function choose(start, k, sum) {
+        if (k === 0) {
+          totalComb += 1;
+          if (Math.abs(sum - meanRankSum) >= obsDist) extreme += 1;
+          return;
+        }
+        for (let i = start; i <= N - k; i++) {
+          choose(i + 1, k - 1, sum + ranks[i]);
+        }
+      }
+      choose(0, n1, 0);
+      pValue = totalComb > 0 ? extreme / totalComb : 1.0;
+    } else {
+      const meanU = totalPairs / 2;
+      const sdU = Math.sqrt((n1 * n2 * (N + 1)) / 12);
+      const z = sdU > 0 ? Math.max(0, Math.abs(uRaw - meanU) - 0.5) / sdU : 0;
+      const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+      const x = z / Math.SQRT2;
+      const k = 1 / (1 + p * x);
+      const erfc = (((((a5 * k + a4) * k + a3) * k + a2) * k + a1) * k) * Math.exp(-x * x);
+      pValue = Math.min(1, Math.max(0, erfc));
+    }
+  }
+
+  return { cliffsDelta, pValue, ksD };
+}
+
+/**
+ * Shared-scale inline SVG histogram comparable across all rows of a benchmark.
+ */
+function renderScaledHistogramSvg(values, scaleMin, scaleMax, ctrlMedian, color, nFailed = 0, width = 200) {
+  const height = 34;
+  const padX = 6;
+  const padTop = 4;
+  const padBot = 5;
+  const innerW = width - padX * 2;
+  const innerH = height - padTop - padBot;
+  const numBins = 16;
+
+  const vals = (values || []).filter((x) => Number.isFinite(x));
+  if (vals.length === 0) {
+    return `<svg class="whisker-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <line x1="${padX}" y1="${height - padBot}" x2="${width - padX}" y2="${height - padBot}" stroke="#223047" stroke-width="1"/>
+      <text x="${width / 2}" y="${height / 2 + 2}" fill="#607491" font-size="10" text-anchor="middle">no samples</text>
+    </svg>`;
+  }
+
+  const span = scaleMax - scaleMin;
+  const safeMin = span > 1e-9 ? scaleMin : scaleMin - 0.5;
+  const safeSpan = span > 1e-9 ? span : 1.0;
+
+  const bins = new Array(numBins).fill(0);
+  for (const v of vals) {
+    let idx = Math.floor(((v - safeMin) / safeSpan) * numBins);
+    if (idx < 0) idx = 0;
+    if (idx >= numBins) idx = numBins - 1;
+    bins[idx] += 1;
+  }
+  const maxBin = Math.max(1, ...bins);
+  const binW = innerW / numBins;
+
+  const barsSvg = bins
+    .map((cnt, i) => {
+      if (cnt === 0) return '';
+      const h = Math.max(4, (cnt / maxBin) * innerH);
+      const x = padX + i * binW + 0.75;
+      const y = height - padBot - h;
+      const w = Math.max(2, binW - 1.5);
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${color}" fill-opacity="0.72" stroke="${color}" stroke-width="0.75"/>`;
+    })
+    .join('');
+
+  let ctrlRefSvg = '';
+  if (ctrlMedian !== null && ctrlMedian !== undefined && Number.isFinite(ctrlMedian)) {
+    const cx = padX + ((ctrlMedian - safeMin) / safeSpan) * innerW;
+    const clampedCx = Math.max(padX, Math.min(width - padX, cx));
+    ctrlRefSvg = `<line x1="${clampedCx.toFixed(1)}" y1="1" x2="${clampedCx.toFixed(1)}" y2="${height - 1}" stroke="#94a3b8" stroke-dasharray="2,2" stroke-width="1.2" opacity="0.75"/>`;
+  }
+
+  const tip = `n=${vals.length}${nFailed > 0 ? ` (+${nFailed} fail)` : ''} · range=[${fmtCompactNum(vals[0])} – ${fmtCompactNum(vals[vals.length - 1])}] · samples=[${vals.map((v) => fmtCompactNum(v)).join(', ')}]`;
+
+  return `<svg class="whisker-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(tip)}">
+    <title>${esc(tip)}</title>
+    <line x1="${padX}" y1="${height - padBot}" x2="${width - padX}" y2="${height - padBot}" stroke="#223047" stroke-width="1"/>
+    ${ctrlRefSvg}
+    ${barsSvg}
+  </svg>`;
+}
+
+// --- Shared Metadata Loader ---
+
+async function loadMetadata() {
+  const [benchRes, theoryRes, qRes] = await Promise.all([
+    apiGet('/api/v1/benchmarks'),
+    apiGet('/api/v1/theories'),
+    apiGet('/api/v1/questions').catch(() => ({ questions: [] })),
+  ]);
+  state.benchmarks = benchRes.benchmarks || [];
+  state.theories = theoryRes.theories || [];
+  state.questions = qRes.questions || [];
+  populateFilterSelects();
+}
+
+function populateFilterSelects() {
+  // Single-Benchmark View Select
+  const bvSel = document.getElementById('bv-benchmark-select');
+  if (bvSel) {
+    const prevBv = state.bvBenchmarkId || bvSel.value;
+    bvSel.innerHTML = state.benchmarks
+      .map((b) => `<option value="${esc(b.benchmark_id)}">${esc(b.benchmark_id)} (${esc(b.version)} · ${esc(b.status)})</option>`)
+      .join('');
+    if (prevBv && state.benchmarks.some((b) => b.benchmark_id === prevBv)) {
+      bvSel.value = prevBv;
+    } else if (state.benchmarks.some((b) => b.benchmark_id === 'frontier-spec-ab')) {
+      bvSel.value = 'frontier-spec-ab';
+    } else if (state.benchmarks.length > 0) {
+      bvSel.value = state.benchmarks[0].benchmark_id;
+    }
+    state.bvBenchmarkId = bvSel.value;
+  }
+
+  // Runs Benchmark Select
+  const runsBenchSel = document.getElementById('runs-benchmark-select');
+  const prevRunsBench = state.runsBenchmarkId;
+  runsBenchSel.innerHTML =
+    `<option value="">All Benchmarks</option>` +
+    state.benchmarks
+      .map((b) => `<option value="${esc(b.benchmark_id)}">${esc(b.benchmark_id)}</option>`)
+      .join('');
+  runsBenchSel.value = prevRunsBench;
+
+  // Runs Arm Select
+  const runsArmSel = document.getElementById('runs-arm-select');
+  const prevRunsArm = state.runsArm;
+  runsArmSel.innerHTML =
+    `<option value="">All Arms</option>` +
+    `<option value="CONTROL">CONTROL</option>` +
+    state.theories
+      .map((t) => `<option value="${esc(t.theory_id)}">${esc(t.theory_id)}</option>`)
+      .join('');
+  runsArmSel.value = prevRunsArm;
+}
+
+// --- View 1: Leaderboard ---
+
+async function fetchBenchmarkRanking(benchId, scorerId, model) {
+  const certifiedOnly = state.lbCertifiedOnly === true;
+  const key = `${benchId}::${scorerId}::${model}${certifiedOnly ? '::certified' : ''}`;
+  const body = { scorer_id: scorerId, model };
+  if (certifiedOnly) body.certified_only = true;
+  const data = await apiPost(`/api/v1/benchmarks/${encodeURIComponent(benchId)}/score`, body);
+  state.rankingCache[key] = data;
+  return data;
+}
+
+// Certification. Every run counts by default; a leaderboard row says how many of its runs the benchmark's owner
+// certified and who reproduced the theory, and a baseline with uncertified controls is flagged.
+function certifiedRunsHtml(row) {
+  const c = Number(row && row.certified_runs) || 0;
+  const n = row && row.n_treatment !== null && row.n_treatment !== undefined ? Number(row.n_treatment) : null;
+  const cls = c === 0 ? 'cert-none' : n !== null && c < n ? 'cert-part' : 'cert-all';
+  const label = n !== null ? `${c} of ${n} runs certified` : `${c} certified`;
+  const title = c === 0 ? 'No run of this theory is certified yet; it still ranks' : 'Runs the benchmark owner certified';
+  return `<span class="cert-pill ${cls}" title="${esc(title)}">${esc(label)}</span>`;
+}
+
+// A person the ledger knows: a readable name (the display name recorded from their sign-in, else the user id) with
+// the user id on hover. Empty when nobody is on record (a single-user ledger records no owner or submitter).
+function personHtml(id, name, label = '') {
+  if (!id) return '';
+  const lead = label ? `<span class="person-label">${esc(label)}</span> ` : '';
+  return `<span class="person-chip" title="${esc(id)}">${lead}${esc(name || id)}</span>`;
+}
+
+// The submitter line of a run's tooltip (a score point or a run): name and, when it differs, the id.
+function submitterTip(r) {
+  if (!r || !r.submitted_by) return '';
+  const name = r.submitted_by_name || r.submitted_by;
+  return `\nSubmitted by: ${name}${name !== r.submitted_by ? ` (${r.submitted_by})` : ''}`;
+}
+
+// A name for a user id from a list of {id, name} (a leaderboard row's submitters); the id when it is not there.
+function nameFrom(people, id) {
+  const p = (Array.isArray(people) ? people : []).find((x) => x && x.id === id);
+  return (p && p.name) || id;
+}
+
+// Who submitted a leaderboard row's runs.
+function submittersHtml(list) {
+  const people = Array.isArray(list) ? list.filter((p) => p && p.id) : [];
+  if (people.length === 0) return '';
+  return `<span class="submitters-line"><span class="person-label">submitted by</span> ${people.map((p) => personHtml(p.id, p.name)).join(' ')}</span>`;
+}
+
+function reproducedByHtml(list, submitters) {
+  const who = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (who.length === 0) return '';
+  const names = who.map((id) => {
+    const name = nameFrom(submitters, id);
+    return name === id ? esc(id) : `<span title="${esc(id)}">${esc(name)}</span>`;
+  });
+  return `<span class="repro-pill" title="Runs of this theory submitted by someone other than its author">reproduced by ${names.join(', ')}</span>`;
+}
+
+function uncertifiedControlsHtml(ids, controlN) {
+  const list = Array.isArray(ids) ? ids : [];
+  if (list.length === 0) return '';
+  const of = controlN !== null && controlN !== undefined ? ` of ${controlN}` : '';
+  return `<span class="cert-pill cert-none" title="Uncertified controls count in the baseline: ${esc(list.join(', '))}">${list.length}${of} controls uncertified</span>`;
+}
+
+function uncertifiedBadgeHtml(k) {
+  return k > 0 ? `<span class="cert-pill cert-none" title="Controls the benchmark owner has not certified; they count in the baseline">+${k} uncertified</span>` : '';
+}
+
+// Controls: one benchmark across models, in one call (get_controls_summary: {benchmark_id, version, scorer_id, models:[...]}).
+async function fetchBenchmarkControls(benchId, opts = {}) {
+  const qs = [];
+  if (opts.model) qs.push(`model=${encodeURIComponent(opts.model)}`);
+  if (opts.certifiedOnly) qs.push('certified_only=true');
+  return apiGet(`/api/v1/benchmarks/${encodeURIComponent(benchId)}/controls${qs.length ? '?' + qs.join('&') : ''}`);
+}
+
+// One model's control stats from a summary, shaped like a stats row (benchmark_id carried on it); null when the model is absent.
+function controlsForModel(summary, model) {
+  const row = ((summary && summary.models) || []).find((m) => m.model === model);
+  return row ? { ...row, benchmark_id: summary.benchmark_id } : null;
+}
+
+// Every model's controls on one benchmark, with how many of each model's controls are uncertified: the summary
+// over all controls minus the summary over the certified ones.
+async function fetchBenchmarkControlsByModel(benchId, certifiedOnly) {
+  const all = await fetchBenchmarkControls(benchId, { certifiedOnly });
+  const cert = certifiedOnly ? all : await fetchBenchmarkControls(benchId, { certifiedOnly: true }).catch(() => null);
+  const out = {};
+  for (const m of all.models || []) {
+    const certN = cert ? ((cert.models || []).find((x) => x.model === m.model) || {}).n_ok || 0 : m.n_ok;
+    out[m.model] = { ...m, benchmark_id: all.benchmark_id, n_uncertified: Math.max(0, (m.n_ok || 0) - certN) };
+  }
+  return out;
+}
+
+async function renderLeaderboard() {
+  const container = document.getElementById('leaderboard-cards');
+  const metaEl = document.getElementById('lb-summary-meta');
+  container.innerHTML = `<div class="empty-state">Loading leaderboard for <code>${esc(state.model)}</code>…</div>`;
+
+  try {
+    const visibleBenchmarks = state.benchmarks.filter((b) =>
+      state.lbShowQuarantined ? true : b.status === 'active'
+    );
+
+    if (visibleBenchmarks.length === 0) {
+      metaEl.textContent = '0 benchmarks';
+      container.innerHTML = `<div class="empty-state">No benchmarks match the current filter.</div>`;
+      return;
+    }
+
+    const [rankings, ctrlRes] = await Promise.all([
+      Promise.all(
+        visibleBenchmarks.map(async (b) => {
+          const chosenScorer = state.scorerOverrides[b.benchmark_id] || b.official_scorer;
+          try {
+            const r = await fetchBenchmarkRanking(b.benchmark_id, chosenScorer, state.model);
+            return { bench: b, ranking: r, error: null };
+          } catch (err) {
+            return { bench: b, ranking: null, error: err.message };
+          }
+        })
+      ),
+      Promise.all(
+        visibleBenchmarks.map((b) =>
+          fetchBenchmarkControls(b.benchmark_id, { model: state.model, certifiedOnly: state.lbCertifiedOnly })
+            .then((d) => controlsForModel(d, state.model))
+            .catch(() => null)
+        )
+      ),
+    ]);
+
+    const ctrlByBench = {};
+    visibleBenchmarks.forEach((b, i) => {
+      if (ctrlRes[i]) ctrlByBench[b.benchmark_id] = ctrlRes[i];
+    });
+
+    // Sort benchmark cards: benchmarks with matching theories first (most matches first),
+    // then benchmarks with any scored theories, then empty/unrun benchmarks at the bottom.
+    const matchCountOf = (entry) => {
+      const all = (entry.ranking && entry.ranking.rankings) || [];
+      if (state.lbSigOnly) {
+        return all.filter((r) => r.verdict === 'SIGNIFICANT_GAIN').length;
+      }
+      return all.length;
+    };
+    const totalScoredOf = (entry) => ((entry.ranking && entry.ranking.rankings) || []).length;
+
+    rankings.sort((a, b) => {
+      const ma = matchCountOf(a);
+      const mb = matchCountOf(b);
+      if (mb !== ma) return mb - ma;
+      const ta = totalScoredOf(a);
+      const tb = totalScoredOf(b);
+      if (tb !== ta) return tb - ta;
+      return a.bench.benchmark_id.localeCompare(b.bench.benchmark_id);
+    });
+
+    metaEl.textContent = `${visibleBenchmarks.length} benchmark${visibleBenchmarks.length === 1 ? '' : 's'} · ${state.model}`;
+    container.innerHTML = rankings
+      .map(({ bench, ranking, error }) => buildLeaderboardCardHtml(bench, ranking, error, ctrlByBench[bench.benchmark_id] || null))
+      .join('');
+  } catch (err) {
+    container.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+function buildLeaderboardCardHtml(bench, ranking, error, ctrlStat = null, opts = {}) {
+  const showAll = Boolean(opts.showAll);
+  const chosenScorer = state.scorerOverrides[bench.benchmark_id] || bench.official_scorer;
+  const scorers = bench.scorers || [];
+  const scorerOpts = scorers.length > 0
+    ? scorers
+        .map(
+          (s) =>
+            `<option value="${esc(s.scorer_id)}" ${s.scorer_id === chosenScorer ? 'selected' : ''}>${esc(s.scorer_id)}${s.scorer_id === bench.official_scorer ? ' ★' : ''}</option>`
+        )
+        .join('')
+    : `<option value="${esc(bench.official_scorer)}" selected>${esc(bench.official_scorer)} ★</option>`;
+
+  const isPreview = ranking ? !ranking.is_official_scorer : chosenScorer !== bench.official_scorer;
+  const dirLabel = ranking
+    ? ranking.direction === 'lower'
+      ? '↓ lower is better'
+      : '↑ higher is better'
+    : '';
+  const ctrlN = ranking ? ranking.control_n : 0;
+  const ctrlVals = (ranking && ranking.control_values) || (ctrlStat && ctrlStat.values) || [];
+  const ctrlMed = ranking && ranking.control_median !== null && ranking.control_median !== undefined
+    ? ranking.control_median
+    : medianOf(ctrlVals);
+  const ctrlMedText = ctrlMed !== null ? fmtCompactNum(ctrlMed) : '—';
+
+  let bodyHtml = '';
+  if (error) {
+    bodyHtml = `<div class="empty-state">Failed to score: ${esc(error)}</div>`;
+  } else if (!ranking || !ranking.rankings || ranking.rankings.length === 0) {
+    bodyHtml = `<div class="empty-state">No scored theory runs for <code>${esc(state.model)}</code> on <code>${esc(bench.version)}</code>.</div>`;
+  } else {
+    let rows = ranking.rankings;
+    if (!showAll && state.lbSigOnly) {
+      rows = rows.filter((r) => r.verdict === 'SIGNIFICANT_GAIN');
+    }
+    if (!showAll && state.lbTopN !== 'all') {
+      rows = rows.slice(0, Number(state.lbTopN));
+    }
+
+    if (rows.length === 0) {
+      bodyHtml = `<div class="empty-state">No theories match the active filter (${state.lbSigOnly ? 'Significant Gains Only' : 'All'}). Uncheck "Significant Gains Only" to see all ${ranking.rankings.length} theories.</div>`;
+    } else {
+      const allVals = [...ctrlVals];
+      for (const r of rows) {
+        if (Array.isArray(r.treatment_values)) allVals.push(...r.treatment_values);
+      }
+      const scaleMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+      const scaleMax = allVals.length > 0 ? Math.max(...allVals) : 1;
+
+      const ctrlMin = ctrlVals.length > 0 ? Math.min(...ctrlVals) : null;
+      const ctrlMax = ctrlVals.length > 0 ? Math.max(...ctrlVals) : null;
+      const ctrlRangeText = ctrlMin !== null ? `[${fmtCompactNum(ctrlMin)} – ${fmtCompactNum(ctrlMax)}]` : '—';
+      const ctrlTokText = ctrlStat && ctrlStat.median_tokens ? `${fmtTokens(ctrlStat.median_tokens)} (1.00×)` : '1.00×';
+      const ctrlTimeText = ctrlStat && ctrlStat.median_agent_time_s ? fmtTime(ctrlStat.median_agent_time_s) : '—';
+
+      const ctrlRowHtml = `<tr style="background:rgba(148,163,184,0.08);font-weight:600;">
+        <td class="num muted">—</td>
+        <td>
+          <div class="theory-cell">
+            <span class="theory-id">[CONTROL]</span>
+            <span class="theory-name">Baseline</span>
+          </div>
+        </td>
+        <td>
+          ${renderScaledHistogramSvg(ctrlVals, scaleMin, scaleMax, ctrlMed, '#94a3b8', 0)}
+          <div class="num muted" style="display:flex;justify-content:space-between;width:200px;font-size:10px;margin-top:1px;">
+            <span>${fmtCompactNum(scaleMin)}</span>
+            <span>shared axis</span>
+            <span>${fmtCompactNum(scaleMax)}</span>
+          </div>
+        </td>
+        <td class="num">
+          <div>n=${ctrlN}</div>
+          <div class="muted" style="font-size:11px;">${ctrlRangeText}</div>
+          ${uncertifiedControlsHtml(ranking.uncertified_controls, ctrlN)}
+        </td>
+        <td class="num muted">
+          <div>Reference</div>
+          <div style="font-size:11px;">δ = 0.00</div>
+        </td>
+        <td><span class="mini-chip">CONTROL</span></td>
+        <td class="num num-col">${ctrlTokText}</td>
+        <td class="num num-col">${ctrlTimeText}</td>
+        <td class="num-col muted">—</td>
+      </tr>`;
+
+      const trHtml = ctrlRowHtml + rows
+        .map((r) => {
+          const vals = r.treatment_values || [];
+
+          const dist = compareDistributions(ctrlVals, vals, ranking.direction);
+          const barColor =
+            r.verdict === 'SIGNIFICANT_GAIN'
+              ? '#22c55e'
+              : r.verdict === 'SIGNIFICANT_HARM'
+                ? '#f87171'
+                : r.verdict === 'NOISE'
+                  ? '#f59e0b'
+                  : '#64748b';
+
+          const nCell = leaderboardNCellHtml(r.n_treatment, r.treatment_median, vals);
+          const divCell = leaderboardDivergenceCellHtml(dist);
+
+          const tokRatio =
+            r.token_ratio !== null && r.token_ratio !== undefined
+              ? `${Number(r.token_ratio).toFixed(2)}×`
+              : '—';
+
+          return `<tr>
+            <td class="num muted">${r.rank}</td>
+            <td>
+              <div class="theory-cell" style="cursor:pointer;" data-open-theory-flyover="${esc(r.theory_id)}" title="Click to open full theory card &amp; logs">
+                <span class="theory-id">${esc(r.theory_id)} <span style="font-size:11px;opacity:0.7;">↗</span></span>
+                <span class="theory-name">${esc(r.name)}</span>
+                <span class="cert-line">${certifiedRunsHtml(r)} ${reproducedByHtml(r.reproduced_by, r.submitters)}</span>
+                ${submittersHtml(r.submitters)}
+              </div>
+            </td>
+            <td>${renderScaledHistogramSvg(vals, scaleMin, scaleMax, ctrlMed, barColor, 0)}</td>
+            ${nCell}
+            ${divCell}
+            <td>${verdictPillHtml(r.verdict)}</td>
+            <td class="num num-col">${tokRatio}</td>
+            <td class="num num-col">${fmtTime(r.mean_agent_time_s)}</td>
+          </tr>`;
+        })
+        .join('');
+
+      bodyHtml = `<div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Theory</th>
+              <th><span class="th-help" data-help="16-bin histogram sharing the exact same [${fmtCompactNum(scaleMin)} → ${fmtCompactNum(scaleMax)}] X-axis and offset across every row. Dashed line = CONTROL center.">Histogram (${fmtCompactNum(scaleMin)} → ${fmtCompactNum(scaleMax)})</span></th>
+              <th><span class="th-help" data-help="Number of valid runs and their median. Voided (invalidated) runs are not counted. Min and max appear only from n=2.">N · median</span></th>
+              <th><span class="th-help" data-help="Mann-Whitney U two-sided p-value (p ≤ 0.10 = ≥90% confident different distribution from CONTROL) and Cliff's delta (-1 to +1; +1.00 = every treatment run beat every control run). Blank until both arms have at least 2 runs.">Divergence (p · Cliff's δ)</span></th>
+              <th><span class="th-help" data-help="Statistical CI90 verdict vs CONTROL: SIGNIFICANT_GAIN, SIGNIFICANT_HARM, NOISE, or NEEDS_RUNS.">Verdict</span></th>
+              <th class="num-col"><span class="th-help" data-help="Token cost relative to CONTROL (1.00× = same as control).">Tokens</span></th>
+              <th class="num-col"><span class="th-help" data-help="Wall-clock agent run time.">Agent Time</span></th>
+            </tr>
+          </thead>
+          <tbody>${trHtml}</tbody>
+        </table>
+      </div>`;
+    }
+  }
+
+  return `<article class="bench-card" data-bench-card="${esc(bench.benchmark_id)}">
+    <div class="bench-card-header">
+      <div class="bench-title-group">
+        <span class="bench-id" ${showAll ? '' : `style="cursor:pointer;text-decoration:underline dotted;" data-open-benchmark-view="${esc(bench.benchmark_id)}" title="Open dedicated Benchmark View with Score vs. Cost scatter plot"`}>${esc(bench.benchmark_id)}${showAll ? '' : ' <span style="font-size:11px;opacity:0.7;">↗</span>'}</span>
+        <span class="mini-chip">${esc(bench.version)}</span>
+        <span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span>
+        <span class="mini-chip">${esc(bench.type)}</span>
+        ${dirLabel ? `<span class="dir-pill">${esc(dirLabel)}</span>` : ''}
+        ${personHtml(bench.owner, bench.owner_name, 'owner')}
+      </div>
+      <div class="bench-controls-group">
+        <span class="ctrl-baseline-pill">
+          <span>[CONTROL]</span>
+          <strong>n=${ctrlN}</strong>
+          ${ranking && !ranking.certified_only ? uncertifiedControlsHtml(ranking.uncertified_controls, ctrlN) : ''}
+          ${ctrlStat && (ctrlStat.median_tokens || ctrlStat.median_agent_time_s) ? `<span class="muted" title="median per control run">· per run ~ ${[ctrlStat.median_tokens ? fmtTokens(ctrlStat.median_tokens) + ' tok' : '', ctrlStat.median_agent_time_s ? fmtTime(ctrlStat.median_agent_time_s) : ''].filter(Boolean).join(' · ')}</span>` : ''}
+        </span>
+        <span class="scorer-control">
+          <label for="scorer-sel-${esc(bench.benchmark_id)}">Scorer</label>
+          <select id="scorer-sel-${esc(bench.benchmark_id)}" data-scorer-bench="${esc(bench.benchmark_id)}">${scorerOpts}</select>
+          ${scorerLinkHtml(chosenScorer, 'how it is scored ↗')}
+        </span>
+        ${isPreview ? `<span class="preview-badge">Previewing ${esc(chosenScorer)}</span>` : ''}
+      </div>
+    </div>
+    ${bench.description ? `<div style="padding:8px 16px;font-size:12.5px;color:var(--text-muted);border-bottom:1px solid var(--border-subtle);background:rgba(11,15,23,0.3);line-height:1.45;">${esc(bench.description)}</div>` : ''}
+    ${bodyHtml}
+  </article>`;
+}
+
+function logitClamped(s) {
+  const p = Math.max(0.005, Math.min(0.995, Number(s)));
+  return Math.log(p / (1 - p));
+}
+
+function sampleVarOf(xs) {
+  if (!xs || xs.length < 2) return 0;
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1);
+}
+
+/**
+ * DerSimonian-Laird Random-Effects Meta-Analysis on Logit(log_gap_score) lift vs CONTROL.
+ * Handles:
+ *  - saturation asymmetry (logit scale penalizes failing saturated benchmarks heavily)
+ *  - sample size weighting (n=1 borrows CONTROL variance; n=100 shrinks v_j but tau^2 caps dominance)
+ *  - cross-benchmark pooling of consistent n=1 runs + I^2 consistency diagnostic
+ */
+function metaPoolLogitLift(studies) {
+  if (!studies || studies.length === 0) return null;
+  const k = studies.length;
+  const wFe = studies.map((st) => 1 / st.variance);
+  const sumW = wFe.reduce((a, b) => a + b, 0);
+  const sumW2 = wFe.reduce((a, b) => a + b * b, 0);
+  const deltaFe = studies.reduce((acc, st, i) => acc + wFe[i] * st.delta, 0) / sumW;
+
+  let qStat = 0;
+  let tau2 = 0;
+  let i2Pct = 0;
+  if (k >= 2) {
+    qStat = studies.reduce((acc, st, i) => acc + wFe[i] * (st.delta - deltaFe) ** 2, 0);
+    const df = k - 1;
+    const cDenom = sumW - sumW2 / sumW;
+    tau2 = cDenom > 1e-12 ? Math.max(0, (qStat - df) / cDenom) : 0;
+    i2Pct = qStat > 1e-9 ? Math.max(0, ((qStat - df) / qStat) * 100) : 0;
+  }
+
+  const wRe = studies.map((st) => 1 / (st.variance + tau2));
+  const sumWRe = wRe.reduce((a, b) => a + b, 0);
+  const deltaRe = studies.reduce((acc, st, i) => acc + wRe[i] * st.delta, 0) / sumWRe;
+  const seRe = Math.sqrt(1 / sumWRe);
+  const lo = deltaRe - 1.6449 * seRe;
+  const hi = deltaRe + 1.6449 * seRe;
+  const verdict = lo > 0 ? 'SIGNIFICANT_GAIN' : hi < 0 ? 'SIGNIFICANT_HARM' : 'NOISE';
+  const weightsPct = wRe.map((w) => (w / sumWRe) * 100);
+
+  return { k, delta: deltaRe, se: seRe, ci90: [lo, hi], tau2, i2Pct, verdict, weightsPct };
+}
+
+function renderProgressRangeBarSvg(values, ctrlMed, color, width = 180) {
+  const height = 22;
+  const padX = 4;
+  const barY = 5;
+  const barH = 12;
+  const innerW = width - padX * 2;
+  const vals = (values || []).filter((x) => Number.isFinite(x)).map((x) => Math.max(0, Math.min(1, x)));
+  if (vals.length === 0) {
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;">
+      <rect x="${padX}" y="${barY}" width="${innerW}" height="${barH}" rx="4" fill="#1e293b"/>
+    </svg>`;
+  }
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const medV = medianOf(vals);
+  const xOf = (v) => padX + v * innerW;
+
+  const minW = Math.max(0, minV * innerW);
+  const spanX = xOf(minV);
+  const spanW = Math.max(0, (maxV - minV) * innerW);
+
+  let ctrlSvg = '';
+  if (ctrlMed !== null && ctrlMed !== undefined && Number.isFinite(ctrlMed)) {
+    const cx = xOf(Math.max(0, Math.min(1, ctrlMed)));
+    ctrlSvg = `<line x1="${cx.toFixed(1)}" y1="1" x2="${cx.toFixed(1)}" y2="${height - 1}" stroke="#e2e8f0" stroke-dasharray="2,2" stroke-width="1.3" opacity="0.85"/>`;
+  }
+
+  const tip = `Saturation progress: ${(minV * 100).toFixed(1)}% – ${(maxV * 100).toFixed(1)}% (median ${(medV * 100).toFixed(1)}%, n=${vals.length})${ctrlMed !== null && ctrlMed !== undefined ? ` · CONTROL ${(ctrlMed * 100).toFixed(1)}%` : ''}`;
+
+  return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;" role="img" aria-label="${esc(tip)}">
+    <title>${esc(tip)}</title>
+    <rect x="${padX}" y="${barY}" width="${innerW}" height="${barH}" rx="4" fill="#1e293b" stroke="#29384f" stroke-width="0.75"/>
+    ${minW > 0.5 ? `<rect x="${padX}" y="${barY}" width="${minW.toFixed(1)}" height="${barH}" rx="4" fill="${color}" fill-opacity="0.85"/>` : ''}
+    ${spanW > 0.5 ? `<rect x="${spanX.toFixed(1)}" y="${barY}" width="${spanW.toFixed(1)}" height="${barH}" rx="2" fill="${color}" fill-opacity="0.32" stroke="${color}" stroke-width="1" stroke-dasharray="2,1"/>` : ''}
+    ${ctrlSvg}
+  </svg>`;
+}
+
+// --- Questions tab: one-card links and the text filter ---
+// The view lives in the query string, so a link reproduces it and a reload keeps it: ?question=Q4 opens that one
+// question card, ?search=text filters the cards. A one-card link carries no search.
+
+function questionRouteFromUrl(href) {
+  const u = new URL(href, 'http://localhost/');
+  return { question: (u.searchParams.get('question') || '').trim(), search: u.searchParams.get('search') || '' };
+}
+
+// The absolute URL of a questions view, built on the current page's URL (other query parameters kept, hash dropped).
+function questionsUrl({ question = '', search = '' } = {}, href) {
+  const u = new URL(href);
+  u.searchParams.delete('question');
+  u.searchParams.delete('search');
+  if (question) u.searchParams.set('question', question);
+  else if (search) u.searchParams.set('search', search);
+  u.hash = '';
+  return u.toString();
+}
+
+function questionLink(qid, href) {
+  return questionsUrl({ question: qid }, href);
+}
+
+// Case-insensitive match of the filter text on the question's id, title and question text.
+function questionMatches(q, text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return true;
+  return [q.question_id, q.title, q.question].some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(t));
+}
+
+// The question a one-card link names: the exact id, else the id ignoring case; null when there is none.
+function findQuestion(questions, qid) {
+  const list = questions || [];
+  return list.find((q) => q.question_id === qid)
+    || list.find((q) => String(q.question_id).toLowerCase() === String(qid).toLowerCase())
+    || null;
+}
+
+function questionsCountText(shown, total, search) {
+  const noun = total === 1 ? 'question' : 'questions';
+  return String(search || '').trim() ? `${shown} of ${total} ${noun}` : `${total} ${noun}`;
+}
+
+function noSuchQuestionHtml(qid) {
+  return `<div class="empty-state">No such question: <code>${esc(qid)}</code>. <a href="?" data-q-show-all>Show all questions</a></div>`;
+}
+
+// The page URL, or '' outside a browser (the .cjs fixtures run app.js without one).
+function currentHref() {
+  return typeof location !== 'undefined' && location && location.href ? location.href : '';
+}
+
+// Writes the questions view into the address bar: push for a move between views, replace while typing a filter.
+function syncQuestionsUrl(push = false) {
+  const href = currentHref();
+  if (!href || typeof history === 'undefined') return;
+  const onQuestions = state.activeTab === 'questions';
+  const next = questionsUrl(onQuestions ? { question: state.qFocus, search: state.qSearch } : {}, href);
+  if (next === href) return;
+  if (push) history.pushState(null, '', next);
+  else history.replaceState(null, '', next);
+}
+
+// Shows the cards that match the filter and the "N of M questions" count; the filter bar is hidden on a one-card view.
+function applyQuestionSearch() {
+  const bar = document.getElementById('q-filters');
+  const input = document.getElementById('q-f-text');
+  const count = document.getElementById('q-f-count');
+  const none = document.getElementById('q-f-none');
+  const setHidden = (node, hide) => node && node.classList[hide ? 'add' : 'remove']('hidden');
+  setHidden(bar, Boolean(state.qFocus));
+  if (input && input.value !== state.qSearch) input.value = state.qSearch;
+  if (state.qFocus) return;
+  const questions = state.questions || [];
+  const matched = new Set(questions.filter((q) => questionMatches(q, state.qSearch)).map((q) => q.question_id));
+  document.querySelectorAll('#questions-list [data-question-card]').forEach((card) => {
+    setHidden(card, !matched.has(card.dataset.questionCard));
+  });
+  if (count) count.textContent = questionsCountText(matched.size, questions.length, state.qSearch);
+  setHidden(none, !(questions.length > 0 && matched.size === 0));
+}
+
+async function openQuestion(qid) {
+  state.qFocus = qid || '';
+  if (state.activeTab !== 'questions') {
+    await switchTab('questions');
+    syncQuestionsUrl(true);
+    return;
+  }
+  syncQuestionsUrl(true);
+  await renderQuestionsView();
+}
+
+// The opening of a question card: its header (id, title, status, benchmark count, owner, BEST bar, copy link) and the full question text.
+// The text sits outside the foldable body, so a folded card still shows what the question asks.
+function questionCardHeadHtml(q, { isCollapsed = false, nBenches = 0, bestHeaderHtml = '' } = {}) {
+  return `<article class="bench-card${isCollapsed ? ' question-collapsed' : ''}" data-question-card="${esc(q.question_id)}">
+          <div class="bench-card-header" data-toggle-question="${esc(q.question_id)}" style="cursor:pointer;" title="${isCollapsed ? 'Click to expand question' : 'Click to fold question'}">
+            <div class="bench-title-group">
+              <span class="q-chevron" style="display:inline-block;width:14px;color:var(--text-muted);font-size:13px;user-select:none;">${isCollapsed ? '▸' : '▾'}</span>
+              <a class="bench-id q-open-link" href="?question=${encodeURIComponent(q.question_id)}" data-open-question="${esc(q.question_id)}" title="Show only this question">${esc(q.question_id)}</a>
+              <span style="font-weight:650;font-size:14.5px;">${esc(q.title)}</span>
+              <span class="status-pill ${statusClass(q.status)}">${esc(q.status)}</span>
+              <span class="mini-chip">${nBenches} benchmark${nBenches === 1 ? '' : 's'}</span>
+              ${personHtml(q.owner, q.owner_name, 'owner')}
+              <button type="button" class="ghost-btn q-copy-link" data-copy-question-link="${esc(q.question_id)}" title="Copy a link to this question">Copy link</button>
+            </div>
+            <div class="bench-controls-group">
+              ${bestHeaderHtml}
+            </div>
+          </div>
+          ${q.question ? `<div class="question-text">${esc(q.question)}</div>` : ''}`;
+}
+
+// The benchmark links of a question card sit below the fold: first thing in the expandable body, under the question
+// text, so a folded card keeps a quiet header. Each chip opens that benchmark in Benchmark View.
+function questionBenchmarksHtml(benchChips) {
+  if (!benchChips) return '';
+  return `<div class="q-benchmarks"><span class="q-benchmarks-label">Benchmarks</span>${benchChips}</div>`;
+}
+
+// A question's theory row leads with the method's title (the id is the tooltip and heads the expanded part), then its
+// links: the paper (the theory's reference_url, its citation as the tooltip) and the code (the latest treatment run's
+// code_ref, linked to that commit). A link that has no target is left out.
+const httpUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u.trim()) ? u.trim() : '');
+function theoryLinksHtml(theory, code) {
+  const link = (href, label, tip) =>
+    `<a class="q-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}" onclick="event.stopPropagation()">${label} ↗</a>`;
+  const parts = [];
+  const paper = httpUrl(theory && theory.reference_url);
+  if (paper) parts.push(link(paper, 'Paper', (theory.reference_citation || paper)));
+  const codeUrl = httpUrl(code && code.url);
+  if (codeUrl) parts.push(link(codeUrl, 'Code', `${code.repo || ''}@${code.commit || ''}`));
+  return parts.length ? `<span class="q-theory-links">${parts.join('')}</span>` : '';
+}
+
+// The expanded part of a theory row opens with its id and the models it ran on (below the fold, not under its name).
+function rowModelsHtml(label, modelIds, chipHtml) {
+  const chips = modelIds.map(chipHtml).join('');
+  return `<div class="q-row-models"><span class="theory-id">${esc(label)}</span>${chips}</div>`;
+}
+
+// The newest ok run with code, per theory (and the controls), from run rows {theory_id, arm, created_at, code_ref}.
+// A run's code_ref without a link (a host the ledger does not know) is not a link target and is skipped.
+function latestCodeRefs(runs) {
+  const byTheory = {};
+  let control = null;
+  const newer = (a, b) => !b || String(a.created_at) > String(b.created_at);
+  for (const r of runs || []) {
+    const c = r.code_ref;
+    if (!c || !c.url) continue;
+    const entry = { repo: c.repo, commit: c.commit, url: c.url, created_at: r.created_at };
+    if (r.arm === 'CONTROL' || !r.theory_id) {
+      if (newer(entry, control)) control = entry;
+    } else if (newer(entry, byTheory[r.theory_id])) {
+      byTheory[r.theory_id] = entry;
+    }
+  }
+  return { byTheory, control };
+}
+
+// One read of every run's code for the Questions view, kept a minute (a failed read just means no Code links).
+async function loadRunCode() {
+  if (state.runCode && Date.now() - state.runCode.at < 60000) return state.runCode;
+  let found = { byTheory: {}, control: null };
+  try {
+    const { runs } = await fetchAllRuns({ status: 'ok' }, 'run_id,theory_id,arm,created_at,code_ref');
+    found = latestCodeRefs(runs);
+  } catch (_e) { /* no Code links this time */ }
+  state.runCode = { ...found, at: Date.now() };
+  return state.runCode;
+}
+
+// --- View 1A: Research Questions (Normalized Log-Gap 0-100 Progress) ---
+
+async function renderQuestionsView() {
+  const container = document.getElementById('questions-list');
+  const metaEl = document.getElementById('questions-meta');
+  // A one-card link (?question=Q4) narrows the view to that question; an id that names none says so.
+  const focused = state.qFocus ? findQuestion(state.questions, state.qFocus) : null;
+  if (focused) state.qFocus = focused.question_id;
+  const shownQuestions = state.qFocus ? (focused ? [focused] : []) : (state.questions || []);
+  const allQuestionsBtn = `<button type="button" class="ghost-btn" data-q-show-all style="font-size:11.5px;padding:3px 9px;">← All questions</button>`;
+  applyQuestionSearch();
+  if (state.qFocus && !focused) {
+    metaEl.innerHTML = allQuestionsBtn;
+    container.innerHTML = noSuchQuestionHtml(state.qFocus);
+    return;
+  }
+  if (!state.questions || state.questions.length === 0) {
+    metaEl.textContent = '0 questions';
+    container.innerHTML = `<div class="empty-state">No research questions defined yet. Create one via <code>POST /api/v1/questions</code>.</div>`;
+    return;
+  }
+
+  if (!container.querySelector('.bench-card')) {
+    container.innerHTML = `<div class="empty-state">Computing normalized Log-Gap (0–100) progress across all models…</div>`;
+  }
+
+  try {
+    const modelShort = (mid) => {
+      const m = MODELS.find((x) => x.id === mid);
+      return m ? m.short : mid;
+    };
+    const modelChipHtml = (mid) =>
+      `<span class="mini-chip" style="font-size:10.5px;padding:1px 6px;border-color:rgba(56,189,248,0.35);color:#bae6fd;background:rgba(56,189,248,0.08);">${esc(modelShort(mid))}</span>`;
+
+    // Gather all unique benchmarks referenced by any question, across ALL models
+    const benchIds = [...new Set(shownQuestions.flatMap((q) => q.benchmark_ids || []))];
+    const logGapByKey = {}; // `${bid}::${mid}` -> { bench, modelId, isLogGap, ranking }
+    const fetchJobs = [];
+    for (const bid of benchIds) {
+      const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+      if (!b) continue;
+      const hasLogGap = (b.scorers || []).some((s) => s.scorer_id === 'log_gap_score');
+      const sid = hasLogGap ? 'log_gap_score' : b.official_scorer;
+      for (const m of MODELS) {
+        fetchJobs.push(
+          fetchBenchmarkRanking(bid, sid, m.id)
+            .then((ranking) => {
+              logGapByKey[`${bid}::${m.id}`] = { bench: b, modelId: m.id, isLogGap: hasLogGap, ranking };
+            })
+            .catch(() => {
+              logGapByKey[`${bid}::${m.id}`] = { bench: b, modelId: m.id, isLogGap: hasLogGap, ranking: null };
+            })
+        );
+      }
+    }
+    await Promise.all(fetchJobs);
+    const runCode = await loadRunCode();
+
+    metaEl.innerHTML = state.qFocus
+      ? `<span>Question ${esc(state.qFocus)} · all models</span> <span style="margin-left:10px;">${allQuestionsBtn}</span>`
+      : `<span>${state.questions.length} research question${state.questions.length === 1 ? '' : 's'} · all models</span>
+      <button type="button" class="ghost-btn" data-q-fold-all style="margin-left:10px;font-size:11.5px;padding:3px 9px;">Fold All</button>
+      <button type="button" class="ghost-btn" data-q-expand-all style="margin-left:4px;font-size:11.5px;padding:3px 9px;">Expand All</button>`;
+
+    container.innerHTML = shownQuestions
+      .map((q) => {
+        const rawQBenches = q.benchmark_ids || [];
+        const qTheories = q.theory_ids || [];
+
+        // Compute each benchmark's difficulty = lowest CONTROL progress (0% = hardest, 100% = easiest)
+        const benchCtrlMed = {};
+        for (const bid of rawQBenches) {
+          let hardest = Infinity;
+          for (const m of MODELS) {
+            const entry = logGapByKey[`${bid}::${m.id}`];
+            const ranking = entry && entry.ranking;
+            if (!ranking || !ranking.control_n) continue;
+            const cVals = (ranking.control_values || []).filter((v) => Number.isFinite(v));
+            const cMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(cVals);
+            if (Number.isFinite(cMed) && cMed < hardest) hardest = cMed;
+          }
+          benchCtrlMed[bid] = hardest;
+        }
+        // Sort benchmarks hardest (closest to 0% control progress) -> easiest (closest to 100%)
+        const qBenches = [...rawQBenches].sort((a, b) => {
+          const da = benchCtrlMed[a];
+          const db = benchCtrlMed[b];
+          if (da !== db) return da - db;
+          return a.localeCompare(b);
+        });
+
+        // Only active benchmarks contribute to the aggregate progress bar & header chips (quarantined/saturated shown in footer only)
+        const activeQBenches = qBenches.filter((bid) => {
+          const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+          return !b || b.status === 'active';
+        });
+        const activeQSet = new Set(activeQBenches);
+
+        const benchChips = activeQBenches
+          .map((bid) => {
+            const d = benchCtrlMed[bid];
+            const pctHint = Number.isFinite(d) ? ` · CONTROL ${(d * 100).toFixed(0)}%` : '';
+            return `<button type="button" class="mini-chip" style="cursor:pointer;" data-open-benchmark-view="${esc(bid)}" title="Open Benchmark View for ${esc(bid)}${pctHint}">${esc(bid)} ↗</button>`;
+          })
+          .join('');
+
+        // Collect all CONTROL baselines across (benchmark, model), sorted hardest -> easiest
+        const ctrlNormVals = [];
+        const ctrlModelsSet = new Set();
+        const ctrlDetailObjs = [];
+        for (const bid of qBenches) {
+          for (const m of MODELS) {
+            const entry = logGapByKey[`${bid}::${m.id}`];
+            const ranking = entry && entry.ranking;
+            if (!ranking || !ranking.control_n) continue;
+            ctrlModelsSet.add(m.id);
+            const cVals = (ranking.control_values || []).filter((v) => Number.isFinite(v));
+            const cMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(cVals);
+            if (entry.isLogGap && activeQSet.has(bid)) {
+              for (const v of cVals) ctrlNormVals.push(v);
+            }
+            const minPct = cVals.length ? (Math.min(...cVals) * 100).toFixed(0) : '—';
+            const maxPct = cVals.length ? (Math.max(...cVals) * 100).toFixed(0) : '—';
+            const pctRange = minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
+            ctrlDetailObjs.push({
+              sortKey: Number.isFinite(cMed) ? cMed : Infinity,
+              bid,
+              html: `<tr>
+              <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(m.id)}">${esc(bid)} ↗</button></td>
+              <td>${modelChipHtml(m.id)}</td>
+              <td>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${entry.isLogGap && cVals.length ? renderProgressRangeBarSvg(cVals, cMed, '#94a3b8', 150) : ''}
+                  <span class="num muted" style="font-size:11.5px;">${entry.isLogGap ? pctRange : fmtCompactNum(cMed)}</span>
+                </div>
+              </td>
+              <td class="num muted">0.00 (ref)</td>
+              <td><span class="mini-chip">CONTROL</span></td>
+              <td class="num">n=${ranking.control_n}</td>
+            </tr>`,
+            });
+          }
+        }
+        ctrlDetailObjs.sort((a, b) => a.sortKey - b.sortKey || a.bid.localeCompare(b.bid));
+        const ctrlDetailRows = ctrlDetailObjs.map((x) => x.html);
+        const ctrlAvg01 = ctrlNormVals.length > 0 ? medianOf(ctrlNormVals) : null;
+        const ctrlModels = [...ctrlModelsSet];
+
+        const theoryRowObjs = qTheories
+          .map((tid) => {
+            const th = state.theories.find((t) => t.theory_id === tid);
+            const tname = th ? th.name : tid;
+            const tstatus = th ? th.status : 'testing';
+
+            let allMinVals = [];
+            let allMaxVals = [];
+            let countNorm = 0;
+            let nGain = 0;
+            let nHarm = 0;
+            let nNoise = 0;
+            let nNeeds = 0;
+            const theoryModelsSet = new Set();
+            const dlStudies = [];
+            const detailMeta = [];
+
+            for (const bid of qBenches) {
+              let foundAnyModelForBench = false;
+              for (const m of MODELS) {
+                const entry = logGapByKey[`${bid}::${m.id}`];
+                const ranking = entry && entry.ranking;
+                const row = ranking && (ranking.rankings || []).find((r) => r.theory_id === tid);
+                if (!row) continue;
+                foundAnyModelForBench = true;
+                theoryModelsSet.add(m.id);
+
+                if (row.verdict === 'SIGNIFICANT_GAIN') nGain += 1;
+                else if (row.verdict === 'SIGNIFICANT_HARM') nHarm += 1;
+                else if (row.verdict === 'NOISE') nNoise += 1;
+                else nNeeds += 1;
+
+                const vals = row.treatment_values || [];
+                const ctrlVals = (ranking && ranking.control_values) || [];
+                const med = row.treatment_median !== null && row.treatment_median !== undefined ? row.treatment_median : medianOf(vals);
+                const ctrlMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(ctrlVals);
+
+                let studyIdx = null;
+                let logitDelta = null;
+                if (entry.isLogGap && vals.length > 0 && ctrlVals.length > 0 && activeQSet.has(bid)) {
+                  allMinVals.push(Math.min(...vals));
+                  allMaxVals.push(Math.max(...vals));
+                  countNorm += 1;
+
+                  const cLogits = ctrlVals.map(logitClamped);
+                  const tLogits = vals.map(logitClamped);
+                  const cMean = cLogits.reduce((a, b) => a + b, 0) / cLogits.length;
+                  const tMean = tLogits.reduce((a, b) => a + b, 0) / tLogits.length;
+                  logitDelta = tMean - cMean;
+                  const varC = Math.max(sampleVarOf(cLogits), 0.04);
+                  const varT = tLogits.length >= 2 ? Math.max(sampleVarOf(tLogits), 0.04) : varC;
+                  const vJ = varT / tLogits.length + varC / cLogits.length;
+                  studyIdx = dlStudies.length;
+                  dlStudies.push({ bid: `${bid}::${m.id}`, delta: logitDelta, variance: vJ, n: vals.length });
+                }
+                detailMeta.push({ bid, modelId: m.id, entry, ranking, row, vals, med, ctrlMed, studyIdx, logitDelta });
+              }
+              if (!foundAnyModelForBench) {
+                detailMeta.push({ bid, modelId: null, row: null });
+              }
+            }
+
+            const pooledRaw = metaPoolLogitLift(dlStudies);
+            const hasPoweredStudy = dlStudies.some((s) => (s.n || 0) >= 2);
+            const pooled = pooledRaw
+              ? { ...pooledRaw, verdict: hasPoweredStudy ? pooledRaw.verdict : 'NEEDS_RUNS' }
+              : null;
+            const theoryModels = [...theoryModelsSet];
+
+            // Sort drill-down rows hardest (lowest CONTROL progress) -> easiest (closest to 100%)
+            detailMeta.sort((a, b) => {
+              const ka = Number.isFinite(a.ctrlMed) ? a.ctrlMed : benchCtrlMed[a.bid];
+              const kb = Number.isFinite(b.ctrlMed) ? b.ctrlMed : benchCtrlMed[b.bid];
+              if (ka !== kb) return ka - kb;
+              return a.bid.localeCompare(b.bid);
+            });
+
+            // Split drill-down into: (1) active benchmarks with runs, (2) active not-yet-run, (3) quarantined/saturated
+            const activeRunMeta = detailMeta.filter((m) => m.row && activeQSet.has(m.bid));
+            const notRunBids = detailMeta.filter((m) => !m.row && activeQSet.has(m.bid)).map((m) => m.bid);
+            const excludedBids = [...new Set(detailMeta.filter((m) => !activeQSet.has(m.bid)).map((m) => m.bid))];
+
+            const detailRows = activeRunMeta
+              .map((m) => {
+                const { bid, modelId, entry, row, vals, med, ctrlMed, studyIdx, logitDelta } = m;
+                const wPct = pooled && studyIdx !== null ? `${pooled.weightsPct[studyIdx].toFixed(0)}%` : '—';
+                const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
+                const col =
+                  row.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
+                    : row.verdict === 'SIGNIFICANT_HARM' ? '#f87171'
+                    : row.verdict === 'NOISE' ? '#f59e0b'
+                    : '#64748b';
+                const minPct = vals.length ? (Math.min(...vals) * 100).toFixed(0) : '—';
+                const maxPct = vals.length ? (Math.max(...vals) * 100).toFixed(0) : '—';
+                const pctRange = minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
+                return `<tr>
+                  <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(modelId)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)} ↗</button></td>
+                  <td>${modelChipHtml(modelId)}</td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      ${entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, col, 150) : ''}
+                      <span class="num muted" style="font-size:11.5px;">${entry.isLogGap ? pctRange : fmtCompactNum(med)}</span>
+                    </div>
+                  </td>
+                  <td class="num ${lCls}">${logitDelta !== null ? `${fmtSigned(logitDelta, 2)} logit` : '—'}</td>
+                  <td class="num muted">${wPct}</td>
+                  <td>${verdictPillHtml(row.verdict, true)}</td>
+                  <td class="num">n=${row.n_treatment}${row.n_failed ? ` <span class="ctrl-failed">(+${row.n_failed})</span>` : ''}</td>
+                </tr>`;
+              })
+              .join('');
+
+            const detailFooters = [];
+            if (notRunBids.length > 0) {
+              const links = notRunBids
+                .map((bid) => `<button type="button" class="diff-link-btn" style="padding:1px 6px;font-size:11px;" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)}</button>`)
+                .join(' ');
+              detailFooters.push(`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:11.5px;color:var(--text-muted);"><span>Not yet run:</span> ${links}</div>`);
+            }
+            if (excludedBids.length > 0) {
+              const links = excludedBids
+                .map((bid) => `<button type="button" class="diff-link-btn" style="padding:1px 6px;font-size:11px;opacity:0.65;" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)}</button>`)
+                .join(' ');
+              detailFooters.push(`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:11.5px;color:var(--text-muted);opacity:0.8;"><span>Quarantined / saturated (excluded):</span> ${links}</div>`);
+            }
+            const detailFooterHtml = detailFooters.join('');
+
+            const aggMin = allMinVals.length > 0 ? Math.min(...allMinVals) : null;
+            const aggMax = allMaxVals.length > 0 ? Math.max(...allMaxVals) : null;
+            const ctrlMed01 = ctrlNormVals.length > 0 ? medianOf(ctrlNormVals) : null;
+            const aggMid = aggMin !== null && aggMax !== null ? 0.5 * (aggMin + aggMax) : -1;
+            const sortScore = pooled ? (hasPoweredStudy ? pooled.delta : -500 + pooled.delta) : -999;
+            const barCol =
+              pooled && pooled.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
+                : pooled && pooled.verdict === 'SIGNIFICANT_HARM' ? '#f87171'
+                : pooled && pooled.verdict === 'NEEDS_RUNS' ? '#64748b'
+                : '#f59e0b';
+            const aggRangeText =
+              aggMin !== null && aggMax !== null
+                ? (Math.round(aggMin * 100) === Math.round(aggMax * 100)
+                    ? `${(aggMin * 100).toFixed(0)}%`
+                    : `${(aggMin * 100).toFixed(0)}–${(aggMax * 100).toFixed(0)}%`)
+                : '—';
+
+            const metaCellHtml = pooled
+              ? (() => {
+                  const lCls = pooled.verdict === 'SIGNIFICANT_GAIN' ? 'pos' : pooled.verdict === 'SIGNIFICANT_HARM' ? 'neg' : 'muted';
+                  const i2Text = pooled.k >= 2 ? ` · I²=${pooled.i2Pct.toFixed(0)}%` : '';
+                  const tip = `DerSimonian-Laird Random-Effects pooled logit lift across ${pooled.k} within-model (benchmark × model) study/studies: ${fmtSigned(pooled.delta, 2)} (CI90 [${fmtSigned(pooled.ci90[0], 2)}, ${fmtSigned(pooled.ci90[1], 2)}]). Weight w_j = 1 / (v_j + τ²). I²=${pooled.i2Pct.toFixed(0)}%.`;
+                  return `<td class="num" data-tip="${esc(tip)}">
+                    <div class="${lCls}"><strong>${fmtSigned(pooled.delta, 2)}</strong> <span style="font-size:11px;">[${fmtSigned(pooled.ci90[0], 2)}, ${fmtSigned(pooled.ci90[1], 2)}]</span></div>
+                    <div class="muted" style="font-size:11px;">${pooled.k} stud${pooled.k === 1 ? 'y' : 'ies'}${i2Text}</div>
+                  </td>`;
+                })()
+              : `<td class="num muted">—</td>`;
+
+            const tallyParts = [];
+            if (pooled) tallyParts.push(verdictPillHtml(pooled.verdict, true));
+            if (nGain) tallyParts.push(`<span class="mini-chip" style="color:#86efac;">${nGain}G</span>`);
+            if (nHarm) tallyParts.push(`<span class="mini-chip" style="color:#fca5a5;">${nHarm}H</span>`);
+            if (nNoise) tallyParts.push(`<span class="mini-chip">${nNoise}N</span>`);
+            const tallyHtml = tallyParts.length > 0 ? tallyParts.join(' ') : `<span class="mini-chip muted">0 / ${qBenches.length}</span>`;
+
+            const rowKey = `${q.question_id}::${tid}`;
+            const html = `<tr class="clickable" data-toggle-q-row="${esc(rowKey)}" title="Click row to expand/collapse per-benchmark results">
+              <td>
+                <div style="display:flex;align-items:flex-start;gap:8px;">
+                  <span class="row-chevron" style="display:inline-block;width:12px;margin-top:2px;color:var(--text-muted);font-size:12px;user-select:none;">▸</span>
+                  <div style="min-width:0;flex:1;">
+                    <div class="q-theory-line">
+                      <span class="q-theory-title" style="cursor:pointer;" data-open-theory-flyover="${esc(tid)}" title="${esc(tid)} · open theory card, hypothesis, paper &amp; logs">${esc(tname)}</span>
+                      ${theoryLinksHtml(th, runCode.byTheory[tid])}
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td><span class="status-pill ${statusClass(tstatus)}">${esc(tstatus)}</span></td>
+              <td class="num">
+                ${aggMin !== null
+                  ? `<div style="display:flex;align-items:center;gap:10px;">
+                      ${renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}
+                      <span style="font-size:12px;">${aggRangeText}</span>
+                    </div>`
+                  : `<span class="muted">—</span>`}
+              </td>
+              ${metaCellHtml}
+              <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${tallyHtml}</div></td>
+              <td class="num-col"><span class="ghost-btn row-studies-btn" style="font-size:11.5px;padding:3px 8px;">▸ ${countNorm}</span></td>
+            </tr>
+            <tr class="hidden" data-q-detail="${esc(rowKey)}" style="background:rgba(11,15,23,0.55);">
+              <td colspan="6" style="padding:10px 18px 14px;border-left:2px solid rgba(56,189,248,0.35);">
+                ${rowModelsHtml(tid, theoryModels, modelChipHtml)}
+                ${detailRows
+                  ? `<table class="data-table" style="font-size:12px;">
+                      <thead>
+                        <tr>
+                          <th>Benchmark</th>
+                          <th>Model</th>
+                          <th>Progress to Saturation (min–max · dashed = CONTROL)</th>
+                          <th>Logit Lift</th>
+                          <th><span class="th-help" data-help="DerSimonian-Laird inverse-variance weight w_j = 1 / (v_j + τ²) — tighter and higher-N (benchmark × model) studies get more weight, capped by heterogeneity τ².">Weight</span></th>
+                          <th>Verdict</th>
+                          <th>Samples</th>
+                        </tr>
+                      </thead>
+                      <tbody>${detailRows}</tbody>
+                    </table>`
+                  : `<div class="muted" style="font-size:12px;">No active benchmark runs recorded yet.</div>`}
+                ${detailFooterHtml}
+              </td>
+            </tr>`;
+            return { tid, min: aggMin, max: aggMax, mid: aggMid, sortScore, col: barCol, html };
+          });
+
+        theoryRowObjs.sort((a, b) => b.sortScore - a.sortScore || b.mid - a.mid);
+        const bestTheory = theoryRowObjs.find((o) => o.min !== null && o.max !== null) || null;
+        const rowsHtml = theoryRowObjs.map((o) => o.html).join('');
+
+        const bestHeaderHtml = bestTheory
+          ? `<div style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-input);border:1px solid var(--border);" data-tip="Best progress achieved so far on ${esc(q.question_id)} (${esc(bestTheory.tid)}). Solid = min, translucent = min–max spread, dashed = CONTROL.">
+              <span class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;">Best</span>
+              <span class="mono" style="font-size:12px;font-weight:700;color:${bestTheory.col};">${esc(bestTheory.tid)}</span>
+              ${renderProgressRangeBarSvg([bestTheory.min, bestTheory.max], ctrlAvg01, bestTheory.col, 130)}
+              <span class="num" style="font-size:12px;font-weight:650;">${Math.round(bestTheory.min * 100) === Math.round(bestTheory.max * 100) ? `${(bestTheory.min * 100).toFixed(0)}%` : `${(bestTheory.min * 100).toFixed(0)}–${(bestTheory.max * 100).toFixed(0)}%`}</span>
+            </div>`
+          : (ctrlAvg01 !== null
+              ? `<div style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-input);border:1px solid var(--border);">
+                  <span class="muted" style="font-size:11px;text-transform:uppercase;">Control</span>
+                  ${renderProgressRangeBarSvg(ctrlNormVals, ctrlAvg01, '#94a3b8', 130)}
+                  <span class="num" style="font-size:12px;">${(ctrlAvg01 * 100).toFixed(0)}%</span>
+                </div>`
+              : '');
+
+        const ctrlRowKey = `${q.question_id}::CONTROL`;
+
+        // A one-card link always opens its card, whatever this browser folded before.
+        const isCollapsed = !state.qFocus && state.collapsedQuestions.has(q.question_id);
+        return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
+          <div class="question-body${isCollapsed ? ' hidden' : ''}">
+          ${questionBenchmarksHtml(benchChips)}
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Competing Theory / Models</th>
+                  <th>Status</th>
+                  <th><span class="th-help" data-help="0% → 100% Saturation Progress bar (FantasticML Log-Gap score). Solid fill = minimum across runs; translucent band = min-to-max spread; dashed line = CONTROL.">Progress (min–max)</span></th>
+                  <th><span class="th-help" data-help="DerSimonian-Laird Random-Effects pooled logit lift vs same-model CONTROL across (benchmark × model) studies: w_j = 1 / (v_j + τ²). Reports I² heterogeneity across benchmarks and models.">Meta Lift (Logit · CI90)</span></th>
+                  <th>Pooled Verdict</th>
+                  <th class="num-col">Studies</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="${ctrlDetailRows.length > 0 ? 'clickable' : ''}" ${ctrlDetailRows.length > 0 ? `data-toggle-q-row="${esc(ctrlRowKey)}" title="Click row to expand/collapse per-benchmark CONTROL baselines"` : ''} style="background:rgba(148,163,184,0.08);font-weight:600;">
+                  <td>
+                    <div style="display:flex;align-items:flex-start;gap:8px;">
+                      <span class="row-chevron" style="display:inline-block;width:12px;margin-top:2px;color:var(--text-muted);font-size:12px;user-select:none;">${ctrlDetailRows.length > 0 ? '▸' : ''}</span>
+                      <div>
+                        <div class="q-theory-line"><span class="theory-id">[CONTROL]</span> <span class="muted" style="font-weight:400;">Baseline</span>${theoryLinksHtml(null, runCode.control)}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td><span class="mini-chip">CONTROL</span></td>
+                  <td class="num">
+                    ${ctrlNormVals.length > 0
+                      ? `<div style="display:flex;align-items:center;gap:10px;">
+                          ${renderProgressRangeBarSvg(ctrlNormVals, ctrlAvg01, '#94a3b8', 165)}
+                          <span style="font-size:12px;">${Math.round(Math.min(...ctrlNormVals) * 100) === Math.round(Math.max(...ctrlNormVals) * 100) ? `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}%` : `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}–${(Math.max(...ctrlNormVals) * 100).toFixed(0)}%`}</span>
+                        </div>`
+                      : '—'}
+                  </td>
+                  <td class="num muted">0.00 (ref)</td>
+                  <td class="muted">Reference (${activeQBenches.length} active)</td>
+                  <td class="num-col">${ctrlDetailRows.length > 0 ? `<span class="ghost-btn row-studies-btn" style="font-size:11.5px;padding:3px 8px;">▸ ${ctrlDetailRows.length}</span>` : '<span class="muted">—</span>'}</td>
+                </tr>
+                ${ctrlDetailRows.length > 0 ? `<tr class="hidden" data-q-detail="${esc(ctrlRowKey)}" style="background:rgba(11,15,23,0.55);">
+                  <td colspan="6" style="padding:10px 18px 14px;">
+                    ${rowModelsHtml('[CONTROL]', ctrlModels, modelChipHtml)}
+                    <table class="data-table" style="font-size:12px;">
+                      <thead>
+                        <tr>
+                          <th>Benchmark</th>
+                          <th>Model</th>
+                          <th>Baseline Progress (min–max)</th>
+                          <th>Lift</th>
+                          <th>Arm</th>
+                          <th>Samples</th>
+                        </tr>
+                      </thead>
+                      <tbody>${ctrlDetailRows.join('')}</tbody>
+                    </table>
+                  </td>
+                </tr>` : ''}
+                ${rowsHtml || '<tr><td colspan="6" class="empty-state">No theories linked to this question yet.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+          </div>
+        </article>`;
+      })
+      .join('');
+    applyQuestionSearch();
+  } catch (err) {
+    container.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+// --- View 1B: Dedicated Single-Benchmark View (Scatter Plot + Full Leaderboard) ---
+
+const SCATTER_PALETTE = [
+  '#22c55e', '#38bdf8', '#a78bfa', '#f59e0b',
+  '#f472b6', '#fb923c', '#2dd4bf', '#f87171',
+  '#818cf8', '#a3e635',
+];
+
+function renderScatterPlotHtml(bench, ranking, xAxis, yScale) {
+  const pts = (ranking && ranking.points) || [];
+  const validPts = pts.filter((p) => p.status === 'ok' && p.score !== null && p.score !== undefined);
+  const failedPts = pts.filter((p) => p.status !== 'ok' || p.score === null || p.score === undefined);
+
+  if (pts.length === 0) {
+    return `<div class="bench-card-header">
+      <div class="bench-title-group"><span class="bench-id">Score vs. ${xAxis === 'tokens' ? 'Tokens' : 'Agent Time'}</span></div>
+    </div>
+    <div class="empty-state">No runs recorded for <code>${esc(bench.benchmark_id)}</code> on <code>${esc(state.model)}</code>.</div>`;
+  }
+
+  // Assign deterministic colors per arm (CONTROL is always slate)
+  const armNames = [];
+  if (pts.some((p) => p.arm === 'CONTROL')) armNames.push('CONTROL');
+  const theoryArms = [...new Set(pts.filter((p) => p.arm !== 'CONTROL').map((p) => p.arm))].sort();
+  armNames.push(...theoryArms);
+
+  const armColor = { CONTROL: '#cbd5e1' };
+  theoryArms.forEach((a, idx) => {
+    armColor[a] = SCATTER_PALETTE[idx % SCATTER_PALETTE.length];
+  });
+
+  const W = 880;
+  const H = 310;
+  const padL = 68;
+  const padR = 26;
+  const padT = 26;
+  const padB = 42;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const getX = (p) => (xAxis === 'tokens' ? Number(p.tokens || 0) : Number(p.agent_time_s || 0));
+  const xVals = pts.map(getX).filter((v) => Number.isFinite(v));
+  const rawXMin = xVals.length ? Math.min(...xVals) : 0;
+  const rawXMax = xVals.length ? Math.max(...xVals) : 1;
+  const xPad = Math.max((rawXMax - rawXMin) * 0.08, rawXMax * 0.05 || 1);
+  const xMin = Math.max(0, rawXMin - xPad);
+  const xMax = rawXMax + xPad;
+
+  const yVals = validPts.map((p) => Number(p.score)).filter((v) => Number.isFinite(v));
+  const useLog = yScale === 'log' && yVals.length > 0 && yVals.every((v) => v > 0);
+  const yTransform = (v) => (useLog ? Math.log10(Math.max(v, 1e-9)) : v);
+  const ytVals = yVals.map(yTransform);
+  const rawYMin = ytVals.length ? Math.min(...ytVals) : 0;
+  const rawYMax = ytVals.length ? Math.max(...ytVals) : 1;
+  const yPad = Math.max((rawYMax - rawYMin) * 0.12, 0.05);
+  const yMin = rawYMin - yPad;
+  const yMax = rawYMax + yPad;
+
+  const sx = (v) => padL + ((v - xMin) / Math.max(xMax - xMin, 1e-9)) * plotW;
+  const sy = (v) => padT + plotH - ((yTransform(v) - yMin) / Math.max(yMax - yMin, 1e-9)) * plotH;
+
+  // Grid & axis ticks
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+    const yt = yMin + f * (yMax - yMin);
+    const val = useLog ? Math.pow(10, yt) : yt;
+    const py = padT + plotH - f * plotH;
+    return `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${W - padR}" y2="${py.toFixed(1)}" stroke="#1e293b" stroke-width="1"/>
+      <text x="${padL - 8}" y="${(py + 4).toFixed(1)}" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">${esc(fmtCompactNum(val))}</text>`;
+  }).join('');
+
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+    const val = xMin + f * (xMax - xMin);
+    const px = padL + f * plotW;
+    const label = xAxis === 'tokens' ? fmtTokens(Math.round(val)) : fmtTime(val);
+    return `<line x1="${px.toFixed(1)}" y1="${padT}" x2="${px.toFixed(1)}" y2="${H - padB}" stroke="#1e293b" stroke-width="1"/>
+      <text x="${px.toFixed(1)}" y="${H - padB + 16}" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">${esc(label)}</text>`;
+  }).join('');
+
+  // Control median crosshair
+  const ctrlPts = validPts.filter((p) => p.arm === 'CONTROL');
+  let crosshairSvg = '';
+  if (ctrlPts.length > 0) {
+    const cxMed = medianOf(ctrlPts.map(getX));
+    const cyMed = medianOf(ctrlPts.map((p) => Number(p.score)));
+    const cx = sx(cxMed);
+    const cy = sy(cyMed);
+    crosshairSvg = `
+      <line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${H - padB}" stroke="#64748b" stroke-dasharray="4,3" stroke-width="1.2" opacity="0.7"/>
+      <line x1="${padL}" y1="${cy.toFixed(1)}" x2="${W - padR}" y2="${cy.toFixed(1)}" stroke="#64748b" stroke-dasharray="4,3" stroke-width="1.2" opacity="0.7"/>
+    `;
+  }
+
+  // Better-corner cue
+  const isLowerBetter = ranking.direction === 'lower';
+  const cueY = isLowerBetter ? H - padB - 10 : padT + 14;
+  const cornerCue = `<text x="${padL + 8}" y="${cueY}" fill="#22c55e" font-size="11" font-weight="600" opacity="0.85">★ Better &amp; Cheaper (${isLowerBetter ? '↓ score, ← cost' : '↑ score, ← cost'})</text>`;
+
+  // Dots for valid runs
+  const dotsSvg = validPts.map((p) => {
+    const cx = sx(getX(p));
+    const cy = sy(Number(p.score));
+    const col = armColor[p.arm] || '#38bdf8';
+    const isCtrl = p.arm === 'CONTROL';
+    const tip = `${p.arm} · ${p.run_id}\nScore: ${fmtCompactNum(p.score)}\nTokens: ${fmtTokens(p.tokens)} · Time: ${fmtTime(p.agent_time_s)}${submitterTip(p)}`;
+    const clickAttr = p.theory_id ? `data-open-theory-flyover="${esc(p.theory_id)}" style="cursor:pointer;"` : '';
+    if (isCtrl) {
+      return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="#0b0f17" stroke="${col}" stroke-width="2.5" ${clickAttr}><title>${esc(tip)}</title></circle>`;
+    }
+    return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="${col}" fill-opacity="0.88" stroke="#0b0f17" stroke-width="1.4" ${clickAttr}><title>${esc(tip)}</title></circle>`;
+  }).join('');
+
+  // Red X markers for failed/timed-out runs along the bottom
+  const failsSvg = failedPts.map((p) => {
+    const cx = sx(getX(p));
+    const cy = H - padB - 6;
+    const tip = `${p.arm} · ${p.run_id} (${p.status.toUpperCase()})\nTokens: ${fmtTokens(p.tokens)} · Time: ${fmtTime(p.agent_time_s)}${submitterTip(p)}`;
+    const clickAttr = p.theory_id ? `data-open-theory-flyover="${esc(p.theory_id)}" style="cursor:pointer;"` : '';
+    return `<g ${clickAttr}><title>${esc(tip)}</title>
+      <line x1="${(cx - 4.5).toFixed(1)}" y1="${(cy - 4.5).toFixed(1)}" x2="${(cx + 4.5).toFixed(1)}" y2="${(cy + 4.5).toFixed(1)}" stroke="#f87171" stroke-width="2.2"/>
+      <line x1="${(cx + 4.5).toFixed(1)}" y1="${(cy - 4.5).toFixed(1)}" x2="${(cx - 4.5).toFixed(1)}" y2="${(cy + 4.5).toFixed(1)}" stroke="#f87171" stroke-width="2.2"/>
+    </g>`;
+  }).join('');
+
+  const xLabel = xAxis === 'tokens' ? 'Tokens' : 'Agent Time';
+  const yLabel = `${ranking.scorer_id}${useLog ? ' (log10)' : ''}`;
+
+  const legendHtml = armNames.map((a) => {
+    const isCtrl = a === 'CONTROL';
+    const col = armColor[a];
+    const dot = isCtrl
+      ? `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid ${col};background:#0b0f17;"></span>`
+      : `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};"></span>`;
+    const thObj = !isCtrl ? state.theories.find((t) => t.theory_id === a) : null;
+    const nameStr = thObj ? ` · ${thObj.name}` : '';
+    return `<button type="button" class="mini-chip" style="display:inline-flex;align-items:center;gap:6px;cursor:${isCtrl ? 'default' : 'pointer'};padding:4px 9px;" ${isCtrl ? '' : `data-open-theory-flyover="${esc(a)}" title="Open ${esc(a)} details"`}>
+      ${dot}<span><strong>${esc(a)}</strong>${esc(nameStr)}</span>
+    </button>`;
+  }).join('') + (failedPts.length > 0 ? `<span class="mini-chip" style="color:#fca5a5;border-color:rgba(248,113,113,0.4);">✕ Failed/Timeout (${failedPts.length})</span>` : '');
+
+  return `
+    <div class="bench-card-header">
+      <div class="bench-title-group">
+        <span class="bench-id">Score vs. ${xLabel}</span>
+        <span class="mini-chip">${esc(bench.benchmark_id)} (${esc(bench.version)})</span>
+        <span class="dir-pill">${isLowerBetter ? '↓ lower is better' : '↑ higher is better'}</span>
+        ${yScale === 'log' && !useLog ? `<span class="mini-chip muted">log requires all scores &gt; 0</span>` : ''}
+      </div>
+      <div class="muted" style="font-size:12px;">${validPts.length} valid run${validPts.length === 1 ? '' : 's'}${failedPts.length ? ` · ${failedPts.length} failed` : ''} · dashed crosshair = [CONTROL] median</div>
+    </div>
+    ${bench.description ? `<div style="padding:10px 16px;font-size:13px;color:#cbd5e1;border-bottom:1px solid var(--border-subtle);background:rgba(11,15,23,0.35);line-height:1.5;"><strong>Task:</strong> ${esc(bench.description)}</div>` : ''}
+    <div style="padding:12px 16px 8px;">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:330px;display:block;overflow:visible;">
+        ${yTicks}
+        ${xTicks}
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#334155" stroke-width="1.2"/>
+        <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#334155" stroke-width="1.2"/>
+        ${crosshairSvg}
+        ${cornerCue}
+        ${dotsSvg}
+        ${failsSvg}
+        <text x="${(padL + W - padR) / 2}" y="${H - 6}" fill="#cbd5e1" font-size="12" font-weight="600" text-anchor="middle">${esc(xLabel)}</text>
+        <text x="16" y="${(padT + H - padB) / 2}" fill="#cbd5e1" font-size="12" font-weight="600" text-anchor="middle" transform="rotate(-90 16 ${(padT + H - padB) / 2})">${esc(yLabel)}</text>
+      </svg>
+    </div>
+    <div style="padding:8px 16px 14px;display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--border-subtle);">
+      ${legendHtml}
+    </div>
+  `;
+}
+
+async function renderBenchmarkSingleView() {
+  const scatterEl = document.getElementById('bv-scatter-card');
+  const lbEl = document.getElementById('bv-leaderboard-card');
+  const metaEl = document.getElementById('bv-meta');
+  const scorerSel = document.getElementById('bv-scorer-select');
+
+  const bench = state.benchmarks.find((b) => b.benchmark_id === state.bvBenchmarkId) || state.benchmarks[0];
+  if (!bench) {
+    scatterEl.innerHTML = `<div class="empty-state">No benchmarks registered.</div>`;
+    lbEl.innerHTML = '';
+    return;
+  }
+  state.bvBenchmarkId = bench.benchmark_id;
+  document.getElementById('bv-benchmark-select').value = bench.benchmark_id;
+
+  const chosenScorer = state.scorerOverrides[bench.benchmark_id] || bench.official_scorer;
+  const bvLink = document.getElementById('bv-scorer-link');
+  if (bvLink) bvLink.dataset.openScorer = chosenScorer;
+  const scorers = bench.scorers || [];
+  scorerSel.innerHTML = scorers.length > 0
+    ? scorers.map((s) => `<option value="${esc(s.scorer_id)}" ${s.scorer_id === chosenScorer ? 'selected' : ''}>${esc(s.scorer_id)}${s.scorer_id === bench.official_scorer ? ' ★' : ''}</option>`).join('')
+    : `<option value="${esc(bench.official_scorer)}" selected>${esc(bench.official_scorer)} ★</option>`;
+
+  scatterEl.innerHTML = `<div class="empty-state">Loading ${esc(bench.benchmark_id)}…</div>`;
+  lbEl.innerHTML = '';
+
+  try {
+    const tf = state.bvTheoryFilter || '';
+    const [ranking, ctrlRes, runsRes] = await Promise.all([
+      fetchBenchmarkRanking(bench.benchmark_id, chosenScorer, state.model),
+      fetchBenchmarkControls(bench.benchmark_id, { model: state.model, certifiedOnly: state.lbCertifiedOnly }).catch(() => ({ models: [] })),
+      tf
+        ? fetchAllRuns({ benchmark_id: bench.benchmark_id, model: state.model, theory_id: tf }).catch(() => ({ runs: [] }))
+        : Promise.resolve({ runs: [] }),
+    ]);
+    const ctrlStat = controlsForModel(ctrlRes, state.model);
+
+    const viewRanking = tf
+      ? {
+          ...ranking,
+          points: (ranking.points || []).filter((p) => p.arm === 'CONTROL' || p.theory_id === tf),
+          rankings: (ranking.rankings || []).filter((r) => r.theory_id === tf),
+        }
+      : ranking;
+
+    const filterChipHtml = tf
+      ? ` <button type="button" class="theory-card-btn" data-clear-bv-theory title="Drop theory filter and show all theories on ${esc(bench.benchmark_id)}">Filter: ${esc(tf)} ✕</button>`
+      : '';
+    metaEl.innerHTML = `<span>${esc(bench.benchmark_id)} (${esc(bench.version)}) · ${esc(state.model)}</span>${filterChipHtml}`;
+
+    scatterEl.innerHTML = renderScatterPlotHtml(bench, viewRanking, state.bvXAxis, state.bvYScale);
+
+    let runsCardHtml = '';
+    if (tf) {
+      const pointByRun = {};
+      for (const p of ranking.points || []) pointByRun[p.run_id] = p;
+      const thRuns = runsRes.runs || [];
+      const rows = thRuns
+        .map((r) => {
+          const pt = pointByRun[r.run_id];
+          const scoreStr = pt && typeof pt.score === 'number' ? fmtNum(pt.score, 4) : '—';
+          return `<tr>
+            <td class="mono" style="font-size:12px;">${esc(r.run_id)}</td>
+            <td>${esc(r.tags?.question ?? 'untagged')}</td>
+            <td>${personHtml(r.submitted_by, r.submitted_by_name) || '<span class="muted">—</span>'}</td>
+            <td><span class="status-pill ${statusClass(r.status)}">${esc(r.status)}</span></td>
+            <td class="num"><strong>${scoreStr}</strong></td>
+            <td class="num">${fmtTokens(r.tokens)}</td>
+            <td class="num">${fmtTime(r.agent_time_s)}</td>
+            <td class="muted">${esc(r.wave || '—')}</td>
+            <td class="muted" style="font-size:11.5px;">${esc(r.failure_reason || fmtIsoShort(r.completed_at || r.created_at))}</td>
+          </tr>`;
+        })
+        .join('');
+      runsCardHtml = `<article class="bench-card" style="margin-top:16px;">
+        <div class="bench-card-header">
+          <div class="bench-title-group">
+            <span class="bench-id">${esc(tf)}</span>
+            <span style="font-weight:650;font-size:14px;">Runs on ${esc(bench.benchmark_id)} (${esc(state.model)})</span>
+            <span class="mini-chip">${thRuns.length} run${thRuns.length === 1 ? '' : 's'}</span>
+          </div>
+          <div class="bench-controls-group">
+            <button type="button" class="ghost-btn" data-open-theory-flyover="${esc(tf)}" style="font-size:11.5px;padding:3px 9px;">Open ${esc(tf)} Card ↗</button>
+            <button type="button" class="ghost-btn" data-clear-bv-theory style="font-size:11.5px;padding:3px 9px;">Show All Theories</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Question</th>
+                <th>Submitted by</th>
+                <th>Status</th>
+                <th class="num">Score (${esc(chosenScorer)})</th>
+                <th class="num">Tokens</th>
+                <th class="num">Wall Time</th>
+                <th>Wave</th>
+                <th>Completed / Note</th>
+              </tr>
+            </thead>
+            <tbody>${rows || `<tr><td colspan="8" class="empty-state">No runs recorded for ${esc(tf)} on ${esc(bench.benchmark_id)} (${esc(state.model)}).</td></tr>`}</tbody>
+          </table>
+        </div>
+      </article>`;
+    }
+
+    lbEl.innerHTML = buildLeaderboardCardHtml(bench, viewRanking, null, ctrlStat, { showAll: true }) + runsCardHtml;
+  } catch (err) {
+    scatterEl.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+// --- View 2: Benchmarks & Controls ---
+
+async function renderBenchmarksView() {
+  const wrap = document.getElementById('controls-matrix-wrap');
+  wrap.innerHTML = `<div class="empty-state">Loading per-model controls &amp; variance matrix…</div>`;
+
+  try {
+    // One call per benchmark answers for every model (get_controls_summary), uncertified controls counted per model.
+    const [ctrlByBenchmark, ctrlRunsRes] = await Promise.all([
+      Promise.all(
+        state.benchmarks.map((b) =>
+          fetchBenchmarkControlsByModel(b.benchmark_id, state.lbCertifiedOnly)
+            .then((byModel) => ({ benchmark_id: b.benchmark_id, byModel }))
+            .catch(() => ({ benchmark_id: b.benchmark_id, byModel: {} }))
+        )
+      ),
+      fetchAllRuns({ arm: 'CONTROL' }, 'benchmark_id,benchmark_rev,model,status'),
+    ]);
+
+    // Map failed/non-ok CONTROL runs by `${benchmark_id}::${version}::${model}`
+    const failedCounts = {};
+    for (const r of ctrlRunsRes.runs || []) {
+      if (r.status !== 'ok') {
+        const k = `${r.benchmark_id}::${r.benchmark_rev}::${r.model}`;
+        failedCounts[k] = (failedCounts[k] || 0) + 1;
+      }
+    }
+
+    // Index controls by `${model}::${benchmark_id}`
+    const ctrlMap = {};
+    for (const entry of ctrlByBenchmark) {
+      for (const [model, c] of Object.entries(entry.byModel)) {
+        ctrlMap[`${model}::${entry.benchmark_id}`] = c;
+      }
+    }
+
+    if (state.benchmarks.length === 0) {
+      wrap.innerHTML = `<div class="empty-state">No benchmarks registered.</div>`;
+      return;
+    }
+
+    state._lastCtrlMap = ctrlMap;
+    state._lastFailedCounts = failedCounts;
+
+    const rowsHtml = state.benchmarks
+      .map((b) => {
+        const isSel = state.selectedBenchmarkId === b.benchmark_id;
+        const withCtrl = [];
+        const without = [];
+        for (const m of MODELS) {
+          const mc = ctrlMap[`${m.id}::${b.benchmark_id}`];
+          const failedN = failedCounts[`${b.benchmark_id}::${b.version}::${m.id}`] || 0;
+          if (mc && mc.variance_band !== 'missing' && mc.n_ok > 0) withCtrl.push({ m, c: mc, failedN });
+          else without.push(m.short + (failedN > 0 ? ` (+${failedN} failed)` : ''));
+        }
+        const sel = `data-select-bench="${esc(b.benchmark_id)}"`;
+        // One x scale for every model's distribution on this benchmark, so the rows can be compared by eye.
+        const spreadOf = (x) => ({ lo: x.c.min ?? Math.min(...(x.c.values || [0])), hi: x.c.max ?? Math.max(...(x.c.values || [1])) });
+        const sharedLo = withCtrl.length ? Math.min(...withCtrl.map((x) => spreadOf(x).lo)) : 0;
+        const sharedHi = withCtrl.length ? Math.max(...withCtrl.map((x) => spreadOf(x).hi)) : 1;
+
+        const bandsHere = withCtrl.map((x) => x.c.variance_band || 'low');
+        const fAttrs = `data-bm-head="1" data-bm-status="${esc(b.status || '')}" data-bm-class="${esc(b.measurement_class || '')}" data-bm-scorer="${esc(b.official_scorer || '')}" data-bm-bands="${esc([...new Set(bandsHere)].join(' '))}" data-bm-nctrl="${withCtrl.length}" data-bm-selmodel="${withCtrl.some((x) => x.m.id === state.model) ? 1 : 0}" data-bm-text="${esc([b.benchmark_id, b.description, b.type, b.official_scorer, b.measurement_class].filter(Boolean).join(' ').toLowerCase())}"`;
+        const head = `<tr class="clickable bench-head ${isSel ? 'selected' : ''}" ${sel} ${fAttrs}>
+          <td>
+            <div class="theory-cell">
+              <span class="bench-id" style="font-size:13.5px;">${esc(b.benchmark_id)}</span>
+              <span class="theory-name">${classPillHtml(b.measurement_class)} ${esc(b.type)} · ${scorerLinkHtml(b.official_scorer)}</span>
+              ${b.owner ? `<span class="bench-owner-line">${personHtml(b.owner, b.owner_name, 'owner')}</span>` : ''}
+              ${b.description ? `<span class="muted" style="font-size:11.5px;max-width:440px;white-space:normal;line-height:1.35;margin-top:2px;">${esc(b.description)}</span>` : ''}
+            </div>
+          </td>
+          <td class="num">${esc(b.version)}</td>
+          <td><span class="status-pill ${statusClass(b.status)}">${esc(b.status)}</span></td>
+          <td colspan="2" class="muted" style="font-size:12px;">${withCtrl.length} / ${MODELS.length} models have controls${withCtrl.reduce((k, x) => k + (x.c.n_uncertified || 0), 0) > 0 ? ` · ${uncertifiedBadgeHtml(withCtrl.reduce((k, x) => k + (x.c.n_uncertified || 0), 0))}` : ''}${withCtrl.length > 1 ? ` · one shared scale [${fmtCompactNum(sharedLo)} – ${fmtCompactNum(sharedHi)}]` : ''}${b.delta_min !== null && b.delta_min !== undefined ? ` · delta_min ${esc(String(b.delta_min))}` : ''}</td>
+        </tr>`;
+
+        const subRows = withCtrl.map(({ m, c, failedN }) => {
+          const band = c.variance_band || 'low';
+          const cvLabel = c.cv_pct !== null && c.cv_pct !== undefined ? `${Number(c.cv_pct).toFixed(1)}%` : (c.n_ok === 1 ? 'single run' : band);
+          const vals = c.values || [];
+          const med = c.median !== null && c.median !== undefined ? c.median : medianOf(vals);
+          const minV = c.min !== null && c.min !== undefined ? c.min : (vals.length ? Math.min(...vals) : null);
+          const maxV = c.max !== null && c.max !== undefined ? c.max : (vals.length ? Math.max(...vals) : null);
+          const barCol = band === 'high' ? '#f87171' : band === 'moderate' ? '#f59e0b' : '#22c55e';
+          const p = c.control_profile || {};
+          if (b.control_type === 'deterministic' || m.deterministic) {
+            // One fixed reference program: a single score, no spread to draw.
+            return `<tr class="clickable bench-ctrl-row ${isSel ? 'selected' : ''}" ${sel}>
+              <td class="bench-ctrl-model"><span class="mono">${esc(m.short)}</span> ${m.id === state.model ? '<span class="muted" style="font-size:10.5px;">(selected model)</span>' : ''}</td>
+              <td class="num">${c.n_ok} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
+              <td><span class="tier-pill tier-standard" title="deterministic control: one fixed reference program">deterministic</span></td>
+              <td><div style="display:flex;align-items:center;gap:10px;"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="#60a5fa"/></svg><span class="mono" style="font-size:15px;">${fmtCompactNum(med)}</span></div></td>
+              <td class="muted" style="font-size:12px;">single control score${c.median_tokens || c.median_agent_time_s ? ' · ' + runCostHtml(c) : ''}${b.delta_min !== null && b.delta_min !== undefined ? ` · delta_min ${esc(String(b.delta_min))}` : ''}</td>
+            </tr>`;
+          }
+          const crash = p.crash_tail_rate !== null && p.crash_tail_rate !== undefined ? `crash tail ${Math.round(p.crash_tail_rate * 100)}%` : '';
+          return `<tr class="clickable bench-ctrl-row ${isSel ? 'selected' : ''}" ${sel}>
+            <td class="bench-ctrl-model"><span class="mono">${esc(m.short)}</span> ${m.id === state.model ? '<span class="muted" style="font-size:10.5px;">(selected model)</span>' : ''}</td>
+            <td class="num">${c.n_ok}${failedN > 0 ? ` <span class="ctrl-failed">(+${failedN})</span>` : ''} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
+            <td>${cvBadgeHtml(band, cvLabel)}</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${renderScaledHistogramSvg(vals, sharedLo, sharedHi, null, barCol, failedN)}
+                <span class="muted" style="font-size:11.5px;">[${fmtCompactNum(minV)} – ${fmtCompactNum(maxV)}]</span>
+              </div>
+            </td>
+            <td style="font-size:12px;">
+              <span class="mono">median ${fmtCompactNum(med)}</span>${c.progress ? ` <span class="muted" title="of the way from the scorer's floor to its ceiling">(${(c.progress.control_median * 100).toFixed(0)}% up)</span>` : ''}
+              ${crash ? ` · <span class="muted">${crash}${p.multimodal_hint ? ' ⚠ multimodal' : ''}</span>` : ''}
+              ${p.n_req ? ` · ${tierPillHtml(p.n_req)}` : ''}
+              ${runCostHtml(c) ? `<div>${runCostHtml(c)}</div>` : ''}
+            </td>
+          </tr>`;
+        }).join('');
+
+        const none = without.length
+          ? `<tr class="bench-ctrl-row bench-ctrl-none" ${sel}><td colspan="5" class="muted" style="font-size:11.5px;padding-left:28px;">no controls: ${esc(without.join(', '))}</td></tr>`
+          : '';
+        return head + subRows + none;
+      })
+      .join('');
+
+    wrap.innerHTML = `<table class="data-table">
+      <thead>
+        <tr>
+          <th>Benchmark / model</th>
+          <th>Rev / N ok</th>
+          <th>Status / spread</th>
+          <th>Control distribution</th>
+          <th>Median · crash tail · N_req</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>`;
+
+    syncBenchmarkFilterOptions();
+    applyBenchmarkFilters();
+
+    if (state.selectedBenchmarkId) {
+      await renderBenchmarkDetailPane(state.selectedBenchmarkId);
+    }
+  } catch (err) {
+    wrap.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+// Filters on the Benchmarks & Controls matrix. Rows are hidden in the DOM (no refetch): each benchmark's
+// head row carries data-bm-* attributes and its per-model rows follow it until the next head row.
+function syncBenchmarkFilterOptions() {
+  const fill = (id, vals) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const cur = state.bmFilter[id.replace('bm-f-', '')] || '';
+    const list = [...new Set(vals.filter(Boolean))].sort();
+    el.innerHTML = '<option value="">all</option>' + list.map((v) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  };
+  fill('bm-f-status', state.benchmarks.map((b) => b.status));
+  fill('bm-f-class', state.benchmarks.map((b) => b.measurement_class));
+  fill('bm-f-scorer', state.benchmarks.map((b) => b.official_scorer));
+  const q = document.getElementById('bm-f-q');
+  if (q && q.value !== state.bmFilter.q) q.value = state.bmFilter.q;
+  for (const k of ['band', 'ctrl']) {
+    const el = document.getElementById('bm-f-' + k);
+    if (el) el.value = state.bmFilter[k];
+  }
+}
+
+function benchmarkMatchesFilter(d, f) {
+  if (f.status && d.bmStatus !== f.status) return false;
+  if (f.class && d.bmClass !== f.class) return false;
+  if (f.scorer && d.bmScorer !== f.scorer) return false;
+  if (f.band && !String(d.bmBands || '').split(' ').includes(f.band)) return false;
+  const n = Number(d.bmNctrl || 0);
+  if (f.ctrl === 'has' && n === 0) return false;
+  if (f.ctrl === 'none' && n > 0) return false;
+  if (f.ctrl === 'model' && d.bmSelmodel !== '1') return false;
+  const terms = String(f.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.every((t) => String(d.bmText || '').includes(t));
+}
+
+function applyBenchmarkFilters() {
+  const wrap = document.getElementById('controls-matrix-wrap');
+  if (!wrap) return;
+  let shown = 0;
+  let total = 0;
+  let visible = true;
+  for (const tr of wrap.querySelectorAll('tbody > tr')) {
+    if (tr.dataset.bmHead) {
+      total += 1;
+      visible = benchmarkMatchesFilter(tr.dataset, state.bmFilter);
+      if (visible) shown += 1;
+    }
+    tr.classList.toggle('hidden', !visible);
+  }
+  const count = document.getElementById('bm-f-count');
+  if (count) count.textContent = `${shown} of ${total} benchmarks`;
+}
+
+const CLASS_INFO = {
+  binary_battery: 'Deterministic pass/fail test battery. Scored in bits against each test\'s CONTROL pass probability (jeffreys_net_bits).',
+  continuous: 'Numeric score, bounded or unbounded (speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval).',
+  judge_rubric: 'Judge or rubric scored (lit_discovery_eval).',
+};
+const TIER_LABEL = { quick_screening: 'quick screening', standard: 'standard', exhaustive_proof: 'exhaustive proof' };
+
+function runCostHtml(c) {
+  const parts = [];
+  if (c.median_tokens) parts.push(fmtTokens(c.median_tokens) + ' tok');
+  if (c.median_agent_time_s) parts.push(fmtTime(c.median_agent_time_s));
+  return parts.length ? `<span class="muted" title="median per control run (tokens are the ledger's total; no dollar figure is recorded)">per run ~ ${parts.join(' · ')}</span>` : '';
+}
+
+function classPillHtml(cls) {
+  return cls
+    ? `<span class="kind-pill class-${esc(cls)}" title="${esc(CLASS_INFO[cls] || '')}">${esc(cls.replace('_', ' '))}</span>`
+    : '<span class="kind-pill class-unset" title="Class not set; ask the benchmark owner">unclassified</span>';
+}
+
+function tierPillHtml(nreq) {
+  if (!nreq || !nreq.tier) return '<span class="muted">—</span>';
+  const n = nreq.n_treatment_required;
+  return `<span class="tier-pill tier-${esc(nreq.tier)}" title="${esc(nreq.note || '')}">${n === null || n === undefined ? 'more controls' : n + ' runs'} · ${esc(TIER_LABEL[nreq.tier] || nreq.tier)}</span>`;
+}
+
+// Progress on the scorer's own scale: 0 is the floor the scorer declares (e.g. every test failing), 1 its ceiling.
+// `p` is either a controls `progress` (control_* fields) or a rule-advice cell `progress` (control, treatment, gain).
+function progressBarHtml(p) {
+  if (!p || p.floor === undefined || p.floor === null) return '';
+  const has = (v) => v !== null && v !== undefined && Number.isFinite(v);
+  const pct = (v) => Math.round(Math.max(0, Math.min(100, v * 100)) * 100) / 100;
+  const ctrl = has(p.control_median) ? p.control_median : p.control;
+  const bandLo = has(p.control_q1) ? p.control_q1 : p.control_min;
+  const bandHi = has(p.control_q3) ? p.control_q3 : p.control_max;
+  const parts = [];
+  if (has(bandLo) && has(bandHi)) {
+    parts.push(`<span class="pb-band" style="left:${pct(bandLo)}%;width:${Math.max(0.8, pct(bandHi) - pct(bandLo))}%" title="control spread (middle half of the control runs)"></span>`);
+  }
+  if (has(ctrl)) parts.push(`<span class="pb-tick" style="left:${pct(ctrl)}%" title="control ${(ctrl * 100).toFixed(1)}% of the way from floor to ceiling"></span>`);
+  const text = [];
+  if (has(ctrl)) text.push(`control ${(ctrl * 100).toFixed(0)}%`);
+  if (has(p.treatment)) {
+    if (Array.isArray(p.gain_ci90) && has(p.control)) {
+      const a = pct(p.control + p.gain_ci90[0]);
+      const b = pct(p.control + p.gain_ci90[1]);
+      parts.push(`<span class="pb-ci" style="left:${Math.min(a, b)}%;width:${Math.max(0.8, Math.abs(b - a))}%" title="90% interval of the method's result"></span>`);
+    }
+    if (has(p.delta_min) && has(p.control)) parts.push(`<span class="pb-thresh" style="left:${pct(p.control + p.delta_min)}%" title="smallest gain that counts (delta_min)"></span>`);
+    parts.push(`<span class="pb-dot" style="left:${pct(p.treatment)}%" title="method ${(p.treatment * 100).toFixed(1)}%"></span>`);
+    const pts = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}`;
+    const ci = Array.isArray(p.gain_ci90) ? `, 90% CI ${pts(p.gain_ci90[0])} to ${pts(p.gain_ci90[1])}` : '';
+    text.push(`method ${(p.treatment * 100).toFixed(0)}%${has(p.gain) ? ` (${pts(p.gain)} pts${ci})` : ''}`);
+  }
+  return `<div class="pb-wrap">
+    <div class="pb-track">${parts.join('')}</div>
+    <div class="pb-ends"><span title="floor: the scorer's meaningful zero">${fmtCompactNum(p.floor)}</span><span class="pb-text">${esc(text.join(' · '))}</span><span title="ceiling">${fmtCompactNum(p.ceiling)}</span></div>
+  </div>`;
+}
+
+function kvRow(label, valueHtml) {
+  return `<div class="kv-row"><span class="kv-key">${esc(label)}</span><span class="kv-val">${valueHtml}</span></div>`;
+}
+
+async function renderBenchmarkDetailPane(benchId) {
+  const split = document.getElementById('benchmarks-split');
+  const pane = document.getElementById('benchmark-detail-pane');
+  const bench = state.benchmarks.find((b) => b.benchmark_id === benchId);
+  if (!bench) {
+    split.classList.remove('with-detail');
+    pane.classList.add('hidden');
+    return;
+  }
+
+  split.classList.add('with-detail');
+  pane.classList.remove('hidden');
+
+  let rerunHtml = '';
+  if (bench.prior_flawed_version) {
+    try {
+      const rr = await apiGet(
+        `/api/v1/benchmarks/${encodeURIComponent(bench.benchmark_id)}/rerun-candidates?model=${encodeURIComponent(state.model)}`
+      );
+      const cands = rr.rerun_candidates || [];
+      rerunHtml = `<div class="detail-section">
+        <h4>Rerun Candidates (${esc(rr.from_version)} → ${esc(rr.target_version)})</h4>
+        ${
+          cands.length === 0
+            ? `<div class="detail-box muted">No NOISE or SIGNIFICANT_HARM candidates from ${esc(rr.from_version)}.</div>`
+            : `<div class="detail-list">${cands
+                .map(
+                  (c) => `<div class="detail-item">
+                    <div class="detail-item-head">
+                      <span class="theory-id">${esc(c.theory_id)}</span>
+                      ${verdictPillHtml(c.old_verdict, true)}
+                    </div>
+                    <div class="detail-item-body">${esc(c.name)} · Δ ${fmtSigned(c.delta_signed, 4)}</div>
+                  </div>`
+                )
+                .join('')}</div>`
+        }
+      </div>`;
+    } catch (err) {
+      rerunHtml = `<div class="detail-section"><h4>Rerun Candidates</h4><div class="detail-box muted">${esc(err.message)}</div></div>`;
+    }
+  }
+
+  const versionsHtml = (bench.versions || [])
+    .map(
+      (v) => `<div class="detail-item">
+        <div class="detail-item-head">
+          <span class="mono"><strong>${esc(v.version)}</strong>${v.parent_version ? ` ← ${esc(v.parent_version)}` : ''}</span>
+          <span class="status-pill ${statusClass(v.status)}">${esc(v.status)}</span>
+        </div>
+        <div class="detail-item-body">${esc(v.reason || '—')}</div>
+        <div class="muted" style="font-size:11px;margin-top:4px;">${fmtIsoShort(v.created_at)}</div>
+      </div>`
+    )
+    .join('');
+
+  const scorersHtml = (bench.scorers || [])
+    .map(
+      (s) => `<div class="detail-item">
+        <div class="detail-item-head">
+          <span class="mono"><strong>${scorerLinkHtml(s.scorer_id)}</strong></span>
+          <div style="display:flex;gap:5px;align-items:center;">
+            ${s.scorer_id === bench.official_scorer ? `<span class="status-pill status-active">official</span>` : ''}
+            <span class="dir-pill">${s.direction === 'lower' ? '↓ lower' : '↑ higher'}</span>
+          </div>
+        </div>
+        <div class="detail-item-body">${esc(s.description || 'No description')}${s.unit ? ` (${esc(s.unit)})` : ''}</div>
+      </div>`
+    )
+    .join('');
+
+  const ctrlMap = state._lastCtrlMap || {};
+  const failedCounts = state._lastFailedCounts || {};
+  const perModelRowsHtml = MODELS.map((m) => {
+    const c = ctrlMap[`${m.id}::${bench.benchmark_id}`];
+    const failKey = `${bench.benchmark_id}::${bench.version}::${m.id}`;
+    const failedN = failedCounts[failKey] || 0;
+    if (!c || c.variance_band === 'missing' || c.n_ok === 0) {
+      return `<tr>
+        <td><span class="mono">${esc(m.short)}</span></td>
+        <td class="num muted">0${failedN > 0 ? ` (+${failedN})` : ''}</td>
+        <td class="num muted">—</td>
+        <td><span class="cv-badge cv-missing">missing</span></td>
+        <td class="num muted">—</td>
+        <td class="muted">—</td>
+      </tr>`;
+    }
+    const band = c.variance_band || 'low';
+    const cvLabel = c.cv_pct !== null && c.cv_pct !== undefined ? `${Number(c.cv_pct).toFixed(1)}%` : (c.n_ok === 1 ? 'single run' : band);
+    const vals = c.values || [];
+    const med = c.median !== null && c.median !== undefined ? c.median : medianOf(vals);
+    const minV = c.min !== null && c.min !== undefined ? c.min : (vals.length ? Math.min(...vals) : null);
+    const maxV = c.max !== null && c.max !== undefined ? c.max : (vals.length ? Math.max(...vals) : null);
+    return `<tr>
+      <td><span class="mono">${esc(m.short)}</span></td>
+      <td class="num">${c.n_ok}${failedN > 0 ? ` <span class="ctrl-failed">(+${failedN})</span>` : ''}</td>
+      <td class="num">[${fmtCompactNum(minV)} – ${fmtCompactNum(maxV)}]</td>
+      <td>${cvBadgeHtml(band, cvLabel)}</td>
+      <td class="num" title="controls below Q1 - 1.5 IQR${c.control_profile?.multimodal_hint ? '; multimodal' : ''}">${c.control_profile && c.control_profile.crash_tail_rate !== null && c.control_profile.crash_tail_rate !== undefined ? `${Math.round(c.control_profile.crash_tail_rate * 100)}%${c.control_profile.multimodal_hint ? ' ⚠' : ''}` : '—'}</td>
+      <td>${tierPillHtml(c.control_profile && c.control_profile.n_req)}</td>
+    </tr>`;
+  }).join('');
+
+  const modelsControlSection = `<div class="detail-section">
+    <h4>Controls by Model (${esc(bench.version)})</h4>
+    <div style="overflow-x:auto;"><table class="data-table" style="font-size:12px;">
+      <thead><tr><th>Model</th><th>N ok</th><th>Range [min–max]</th><th>Spread</th><th>Crash tail</th><th>N_req</th></tr></thead>
+      <tbody>${perModelRowsHtml}</tbody>
+    </table></div>
+  </div>`;
+
+  const official = (bench.scorers || []).find((s) => s.scorer_id === bench.official_scorer) || {};
+  const dmUnit = official.unit ? ` ${esc(official.unit)}` : '';
+  const ctrlNow = ctrlMap[`${state.model}::${bench.benchmark_id}`];
+  const prof = ctrlNow && ctrlNow.control_profile;
+  const measurementSection = `<div class="detail-section">
+    <h4>Measurement</h4>
+    <div class="detail-box kv-grid">
+      ${bench.owner ? kvRow('Owner', personHtml(bench.owner, bench.owner_name)) : ''}
+      ${kvRow('Class', `${classPillHtml(bench.measurement_class)} <span class="muted" style="font-size:11.5px;">${esc(CLASS_INFO[bench.measurement_class] || 'Not classified yet.')}</span>`)}
+      ${kvRow('Official scorer', `<span class="mono">${scorerLinkHtml(bench.official_scorer)}</span> <span class="dir-pill">${official.direction === 'lower' ? '↓ lower' : '↑ higher'}</span>${official.unit ? ` <span class="muted">(${esc(official.unit)})</span>` : ''}`)}
+      ${kvRow('Control type', `${esc(bench.control_type || 'stochastic')} <span class="muted" style="font-size:11.5px;">${bench.control_type === 'deterministic' ? 'a fixed reference program, one control value' : 'an LLM baseline across seeds'}</span>`)}
+      ${kvRow('Inference engine', `<span class="mono">${esc(bench.inference_engine || 'welch_t')}</span>`)}
+      ${kvRow('delta_min', bench.delta_min === null || bench.delta_min === undefined ? '<span class="muted">not set</span>' : `<strong>${esc(String(bench.delta_min))}</strong>${dmUnit} <span class="muted">(${esc(bench.delta_min_mode || 'absolute')}${bench.delta_min_set_at ? ', set ' + fmtIsoShort(bench.delta_min_set_at) : ''})</span>`)}
+      ${bench.delta_min_note ? kvRow('delta_min note', `<span class="muted">${esc(bench.delta_min_note)}</span>`) : ''}
+      ${ctrlNow && ctrlNow.progress ? kvRow('Control progress', progressBarHtml(ctrlNow.progress)) : ctrlNow && ctrlNow.floor_kind === 'none' ? kvRow('Control progress', '<span class="muted" style="font-size:11.5px;">this scorer declares no meaningful zero, so there is no floor to measure from</span>') : ''}
+      ${prof ? kvRow(`Controls (${esc((MODELS.find((m) => m.id === state.model) || {}).short || state.model)})`, `n ${esc(String(prof.n))} · IQR ${fmtCompactNum(prof.iqr)} · crash tail ${prof.crash_tail_rate === null || prof.crash_tail_rate === undefined ? '—' : Math.round(prof.crash_tail_rate * 100) + '%'}${prof.multimodal_hint ? ' · multimodal ⚠' : ''} · headroom ${prof.headroom === null || prof.headroom === undefined ? '—' : fmtCompactNum(prof.headroom)}`) : ''}
+      ${prof && prof.n_req ? kvRow('N_req', `${tierPillHtml(prof.n_req)} <span class="muted" style="font-size:11.5px;">${esc(prof.n_req.note || '')}</span>`) : ''}
+    </div>
+  </div>`;
+
+  pane.innerHTML = `
+    <div class="detail-header">
+      <div>
+        <h3>${esc(bench.benchmark_id)}</h3>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+          <span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span>
+          <span class="mini-chip">${esc(bench.version)}</span>
+          <span class="mini-chip">${esc(bench.type)}</span>
+          ${classPillHtml(bench.measurement_class)}
+          <span class="mini-chip">${bench.ok_runs} ok runs</span>
+        </div>
+      </div>
+      <button class="icon-btn" type="button" data-close-bench-detail aria-label="Close">✕</button>
+    </div>
+    ${measurementSection}
+    ${modelsControlSection}
+
+    <div class="detail-section">
+      <h4>Task Description &amp; Scoring</h4>
+      <div class="detail-box" style="line-height:1.55;">${esc(bench.description || 'No task description recorded yet.')}</div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Status Reason</h4>
+      <div class="detail-box">${esc(bench.status_reason || 'No reason recorded.')}</div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Version History (${(bench.versions || []).length})</h4>
+      <div class="detail-list">${versionsHtml || '<div class="detail-box muted">No versions recorded.</div>'}</div>
+    </div>
+
+    <div class="detail-section">
+      <h4>Registered Scorers (${(bench.scorers || []).length})</h4>
+      <div class="detail-list">${scorersHtml || '<div class="detail-box muted">No scorers registered.</div>'}</div>
+    </div>
+
+    ${rerunHtml}
+  `;
+}
+
+// --- View 3: Theories (Summary + Relevant Benchmarks Accordion) ---
+
+const theoryDetailsCache = {};
+const expandedTheories = new Set();
+
+function syncFlyoverBackdrop() {
+  const bd = document.getElementById('detail-flyover-backdrop');
+  if (!bd) return;
+  const anyOpen =
+    !document.getElementById('benchmark-detail-pane').classList.contains('hidden') ||
+    !document.getElementById('theory-detail-pane').classList.contains('hidden') ||
+    !document.getElementById('help-flyover-pane').classList.contains('hidden') ||
+    !document.getElementById('run-outcomes-pane').classList.contains('hidden');
+  bd.classList.toggle('hidden', !anyOpen);
+}
+
+function closeAllDetailFlyovers() {
+  state.selectedBenchmarkId = null;
+  document.getElementById('benchmarks-split')?.classList.remove('with-detail');
+  document.getElementById('benchmark-detail-pane')?.classList.add('hidden');
+  document.querySelectorAll('#controls-matrix-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
+
+  state.selectedTheoryId = null;
+  document.getElementById('theory-detail-pane')?.classList.add('hidden');
+  document.getElementById('help-flyover-pane')?.classList.add('hidden');
+
+  state.selectedRunId = null;
+  document.getElementById('runs-split')?.classList.remove('with-detail');
+  document.getElementById('run-outcomes-pane')?.classList.add('hidden');
+  document.querySelectorAll('#runs-table-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
+
+  syncFlyoverBackdrop();
+}
+
+function renderAdviceCells(advice) {
+  function row(cell, stateLabel) {
+    // Title: only the parts that tell cells apart ('unversioned' and 'all' are the defaults).
+    const key = [cell.benchmark_id, cell.benchmark_rev, cell.model_family,
+      cell.instrument && cell.instrument !== 'unversioned' ? cell.instrument : '',
+      cell.task_subset && cell.task_subset !== 'all' ? cell.task_subset : '']
+      .filter(Boolean).join(' / ');
+    const verdict = cell.verdict || stateLabel || '';
+    const vcls = /ACCEPT/i.test(verdict) ? 'adv-accept' : /REJECT/i.test(verdict) ? 'adv-reject' : 'adv-wait';
+    // Kept visible: things that change how to read the verdict.
+    const flags = [];
+    if (cell["harm-unexplained"]) flags.push('harm-unexplained');
+    if (cell.saturated) flags.push('saturated');
+    if (stateLabel && cell.verdict) flags.push(stateLabel);
+    // Everything else goes behind "details".
+    const labels = [cell.validity].filter(Boolean);
+    if (cell.interleaved === 'legacy-reused') labels.push('reused-control');
+    else if (typeof cell.interleaved === 'boolean') labels.push(`interleaved: ${cell.interleaved}`);
+    if (cell.saturated) labels.push(`headroom ${fmtNum(cell.headroom)}`);
+    if (cell.excluded_invalid) {
+      const { treatment, control, by_cause } = cell.excluded_invalid;
+      labels.push(`excluded_invalid: ${treatment} treatment, ${control} control`);
+      for (const [cause, count] of Object.entries(by_cause || {})) labels.push(`${cause}: ${count}`);
+    }
+    if (cell.question_tags) {
+      for (const [question, count] of Object.entries(cell.question_tags)) labels.push(`${question}: ${count}`);
+    }
+    if (cell.timed_out) labels.push(`timed_out: ${cell.timed_out.treatment} treatment, ${cell.timed_out.control} control`);
+    if (cell.treatment_run_ids?.length) labels.push(cell.treatment_run_ids.join(', '));
+    const details = labels.length
+      ? `<details class="adv-details"><summary>details</summary><div class="chip-list">${labels.map((label) => `<span class="mini-chip">${esc(label)}</span>`).join('')}</div></details>`
+      : '';
+    return `<div class="detail-item"><div class="adv-head"><strong>${esc(key)}</strong>${verdict ? `<span class="adv-verdict ${vcls}">${esc(verdict)}</span>` : ''}${flags.map((f) => `<span class="mini-chip">${esc(f)}</span>`).join('')}</div>${progressBarHtml(cell.progress)}${details}</div>`;
+  }
+  return [
+    ...(advice.cells || []).map((c) => row(c)),
+    ...(advice.out_of_scope_cells || []).map((c) => row(c, 'out of scope')),
+    ...(advice.no_interleaved_control || []).map((c) => row(c, 'no_interleaved_control')),
+  ].join('') || '<div class="detail-box muted">No rule-advice cells.</div>';
+}
+
+async function openTheoryFlyover(theoryId) {
+  closeAllDetailFlyovers();
+  state.selectedTheoryId = theoryId;
+  const pane = document.getElementById('theory-detail-pane');
+  pane.classList.remove('hidden');
+  syncFlyoverBackdrop();
+  pane.innerHTML = `<div class="empty-state">Loading ${esc(theoryId)}…</div>`;
+
+  try {
+    const thMeta = state.theories.find((t) => t.theory_id === theoryId);
+    const path = `/api/v1/theories/${encodeURIComponent(theoryId)}`;
+    const [data, advice] = await Promise.all([
+      apiGet(`${path}/results?model=${encodeURIComponent(state.model)}`),
+      apiGet(`${path}/rule-advice`),
+    ]);
+    const th = data.theory || thMeta || { theory_id: theoryId, name: theoryId, hypothesis: '', status: 'testing' };
+    const relevantBenches = (thMeta && thMeta.relevant_benchmarks) || [];
+    const logs = data.logs || [];
+    const runs = data.runs || [];
+
+    // Fetch live ranking for each relevant benchmark so the flyover shows current distribution divergence
+    const benchSummaries = await Promise.all(
+      relevantBenches.map(async (bid) => {
+        const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+        if (!b) return { bid, bench: null, row: null, ranking: null };
+        try {
+          const ranking = await fetchBenchmarkRanking(b.benchmark_id, b.official_scorer, state.model);
+          const row = (ranking.rankings || []).find((r) => r.theory_id === theoryId) || null;
+          return { bid, bench: b, row, ranking };
+        } catch {
+          return { bid, bench: b, row: null, ranking: null };
+        }
+      })
+    );
+
+    const benchItemsHtml =
+      benchSummaries.length > 0
+        ? benchSummaries
+            .map(({ bid, bench, row, ranking }) => {
+              if (!row) {
+                return `<div class="detail-item">
+                  <div class="detail-item-head">
+                    <span class="mono"><strong>${esc(bid)}</strong>${bench ? ` <span class="muted">(${esc(bench.status)})</span>` : ''}</span>
+                    <span class="mini-chip muted">queued · 0 runs on ${esc(state.model)}</span>
+                  </div>
+                </div>`;
+              }
+              const ctrlVals = (ranking && ranking.control_values) || [];
+              const armVals = row.treatment_values || [];
+              const dist = compareDistributions(ctrlVals, armVals, ranking ? ranking.direction : 'higher');
+              const pStr = dist.pValue !== null ? `p=${dist.pValue < 0.001 ? '<0.001' : dist.pValue.toFixed(2)}` : 'p=?';
+              const dStr = dist.cliffsDelta !== null ? `Cliff's δ=${fmtSigned(dist.cliffsDelta, 2)}` : "Cliff's δ=?";
+              const rangeStr = armVals.length > 1 ? `min ${fmtCompactNum(Math.min(...armVals))} · max ${fmtCompactNum(Math.max(...armVals))}` : (armVals.length === 1 ? `median ${fmtCompactNum(armVals[0])}` : '—');
+              return `<div class="detail-item">
+                <div class="detail-item-head">
+                  <span class="mono"><strong>${esc(bid)}</strong></span>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    ${verdictPillHtml(row.verdict, true)}
+                  </div>
+                </div>
+                <div class="detail-item-body num">n=${row.n_treatment} · ${rangeStr}${dist.pValue !== null ? ` · ${pStr} · ${dStr}` : ''}</div>
+              </div>`;
+            })
+            .join('')
+        : `<div class="detail-box muted">No benchmarks on this theory's questions yet. Link them on the question via <code>PUT /api/v1/questions/{id}/links</code>.</div>`;
+
+    const logsHtml = logs
+      .map((l) => {
+        const kindCls = ['note', 'autopsy', 'decision', 'link'].includes(l.kind) ? `kind-${l.kind}` : 'kind-note';
+        const runChips = (l.run_ids || []).map((rid) => `<span class="mini-chip">${esc(rid)}</span>`).join('');
+        return `<div class="detail-item">
+          <div class="detail-item-head">
+            <span class="kind-pill ${kindCls}">${esc(l.kind)}</span>
+            <span class="muted" style="font-size:11px;">${esc(l.author)} · ${fmtIsoShort(l.created_at)}</span>
+          </div>
+          <div class="detail-item-body">${esc(l.body)}</div>
+          ${runChips ? `<div class="chip-list">${runChips}</div>` : ''}
+        </div>`;
+      })
+      .join('');
+
+    if (state.selectedTheoryId !== theoryId) return;
+    pane.innerHTML = `
+      <div class="detail-header">
+        <div>
+          <h3>${esc(th.theory_id)}</h3>
+          <div style="margin-top:4px;font-weight:650;font-size:15px;">${esc(th.name)}</div>
+          <div>Owner question: ${esc(th.owner_question_id || "Unassigned")}</div>
+          <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="status-pill ${statusClass(th.status)}">${esc(th.status)}</span>
+            <span class="mini-chip">${relevantBenches.length} mapped benchmark${relevantBenches.length === 1 ? '' : 's'}</span>
+            <span class="mini-chip">${runs.length} run${runs.length === 1 ? '' : 's'} (${esc(state.model)})</span>
+          </div>
+        </div>
+        <button class="icon-btn" type="button" data-close-theory-detail aria-label="Close">✕</button>
+      </div>
+
+      <div class="detail-section">
+        <h4>Theory Explanation &amp; Hypothesis</h4>
+        <div class="detail-box" style="line-height:1.55;">${esc(th.hypothesis || 'No detailed explanation recorded yet.')}</div>
+      </div>
+
+      <div class="detail-section">
+        <h4>Rule advice</h4>
+        <div class="detail-list">${renderAdviceCells(advice)}</div>
+      </div>
+      ${runs.length ? `<details class="detail-section">
+        <summary>Runs on ${esc(state.model)} (${runs.length})</summary>
+        <table class="data-table"><thead><tr><th>Run ID</th><th>Question</th><th>Submitted by</th></tr></thead>
+        <tbody>${runs.map((r) => `<tr><td class="mono">${esc(r.run_id)}</td><td>${esc(r.tags?.question ?? 'untagged')}</td><td>${personHtml(r.submitted_by, r.submitted_by_name) || '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>
+      </details>` : ''}
+      <details class="detail-section">
+        <summary>Change status</summary>
+        <form class="detail-list">
+          <label>Status <select name="status">${['testing', 'accepted', 'rejected', 'inconclusive', 'retired']
+            .filter((status) => status !== th.status).map((status) => `<option>${status}</option>`).join('')}</select></label>
+          <label>Author <input name="author" required></label>
+          <label>Run IDs (comma or space separated) <input name="runs"></label>
+          <label>Reason <textarea name="reason" required></textarea></label>
+          <label>Cross-model comparison (optional) <input name="comparison"></label>
+          <button type="submit" class="mini-chip">Change status</button>
+          <output role="alert"></output>
+        </form>
+      </details>
+
+      ${th.reference_url || th.reference_citation ? `<div class="detail-section">
+        <h4>Reference Paper</h4>
+        <div class="detail-box" style="display:flex;flex-direction:column;gap:6px;">
+          ${th.reference_citation ? `<div>${esc(th.reference_citation)}</div>` : ''}
+          ${th.reference_url ? `<a href="${esc(th.reference_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-family:var(--font-mono);font-size:12px;word-break:break-all;">${esc(th.reference_url)} ↗</a>` : ''}
+        </div>
+      </div>` : ''}
+
+      <div class="detail-section">
+        <h4>Mapped Relevant Benchmarks (${relevantBenches.length})</h4>
+        <div class="detail-list">${benchItemsHtml}</div>
+      </div>
+
+      <div class="detail-section">
+        <h4>Experiment Logs &amp; Autopsies (${logs.length})</h4>
+        <div class="detail-list">${logsHtml || '<div class="detail-box muted">No logs attached yet.</div>'}</div>
+      </div>
+    `;
+    const form = pane.querySelector('form');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const fields = new FormData(form);
+      const submit = form.querySelector('button');
+      submit.disabled = true;
+      try {
+        await apiPost('/api/v1/theories', {
+          theory_id: theoryId, name: th.name, status: fields.get('status'),
+          status_log: { author: fields.get('author'), body: fields.get('reason'),
+            run_ids: fields.get('runs').trim().split(/[\s,]+/).filter(Boolean),
+            comparison: fields.get('comparison') },
+        });
+        if (state.selectedTheoryId === theoryId) await openTheoryFlyover(theoryId);
+      } catch (err) {
+        form.querySelector('output').textContent = err.message;
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  } catch (err) {
+    if (state.selectedTheoryId !== theoryId) return;
+    pane.innerHTML = `<div class="detail-header"><h3>${esc(theoryId)}</h3><button class="icon-btn" type="button" data-close-theory-detail>✕</button></div><div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+function scorerLinkHtml(id, label) {
+  return `<a href="#" class="scorer-link" data-open-scorer="${esc(id)}" title="How ${esc(id)} calculates its score">${esc(label || id)}</a>`;
+}
+
+function scorerScaleText(s) {
+  const lower = s.direction === 'lower';
+  if (s.floor_kind === 'fixed') {
+    return 'fixed: ' + fmtCompactNum(s.floor) + ' (meaningful zero) to ' + fmtCompactNum(s.ceiling) + ' (ceiling)' + (lower ? ', lower is better' : '');
+  }
+  if (s.floor_kind === 'data_dependent') return 'data dependent: each run reports its own floor and ceiling';
+  return 'no meaningful zero or ceiling, so no progress bar';
+}
+
+// ---- Scorers tab: a list on the left, one structured page per scorer on the right ----
+
+function scCode(t) { return '<code class="sc-code">' + esc(t) + '</code>'; }
+
+function scTableHtml(head, rows) {
+  return '<table class="data-table sc-table"><thead><tr>' + head.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map((r) => '<tr>' + r.map((c, i) => '<td' + (i === 0 ? ' class="sc-field"' : '') + '>' + (i === 0 ? scCode(c) : (i === 1 ? '<span class="sc-type">' + esc(c) + '</span>' : esc(c))) + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table>';
+}
+
+function scScaleBarHtml(s) {
+  const lower = s.direction === 'lower';
+  let left = '', right = '', note = '';
+  if (s.floor_kind === 'fixed') {
+    left = fmtCompactNum(s.floor); right = fmtCompactNum(s.ceiling);
+    note = 'The scorer declares its own meaningful zero and ceiling' + (lower ? '; lower is better, so the scale runs from the larger number down to the smaller one.' : '.');
+  } else if (s.floor_kind === 'data_dependent') {
+    left = 'floor'; right = 'ceiling';
+    note = 'The floor and ceiling depend on the items scored, so every run reports its own.';
+  } else {
+    left = '0'; right = '∞';
+    note = 'No meaningful zero or ceiling: the score has no progress bar.';
+  }
+  return '<div class="sc-scale"><div class="sc-scale-bar ' + (s.floor_kind === 'none' ? 'open' : '') + '"></div>' +
+    '<div class="sc-scale-ends"><span><b>' + esc(left) + '</b>' + (s.floor_kind === 'fixed' ? ' zero' : '') + '</span><span>' + (lower ? '← lower is better' : 'higher is better →') + '</span><span><b>' + esc(right) + '</b>' + (s.floor_kind === 'fixed' ? ' ceiling' : '') + '</span></div>' +
+    '<div class="muted" style="font-size:12px;margin-top:4px;">' + esc(note) + '</div></div>';
+}
+
+function scFlowHtml(s, doc) {
+  const ins = (doc.inputs || []).map((i) => '<span class="sc-chip">' + esc(i.field) + '</span>').join('');
+  const steps = (doc.steps || []).map((st, i) => '<div class="sc-flow-step"><b>' + (i + 1) + '</b> ' + esc(st.title) + '</div>').join('');
+  const outs = (doc.outputs || []).map((o) => '<span class="sc-chip out">' + esc(o.field) + '</span>').join('');
+  return '<div class="sc-flow">' +
+    '<div class="sc-flow-box"><div class="sc-flow-h">Goes in</div>' + ins + '</div><div class="sc-flow-arrow">→</div>' +
+    '<div class="sc-flow-box wide"><div class="sc-flow-h">Calculation</div>' + steps + '</div><div class="sc-flow-arrow">→</div>' +
+    '<div class="sc-flow-box"><div class="sc-flow-h">Comes out</div>' + outs + '</div></div>';
+}
+
+function scorerPageHtml(s) {
+  const doc = s.doc && typeof s.doc === 'object' ? s.doc : {};
+  const used = (s.benchmarks || []).map((b) => '<a href="#" class="scorer-link" data-open-benchmark-detail="' + esc(b.benchmark_id) + '">' + esc(b.benchmark_id) + '</a>' + (b.official ? ' <span class="muted" title="official scorer">★</span>' : '')).join(', ');
+  const stepsHtml = (doc.steps || []).map((st, i) => '<li class="sc-step"><div class="sc-step-n">' + (i + 1) + '</div><div class="sc-step-body"><div class="sc-step-t">' + esc(st.title) + '</div><div class="sc-step-x">' + esc(st.text || '') + '</div>' +
+    (st.formula ? '<pre class="sc-formula">' + esc(st.formula) + '</pre>' : '') + '</div></li>').join('');
+  const edge = (doc.edge_cases || []).map((e) => '<li>' + esc(e) + '</li>').join('');
+  const hasDoc = !!(doc.steps && doc.steps.length);
+  return '<div class="sc-head"><div class="sc-title">' + esc(s.scorer_id) + '</div>' +
+      '<span class="dir-pill">' + (s.direction === 'lower' ? '↓ lower is better' : '↑ higher is better') + '</span>' +
+      (s.unit ? '<span class="mini-chip">' + esc(s.unit) + '</span>' : '') +
+      (s.plugin_found === false ? '<span class="mini-chip">plugin missing</span>' : '') + '</div>' +
+    '<p class="sc-tagline">' + esc(doc.tagline || s.description || '') + '</p>' +
+    (hasDoc ? scFlowHtml(s, doc) : '<div class="detail-box muted">This scorer has not published a structured page yet. Its <code>--describe</code> output needs a <code>doc</code> object.' + (s.explanation ? '<p>' + esc(s.explanation) + '</p>' : '') + '</div>') +
+    (doc.example ? '<h3 class="sc-h">Try it</h3><p class="muted" style="margin:0 0 8px;font-size:12.5px;">Click a result or change a number below. The real scorer plugin runs on exactly what you see, and you get its input and its output back.</p><div id="sc-try"></div>' : '') +
+    (hasDoc ? '<h3 class="sc-h">What goes in</h3>' + scTableHtml(['Field', 'Type', 'What it is used for'], (doc.inputs || []).map((i) => [i.field, i.type || '', i.meaning || ''])) : '') +
+    (hasDoc ? '<h3 class="sc-h">How it is calculated</h3><ol class="sc-steps">' + stepsHtml + '</ol>' : '') +
+    (hasDoc ? '<h3 class="sc-h">What comes out</h3>' + scTableHtml(['Field', 'Type', 'Meaning'], (doc.outputs || []).map((o) => [o.field, o.type || '', o.meaning || ''])) : '') +
+    '<h3 class="sc-h">Scale</h3>' + scScaleBarHtml(s) +
+    (edge ? '<h3 class="sc-h">Edge cases</h3><ul class="sc-edge">' + edge + '</ul>' : '') +
+    '<h3 class="sc-h">Used by (' + (s.benchmarks || []).length + ')</h3><p class="scorer-explain">' + (used || '<span class="muted">no benchmark</span>') + '</p>';
+}
+
+// The editable example: items down the side, one column per run, every cell one outcome.
+function scModelFromExample(ex) {
+  const cellOf = (v, j) => (ex.cell === 'status' ? (v[j] === 'p' ? 'p' : 'f') : String(v[j]));
+  const items = (ex.items || []).map((it) => ({ id: it.id, split: it.split || '', weight: it.weight === undefined ? '' : it.weight, category: it.category || '' }));
+  const col = (kind, label, v) => ({ kind, label, cells: items.map((_, j) => cellOf(v, j)) });
+  return {
+    cell: ex.cell, attrs: ex.attrs || [], benchmark: ex.benchmark || null, items,
+    cols: [...(ex.control || []).map((v, i) => col('control', 'C' + (i + 1), v)), ...(ex.runs || []).map((v, i) => col('run', 'M' + (i + 1), v))],
+  };
+}
+
+function scBuildPayload(model) {
+  const runOf = (c) => ({
+    run_id: c.label,
+    outcomes: model.items.map((it, j) => {
+      const o = { item_id: it.id };
+      if (model.attrs.includes('split') && it.split) o.split = it.split;
+      if (model.attrs.includes('weight') && it.weight !== '' && it.weight !== null) o.weight = Number(it.weight);
+      if (model.attrs.includes('category') && it.category) o.category = it.category;
+      if (model.cell === 'status') o.status = c.cells[j] === 'p' ? 'passed' : 'failed';
+      else { o.status = 'passed'; o.numeric_value = Number(c.cells[j]); }
+      return o;
+    }),
+  });
+  return {
+    benchmark: model.benchmark || undefined,
+    control_runs: model.cols.filter((c) => c.kind === 'control').map(runOf),
+    runs: model.cols.filter((c) => c.kind === 'run').map(runOf),
+  };
+}
+
+function scMatrixHtml(model) {
+  const attrHead = model.attrs.map((a) => '<th>' + esc(a) + '</th>').join('');
+  const colHead = model.cols.map((c, i) => '<th class="sc-col ' + c.kind + '">' + esc(c.label) + ' <button type="button" class="sc-x" data-sc-del="' + i + '" title="remove this run">×</button><div class="sc-col-kind">' + (c.kind === 'control' ? 'baseline' : 'scored') + '</div></th>').join('');
+  const rows = model.items.map((it, j) => {
+    const attrs = model.attrs.map((a) => {
+      if (a === 'split') return '<td><select data-sc-attr="split" data-sc-row="' + j + '">' + [...new Set(['visible', 'hidden', 'eval', 'train', it.split].filter(Boolean))].map((v) => '<option ' + (v === it.split ? 'selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></td>';
+      if (a === 'weight') return '<td><input type="number" step="any" class="sc-in narrow" data-sc-attr="weight" data-sc-row="' + j + '" value="' + esc(String(it.weight)) + '"></td>';
+      return '<td><input type="text" class="sc-in" data-sc-attr="' + esc(a) + '" data-sc-row="' + j + '" value="' + esc(String(it[a] || '')) + '"></td>';
+    }).join('');
+    const cells = model.cols.map((c, i) => model.cell === 'status'
+      ? '<td class="sc-cellwrap"><button type="button" class="sc-cell ' + c.cells[j] + '" data-sc-toggle="' + i + ',' + j + '">' + (c.cells[j] === 'p' ? '✓ pass' : '✗ fail') + '</button></td>'
+      : '<td class="sc-cellwrap"><input type="number" step="any" class="sc-in narrow" data-sc-num="' + i + ',' + j + '" value="' + esc(c.cells[j]) + '"></td>').join('');
+    return '<tr><td class="sc-item">' + esc(it.id) + '</td>' + attrs + cells + '</tr>';
+  }).join('');
+  return '<div class="sc-matrix-wrap"><table class="sc-matrix"><thead><tr><th>' + (model.cell === 'status' ? 'test' : 'item') + '</th>' + attrHead + colHead + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="sc-try-actions"><button type="button" class="ghost-btn" data-sc-add="run">+ scored run</button>' +
+    '<button type="button" class="ghost-btn" data-sc-add="control">+ baseline run</button>' +
+    '<button type="button" class="ghost-btn" data-sc-reset>reset to example</button></div>' +
+    '<div id="sc-result" class="sc-result"></div>';
+}
+
+function scResultHtml(s, resp) {
+  const out = (resp.output && resp.output.scores) || {};
+  const runs = (resp.input && resp.input.runs) || [];
+  const cards = runs.map((r) => {
+    const sc = out[r.run_id];
+    if (!sc) return '<div class="sc-rcard"><div class="sc-rname">' + esc(r.run_id) + '</div><div class="muted">no score returned</div></div>';
+    const f = sc.floor !== undefined && sc.floor !== null ? sc.floor : (s.floor_kind === 'fixed' ? s.floor : null);
+    const c = sc.ceiling !== undefined && sc.ceiling !== null ? sc.ceiling : (s.floor_kind === 'fixed' ? s.ceiling : null);
+    let bar = '<div class="muted" style="font-size:11.5px;">no meaningful zero, so no progress bar</div>';
+    if (f !== null && c !== null && f !== c) {
+      const frac = Math.max(0, Math.min(1, (sc.value - f) / (c - f)));
+      bar = '<div class="sc-rbar"><div class="sc-rfill" style="width:' + (frac * 100).toFixed(1) + '%"></div></div><div class="sc-rends"><span>' + fmtCompactNum(f) + '</span><span>' + (frac * 100).toFixed(0) + '% of the way</span><span>' + fmtCompactNum(c) + '</span></div>';
+    }
+    const det = Object.entries(sc.details || {}).filter(([k]) => k !== 'bounds').map(([k, v]) => '<tr><td class="sc-field">' + scCode('details.' + k) + '</td><td class="mono">' + esc(typeof v === 'object' ? JSON.stringify(v) : String(v)) + '</td></tr>').join('');
+    return '<div class="sc-rcard"><div class="sc-rname">' + esc(r.run_id) + '</div><div class="sc-rval">' + esc(String(sc.value)) + '<span class="sc-runit"> ' + esc(s.unit || '') + '</span></div>' + bar +
+      (det ? '<table class="sc-rdet">' + det + '</table>' : '') + '</div>';
+  }).join('');
+  const pretty = (o) => esc(JSON.stringify(o, null, 2));
+  return '<div class="sc-rcards">' + cards + '</div>' +
+    '<details class="adv-details"><summary>exact input the scorer received</summary><pre class="sc-json">' + pretty(resp.input) + '</pre></details>' +
+    '<details class="adv-details"><summary>exact output it printed</summary><pre class="sc-json">' + pretty(resp.output) + '</pre></details>';
+}
+
+let scTimer = null;
+function scSchedule(s) {
+  clearTimeout(scTimer);
+  scTimer = setTimeout(() => scRun(s), 200);
+}
+async function scRun(s) {
+  const box = document.getElementById('sc-result');
+  if (!box || !state.scModel) return;
+  try {
+    const resp = await apiPost('/api/v1/scorers/' + encodeURIComponent(s.scorer_id) + '/try', scBuildPayload(state.scModel));
+    box.innerHTML = scResultHtml(s, resp);
+  } catch (err) {
+    box.innerHTML = '<div class="error-banner">' + esc(err.message) + '</div>';
+  }
+}
+
+function scMountTry(s) {
+  const host = document.getElementById('sc-try');
+  if (!host || !s.doc || !s.doc.example) return;
+  state.scModel = scModelFromExample(s.doc.example);
+  const draw = () => { host.innerHTML = scMatrixHtml(state.scModel); scRun(s); };
+  draw();
+  host.onclick = (e) => {
+    const m = state.scModel;
+    const t = e.target.closest('[data-sc-toggle]');
+    if (t) { const [i, j] = t.dataset.scToggle.split(',').map(Number); m.cols[i].cells[j] = m.cols[i].cells[j] === 'p' ? 'f' : 'p'; t.className = 'sc-cell ' + m.cols[i].cells[j]; t.textContent = m.cols[i].cells[j] === 'p' ? '✓ pass' : '✗ fail'; scSchedule(s); return; }
+    const del = e.target.closest('[data-sc-del]');
+    if (del) { m.cols.splice(Number(del.dataset.scDel), 1); draw(); return; }
+    const add = e.target.closest('[data-sc-add]');
+    if (add) {
+      const kind = add.dataset.scAdd;
+      const same = m.cols.filter((c) => c.kind === kind);
+      const src = same[same.length - 1] || m.cols[m.cols.length - 1];
+      const label = (kind === 'control' ? 'C' : 'M') + (same.length + 1);
+      const col = { kind, label, cells: src ? [...src.cells] : m.items.map(() => (m.cell === 'status' ? 'p' : '0')) };
+      const lastOfKind = m.cols.map((c) => c.kind).lastIndexOf(kind);
+      m.cols.splice(lastOfKind + 1, 0, col);
+      draw(); return;
+    }
+    if (e.target.closest('[data-sc-reset]')) { state.scModel = scModelFromExample(s.doc.example); draw(); }
+  };
+  host.oninput = (e) => {
+    const m = state.scModel;
+    const n = e.target.dataset.scNum;
+    if (n) { const [i, j] = n.split(',').map(Number); m.cols[i].cells[j] = e.target.value; scSchedule(s); return; }
+    const a = e.target.dataset.scAttr;
+    if (a) { m.items[Number(e.target.dataset.scRow)][a] = e.target.value; scSchedule(s); }
+  };
+}
+
+function scShow(id) {
+  const s = (state.scorersData || []).find((x) => x.scorer_id === id) || (state.scorersData || [])[0];
+  if (!s) return;
+  state.selectedScorerId = s.scorer_id;
+  document.querySelectorAll('[data-pick-scorer]').forEach((b) => b.classList.toggle('active', b.dataset.pickScorer === s.scorer_id));
+  document.getElementById('sc-page').innerHTML = scorerPageHtml(s);
+  scMountTry(s);
+}
+
+async function renderScorersView() {
+  const wrap = document.getElementById('scorers-wrap');
+  wrap.innerHTML = '<div class="empty-state">Loading scorers…</div>';
+  try {
+    state.scorersData = (await apiGet('/api/v1/scorers')).scorers || [];
+    wrap.innerHTML = '<div class="sc-layout"><nav class="sc-list">' + state.scorersData.map((s) =>
+      '<button type="button" class="sc-item-btn" data-pick-scorer="' + esc(s.scorer_id) + '"><span class="mono">' + esc(s.scorer_id) + '</span><span class="muted">' + esc(s.unit || '') + ' · ' + (s.benchmarks || []).length + ' benchmark' + ((s.benchmarks || []).length === 1 ? '' : 's') + '</span></button>').join('') +
+      '</nav><div id="sc-page" class="sc-page"></div></div>';
+    wrap.querySelectorAll('[data-pick-scorer]').forEach((b) => b.addEventListener('click', () => scShow(b.dataset.pickScorer)));
+    scShow(state.selectedScorerId);
+  } catch (err) {
+    wrap.innerHTML = '<div class="error-banner">' + esc(err.message) + '</div>';
+  }
+}
+
+async function renderTheoriesView() {
+  const wrap = document.getElementById('theories-matrix-wrap');
+  wrap.innerHTML = `<div class="empty-state">Loading theories and supporting benchmarks for <code>${esc(state.model)}</code>…</div>`;
+
+  try {
+    // Score across all non-quarantined benchmarks so every relevant supporting benchmark appears
+    const candidateBenchmarks = state.benchmarks.filter((b) => b.status !== 'quarantined');
+    const benchRankings = await Promise.all(
+      candidateBenchmarks.map(async (b) => {
+        try {
+          const r = await fetchBenchmarkRanking(b.benchmark_id, b.official_scorer, state.model);
+          return { bench: b, ranking: r };
+        } catch {
+          return { bench: b, ranking: null };
+        }
+      })
+    );
+
+    // Group ONLY relevant (actually run) benchmarks by theory_id
+    const supportByTheory = {};
+    for (const { bench, ranking } of benchRankings) {
+      if (!ranking || !ranking.rankings) continue;
+      for (const row of ranking.rankings) {
+        if (!supportByTheory[row.theory_id]) supportByTheory[row.theory_id] = [];
+        supportByTheory[row.theory_id].push({ bench, ranking, row });
+      }
+    }
+
+    if (state.theories.length === 0) {
+      wrap.innerHTML = `<div class="empty-state">No theories registered.</div>`;
+      return;
+    }
+
+    const verdictRank = { SIGNIFICANT_GAIN: 0, SIGNIFICANT_HARM: 1, NOISE: 2, NEEDS_RUNS: 3 };
+
+    const cardsHtml = state.theories
+      .map((t) => {
+        const supports = (supportByTheory[t.theory_id] || []).sort(
+          (a, b) => (verdictRank[a.row.verdict] ?? 9) - (verdictRank[b.row.verdict] ?? 9)
+        );
+        const supportBenchIds = new Set(supports.map((s) => s.bench.benchmark_id));
+        const mappedUnrun = (t.relevant_benchmarks || []).filter((bid) => !supportBenchIds.has(bid));
+        const isOpen = expandedTheories.has(t.theory_id);
+
+        const ranPillsHtml = supports
+          .map(({ bench, ranking, row }) => {
+            const ctrlVals = (ranking && ranking.control_values) || [];
+            const armVals = row.treatment_values || [];
+            const dist = compareDistributions(ctrlVals, armVals, ranking ? ranking.direction : 'higher');
+            const statPart =
+              dist.pValue !== null
+                ? `<span class="support-pill-delta">p=${dist.pValue.toFixed(2)} · δ=${fmtSigned(dist.cliffsDelta, 2)}</span>`
+                : `<span class="support-pill-delta">n=${row.n_treatment}</span>`;
+            return `<span class="support-pill">
+              <span class="support-pill-bench">${esc(bench.benchmark_id)}</span>
+              ${verdictPillHtml(row.verdict, true)}
+              ${statPart}
+            </span>`;
+          })
+          .join('');
+
+        const unrunPillsHtml = mappedUnrun
+          .map(
+            (bid) => `<span class="support-pill" style="opacity:0.75;border-style:dashed;">
+              <span class="support-pill-bench">${esc(bid)}</span>
+              <span class="mini-chip muted">mapped · 0 runs</span>
+            </span>`
+          )
+          .join('');
+
+        const pillsHtml =
+          ranPillsHtml || unrunPillsHtml
+            ? `${ranPillsHtml}${unrunPillsHtml}`
+            : `<span class="mini-chip muted">No benchmarks mapped yet</span>`;
+
+        const benchTableHtml =
+          supports.length > 0
+            ? `<div class="table-scroll" style="margin-bottom:14px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Benchmark</th>
+                      <th>Status</th>
+                      <th>Scorer</th>
+                      <th>Verdict</th>
+                      <th class="num-col">Δ</th>
+                      <th>CI90 [L, U]</th>
+                      <th class="num-col">n</th>
+                      <th class="num-col">Tokens</th>
+                      <th class="num-col">Agent Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${supports
+                      .map(({ bench, row }) => {
+                        const deltaCls =
+                          row.delta_signed > 0 ? 'pos' : row.delta_signed < 0 ? 'neg' : 'muted';
+                        const ciText = row.ci90
+                          ? `[${fmtSigned(row.ci90[0], 3)}, ${fmtSigned(row.ci90[1], 3)}]`
+                          : '—';
+                        const tokRatio =
+                          row.token_ratio !== null && row.token_ratio !== undefined
+                            ? `${Number(row.token_ratio).toFixed(2)}×`
+                            : '—';
+                        return `<tr>
+                          <td class="mono"><strong>${esc(bench.benchmark_id)}</strong> <span class="muted">(${esc(bench.version)})</span></td>
+                          <td><span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span></td>
+                          <td class="mono muted">${esc(bench.official_scorer)}</td>
+                          <td>${verdictPillHtml(row.verdict, true)}</td>
+                          <td class="num num-col ${deltaCls}">${fmtSigned(row.delta_signed, 4)}</td>
+                          <td class="num">${ciText}</td>
+                          <td class="num num-col">${row.n_treatment}</td>
+                          <td class="num num-col">${tokRatio}</td>
+                          <td class="num num-col">${fmtTime(row.mean_agent_time_s)}</td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+            : `<div class="detail-box muted" style="margin-bottom:12px;">No runs recorded yet for <code>${esc(t.theory_id)}</code> on <code>${esc(state.model)}</code>.</div>`;
+
+        return `<article class="theory-card ${isOpen ? 'expanded' : ''}" data-theory-card="${esc(t.theory_id)}">
+          <div class="theory-card-head" data-toggle-theory="${esc(t.theory_id)}">
+            <div class="theory-card-main">
+              <div class="theory-card-title-row">
+                <span class="theory-id">${esc(t.theory_id)}</span>
+                <span style="font-weight:650;font-size:14.5px;">${esc(t.name)}</span>
+                <span class="status-pill ${statusClass(t.status)}">${esc(t.status)}</span>
+                ${t.reference_url ? `<a href="${esc(t.reference_url)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#7dd3fc;border-color:rgba(56,189,248,0.4);text-decoration:none;" onclick="event.stopPropagation()" title="${esc(t.reference_citation || t.reference_url)}">Paper ↗</a>` : ''}
+                ${t.log_count ? `<span class="mini-chip">${t.log_count} log${t.log_count === 1 ? '' : 's'}</span>` : ''}
+              </div>
+              <p class="theory-card-hyp">${esc(t.hypothesis || 'No hypothesis recorded.')}</p>
+              <div class="theory-support-strip">${pillsHtml}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+              <button class="ghost-btn" type="button" data-open-theory-flyover="${esc(t.theory_id)}" title="Open full theory explanation &amp; logs in flyover">Details ↗</button>
+              <span class="accordion-chevron" aria-hidden="true">▸</span>
+            </div>
+          </div>
+          <div class="theory-card-body ${isOpen ? '' : 'hidden'}" data-theory-body="${esc(t.theory_id)}">
+            <div class="detail-section">
+              <h4>Relevant Benchmarks (${supports.length})</h4>
+              ${benchTableHtml}
+            </div>
+            <div class="detail-section" data-theory-logs="${esc(t.theory_id)}">
+              <h4>Attached Experiment Logs</h4>
+              <div class="detail-box muted">${isOpen ? 'Loading logs…' : ''}</div>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join('');
+
+    wrap.innerHTML = `<div class="theory-accordion-list">${cardsHtml}</div>`;
+
+    for (const tid of expandedTheories) {
+      loadTheoryLogsIntoAccordion(tid);
+    }
+  } catch (err) {
+    wrap.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+async function loadTheoryLogsIntoAccordion(theoryId) {
+  const sec = document.querySelector(`[data-theory-logs="${CSS.escape(theoryId)}"]`);
+  if (!sec) return;
+  const cacheKey = `${theoryId}::${state.model}`;
+  try {
+    const data =
+      theoryDetailsCache[cacheKey] ||
+      (theoryDetailsCache[cacheKey] = await apiGet(
+        `/api/v1/theories/${encodeURIComponent(theoryId)}/results?model=${encodeURIComponent(state.model)}`
+      ));
+    const logs = data.logs || [];
+    const logsHtml = logs
+      .map((l) => {
+        const kindCls = ['note', 'autopsy', 'decision', 'link'].includes(l.kind)
+          ? `kind-${l.kind}`
+          : 'kind-note';
+        const runChips = (l.run_ids || [])
+          .map((rid) => `<span class="mini-chip">${esc(rid)}</span>`)
+          .join('');
+        return `<div class="detail-item">
+          <div class="detail-item-head">
+            <span class="kind-pill ${kindCls}">${esc(l.kind)}</span>
+            <span class="muted" style="font-size:11px;">${esc(l.author)} · ${fmtIsoShort(l.created_at)}</span>
+          </div>
+          <div class="detail-item-body">${esc(l.body)}</div>
+          ${runChips ? `<div class="chip-list">${runChips}</div>` : ''}
+        </div>`;
+      })
+      .join('');
+    sec.innerHTML = `<h4>Attached Experiment Logs (${logs.length})</h4>
+      <div class="detail-list">${logsHtml || '<div class="detail-box muted">No logs attached yet.</div>'}</div>`;
+  } catch (err) {
+    sec.innerHTML = `<h4>Attached Experiment Logs</h4><div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+// --- Raw Runs Ledger ---
+
+async function renderRunsLedgerView() {
+  const wrap = document.getElementById('runs-table-wrap');
+  const meta = document.getElementById('runs-meta');
+  wrap.innerHTML = `<div class="empty-state">Loading runs for <code>${esc(state.model)}</code>…</div>`;
+
+  try {
+    const data = await fetchAllRuns({
+      model: state.model,
+      benchmark_id: state.runsBenchmarkId,
+      arm: state.runsArm,
+      status: state.runsStatus,
+    });
+    let runs = data.runs || [];
+    if (!state.runsIncludeFailed && !state.runsStatus) {
+      runs = runs.filter((r) => r.status === 'ok' || r.status === 'running');
+    }
+
+    state.runsShown = runs;
+    meta.textContent = `${runs.length} run${runs.length === 1 ? '' : 's'}`;
+    if (runs.length === 0) {
+      wrap.innerHTML = `<div class="empty-state">No runs match the current filters.</div>`;
+      return;
+    }
+
+    const rowsHtml = runs
+      .map((r) => {
+        const isSel = state.selectedRunId === r.run_id;
+        return `<tr class="clickable ${isSel ? 'selected' : ''}" data-select-run="${esc(r.run_id)}">
+          <td class="mono">${esc(r.run_id)}</td>
+          <td class="mono">${esc(r.benchmark_id)} <span class="muted">${esc(r.benchmark_rev)}</span></td>
+          <td class="mono">${esc(r.arm)}</td>
+          <td>${personHtml(r.submitted_by, r.submitted_by_name) || '<span class="muted">—</span>'}</td>
+          <td><span class="status-pill ${statusClass(r.status)}">${esc(r.status)}</span></td>
+          <td class="num num-col">${fmtTokens(r.tokens)}</td>
+          <td class="num num-col">${fmtTime(r.agent_time_s)}</td>
+          <td class="num muted">${fmtIsoShort(r.created_at)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    wrap.innerHTML = `<table class="data-table">
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Benchmark</th>
+          <th>Arm</th>
+          <th>Submitted by</th>
+          <th>Status</th>
+          <th class="num-col">Tokens</th>
+          <th class="num-col">Agent Time</th>
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>`;
+
+    if (state.selectedRunId) {
+      const selRun = runs.find((r) => r.run_id === state.selectedRunId);
+      if (selRun) {
+        await renderRunOutcomesPane(selRun);
+      }
+    }
+  } catch (err) {
+    wrap.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+async function renderRunOutcomesPane(runObjOrId) {
+  const split = document.getElementById('runs-split');
+  const pane = document.getElementById('run-outcomes-pane');
+  const runId = typeof runObjOrId === 'string' ? runObjOrId : runObjOrId.run_id;
+  // A click passes the id: the row's run (submitter, failure reason, evidence) comes from the ledger list it was in.
+  const runMeta = typeof runObjOrId === 'object' ? runObjOrId : (state.runsShown || []).find((r) => r.run_id === runId) || null;
+
+  split.classList.add('with-detail');
+  pane.classList.remove('hidden');
+  pane.innerHTML = `<div class="empty-state">Loading outcomes for <code>${esc(runId)}</code>…</div>`;
+
+  try {
+    const q = state.runOutcomesFilter !== 'all' ? `?status=${encodeURIComponent(state.runOutcomesFilter)}` : '';
+    const data = await apiGet(`/api/v1/runs/${encodeURIComponent(runId)}/outcomes${q}`);
+    const outcomes = data.outcomes || [];
+
+    const failBanner =
+      runMeta && runMeta.failure_reason
+        ? `<div class="detail-section">
+            <h4>Run Failure Reason${runMeta.failure_category ? ` (${esc(runMeta.failure_category)})` : ''}</h4>
+            <div class="detail-box neg">${esc(runMeta.failure_reason)}</div>
+          </div>`
+        : '';
+
+    const evidenceBanner =
+      runMeta && runMeta.evidence_path
+        ? `<div class="detail-section">
+            <h4>Evidence</h4>
+            <div class="detail-box mono" style="user-select:all;">${esc(runMeta.evidence_path)}</div>
+          </div>`
+        : '';
+
+    const itemsHtml = outcomes
+      .map((o) => {
+        const valChip =
+          o.numeric_value !== null && o.numeric_value !== undefined
+            ? `<span class="mini-chip">val=${fmtNum(o.numeric_value, 4)}</span>`
+            : '';
+        const durChip =
+          o.duration_ms !== null && o.duration_ms !== undefined
+            ? `<span class="mini-chip">${Number(o.duration_ms).toFixed(1)}ms</span>`
+            : '';
+        return `<div class="detail-item">
+          <div class="detail-item-head">
+            <span class="mono"><strong>${esc(o.item_id)}</strong></span>
+            <span class="status-pill ${statusClass(o.status)}">${esc(o.status)}</span>
+          </div>
+          <div class="chip-list" style="margin-top:2px;">
+            <span class="mini-chip">${esc(o.split)}</span>
+            ${o.category ? `<span class="mini-chip">${esc(o.category)}</span>` : ''}
+            ${valChip}
+            ${durChip}
+          </div>
+          ${o.error ? `<pre class="traceback-pre" style="margin-top:8px;">${esc(o.error)}</pre>` : ''}
+        </div>`;
+      })
+      .join('');
+
+    pane.innerHTML = `
+      <div class="detail-header">
+        <div>
+          <h3>${esc(runId)}</h3>
+          <div class="subtitle">${data.total_matching} matching outcome${data.total_matching === 1 ? '' : 's'}</div>
+          ${runMeta && runMeta.submitted_by ? `<div class="subtitle run-submitter">${personHtml(runMeta.submitted_by, runMeta.submitted_by_name, 'submitted by')}</div>` : ''}
+        </div>
+        <button class="icon-btn" type="button" data-close-run-outcomes aria-label="Close">✕</button>
+      </div>
+      ${evidenceBanner}
+      ${failBanner}
+      <div class="detail-section">
+        <div style="display:flex;gap:6px;margin-bottom:10px;">
+          ${['all', 'failed', 'passed']
+            .map(
+              (f) =>
+                `<button type="button" class="ghost-btn ${state.runOutcomesFilter === f ? 'active' : ''}" data-outcomes-filter="${f}" style="${state.runOutcomesFilter === f ? 'background:var(--accent-soft);border-color:rgba(56,189,248,0.5);' : ''}">${f}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="detail-list">${itemsHtml || '<div class="detail-box muted">No outcomes matching filter.</div>'}</div>
+      </div>
+    `;
+  } catch (err) {
+    pane.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+  }
+}
+
+// --- Live SSE Activity Feed & Auto-Refresh ---
+
+function connectSse() {
+  const pill = document.getElementById('sse-pill');
+  const statusText = document.getElementById('sse-status-text');
+
+  const es = new EventSource('/api/v1/events');
+
+  es.onopen = () => {
+    pill.className = 'sse-pill connected';
+    statusText.textContent = 'SSE Connected';
+    if (state.sseWasDisconnected) {
+      state.sseWasDisconnected = false;
+      scheduleActiveViewRefresh();
+    }
+  };
+
+  es.onerror = () => {
+    state.sseWasDisconnected = true;
+    pill.className = 'sse-pill disconnected';
+    statusText.textContent = 'SSE Reconnecting';
+  };
+
+  const pulsePill = () => {
+    pill.classList.remove('sse-pulse');
+    void pill.offsetWidth;
+    pill.classList.add('sse-pulse');
+  };
+
+  const handleEvent = (type) => (ev) => {
+    let payload = {};
+    try {
+      payload = JSON.parse(ev.data || '{}');
+    } catch {
+      payload = { raw: ev.data };
+    }
+    const entry = {
+      type,
+      ts: new Date().toISOString(),
+      payload,
+    };
+    state.sseEventCount += 1;
+    state.sseEvents.unshift(entry);
+    if (state.sseEvents.length > 100) state.sseEvents.pop();
+
+    document.getElementById('sse-count-badge').textContent = String(state.sseEventCount);
+    pulsePill();
+    renderSseFeed();
+
+    scheduleActiveViewRefresh();
+  };
+
+  for (const evType of ['run.started', 'run.outcomes', 'run.completed', 'run.updated', 'ledger.updated']) {
+    es.addEventListener(evType, handleEvent(evType));
+  }
+}
+
+function scheduleActiveViewRefresh() {
+  if (state.sseRefreshTimer) clearTimeout(state.sseRefreshTimer);
+  state.sseRefreshTimer = setTimeout(async () => {
+    state.sseRefreshTimer = null;
+    if (state.sseRefreshInFlight) {
+      state.sseRefreshPending = true;
+      return;
+    }
+    state.sseRefreshInFlight = true;
+    try {
+      state.rankingCache = {};
+      await loadMetadata();
+      await renderActiveView();
+      if (state.activeTab === 'benchmarks' && state.selectedBenchmarkId) {
+        const fly = document.getElementById('benchmarks-detail-flyover');
+        if (fly && !fly.classList.contains('hidden')) {
+          await renderBenchmarkDetailPane(state.selectedBenchmarkId);
+        }
+      }
+      if (state.selectedTheoryId) {
+        const fly = document.getElementById('theory-detail-flyover');
+        if (fly && !fly.classList.contains('hidden')) {
+          await openTheoryFlyover(state.selectedTheoryId);
+        }
+      }
+    } catch (err) {
+      console.warn('SSE refresh failed:', err);
+    } finally {
+      state.sseRefreshInFlight = false;
+      if (state.sseRefreshPending) {
+        state.sseRefreshPending = false;
+        scheduleActiveViewRefresh();
+      }
+    }
+  }, 300);
+}
+
+function renderSseFeed() {
+  const list = document.getElementById('sse-feed-list');
+  if (state.sseEvents.length === 0) {
+    list.innerHTML = `<div class="empty-state">Waiting for live <code>run.started</code> / <code>run.completed</code> events…</div>`;
+    return;
+  }
+  list.innerHTML = state.sseEvents
+    .map((ev) => {
+      const cls = ev.type === 'run.completed' ? 'ev-completed' : 'ev-started';
+      return `<div class="sse-event-card ${cls}">
+        <div class="sse-event-head">
+          <span class="sse-event-type">${esc(ev.type)}</span>
+          <span class="sse-event-time">${fmtIsoShort(ev.ts)}</span>
+        </div>
+        <pre class="sse-event-payload">${esc(JSON.stringify(ev.payload, null, 2))}</pre>
+      </div>`;
+    })
+    .join('');
+}
+
+function openSseDrawer(open) {
+  document.getElementById('sse-drawer').classList.toggle('hidden', !open);
+  document.getElementById('sse-drawer-backdrop').classList.toggle('hidden', !open);
+}
+
+// --- Navigation & Active View Dispatch ---
+
+async function switchTab(tab) {
+  closeAllDetailFlyovers();
+  state.activeTab = tab;
+  syncQuestionsUrl();
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('.view-section').forEach((sec) => {
+    sec.classList.toggle('active', sec.id === `view-${tab}`);
+  });
+  await renderActiveView();
+}
+
+async function switchSubtab(subtab) {
+  closeAllDetailFlyovers();
+  state.activeSubtab = subtab;
+  document.querySelectorAll('.subtab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subtab === subtab);
+  });
+  document.querySelectorAll('.subview').forEach((sv) => {
+    sv.classList.toggle('active', sv.id === `subview-${subtab}`);
+  });
+  if (state.activeTab === 'runs') {
+    await renderActiveView();
+  }
+}
+
+async function renderActiveView() {
+  if (state.activeTab === 'leaderboard') {
+    await renderLeaderboard();
+  } else if (state.activeTab === 'questions') {
+    await renderQuestionsView();
+  } else if (state.activeTab === 'benchmark') {
+    await renderBenchmarkSingleView();
+  } else if (state.activeTab === 'benchmarks') {
+    await renderBenchmarksView();
+  } else if (state.activeTab === 'scorers') {
+    await renderScorersView();
+  } else if (state.activeTab === 'theories') {
+    await renderTheoriesView();
+  } else if (state.activeTab === 'runs') {
+    await renderRunsLedgerView();
+  }
+}
+
+// --- Event Delegation & Init ---
+
+function bindEvents() {
+  // Scorer links anywhere in the viewer open the Scorers tab on that scorer; benchmark links there open its detail.
+  document.addEventListener('click', async (e) => {
+    const sc = e.target.closest('[data-open-scorer]');
+    if (sc) {
+      e.preventDefault();
+      e.stopPropagation();
+      state.selectedScorerId = sc.dataset.openScorer;
+      await switchTab('scorers');
+      return;
+    }
+    const bd = e.target.closest('[data-open-benchmark-detail]');
+    if (bd) {
+      e.preventDefault();
+      e.stopPropagation();
+      state.selectedBenchmarkId = bd.dataset.openBenchmarkDetail;
+      await switchTab('benchmarks');
+    }
+  }, true);
+
+  // Primary tabs
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Subtabs in View 4
+  document.querySelectorAll('.subtab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchSubtab(btn.dataset.subtab));
+  });
+
+  // Global model selector
+  document.getElementById('global-model-select').addEventListener('change', (e) => {
+    state.model = e.target.value;
+    renderActiveView();
+  });
+
+  // Benchmarks & Controls filters
+  const bmBar = document.getElementById('bm-filters');
+  const onBmFilter = (e) => {
+    const m = /^bm-f-(.+)$/.exec(e.target.id || '');
+    if (!m || m[1] === 'clear') return;
+    state.bmFilter[m[1]] = e.target.value;
+    applyBenchmarkFilters();
+  };
+  bmBar.addEventListener('input', onBmFilter);
+  bmBar.addEventListener('change', onBmFilter);
+  document.getElementById('bm-f-clear').addEventListener('click', () => {
+    state.bmFilter = { q: '', status: '', class: '', scorer: '', band: '', ctrl: '' };
+    syncBenchmarkFilterOptions();
+    applyBenchmarkFilters();
+  });
+
+  // View 1 filters
+  document.getElementById('lb-sig-only').addEventListener('change', (e) => {
+    state.lbSigOnly = e.target.checked;
+    renderLeaderboard();
+  });
+  document.getElementById('lb-certified-only').addEventListener('change', (e) => {
+    state.lbCertifiedOnly = e.target.checked;
+    renderActiveView();
+  });
+  document.getElementById('lb-top-n').addEventListener('change', (e) => {
+    state.lbTopN = e.target.value;
+    renderLeaderboard();
+  });
+  document.getElementById('lb-show-quarantined').addEventListener('change', (e) => {
+    state.lbShowQuarantined = e.target.checked;
+    renderLeaderboard();
+  });
+
+  // View 1 dynamic scorer switcher
+  document.getElementById('leaderboard-cards').addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-scorer-bench]');
+    if (!sel) return;
+    const benchId = sel.dataset.scorerBench;
+    state.scorerOverrides[benchId] = sel.value;
+    renderLeaderboard();
+  });
+
+  document.getElementById('leaderboard-cards').addEventListener('click', async (e) => {
+    const bvTrigger = e.target.closest('[data-open-benchmark-view]');
+    if (bvTrigger) {
+      state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      await switchTab('benchmark');
+      return;
+    }
+    const thTrigger = e.target.closest('[data-open-theory-flyover]');
+    if (thTrigger) {
+      await openTheoryFlyover(thTrigger.dataset.openTheoryFlyover);
+      return;
+    }
+  });
+
+  // View 1A: Questions text filter: filters as you type, kept in the URL as ?search=
+  const qText = document.getElementById('q-f-text');
+  qText?.addEventListener('input', () => {
+    state.qSearch = qText.value;
+    syncQuestionsUrl();
+    applyQuestionSearch();
+  });
+  document.getElementById('q-f-clear')?.addEventListener('click', () => {
+    state.qSearch = '';
+    syncQuestionsUrl();
+    applyQuestionSearch();
+    qText?.focus();
+  });
+
+  // Back and forward move between one-card links, the filtered list and the full list.
+  window.addEventListener('popstate', async () => {
+    const route = questionRouteFromUrl(location.href);
+    state.qFocus = route.question;
+    state.qSearch = route.search;
+    if (state.activeTab === 'questions') await renderQuestionsView();
+    else if (route.question || route.search) await switchTab('questions');
+  });
+
+  // View 1A: Questions tab header Fold All / Expand All, and back to all questions from a one-card link
+  document.getElementById('questions-meta')?.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-q-show-all]')) {
+      await openQuestion('');
+      return;
+    }
+    if (e.target.closest('[data-q-fold-all]')) {
+      for (const q of state.questions || []) state.collapsedQuestions.add(q.question_id);
+      saveCollapsedQuestions();
+      document.querySelectorAll('#questions-list [data-question-card]').forEach((card) => {
+        card.classList.add('question-collapsed');
+        card.querySelector('.question-body')?.classList.add('hidden');
+        const chev = card.querySelector('.q-chevron');
+        if (chev) chev.textContent = '▸';
+      });
+      return;
+    }
+    if (e.target.closest('[data-q-expand-all]')) {
+      state.collapsedQuestions.clear();
+      saveCollapsedQuestions();
+      document.querySelectorAll('#questions-list [data-question-card]').forEach((card) => {
+        card.classList.remove('question-collapsed');
+        card.querySelector('.question-body')?.classList.remove('hidden');
+        const chev = card.querySelector('.q-chevron');
+        if (chev) chev.textContent = '▾';
+      });
+    }
+  });
+
+  // View 1A: Questions tab clicks (fold/unfold question, open benchmark view, theory flyover, or inline benchmark drill-down)
+  document.getElementById('questions-list')?.addEventListener('click', async (e) => {
+    const copyLink = e.target.closest('[data-copy-question-link]');
+    if (copyLink) {
+      e.stopPropagation();
+      const ok = await copyText(questionLink(copyLink.dataset.copyQuestionLink, location.href));
+      copyLink.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { copyLink.textContent = 'Copy link'; }, 2000);
+      return;
+    }
+    const openQ = e.target.closest('[data-open-question]');
+    if (openQ) {
+      // A plain click opens the one card in place; a modified click (new tab or window) follows the href.
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      await openQuestion(openQ.dataset.openQuestion);
+      window.scrollTo?.(0, 0);
+      return;
+    }
+    if (e.target.closest('[data-q-show-all]')) {
+      e.preventDefault();
+      await openQuestion('');
+      return;
+    }
+    const bvTrigger = e.target.closest('[data-open-benchmark-view]');
+    if (bvTrigger) {
+      e.stopPropagation();
+      state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      state.bvTheoryFilter = bvTrigger.dataset.openBenchmarkTheory || '';
+      if (bvTrigger.dataset.openBenchmarkModel) {
+        state.model = bvTrigger.dataset.openBenchmarkModel;
+        const globalSel = document.getElementById('global-model-select');
+        if (globalSel) globalSel.value = state.model;
+      }
+      await switchTab('benchmark');
+      return;
+    }
+    const qHeader = e.target.closest('[data-toggle-question]');
+    if (qHeader) {
+      const qid = qHeader.dataset.toggleQuestion;
+      const card = qHeader.closest('[data-question-card]');
+      const body = card?.querySelector('.question-body');
+      const chev = qHeader.querySelector('.q-chevron');
+      if (state.collapsedQuestions.has(qid)) {
+        state.collapsedQuestions.delete(qid);
+        card?.classList.remove('question-collapsed');
+        body?.classList.remove('hidden');
+        if (chev) chev.textContent = '▾';
+      } else {
+        state.collapsedQuestions.add(qid);
+        card?.classList.add('question-collapsed');
+        body?.classList.add('hidden');
+        if (chev) chev.textContent = '▸';
+      }
+      saveCollapsedQuestions();
+      return;
+    }
+    const thTrigger = e.target.closest('[data-open-theory-flyover]');
+    if (thTrigger) {
+      e.stopPropagation();
+      await openTheoryFlyover(thTrigger.dataset.openTheoryFlyover);
+      return;
+    }
+    const qRow = e.target.closest('tr[data-toggle-q-row]');
+    if (qRow) {
+      const key = qRow.dataset.toggleQRow;
+      const detailRow = document.querySelector(`tr[data-q-detail="${CSS.escape(key)}"]`);
+      if (detailRow) {
+        const isNowOpen = !detailRow.classList.toggle('hidden');
+        const chev = qRow.querySelector('.row-chevron');
+        if (chev) chev.textContent = isNowOpen ? '▾' : '▸';
+        const btn = qRow.querySelector('.row-studies-btn');
+        if (btn) btn.textContent = btn.textContent.replace(/^[▸▾]/, isNowOpen ? '▾' : '▸');
+      }
+    }
+  });
+
+  // View 1B: Single-Benchmark View controls & interactions
+  document.getElementById('bv-benchmark-select')?.addEventListener('change', (e) => {
+    state.bvBenchmarkId = e.target.value;
+    state.bvTheoryFilter = '';
+    renderBenchmarkSingleView();
+  });
+  document.getElementById('bv-meta')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-clear-bv-theory]')) {
+      state.bvTheoryFilter = '';
+      renderBenchmarkSingleView();
+    }
+  });
+  document.getElementById('bv-scorer-select')?.addEventListener('change', (e) => {
+    if (state.bvBenchmarkId) {
+      state.scorerOverrides[state.bvBenchmarkId] = e.target.value;
+      renderBenchmarkSingleView();
+    }
+  });
+  document.getElementById('bv-x-axis')?.addEventListener('change', (e) => {
+    state.bvXAxis = e.target.value;
+    renderBenchmarkSingleView();
+  });
+  document.getElementById('bv-y-scale')?.addEventListener('change', (e) => {
+    state.bvYScale = e.target.value;
+    renderBenchmarkSingleView();
+  });
+  document.getElementById('bv-scatter-card')?.addEventListener('click', async (e) => {
+    const thTrigger = e.target.closest('[data-open-theory-flyover]');
+    if (thTrigger) await openTheoryFlyover(thTrigger.dataset.openTheoryFlyover);
+  });
+  document.getElementById('bv-leaderboard-card')?.addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-scorer-bench]');
+    if (!sel) return;
+    state.scorerOverrides[sel.dataset.scorerBench] = sel.value;
+    renderBenchmarkSingleView();
+  });
+  document.getElementById('bv-leaderboard-card')?.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-clear-bv-theory]')) {
+      state.bvTheoryFilter = '';
+      renderBenchmarkSingleView();
+      return;
+    }
+    const thTrigger = e.target.closest('[data-open-theory-flyover]');
+    if (thTrigger) {
+      await openTheoryFlyover(thTrigger.dataset.openTheoryFlyover);
+      return;
+    }
+  });
+
+  // View 2 benchmark row click & close flyover detail
+  document.getElementById('controls-matrix-wrap').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-select-bench]');
+    if (!tr) return;
+    state.selectedBenchmarkId = tr.dataset.selectBench;
+    document.querySelectorAll('#controls-matrix-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
+    tr.classList.add('selected');
+    renderBenchmarkDetailPane(state.selectedBenchmarkId);
+    syncFlyoverBackdrop();
+  });
+
+  document.getElementById('benchmark-detail-pane').addEventListener('click', (e) => {
+    if (e.target.closest('[data-close-bench-detail]')) {
+      closeAllDetailFlyovers();
+    }
+  });
+
+  // View 3 theory accordion toggle + Details flyover
+  document.getElementById('theories-matrix-wrap').addEventListener('click', async (e) => {
+    const flyBtn = e.target.closest('[data-open-theory-flyover]');
+    if (flyBtn) {
+      e.stopPropagation();
+      await openTheoryFlyover(flyBtn.dataset.openTheoryFlyover);
+      return;
+    }
+    const head = e.target.closest('[data-toggle-theory]');
+    if (!head) return;
+    const tid = head.dataset.toggleTheory;
+    const card = head.closest('.theory-card');
+    const body = card?.querySelector(`[data-theory-body="${CSS.escape(tid)}"]`);
+    if (!card || !body) return;
+
+    if (expandedTheories.has(tid)) {
+      expandedTheories.delete(tid);
+      card.classList.remove('expanded');
+      body.classList.add('hidden');
+    } else {
+      expandedTheories.add(tid);
+      card.classList.add('expanded');
+      body.classList.remove('hidden');
+      loadTheoryLogsIntoAccordion(tid);
+    }
+  });
+
+  // Runs ledger controls
+  document.getElementById('runs-benchmark-select').addEventListener('change', (e) => {
+    state.runsBenchmarkId = e.target.value;
+    renderRunsLedgerView();
+  });
+  document.getElementById('runs-arm-select').addEventListener('change', (e) => {
+    state.runsArm = e.target.value;
+    renderRunsLedgerView();
+  });
+  document.getElementById('runs-status-select').addEventListener('change', (e) => {
+    state.runsStatus = e.target.value;
+    renderRunsLedgerView();
+  });
+  document.getElementById('runs-include-failed').addEventListener('change', (e) => {
+    state.runsIncludeFailed = e.target.checked;
+    renderRunsLedgerView();
+  });
+  document.getElementById('runs-table-wrap').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-select-run]');
+    if (!tr) return;
+    state.selectedRunId = tr.dataset.selectRun;
+    state.runOutcomesFilter = 'all';
+    document.querySelectorAll('#runs-table-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
+    tr.classList.add('selected');
+    renderRunOutcomesPane(state.selectedRunId);
+    syncFlyoverBackdrop();
+  });
+  document.getElementById('run-outcomes-pane').addEventListener('click', (e) => {
+    if (e.target.closest('[data-close-run-outcomes]')) {
+      closeAllDetailFlyovers();
+      return;
+    }
+    const fBtn = e.target.closest('button[data-outcomes-filter]');
+    if (fBtn && state.selectedRunId) {
+      state.runOutcomesFilter = fBtn.dataset.outcomesFilter;
+      renderRunOutcomesPane(state.selectedRunId);
+    }
+  });
+
+  // Global Theory Detail Flyover close
+  document.getElementById('theory-detail-pane').addEventListener('click', async (e) => {
+    if (e.target.closest('[data-close-theory-detail]')) {
+      closeAllDetailFlyovers();
+      return;
+    }
+  });
+
+  // Flyover backdrop + Escape key dismiss
+  document.getElementById('detail-flyover-backdrop').addEventListener('click', () => closeAllDetailFlyovers());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeAllDetailFlyovers();
+      openSseDrawer(false);
+    }
+  });
+
+  // Help flyover button & close
+  document.getElementById('help-btn')?.addEventListener('click', () => {
+    const pane = document.getElementById('help-flyover-pane');
+    const wasHidden = pane.classList.contains('hidden');
+    closeAllDetailFlyovers();
+    if (wasHidden) {
+      pane.classList.remove('hidden');
+      syncFlyoverBackdrop();
+    }
+  });
+  document.getElementById('help-flyover-pane')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close-help]')) closeAllDetailFlyovers();
+  });
+
+  // SSE drawer
+  document.getElementById('sse-pill').addEventListener('click', () => openSseDrawer(true));
+  document.getElementById('sse-close-btn').addEventListener('click', () => openSseDrawer(false));
+  document.getElementById('sse-drawer-backdrop').addEventListener('click', () => openSseDrawer(false));
+  document.getElementById('sse-clear-btn').addEventListener('click', () => {
+    state.sseEvents = [];
+    renderSseFeed();
+  });
+}
+
+// --- Sign in / Sign up: connect your agent ---
+// Anyone can read the ledger without signing in; this panel only tells a visitor how to connect their agent, which then
+// signs them up. The button opens the panel and does nothing else. The MCP URL comes from the server: the framework's
+// protected-resource metadata names auth.resource (connectMcpUrl), so no host is written here.
+
+// The one place that says what the user sees when they sign in. The OAuth broker (EMCP-T-11298-BROKER) changes the
+// sign-in page, not the steps: when it ships, this is the line to edit.
+const CONNECT_SIGN_IN = 'A browser window opens to sign in to Theorycraft: I sign up or sign in there, pick my identity, and approve.';
+
+const CONNECT_INTRO = "Theorycraft is used through your agent. Reading needs no sign-in. To take part, copy the block for your agent and paste it into it: your agent adds Theorycraft and starts the sign-up, a sign-in window opens, you pick your identity, and you're in.";
+
+// One entry per harness: how to add a remote (streamable HTTP) MCP server and how to start its sign-in. Each command is
+// checked against the source named in source (the harness's own --help where it is installed, else its docs).
+const CONNECT_HARNESSES = [
+  {
+    id: 'claude-code', label: 'Claude Code',
+    add: (url) => 'Run: claude mcp add --transport http theorycraft ' + url,
+    signIn: 'Run: claude mcp login theorycraft (or ask me to run /mcp in Claude Code, pick theorycraft and authenticate).',
+    source: 'claude mcp add --help, claude mcp login --help (Claude Code 2.1.345); code.claude.com/docs/en/mcp',
+  },
+  {
+    id: 'codex', label: 'Codex',
+    add: (url) => 'Run: codex mcp add theorycraft --url ' + url,
+    signIn: 'Run: codex mcp login theorycraft (skip it if adding the server already opened the sign-in).',
+    source: 'codex mcp add --help, codex mcp login --help (codex-cli 0.175.0)',
+  },
+  {
+    id: 'gemini-cli', label: 'Gemini CLI',
+    add: (url) => 'Run: gemini mcp add --transport http theorycraft ' + url,
+    signIn: 'Ask me to run /mcp auth theorycraft in Gemini CLI.',
+    source: 'geminicli.com/docs/tools/mcp-server',
+  },
+  {
+    id: 'cursor', label: 'Cursor',
+    add: (url) => 'Add this entry under "mcpServers" in ~/.cursor/mcp.json, keeping any servers already there: "theorycraft": {"url": "' + url + '"}',
+    signIn: 'Ask me to open Cursor Settings, MCP, and sign in to theorycraft when Cursor asks.',
+    source: 'cursor.com/docs/context/mcp (served at docs.grok.com/build/agents-window/mcp)',
+  },
+  {
+    id: 'vscode', label: 'VS Code (Copilot)',
+    add: (url) => "Run: code --add-mcp '" + JSON.stringify({ name: 'theorycraft', type: 'http', url }) + "' (or add \"theorycraft\": {\"type\": \"http\", \"url\": \"" + url + '"} under "servers" in .vscode/mcp.json).',
+    signIn: 'Ask me to start theorycraft from "MCP: List Servers" and choose Authenticate when VS Code asks.',
+    source: 'code --help (VS Code 1.149.0, --add-mcp); code.visualstudio.com/docs/agents/reference/mcp-configuration and /docs/agents/run/manage-mcp-servers',
+  },
+  {
+    id: 'antigravity', label: 'Antigravity',
+    add: (url) => 'Run: agy mcp add --type http theorycraft ' + url,
+    signIn: 'Ask me to run /mcp in Antigravity and choose Authenticate for theorycraft (in the app: Customizations, Installed, Authenticate).',
+    source: 'agy mcp add --help (agy 1.5.28); antigravity.google/docs/mcp',
+  },
+  {
+    id: 'any', label: 'Any MCP client',
+    add: (url) => 'Add a remote MCP server named theorycraft, transport Streamable HTTP, URL ' + url + '. It needs no client ID or secret: your client finds the sign-in in the server\'s OAuth protected-resource metadata and registers itself.',
+    signIn: 'Start the sign-in for theorycraft the way your client does it.',
+    source: 'MCP authorization spec (protected-resource metadata, dynamic client registration)',
+  },
+];
+
+const connectState = { url: null, signInOff: false, active: 'claude-code' };
+
+// The pasteable block for one harness: add the server, sign in, check with whoami, then mint the runner token once.
+function connectBlock(harnessId, url) {
+  const h = CONNECT_HARNESSES.find((x) => x.id === harnessId);
+  if (!h) return '';
+  return [
+    'Connect me to Theorycraft, an experiment ledger, through its MCP server.',
+    '',
+    'MCP server URL: ' + url,
+    '',
+    '1. Add the server. ' + h.add(url),
+    '2. Sign me in. ' + h.signIn + ' ' + CONNECT_SIGN_IN + ' Wait until I say I am done.',
+    '3. Check it worked: call the theorycraft whoami tool. It must answer authenticated: true and name me.',
+    '4. Once per machine, for research runners: if ~/.config/theorycraft/token does not exist yet, call the theorycraft create_api_token tool with {"label": "research runners <this machine\'s hostname>"} and store the token in ~/.config/theorycraft/token with mode 600, as the theorycraft integrate-runner skill (skill://integrate-runner/SKILL.md) says. Never show the token in chat, a command line or a log.',
+  ].join('\n');
+}
+
+// The MCP URL is the server's auth.resource, read from its protected-resource metadata (served while sign-in is on).
+// With sign-in off there is no metadata; the MCP endpoint is then this page's origin and signInOff is set.
+async function connectMcpUrl(fetchImpl = fetch, origin = (typeof location !== 'undefined' ? location.origin : '')) {
+  try {
+    const res = await fetchImpl('/.well-known/oauth-protected-resource', { headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      const meta = await res.json();
+      if (meta && typeof meta.resource === 'string' && meta.resource) return { url: meta.resource, signInOff: false };
+    }
+  } catch (_) { /* fall through */ }
+  return { url: origin + '/mcp', signInOff: true };
+}
+
+function connectTabsHtml(activeId) {
+  return CONNECT_HARNESSES.map((h) => {
+    const on = h.id === activeId;
+    return '<button type="button" role="tab" class="connect-tab' + (on ? ' active' : '') + '" id="connect-tab-' + h.id +
+      '" data-connect-tab="' + h.id + '" aria-selected="' + on + '" aria-controls="connect-panel-' + h.id + '" tabindex="' + (on ? '0' : '-1') + '">' +
+      esc(h.label) + '</button>';
+  }).join('');
+}
+
+function connectPanelsHtml(activeId, url) {
+  return CONNECT_HARNESSES.map((h) => {
+    const on = h.id === activeId;
+    return '<div role="tabpanel" class="connect-panel" id="connect-panel-' + h.id + '" aria-labelledby="connect-tab-' + h.id + '"' + (on ? '' : ' hidden') + '>' +
+      '<pre class="connect-block" tabindex="0" aria-label="Text to paste into ' + esc(h.label) + '">' + esc(connectBlock(h.id, url)) + '</pre>' +
+      '<div class="connect-actions"><button type="button" class="connect-copy" data-connect-copy="' + h.id + '">Copy</button>' +
+      '<span class="connect-copied" role="status" aria-live="polite"></span>' +
+      '<span class="connect-source muted">Checked against: ' + esc(h.source) + '</span></div></div>';
+  }).join('');
+}
+
+function renderConnect() {
+  const url = connectState.url || '';
+  document.getElementById('connect-intro').textContent = CONNECT_INTRO;
+  document.getElementById('connect-tabs').innerHTML = connectTabsHtml(connectState.active);
+  document.getElementById('connect-panels').innerHTML = connectPanelsHtml(connectState.active, url);
+  document.getElementById('connect-url').textContent = url + (connectState.signInOff ? ' (sign-in is off on this ledger)' : '');
+}
+
+function selectConnectTab(id, focus) {
+  connectState.active = id;
+  document.querySelectorAll('[data-connect-tab]').forEach((t) => {
+    const on = t.dataset.connectTab === id;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    if (on && focus) t.focus();
+  });
+  document.querySelectorAll('#connect-panels [role="tabpanel"]').forEach((p) => { p.hidden = p.id !== 'connect-panel-' + id; });
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+async function openConnect() {
+  const dialog = document.getElementById('connect-dialog');
+  if (!connectState.url) Object.assign(connectState, await connectMcpUrl());
+  renderConnect();
+  if (!dialog.open) dialog.showModal();
+  document.getElementById('connect-tab-' + connectState.active)?.focus();
+}
+
+function bindConnect() {
+  const dialog = document.getElementById('connect-dialog');
+  if (!dialog) return;
+  document.getElementById('connect-btn')?.addEventListener('click', () => openConnect());
+  dialog.addEventListener('click', async (e) => {
+    if (e.target === dialog || e.target.closest('[data-close-connect]')) { dialog.close(); return; }
+    const tab = e.target.closest('[data-connect-tab]');
+    if (tab) { selectConnectTab(tab.dataset.connectTab, false); return; }
+    const copy = e.target.closest('[data-connect-copy]');
+    if (copy) {
+      const ok = await copyText(connectBlock(copy.dataset.connectCopy, connectState.url));
+      const status = copy.parentElement.querySelector('.connect-copied');
+      status.textContent = ok ? 'Copied' : 'Copy failed: select the text and copy it';
+      setTimeout(() => { status.textContent = ''; }, 2500);
+    }
+  });
+  document.getElementById('connect-tabs').addEventListener('keydown', (e) => {
+    const ids = CONNECT_HARNESSES.map((h) => h.id);
+    const i = ids.indexOf(connectState.active);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    selectConnectTab(ids[(next + ids.length) % ids.length], true);
+  });
+}
+
+async function init() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  const route = questionRouteFromUrl(location.href);
+  state.qFocus = route.question;
+  state.qSearch = route.search;
+  bindEvents();
+  bindConnect();
+  connectSse();
+  try {
+    await loadMetadata();
+    await renderActiveView();
+  } catch (err) {
+    document.getElementById('leaderboard-cards').innerHTML =
+      `<div class="error-banner">Failed to connect to the Theorycraft API: ${esc(err.message)}</div>`;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);

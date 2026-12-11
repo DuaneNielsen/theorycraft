@@ -1,0 +1,326 @@
+//! Theorycraft on EMCP framework-v2 (phase P3): the protocol layer only. The ledger itself
+//! (`service`, `db`, `stats`, `advice`, `scorers`) is the same code the standalone server runs.
+//!
+//! - **handlers** (`handlers.rs`): one definition per operation, served on the legacy `/api/v1` REST paths and verbs
+//!   and (the 19 legacy tools plus the multi-user ones) as MCP tools;
+//! - **errors** (`refusal.rs`): semantic refusals are normal results, protocol faults the framework envelope;
+//! - **storage**: the framework's portable database (`StartContext::open_db("ledger", db_file)`), SQLite or PostgreSQL by
+//!   `storage.backend`/`storage.url`. The ledger's numbered migrations (`db::MIGRATIONS`) are registered with
+//!   `AppBuilder::database_migrations` and applied by `open_db`; the handle is only used on the blocking pool;
+//! - **events**: the service queues each event as before; a forwarder publishes it to the framework event stream
+//!   after the app's commit. `GET /api/v1/events[?benchmark_id=]` is served from `events.sse`, keeping the event
+//!   names and payloads (adds `id:`/`Last-Event-ID` replay, `emcp.gap`, `emcp.draining`);
+//! - **static PWA**: `ui_router` hand routes mounted through `http_router`;
+//! - **auth** (multi-user step C): the framework's `auth:` block. Off by default (single-user, as before). On, with
+//!   `mode: optional`, every mutating handler is `REQUIRES_AUTH` (401 + protected-resource metadata without a token)
+//!   and the caller is the token's subject; `Shared::multi_user` mirrors `auth.enabled`. With `auth.api_tokens` on a
+//!   signed-in user mints runner tokens (`create_api_token`); `handlers::runner_token_policy` lets a token caller read
+//!   and submit runs, and record gates on its minter's own benchmarks and questions (code `RUNNER_TOKEN_FORBIDDEN` for
+//!   every other write).
+use std::sync::{Arc, OnceLock};
+
+use emcp::axum::Router;
+use emcp::axum::extract::{Query, State};
+use emcp::axum::http::HeaderMap;
+use emcp::axum::response::Response;
+use emcp::axum::routing::get;
+use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, CustomHttpContext, JsonSchema, Skill, StartContext};
+use serde::Deserialize;
+
+use crate::db::LedgerDb;
+use crate::scorers::ScorerEngine;
+use crate::service::LedgerService;
+use crate::skills::get_skill_body;
+
+pub mod handlers;
+pub mod refusal;
+pub mod routes;
+
+/// The app-owned configuration (`app:` in the YAML, `EMCP_LEDGER__APP__<KEY>` in the environment).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerConfig {
+    /// The ledger's SQLite file (storage.backend sqlite); relative paths are under the data directory. Set it to the existing
+    /// file to serve live data. Unused on PostgreSQL, where the ledger is the app schema of the logical database "ledger".
+    #[serde(default = "default_db_file")]
+    pub db_file: String,
+    /// Require a registered question on new runs. During rollout, missing tags may be logged instead.
+    #[serde(default = "default_require_run_question")]
+    pub require_run_question: bool,
+    /// Require measurement_class on new benchmarks (default off while clients adopt it).
+    #[serde(default)]
+    pub require_benchmark_class: bool,
+    /// Directory of scorer plugins (`*.mjs`, executables).
+    #[serde(default = "default_scorers_dir")]
+    pub scorers_dir: String,
+    /// Directory of the static PWA viewer.
+    #[serde(default = "default_ui_dir")]
+    pub ui_dir: String,
+    /// The subject (Duane's identity-provider subject) that owns the questions, benchmarks, theories and certified
+    /// runs written before multi-user; applied once by the `multi_user_owners` migration. Unset means
+    /// `auth.default_user`, the subject every request has with auth off.
+    #[serde(default)]
+    pub legacy_owner: Option<String>,
+    /// GitHub API root for the phase 1 code check (a signed-in caller's benchmark repo, scorer and run code_ref).
+    #[serde(default = "default_github_api")]
+    pub github_api: String,
+    /// Token for that check (raises the 60-an-hour unauthenticated limit; reaches private repos). Unset: anonymous.
+    #[serde(default)]
+    pub github_token: Option<String>,
+    /// Code hosts besides GitHub whose repos and commits the code check verifies (docs/code-hosts.md), e.g. the
+    /// self-hosted GitLab: `[{kind: gitlab, url: "http://forge:8929", token_env: THEORYCRAFT_GITLAB_TOKEN}]`. A repo on a host
+    /// not listed is recorded unchecked.
+    #[serde(default)]
+    pub code_hosts: Vec<CodeHostConfig>,
+}
+
+/// One code host besides GitHub (`app.code_hosts[]`).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CodeHostConfig {
+    /// gitlab (the only kind; GitHub is built in).
+    #[serde(default = "default_code_host_kind")]
+    pub kind: String,
+    /// The instance root, e.g. http://forge:8929 (the API is <url>/api/v4).
+    pub url: String,
+    /// Further host names a code_ref may use for it (the url's host is always one; a port is ignored), e.g. ["forge"].
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// The environment variable holding a token that can read the repos (GitLab: read_api), needed for private
+    /// repos. When it names a variable that is unset or empty the host is left unchecked (a warning at start), never
+    /// checked anonymously, so private repos are not refused for want of a token. The token is never logged.
+    #[serde(default)]
+    pub token_env: Option<String>,
+}
+
+fn default_code_host_kind() -> String {
+    "gitlab".into()
+}
+
+impl CodeHostConfig {
+    /// The url's host with its port ("forge:8929").
+    fn url_host(&self) -> String {
+        let u = self.url.trim();
+        let rest = u.split_once("://").map_or(u, |(_, r)| r);
+        let authority = rest.split('/').next().unwrap_or("");
+        authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase()
+    }
+
+    /// The configured host, or None when its token variable is named but unset (left unchecked).
+    pub fn build(&self) -> AppResult<Option<crate::github::NamedCodeHost>> {
+        if self.kind.trim() != "gitlab" {
+            return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: unknown kind {:?} (gitlab is the only kind)", self.kind))));
+        }
+        let host = self.url_host();
+        if host.is_empty() {
+            return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: url {:?} has no host", self.url))));
+        }
+        let label = format!("GitLab {host}");
+        let token = match self.token_env.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            None => None,
+            Some(var) => match std::env::var(var).ok().filter(|t| !t.trim().is_empty()) {
+                Some(t) => Some(t),
+                None => {
+                    tracing::warn!(host = %host, token_env = %var, "code host token variable is unset: repos on this host are recorded unchecked");
+                    return Ok(None);
+                }
+            },
+        };
+        let mut aliases = vec![host.clone()];
+        aliases.extend(self.hosts.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()));
+        let gitlab = crate::github::GitLab::new(&self.url, &label, token).map_err(AppError::internal)?;
+        tracing::info!(host = %host, aliases = ?aliases, "code host configured");
+        Ok(Some(crate::github::NamedCodeHost { label, aliases, web: self.url.trim().trim_end_matches('/').to_string(), host: Arc::new(gitlab) }))
+    }
+}
+
+fn default_github_api() -> String {
+    "https://api.github.com".into()
+}
+
+fn default_require_run_question() -> bool { true }
+
+fn default_db_file() -> String {
+    "emcp_ledger.sqlite".into()
+}
+fn default_scorers_dir() -> String {
+    "./scorers".into()
+}
+fn default_ui_dir() -> String {
+    "./ui".into()
+}
+
+/// Service state shared by every handler value; filled in by the lifecycle `start` (the handlers are built before
+/// the database exists).
+#[derive(Clone, Default)]
+pub struct Shared(Arc<SharedInner>);
+
+#[derive(Default)]
+struct SharedInner {
+    svc: OnceLock<Arc<LedgerService>>,
+    /// Multi-user: the framework's `auth.enabled`. Set when the routers are built (after the lifecycle start, before
+    /// the first request); false until then and with auth off, where the ledger is single-user exactly as before.
+    multi_user: OnceLock<bool>,
+    /// The route index (routes.rs), generated once all handlers are registered.
+    openapi: OnceLock<serde_json::Value>,
+}
+
+impl Shared {
+    pub fn svc(&self) -> AppResult<Arc<LedgerService>> {
+        self.0.svc.get().cloned().ok_or_else(|| AppError::unavailable("the ledger is not started"))
+    }
+
+    /// True when the framework's auth is on: callers are bearer-token subjects and writes need a token.
+    pub fn multi_user(&self) -> bool {
+        self.0.multi_user.get().copied().unwrap_or(false)
+    }
+
+    /// The route index: the OpenAPI document of every REST route (set by `handlers::register`).
+    pub fn openapi(&self) -> serde_json::Value {
+        self.0.openapi.get().cloned().unwrap_or(serde_json::Value::Null)
+    }
+
+    pub(crate) fn set_openapi(&self, doc: serde_json::Value) {
+        let _ = self.0.openapi.set(doc);
+    }
+}
+
+struct Lifecycle {
+    shared: Shared,
+    forwarder: tokio::sync::Mutex<Option<(Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>)>>,
+}
+
+impl AppLifecycle for Lifecycle {
+    async fn start(&self, sc: &StartContext) -> AppResult<()> {
+        let cfg = sc.app_config::<LedgerConfig>().clone();
+        // With no legacy_owner the owner is auth.default_user: a lifecycle context carries the local principal.
+        let legacy_owner = cfg.legacy_owner.clone().filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| sc.context().principal().subject.clone());
+        // open_db applies the registered migrations (build_app) before it returns the handle; SQLite opens db_file,
+        // PostgreSQL the app schema named for "ledger".
+        let (start, db_file) = (sc.clone(), cfg.db_file.clone());
+        let db = tokio::task::spawn_blocking(move || -> AppResult<LedgerDb> {
+            let handle = start.open_db("ledger", &db_file)?;
+            LedgerDb::open_app(handle, &legacy_owner).map_err(AppError::internal)
+        })
+        .await
+        .map_err(AppError::internal)??;
+        let mut svc = LedgerService::new(Arc::new(db), Arc::new(ScorerEngine::new(&cfg.scorers_dir))).with_validity_rules(cfg.require_run_question).with_require_benchmark_class(cfg.require_benchmark_class)
+            .with_code_host(Arc::new(crate::github::GitHub::new(&cfg.github_api, cfg.github_token.clone()).map_err(AppError::internal)?));
+        for host in &cfg.code_hosts {
+            if let Some(h) = host.build()? {
+                svc = svc.with_named_code_host(h);
+            }
+        }
+        let svc = Arc::new(svc);
+
+        match svc.refresh_scorer_contracts().await {
+            Ok(n) => tracing::info!(changed = n, "scorer bounds contracts refreshed"),
+            Err(error) => tracing::error!(%error, "scorer bounds refresh failed"),
+        }
+
+        match svc.status_guard().await {
+            Ok(report) => tracing::info!(status_guard = %report, "startup status guard"),
+            Err(error) => tracing::error!(%error, "startup status guard failed"),
+        }
+
+        // Events: the service queues them in order; this task publishes them to the framework stream.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        svc.set_event_sink(tx);
+        let events = sc.context().events().clone();
+        let stop = Arc::new(tokio::sync::Notify::new());
+        let stop2 = stop.clone();
+        let task = tokio::spawn(async move {
+            async fn publish(events: &emcp::EventStream, ev: crate::models::SseEvent) {
+                if let Err(e) = events.publish(&ev.event_type, &ev.benchmark_id, ev.payload).await {
+                    tracing::warn!(event = %ev.event_type, error = %e.message, "publishing a ledger event failed");
+                }
+            }
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(ev) = rx.recv() => publish(&events, ev).await,
+                    _ = stop2.notified() => {
+                        while let Ok(ev) = rx.try_recv() {
+                            publish(&events, ev).await;
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+        *self.forwarder.lock().await = Some((stop, task));
+        let _ = self.shared.0.svc.set(svc);
+        Ok(())
+    }
+
+    async fn shutdown(&self, _sc: &StartContext) {
+        // Requests have drained: flush the queued events into the stream before the framework closes its store.
+        if let Some((stop, task)) = self.forwarder.lock().await.take() {
+            stop.notify_one();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    benchmark_id: Option<String>,
+}
+
+/// SSE at the legacy URL. The event key is the benchmark id (or the entity id of a `ledger.updated`), so
+/// `?benchmark_id=X` selects exactly the events keyed X and no filter selects everything. `Last-Event-ID` resumes.
+async fn events_sse(State(ctx): State<CustomHttpContext>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> Response {
+    ctx.events().sse(&headers, q.benchmark_id)
+}
+
+/// The identity the port runs under. Env prefix `EMCP_LEDGER` (so `EMCP_LEDGER__SERVER__REST__BIND`, `EMCP_LEDGER__APP__DB_FILE`).
+pub fn identity() -> AppIdentity {
+    AppIdentity {
+        name: "emcp-ledger",
+        version: env!("CARGO_PKG_VERSION"),
+        env_prefix: "EMCP_LEDGER",
+        config_file: "emcp-ledger.yaml",
+        data_dir: "./data",
+    }
+}
+
+/// The route index (OpenAPI 3.1) of the application `build_app` builds, without starting it.
+pub fn openapi_document() -> serde_json::Value {
+    let shared = Shared::default();
+    let _ = handlers::register(AppBuilder::new(identity()), &shared);
+    shared.openapi()
+}
+
+/// Builds the framework-v2 application.
+pub fn build_app() -> App {
+    let shared = Shared::default();
+    // The MCP tool list is the ledger's own tools: no built-in webhook tools.
+    let mut b = AppBuilder::new(identity()).without_webhooks().config_schema::<LedgerConfig>()
+        .database_migrations("ledger", &crate::db::MIGRATIONS);
+    let (registered, writes) = handlers::register(b, &shared);
+    // Runner tokens (auth.api_tokens): an API-token caller may read, submit runs and gate its minter's work (handlers.rs).
+    b = registered.authorizer(handlers::runner_token_policy(writes));
+    for name in ["integrate-runner", "build-scorer", "configure-benchmark"] {
+        let (summary, body) = get_skill_body(name).expect("built-in skill");
+        b = b.skill(Skill { name, summary, body });
+    }
+    // The route index, generated from the registered routes (also GET /api/v1/openapi and the openapi tool).
+    let index = shared.clone();
+    b = b.resource("emcp://openapi", "openapi", "Route index: OpenAPI 3.1 document of every REST route", "application/json", move || index.openapi().to_string());
+    let flags = shared.clone();
+    b.lifecycle(Lifecycle { shared, forwarder: Default::default() })
+        .http_router(move |ctx| {
+            let multi_user = ctx.config().framework.auth.enabled;
+            if flags.0.multi_user.set(multi_user).is_ok() && multi_user {
+                tracing::info!("multi-user: auth is on; writes need a bearer token");
+            }
+            let ui_dir = std::path::PathBuf::from(&ctx.app_config::<LedgerConfig>().ui_dir);
+            Router::new()
+                .route("/api/v1/events", get(events_sse))
+                .with_state(ctx)
+                .merge(crate::rest::ui_router(ui_dir))
+        })
+        .build()
+        .expect("valid registry")
+}

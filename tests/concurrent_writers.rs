@@ -1,0 +1,162 @@
+//! Two colours writing one ledger (blue-green): two LedgerDb handles on the same database, each with its own
+//! connection(s), racing the read-modify-write paths. On SQLite the writers serialise on the file lock (IMMEDIATE); on
+//! PostgreSQL the transactions are SERIALIZABLE and the framework retries the loser, so the outcome must be as if they
+//! ran one after the other. Runs on either backend (tests/support/backend.rs).
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+use emcp_ledger::db::LedgerDb;
+use emcp_ledger::models::{BenchmarkRecord, OutcomeRecord, RunProvenance, RunRecord, ScorerRecord, TheoryRecord};
+
+#[path = "support/backend.rs"]
+mod backend;
+
+/// Two handles ("blue" and "green") on one fresh ledger.
+fn colours() -> (tempfile::TempDir, Arc<LedgerDb>, Arc<LedgerDb>) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("shared.sqlite");
+    let blue = Arc::new(backend::ledger(&path));
+    let green = Arc::new(backend::ledger(&path));
+    (temp, blue, green)
+}
+
+/// Runs `f(colour, i)` for i in 0..n on both colours at once; returns blue's and green's results.
+fn race<T: Send + 'static>(blue: &Arc<LedgerDb>, green: &Arc<LedgerDb>, n: usize, f: fn(&LedgerDb, usize) -> T) -> (Vec<T>, Vec<T>) {
+    let start = Arc::new(Barrier::new(2));
+    let spawn = |db: Arc<LedgerDb>| {
+        let start = start.clone();
+        thread::spawn(move || {
+            start.wait();
+            (0..n).map(|i| f(&db, i)).collect::<Vec<T>>()
+        })
+    };
+    let (b, g) = (spawn(blue.clone()), spawn(green.clone()));
+    (b.join().unwrap(), g.join().unwrap())
+}
+
+fn theory(name: String) -> TheoryRecord {
+    TheoryRecord {
+        owner_question_id: None,
+        tool_mediated: false,
+        theory_id: String::new(),
+        name,
+        hypothesis: String::new(),
+        status: "testing".into(),
+        reference_url: String::new(),
+        reference_citation: String::new(),
+        created_at: "2026-12-10T00:00:00Z".into(),
+    }
+}
+
+fn run(id: &str) -> RunRecord {
+    RunRecord {
+        run_id: id.into(),
+        benchmark_id: "bm".into(),
+        benchmark_rev: "v1".into(),
+        arm: "CONTROL".into(),
+        theory_id: None,
+        model: "m".into(),
+        wave: None,
+        status: "ok".into(),
+        failure_reason: None,
+        failure_category: None,
+        cause: None,
+        analysis_ref: None,
+        timed_out: false,
+        tokens: 0,
+        agent_time_s: 0.0,
+        paired_control_run_id: None,
+        evidence_path: None,
+        tags: serde_json::json!({}),
+        created_at: "2026-12-10T00:00:00Z".into(),
+        completed_at: None,
+        submitted_by: None,
+        submitted_by_name: None,
+    }
+}
+
+fn outcome(item: String) -> OutcomeRecord {
+    OutcomeRecord { item_id: item, split: "eval".into(), category: String::new(), status: "passed".into(),
+        numeric_value: None, weight: None, duration_ms: None, error: None }
+}
+
+fn seed_benchmark(db: &LedgerDb) {
+    let bench = BenchmarkRecord {
+        benchmark_id: "bm".into(), bench_type: "spec_fidelity".into(), current_version: "v1".into(), status: "active".into(),
+        status_reason: String::new(), description: String::new(), official_scorer: "overall_pass_rate".into(),
+        prior_flawed_version: None, created_at: "2026-12-10T00:00:00Z".into(), updated_at: "2026-12-10T00:00:00Z".into(),
+        measurement_class: None,
+    };
+    let scorer = ScorerRecord {
+        benchmark_id: "bm".into(), scorer_id: "overall_pass_rate".into(), direction: "higher".into(), unit: String::new(),
+        description: String::new(), plugin_path: None, floor_kind: "none".into(), floor: None, ceiling: None,
+    };
+    db.upsert_benchmark(&bench, &scorer).unwrap();
+}
+
+#[test]
+fn auto_ids_allocated_by_two_colours_never_collide() {
+    let (_t, blue, green) = colours();
+    let (b, g) = race(&blue, &green, 15, |db, i| {
+        let mut t = theory(format!("{:p}-{i}", db));
+        db.create_or_update_theory_atomic(&mut t, false, None).unwrap();
+        t.theory_id
+    });
+    let mut ids: Vec<String> = b.into_iter().chain(g).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 30, "{ids:?}");
+    assert_eq!(blue.list_theories(None).unwrap().len(), 30);
+    assert_eq!(ids.first().map(String::as_str), Some("TH-001"));
+    assert_eq!(ids.last().map(String::as_str), Some("TH-030"));
+}
+
+#[test]
+fn a_run_is_certified_once_when_two_owners_race() {
+    let (_t, blue, green) = colours();
+    seed_benchmark(&blue);
+    for i in 0..10 {
+        blue.upsert_run_with_outcomes(&run(&format!("r{i}")), &[]).unwrap();
+    }
+    let (b, g) = race(&blue, &green, 10, |db, i| {
+        let by = format!("{:p}", db);
+        (by.clone(), db.certify_run(&format!("r{i}"), &by, None).unwrap())
+    });
+    for i in 0..10 {
+        let ((bby, bres), (gby, gres)) = (&b[i], &g[i]);
+        let winner = blue.run_provenance(&format!("r{i}")).unwrap().unwrap().certified_by.unwrap();
+        match (bres, gres) {
+            (None, Some(w)) => assert_eq!((w, &winner), (bby, bby)),
+            (Some(w), None) => assert_eq!((w, &winner), (gby, gby)),
+            other => panic!("run r{i}: exactly one colour certifies, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_submitted_run_id_is_written_once_when_two_colours_race() {
+    let (_t, blue, green) = colours();
+    seed_benchmark(&blue);
+    let (b, g) = race(&blue, &green, 10, |db, i| {
+        let sub = RunProvenance { submitted_by: Some(format!("{:p}", db)), code_repo: None, code_commit: None,
+            reproduced_by: None, certified_by: None, certified_at: None, certification_note: None };
+        let mut r = run(&format!("sub-{i}"));
+        db.insert_submitted_run(&mut r, &[outcome(format!("{:p}", db))], &sub).unwrap()
+    });
+    for i in 0..10 {
+        assert_eq!(b[i].is_some() as u8 + g[i].is_some() as u8, 1, "sub-{i}: {:?} {:?}", b[i], g[i]);
+        let outcomes = blue.query_outcomes(&format!("sub-{i}"), None, None, None).unwrap();
+        assert_eq!(outcomes.len(), 1, "the loser wrote nothing: {outcomes:?}");
+    }
+}
+
+#[test]
+fn outcomes_appended_by_two_colours_all_land() {
+    let (_t, blue, green) = colours();
+    seed_benchmark(&blue);
+    blue.upsert_run_with_outcomes(&run("shared"), &[]).unwrap();
+    let (b, g) = race(&blue, &green, 20, |db, i| db.append_outcomes("shared", &[outcome(format!("{:p}-{i}", db))]).unwrap());
+    assert_eq!(b.len() + g.len(), 40);
+    assert_eq!(blue.query_outcomes("shared", None, None, None).unwrap().len(), 40);
+    assert_eq!(b.into_iter().chain(g).max(), Some(40), "the last append saw every other");
+}

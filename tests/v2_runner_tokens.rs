@@ -1,0 +1,525 @@
+//! Runner tokens: with auth.api_tokens on, a user signed in over MCP mints a personal API
+//! token with create_api_token, and a request authenticated by it may read and submit runs only (Duane 2026-12-11):
+//! record_run, submit_run, append_run_outcomes, complete_run, set_run_evidence and update_run_status; and record_gate on
+//! work its minter owns (a benchmark it owns, or one a question it owns links). Every other write, and record_gate on anyone else's benchmark,
+//! is refused 403 with code RUNNER_TOKEN_FORBIDDEN, a message naming the tool and details {tool}, on REST and MCP, by the ledger's
+//! authorizer (src/v2/handlers.rs, runner_token_policy). The token acts as its minter; revocation is a 401 on the next
+//! request; JWT callers are unaffected.
+//!
+//! The issuer is the framework's mock (tests/support/issuer.rs). emcp-testkit needs one process per test:
+//! `cargo nextest run --test v2_runner_tokens` (and `--profile pg` for PostgreSQL).
+use std::path::PathBuf;
+
+use emcp_testkit::{TestConfig, TestServer};
+use serde_json::{Value, json};
+
+#[path = "support/backend.rs"]
+mod backend;
+#[path = "support/issuer.rs"]
+mod issuer;
+use issuer::{Issuer, RESOURCE};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The ledger with auth on, as the shipped config has it plus the issuer: mode optional, api_tokens on.
+async fn ledger(issuer: &Issuer) -> TestServer {
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n\
+         auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}, api_tokens: {{enabled: true}}}}\n",
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        issuer.url
+    );
+    TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml)).await
+}
+
+/// The writes a runner token may make.
+const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status"];
+
+/// Every other ledger write (REST method, path, handler). All of them are refused for a runner token.
+const REFUSED: &[(&str, &str, &str)] = &[
+    ("POST", "/api/v1/benchmarks", "create_benchmark"),
+    ("PATCH", "/api/v1/benchmarks/bm/status", "set_benchmark_status"),
+    ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
+    ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
+    ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
+    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_benchmark_delta_min"),
+    ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
+    ("PATCH", "/api/v1/benchmarks/bm/inference-engine", "set_inference_engine"),
+    ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
+    ("POST", "/api/v1/runs/t1/certify", "certify_run"),
+    ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
+    ("POST", "/api/v1/questions", "create_question"),
+    ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
+    ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
+    ("POST", "/api/v1/theories", "create_theory"),
+    ("POST", "/api/v1/theories/submit", "submit_theory"),
+    ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
+    ("POST", "/api/v1/theories/TH-1/logs", "attach_theory_log"),
+];
+
+/// The refused writes that are MCP tools, with arguments that would apply for the benchmark's owner.
+fn refused_tool_calls() -> Vec<(&'static str, Value)> {
+    vec![
+        ("create_benchmark", json!({"benchmark_id": "bm-2", "type": "spec_fidelity", "measurement_class": "binary_battery",
+            "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "github_repo": "https://gitlab.example/alice/bm2"})),
+        ("set_benchmark_status", json!({"benchmark_id": "bm", "status": "quarantined", "reason": "token"})),
+        ("create_benchmark_version", json!({"benchmark_id": "bm", "version": "v2", "reason": "token"})),
+        ("register_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
+        ("set_official_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
+        ("certify_run", json!({"run_id": "t1", "note": "by token"})),
+        ("invalidate_runs", json!({"run_ids": ["t1"], "reason": "token", "cause": "infra_failure"})),
+        ("create_question", json!({"question_id": "Q9", "title": "By token"})),
+        ("set_question_links", json!({"question_id": "Q1", "benchmark_ids": ["bm"]})),
+        ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
+        ("submit_theory", json!({"theory_id": "TH-9", "name": "By token", "question_id": "Q1"})),
+        ("set_theory_benchmarks", json!({"theory_id": "TH-1", "benchmark_ids": ["bm"]})),
+        ("attach_theory_log", json!({"theory_id": "TH-1", "kind": "decision", "body": "by token"})),
+    ]
+}
+
+fn bearer(t: &str) -> String {
+    format!("Bearer {t}")
+}
+
+/// A raw MCP tools/call POST (the testkit client panics on a 401/403): (HTTP status, JSON-RPC body or error envelope).
+async fn mcp_call(s: &TestServer, tool: &str, args: Value, token: &str) -> (u16, Value) {
+    let r = reqwest::Client::new()
+        .post(&s.mcp_url)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25")
+        .bearer_auth(token)
+        .json(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+        .send()
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    let data = text.lines().filter_map(|l| l.strip_prefix("data:")).last().unwrap_or(&text);
+    (status, serde_json::from_str(data.trim()).unwrap_or(Value::Null))
+}
+
+/// The error a refused call carries: the REST envelope's error, or a tools/call error result's structured error.
+fn error_of(body: &Value) -> Value {
+    if body["error"].is_object() {
+        return body["error"].clone();
+    }
+    let r = &body["result"];
+    assert_eq!(r["isError"], json!(true), "not an error result: {body}");
+    if r["structuredContent"]["error"].is_object() {
+        return r["structuredContent"]["error"].clone();
+    }
+    let text = r["content"][0]["text"].as_str().unwrap_or_default();
+    let v: Value = serde_json::from_str(text).unwrap_or(json!({"message": text}));
+    v.get("error").cloned().unwrap_or(v)
+}
+
+fn assert_runner_refusal(name: &str, error: &Value) {
+    let msg = error["message"].as_str().unwrap_or_default();
+    assert_eq!(error["code"], "RUNNER_TOKEN_FORBIDDEN", "{name}: {error}");
+    assert!(msg.starts_with(&format!("{name} is refused for an API token")), "{name}: {error}");
+    assert_eq!(error["details"]["tool"], name, "{name}: {error}");
+}
+
+/// The tool result of an applied MCP call (structuredContent), asserting it is not an error or a refusal.
+fn applied(name: &str, status: u16, body: &Value) -> Value {
+    assert_eq!(status, 200, "{name}: {body}");
+    let r = &body["result"];
+    assert_ne!(r["isError"], json!(true), "{name}: {body}");
+    let out = r["structuredContent"].clone();
+    assert_ne!(out["ok"], json!(false), "{name} was refused: {out}");
+    out
+}
+
+fn applied_rest(name: &str, (status, body): (u16, Value)) -> Value {
+    assert!(status == 200 || status == 201, "{name}: {status} {body}");
+    assert_ne!(body["ok"], json!(false), "{name} was refused: {body}");
+    body
+}
+
+/// Alice (a JWT) owns question Q1, benchmark bm and theory TH-1; then mints a runner token over MCP.
+struct World {
+    s: TestServer,
+    alice: String,
+    token: String,
+    token_id: String,
+}
+
+async fn world(issuer: &Issuer) -> World {
+    let s = ledger(issuer).await;
+    let alice = bearer(&issuer.token("alice"));
+    let h = [("authorization", alice.as_str())];
+    let rest = s.rest();
+    applied_rest("create_question", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q1", "title": "Fixture"})), &h).await);
+    applied_rest("create_benchmark", rest.call("POST", "/api/v1/benchmarks", Some(&json!({"benchmark_id": "bm", "type": "spec_fidelity",
+        "measurement_class": "binary_battery", "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher",
+        "official_scorer_unit": "bits", "github_repo": "https://gitlab.example/alice/bm"})), &h).await);
+    applied_rest("set_question_links", rest.call("PUT", "/api/v1/questions/Q1/links", Some(&json!({"benchmark_ids": ["bm"]})), &h).await);
+    applied_rest("submit_theory", rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-1", "name": "A theory", "question_id": "Q1"})), &h).await);
+
+    // Signed in over MCP: the token tools are listed, and create_api_token mints one (the plaintext once).
+    let m = s.mcp_with_headers(&h).await;
+    let tools = m.list_tools().await;
+    for name in ["create_api_token", "list_api_tokens", "revoke_api_token"] {
+        assert!(tools.iter().any(|t| t["name"] == name), "{name} in tools/list");
+    }
+    let minted = m.call("create_api_token", json!({"label": "research runners testhost"}), Default::default()).await;
+    let t = &minted["structuredContent"];
+    let token = t["token"].as_str().unwrap_or_else(|| panic!("minted: {minted}")).to_string();
+    assert!(token.starts_with("emcp_pat_"), "{t}");
+    assert_eq!(t["label"], "research runners testhost");
+    assert_eq!(t["expires_at"], Value::Null, "the ledger sets no lifetime: a runner token lasts until revoked");
+    World { token_id: t["id"].as_str().unwrap().to_string(), s, alice, token }
+}
+
+fn outcomes() -> Value {
+    json!([{"item_id": "a", "split": "visible", "status": "passed"}, {"item_id": "b", "split": "visible", "status": "failed"}])
+}
+
+#[tokio::test]
+async fn a_runner_token_submits_runs_over_rest_and_mcp_as_its_minter() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let pat = bearer(&w.token);
+    let h = [("authorization", pat.as_str())];
+    let rest = w.s.rest();
+
+    // whoami: the token acts as alice, who owns the benchmark.
+    let (st, who) = rest.call("GET", "/api/v1/whoami", None, &h).await;
+    assert_eq!(st, 200);
+    assert_eq!((who["identity"].as_str(), who["authenticated"].clone()), (Some("alice"), json!(true)), "{who}");
+    assert_eq!(who["owns"]["benchmarks"], json!(["bm"]), "{who}");
+
+    // REST: every runner write applies.
+    let run = |id: &str| json!({"tags": {"question": "Q1"}, "run_id": id, "benchmark_id": "bm", "arm": "CONTROL", "model": "gemini-x", "status": "running", "outcomes": []});
+    applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&run("c1")), &h).await);
+    applied_rest("append_run_outcomes", rest.call("POST", "/api/v1/runs/c1/outcomes", Some(&json!({"outcomes": outcomes()})), &h).await);
+    applied_rest("complete_run", rest.call("PATCH", "/api/v1/runs/c1/complete", Some(&json!({"status": "ok"})), &h).await);
+    applied_rest("set_run_evidence", rest.call("PATCH", "/api/v1/runs/c1/evidence", Some(&json!({"evidence_path": "/archive/c1.tar"})), &h).await);
+    applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&run("c2")), &h).await);
+    applied_rest("update_run_status", rest.call("PATCH", "/api/v1/runs/c2/status",
+        Some(&json!({"status": "invalid", "reason": "runner crashed", "cause": "infra_failure"})), &h).await);
+    let sub = |id: &str| json!({"run_id": id, "benchmark_id": "bm", "theory_id": "TH-1", "model": "gemini-x",
+        "code_ref": {"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}, "outcomes": outcomes()});
+    let r = applied_rest("submit_run", rest.call("POST", "/api/v1/runs/submit", Some(&sub("t1")), &h).await);
+    // The run is owned by the minting user.
+    assert_eq!(r["submitted_by"], "alice", "{r}");
+
+    let (_, c1) = rest.call("GET", "/api/v1/runs/c1", None, &h).await;
+    assert_eq!((c1["status"].as_str(), c1["evidence_path"].as_str()), (Some("ok"), Some("/archive/c1.tar")), "{c1}");
+    let (_, c2) = rest.call("GET", "/api/v1/runs/c2", None, &h).await;
+    assert_eq!(c2["status"], "invalid", "{c2}");
+    // Recorded as the minter's: Bob's runner token submits a run of Alice's theory, and the leaderboard labels the run
+    // reproduced_by bob.
+    let bob = bearer(&issuer.token("bob"));
+    let bm = w.s.mcp_with_headers(&[("authorization", bob.as_str())]).await;
+    let minted = bm.call("create_api_token", json!({"label": "research runners bobhost"}), Default::default()).await;
+    let bob_pat = bearer(minted["structuredContent"]["token"].as_str().unwrap());
+    let r = applied_rest("submit_run (bob's token)", rest.call("POST", "/api/v1/runs/submit", Some(&sub("t3")), &[("authorization", bob_pat.as_str())]).await);
+    assert_eq!((r["submitted_by"].as_str(), r["reproduced_by"].as_str()), (Some("bob"), Some("bob")), "{r}");
+    let jwt = [("authorization", w.alice.as_str())];
+    applied_rest("configure_question (JWT)", rest.call("PUT", "/api/v1/questions/Q1/config",
+        Some(&json!({"benchmark_id": "bm", "scorer_id": "jeffreys_net_bits", "baseline": {"arm": "CONTROL", "model": "gemini-x"}})), &jwt).await);
+    let (_, lb) = rest.call("GET", "/api/v1/questions/Q1/leaderboard?benchmark_id=bm", None, &[]).await;
+    assert!(lb.to_string().contains(r#""reproduced_by":["bob"]"#), "{lb}");
+
+    // MCP: the runner writes that are tools apply.
+    let (st, b) = mcp_call(&w.s, "record_run", run("c3"), &w.token).await;
+    applied("record_run", st, &b);
+    let (st, b) = mcp_call(&w.s, "append_run_outcomes", json!({"run_id": "c3", "outcomes": outcomes()}), &w.token).await;
+    applied("append_run_outcomes", st, &b);
+    let (st, b) = mcp_call(&w.s, "complete_run", json!({"run_id": "c3", "status": "ok"}), &w.token).await;
+    applied("complete_run", st, &b);
+    let (st, b) = mcp_call(&w.s, "submit_run", sub("t2"), &w.token).await;
+    let out = applied("submit_run", st, &b);
+    assert_eq!(out["submitted_by"], "alice", "{out}");
+
+    // Reads work with the token, on both surfaces.
+    for p in ["/api/v1/benchmarks", "/api/v1/runs?benchmark_id=bm", "/api/v1/questions", "/api/v1/theories",
+        "/api/v1/questions/Q1/leaderboard?benchmark_id=bm", "/api/v1/benchmarks/bm/controls", "/api/v1/leaderboard/top"] {
+        assert_eq!(rest.call("GET", p, None, &h).await.0, 200, "{p}");
+    }
+    for (tool, args) in [("whoami", json!({})), ("list_theories", json!({})), ("question_leaderboard", json!({"question_id": "Q1", "benchmark_id": "bm"})),
+        ("list_benchmarks", json!({})), ("list_api_tokens", json!({}))] {
+        let (st, b) = mcp_call(&w.s, tool, args, &w.token).await;
+        applied(tool, st, &b);
+    }
+    let (st, b) = mcp_call(&w.s, "whoami", json!({}), &w.token).await;
+    assert_eq!(applied("whoami", st, &b)["identity"], "alice");
+    w.s.stop().await;
+}
+
+#[tokio::test]
+async fn a_runner_token_is_refused_every_other_write_and_jwt_is_unaffected() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let pat = bearer(&w.token);
+    let h = [("authorization", pat.as_str())];
+    let jwt = [("authorization", w.alice.as_str())];
+    let rest = w.s.rest();
+    applied_rest("submit_run", rest.call("POST", "/api/v1/runs/submit", Some(&json!({"run_id": "t1", "benchmark_id": "bm", "theory_id": "TH-1",
+        "model": "gemini-x", "code_ref": {"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}, "outcomes": outcomes()})), &h).await);
+    applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes()})), &h).await);
+
+    // REST: each refused write is a 403 naming the tool, before its handler runs (even with an empty body).
+    for (m, p, name) in REFUSED {
+        let (st, b) = rest.call(m, p, Some(&json!({})), &h).await;
+        assert_eq!(st, 403, "{m} {p}: {b}");
+        assert_runner_refusal(name, &b["error"]);
+    }
+    // MCP: each refused write that is a tool, with arguments that would apply for alice.
+    for (tool, args) in refused_tool_calls() {
+        let (st, b) = mcp_call(&w.s, tool, args, &w.token).await;
+        assert!(st == 200 || st == 403, "{tool}: {st} {b}");
+        assert_runner_refusal(tool, &error_of(&b));
+    }
+    // Every write tool is covered: the refused tools plus the runner tools are exactly the ledger's MCP writes.
+    let listed: Vec<String> = w.s.mcp(None).await.list_tools().await.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect();
+    for (_, _, name) in REFUSED {
+        assert_eq!(listed.iter().any(|t| t == name), refused_tool_calls().iter().any(|(t, _)| t == name), "{name}: a tool iff in refused_tool_calls");
+    }
+
+    // Nothing the token tried applied.
+    let (_, t1) = rest.call("GET", "/api/v1/runs/t1", None, &jwt).await;
+    assert_eq!(t1["status"], "ok", "{t1}");
+    assert!(!t1.to_string().contains("by token"), "{t1}");
+    let (_, qs) = rest.call("GET", "/api/v1/questions", None, &jwt).await;
+    assert!(!qs.to_string().contains("Q9"), "{qs}");
+    let (_, th) = rest.call("GET", "/api/v1/theories", None, &jwt).await;
+    assert!(!th.to_string().contains("TH-9"), "{th}");
+    let (_, bms) = rest.call("GET", "/api/v1/benchmarks", None, &jwt).await;
+    assert!(!bms.to_string().contains("bm-2") && !bms.to_string().contains("quarantined"), "{bms}");
+
+    // Token management needs the user's JWT: minting and revoking with the token are refused on both surfaces.
+    let (st, b) = rest.call("POST", "/v1/create_api_token", Some(&json!({"label": "escalate"})), &h).await;
+    assert_eq!(st, 403, "{b}");
+    let (st, b) = rest.call("POST", "/v1/revoke_api_token", Some(&json!({"id": w.token_id})), &h).await;
+    assert_eq!(st, 403, "{b}");
+    let (st, b) = mcp_call(&w.s, "create_api_token", json!({"label": "escalate"}), &w.token).await;
+    assert_eq!(st, 403, "{b}");
+    assert_eq!(error_of(&b)["code"], "FORBIDDEN", "{b}");
+    let (st, b) = mcp_call(&w.s, "revoke_api_token", json!({"id": w.token_id}), &w.token).await;
+    assert_eq!(st, 403, "{b}");
+    let (st, b) = rest.call("POST", "/v1/list_api_tokens", Some(&json!({})), &jwt).await;
+    assert_eq!((st, b["tokens"].as_array().map(Vec::len)), (200, Some(1)), "only the one token was minted: {b}");
+
+    // JWT callers are unaffected: alice certifies the token's run and invalidates a control, records a gate.
+    // (the token's refused certify_run did not certify it: this one applies, and a second is already_certified)
+    let (st, b) = rest.call("POST", "/api/v1/runs/t1/certify", Some(&json!({"note": "read the code"})), &jwt).await;
+    assert_eq!((st, b["certification"].as_str(), b["certified_by"].as_str()), (200, Some("certified"), Some("alice")), "{b}");
+    let (_, b) = rest.call("POST", "/api/v1/runs/t1/certify", Some(&json!({})), &jwt).await;
+    assert_eq!(b["code"], "already_certified", "{b}");
+    let r = rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q2", "title": "Still Alice's"})), &jwt).await;
+    applied_rest("create_question (JWT)", r);
+    let m = w.s.mcp_with_headers(&jwt).await;
+    let r = m.call("invalidate_runs", json!({"run_ids": ["c1"], "reason": "bad seed", "cause": "infra_failure"}), Default::default()).await;
+    assert_ne!(r["isError"], json!(true), "{r}");
+    assert_ne!(r["structuredContent"]["ok"], json!(false), "{r}");
+    w.s.stop().await;
+}
+
+/// The policy covers every registered route: with the token, a route answers 403 RUNNER_TOKEN_FORBIDDEN if and only if
+/// it is a refused write or token management. Reads and runner writes with made-up ids and an empty body may 404, 422
+/// or refuse, never that.
+#[tokio::test]
+async fn the_runner_token_policy_classifies_every_registered_route() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let http = reqwest::Client::new();
+    let base = w.s.mcp_url.trim_end_matches("/mcp").to_string();
+    let (_, handlers) = w.s.rest().get("/_emcp/handlers", None).await;
+    let mut refused = Vec::new();
+    for h in handlers.as_array().unwrap() {
+        let (Some(name), Some(m), Some(p)) = (h["name"].as_str(), h["rest"]["method"].as_str(), h["rest"]["path"].as_str()) else { continue };
+        if name == "revoke_api_token" {
+            continue; // checked with a real id below (an unknown id is still refused first)
+        }
+        let path = p.replace('{', "").replace('}', "");
+        let mut req = http.request(m.parse().unwrap(), format!("{base}{path}")).bearer_auth(&w.token);
+        if m != "GET" {
+            req = req.json(&json!({}));
+        }
+        let r = req.send().await.unwrap();
+        let st = r.status().as_u16();
+        let body: Value = r.json().await.unwrap_or(Value::Null);
+        let denied = st == 403 && body["error"]["code"] == "RUNNER_TOKEN_FORBIDDEN";
+        let expect = REFUSED.iter().any(|w| w.2 == name) || name == "create_api_token";
+        assert_eq!(denied, expect, "{m} {p} ({name}) answered {st} {body}");
+        assert_ne!(st, 401, "{m} {p} ({name}): the token is valid");
+        if denied {
+            refused.push(name.to_string());
+        }
+        if RUNNER.contains(&name) {
+            assert_ne!(st, 403, "{name} is a runner write");
+        }
+    }
+    assert_eq!(refused.len(), REFUSED.len() + 1, "every refused write is a registered route: {refused:?}");
+    w.s.stop().await;
+}
+
+/// A wave's smoke gate (allow-owned): a runner token records a gate on a benchmark its minter owns, or on one a
+/// question its minter owns links, on REST and MCP; on any other benchmark (someone else's, or unknown) it gets 403
+/// RUNNER_TOKEN_FORBIDDEN and nothing is recorded. The token still cannot certify or invalidate, even on owned work.
+#[tokio::test]
+async fn a_runner_token_records_gates_only_on_its_minters_work() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let rest = w.s.rest();
+    let pat = bearer(&w.token);
+    let h = [("authorization", pat.as_str())];
+    let jwt = [("authorization", w.alice.as_str())];
+    let bob = bearer(&issuer.token("bob"));
+    let hb = [("authorization", bob.as_str())];
+    let bench = |id: &str| json!({"benchmark_id": id, "type": "spec_fidelity", "measurement_class": "binary_battery",
+        "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
+        "github_repo": format!("https://gitlab.example/bob/{id}")});
+    // Bob owns bm-bob (unlinked) and bm-linked, which alice's question Q1 links.
+    applied_rest("create_benchmark (bob)", rest.call("POST", "/api/v1/benchmarks", Some(&bench("bm-bob")), &hb).await);
+    applied_rest("create_benchmark (bob)", rest.call("POST", "/api/v1/benchmarks", Some(&bench("bm-linked")), &hb).await);
+    applied_rest("set_question_links (alice)", rest.call("PUT", "/api/v1/questions/Q1/links", Some(&json!({"benchmark_ids": ["bm", "bm-linked"]})), &jwt).await);
+    let gate = |id: &str, bm: &str| json!({"gate_id": id, "benchmark_id": bm, "wave": "w1", "kind": "smoke", "passed": true,
+        "run_ids": [], "evidence_path": "/evidence/w1", "reason": "smoke wave w1"});
+
+    // Owned benchmark and question-linked benchmark: applied on REST and MCP.
+    let g = applied_rest("record_gate (owned bm, REST)", rest.call("POST", "/api/v1/gates", Some(&gate("g-own", "bm")), &h).await);
+    assert_eq!(g["gate_id"], "g-own", "{g}");
+    applied_rest("record_gate (question-linked, REST)", rest.call("POST", "/api/v1/gates", Some(&gate("g-linked", "bm-linked")), &h).await);
+    let (st, b) = mcp_call(&w.s, "record_gate", gate("g-own-mcp", "bm"), &w.token).await;
+    applied("record_gate (owned bm, MCP)", st, &b);
+    let (st, b) = mcp_call(&w.s, "record_gate", gate("g-linked-mcp", "bm-linked"), &w.token).await;
+    applied("record_gate (question-linked, MCP)", st, &b);
+    // An owned-gate body that fails validation is the normal refusal, not RUNNER_TOKEN_FORBIDDEN.
+    let (st, b) = rest.call("POST", "/api/v1/gates", Some(&json!({"gate_id": "g-bad", "benchmark_id": "bm", "wave": "w1", "kind": "nope",
+        "passed": true, "run_ids": [], "evidence_path": "/e", "reason": "r"})), &h).await;
+    assert_eq!((st, b["ok"].clone()), (200, json!(false)), "{b}");
+
+    // Someone else's benchmark, an unknown one: 403 RUNNER_TOKEN_FORBIDDEN on both surfaces.
+    for bm in ["bm-bob", "bm-unknown"] {
+        let (st, b) = rest.call("POST", "/api/v1/gates", Some(&gate("g-no", bm)), &h).await;
+        assert_eq!(st, 403, "{bm}: {b}");
+        assert_runner_refusal("record_gate", &b["error"]);
+        assert_eq!(b["error"]["details"]["benchmark_id"], bm, "{b}");
+        let (st, b) = mcp_call(&w.s, "record_gate", gate("g-no-mcp", bm), &w.token).await;
+        assert!(st == 200 || st == 403, "{bm}: {st} {b}");
+        assert_runner_refusal("record_gate", &error_of(&b));
+    }
+    // Bob's token cannot gate alice's benchmark either.
+    let bm_mcp = w.s.mcp_with_headers(&hb).await;
+    let minted = bm_mcp.call("create_api_token", json!({"label": "research runners bobhost"}), Default::default()).await;
+    let bob_pat = bearer(minted["structuredContent"]["token"].as_str().unwrap());
+    let (st, b) = rest.call("POST", "/api/v1/gates", Some(&gate("g-bob-on-alice", "bm")), &[("authorization", bob_pat.as_str())]).await;
+    assert_eq!(st, 403, "{b}");
+    assert_runner_refusal("record_gate", &b["error"]);
+    // ...but can gate his own.
+    applied_rest("record_gate (bob's token, own bm)", rest.call("POST", "/api/v1/gates", Some(&gate("g-bob", "bm-bob")), &[("authorization", bob_pat.as_str())]).await);
+
+    // Exactly the allowed gates were recorded.
+    let (_, gates) = rest.call("GET", "/api/v1/gates", None, &jwt).await;
+    let mut ids: Vec<String> = gates["gates"].as_array().unwrap().iter().map(|g| g["gate_id"].as_str().unwrap().to_string()).collect();
+    ids.sort();
+    assert_eq!(ids, ["g-bob", "g-linked", "g-linked-mcp", "g-own", "g-own-mcp"], "{gates}");
+
+    // Owned work still does not open certify or invalidate to the token.
+    applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "wave": "w1", "outcomes": outcomes()})), &h).await);
+    for (m, p, name) in [("POST", "/api/v1/runs/c1/certify", "certify_run"), ("POST", "/api/v1/runs/invalidate", "invalidate_runs")] {
+        let (st, b) = rest.call(m, p, Some(&json!({"run_ids": ["c1"], "reason": "r", "cause": "infra_failure"})), &h).await;
+        assert_eq!(st, 403, "{name}: {b}");
+        assert_runner_refusal(name, &b["error"]);
+    }
+    w.s.stop().await;
+}
+
+#[tokio::test]
+async fn a_revoked_runner_token_gets_401() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let pat = bearer(&w.token);
+    let h = [("authorization", pat.as_str())];
+    let rest = w.s.rest();
+    assert_eq!(rest.call("GET", "/api/v1/whoami", None, &h).await.0, 200);
+
+    // Alice, signed in over MCP, revokes it.
+    let m = w.s.mcp_with_headers(&[("authorization", w.alice.as_str())]).await;
+    let r = m.call("revoke_api_token", json!({"id": w.token_id}), Default::default()).await;
+    assert_ne!(r["isError"], json!(true), "{r}");
+
+    let (st, b) = rest.call("GET", "/api/v1/whoami", None, &h).await;
+    assert_eq!(st, 401, "{b}");
+    let (st, b) = rest.call("GET", "/api/v1/benchmarks", None, &h).await;
+    assert_eq!(st, 401, "{b}");
+    let (st, b) = rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c9", "benchmark_id": "bm", "arm": "CONTROL",
+        "model": "gemini-x", "status": "running", "outcomes": []})), &h).await;
+    assert_eq!(st, 401, "{b}");
+    let (st, b) = mcp_call(&w.s, "whoami", json!({}), &w.token).await;
+    assert_eq!(st, 401, "{b}");
+    let (st, b) = mcp_call(&w.s, "record_run", json!({"run_id": "c9", "benchmark_id": "bm"}), &w.token).await;
+    assert_eq!(st, 401, "{b}");
+    let (_, runs) = rest.call("GET", "/api/v1/runs?benchmark_id=bm", None, &[]).await;
+    assert!(!runs.to_string().contains("c9"), "{runs}");
+    w.s.stop().await;
+}
+
+/// Readable names: a signed-in user's write records the display name its token claims carry
+/// (`name`, else `email`); the reads join it, and a runner token's runs show its minter's name. A caller whose token
+/// carries neither is shown by id.
+#[tokio::test]
+async fn reads_name_owners_and_submitters_from_the_writers_token_claims() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let s = ledger(&issuer).await;
+    let rest = s.rest();
+    let alice = bearer(&issuer.token_with("user_alice", json!({"name": "Alice Example", "email": "alice@example.com"})));
+    let bob = bearer(&issuer.token_with("user_bob", json!({"email": "bob@example.com"})));
+    let carol = bearer(&issuer.token("user_carol"));
+    let ha = [("authorization", alice.as_str())];
+    applied_rest("create_question", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q1", "title": "Fixture"})), &ha).await);
+    applied_rest("create_benchmark", rest.call("POST", "/api/v1/benchmarks", Some(&json!({"benchmark_id": "bm", "type": "spec_fidelity",
+        "measurement_class": "binary_battery", "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher",
+        "official_scorer_unit": "bits", "github_repo": "https://gitlab.example/alice/bm"})), &ha).await);
+    applied_rest("set_question_links", rest.call("PUT", "/api/v1/questions/Q1/links", Some(&json!({"benchmark_ids": ["bm"]})), &ha).await);
+    applied_rest("submit_theory", rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-1", "name": "A theory", "question_id": "Q1"})), &ha).await);
+    let hb = [("authorization", bob.as_str())];
+    applied_rest("create_question", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q2", "title": "Bob's"})), &hb).await);
+    let hc = [("authorization", carol.as_str())];
+    applied_rest("create_question", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q3", "title": "Carol's"})), &hc).await);
+
+    let (_, qs) = rest.call("GET", "/api/v1/questions", None, &[]).await;
+    let named: Vec<(String, String)> = qs["questions"].as_array().unwrap().iter()
+        .map(|q| (q["owner"].as_str().unwrap().to_string(), q["owner_name"].as_str().unwrap().to_string())).collect();
+    assert_eq!(named, [("user_alice", "Alice Example"), ("user_bob", "bob@example.com"), ("user_carol", "user_carol")]
+        .map(|(a, b)| (a.to_string(), b.to_string())), "{qs}");
+    let (_, bs) = rest.call("GET", "/api/v1/benchmarks", None, &[]).await;
+    assert_eq!((bs["benchmarks"][0]["owner"].as_str(), bs["benchmarks"][0]["owner_name"].as_str()), (Some("user_alice"), Some("Alice Example")), "{bs}");
+    // the MCP tool answers the same
+    let m = s.mcp_with_headers(&ha).await;
+    let r = m.call("list_benchmarks", json!({}), Default::default()).await;
+    assert_eq!(r["structuredContent"]["benchmarks"][0]["owner_name"], "Alice Example", "{r}");
+
+    // Alice mints a runner token; its runs are hers, named from her claims.
+    let minted = m.call("create_api_token", json!({"label": "research runners testhost"}), Default::default()).await;
+    let pat = bearer(minted["structuredContent"]["token"].as_str().unwrap());
+    let hp = [("authorization", pat.as_str())];
+    applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes()})), &hp).await);
+    applied_rest("submit_run", rest.call("POST", "/api/v1/runs/submit", Some(&json!({"run_id": "t1", "benchmark_id": "bm", "theory_id": "TH-1",
+        "model": "gemini-x", "code_ref": {"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}, "outcomes": outcomes()})), &hp).await);
+    let (_, runs) = rest.call("GET", "/api/v1/runs?benchmark_id=bm&fields=submitted_by,submitted_by_name", None, &[]).await;
+    for r in runs["runs"].as_array().unwrap() {
+        assert_eq!((r["submitted_by"].as_str(), r["submitted_by_name"].as_str()), (Some("user_alice"), Some("Alice Example")), "{r}");
+    }
+    let (_, t1) = rest.call("GET", "/api/v1/runs/t1", None, &[]).await;
+    assert_eq!(t1["submitted_by_name"], "Alice Example", "{t1}");
+    let (_, ranked) = rest.call("POST", "/api/v1/benchmarks/bm/score", Some(&json!({"scorer_id": "jeffreys_net_bits", "model": "gemini-x"})), &[]).await;
+    let row = ranked["rankings"].as_array().unwrap().iter().find(|r| r["theory_id"] == "TH-1").unwrap_or_else(|| panic!("{ranked}"));
+    assert_eq!(row["submitters"], json!([{"id": "user_alice", "name": "Alice Example"}]), "{row}");
+    s.stop().await;
+}
