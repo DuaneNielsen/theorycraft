@@ -734,6 +734,19 @@ impl LedgerService {
         })
     }
 
+    /// The check a signed-in run write makes of its code (record_run, submit_run): `code` (its host folded in, its path
+    /// cleaned) must be on a host a run may cite and exist there, path included. None when it passes, else the refusal
+    /// those writes would answer (code_not_found, code_host_unsupported, code_host_not_allowed). For operator tools that
+    /// record code on existing runs (`backfill-run-code`), so they hold it to the same standard.
+    pub async fn check_run_code(&self, code: &CodeRef, benchmark_id: Option<&str>, theory_id: Option<&str>) -> LedgerResult<Option<Value>> {
+        let host_hint = code.host.as_deref();
+        let c = code.qualified();
+        if c.repo_commit().is_none() {
+            return Ok(Some(self.code_required(CodeUse::Run, "code_ref {repo, commit}", "it is the code the run ran", benchmark_id, theory_id)));
+        }
+        self.code_refusal(CodeUse::Run, &c.repo, Some(&c.commit), c.path.as_deref(), host_hint, (benchmark_id, theory_id)).await
+    }
+
     pub fn with_validity_rules(mut self, require_run_question: bool) -> Self {
         self.require_run_question = require_run_question;
         self.enforce_validity = true;

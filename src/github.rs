@@ -179,10 +179,14 @@ pub fn parse_repo_with(repo: &str, known_hosts: &[String]) -> RepoRef {
 
 /// The GitHub REST API: `GET /repos/{owner}/{name}` for a repo, `GET /repos/{owner}/{name}/commits/{sha}` for a
 /// commit. 200 is found; 404 and 422 are not found; anything else (rate limit, outage) is an error, never a pass.
+/// An operator tool that makes many checks in a row (`backfill-run-code`) turns on [`GitHub::wait_on_rate_limit`]:
+/// a rate-limited answer then waits for the limit to reset and asks again. The server never waits.
 pub struct GitHub {
     client: reqwest::Client,
     api: String,
     token: Option<String>,
+    /// The longest single wait for a rate limit to reset; None (the server's default) never waits.
+    rate_limit_wait: Option<Duration>,
 }
 
 impl GitHub {
@@ -193,8 +197,51 @@ impl GitHub {
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| LedgerError::Internal(format!("GitHub client: {e}")))?;
-        Ok(Self { client, api: api.trim_end_matches('/').to_string(), token: token.filter(|t| !t.trim().is_empty()) })
+        Ok(Self { client, api: api.trim_end_matches('/').to_string(), token: token.filter(|t| !t.trim().is_empty()), rate_limit_wait: None })
     }
+
+    /// Wait (up to `max` per wait) when GitHub answers 403 or 429 for a rate limit (`x-ratelimit-remaining: 0` or
+    /// `retry-after`), then ask again, instead of failing the check. Each wait is reported on stderr.
+    pub fn wait_on_rate_limit(mut self, max: Duration) -> Self {
+        self.rate_limit_wait = Some(max);
+        self
+    }
+
+    /// GETs `url` and answers its status, waiting out rate limits when [`GitHub::wait_on_rate_limit`] is on.
+    async fn status(&self, url: &str, accept: &str, what: &str) -> LedgerResult<u16> {
+        loop {
+            let mut rq = self.client.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
+            if let Some(t) = &self.token {
+                rq = rq.bearer_auth(t);
+            }
+            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("GitHub check of {what} failed: {e}")))?;
+            let status = resp.status().as_u16();
+            if let (Some(max), 403 | 429) = (self.rate_limit_wait, status) {
+                if let Some(wait) = rate_limit_wait(resp.headers()) {
+                    let wait = wait.min(max);
+                    eprintln!("GitHub rate limit reached (checking {what}): waiting {}s for it to reset", wait.as_secs());
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
+            }
+            return Ok(status);
+        }
+    }
+}
+
+/// How long a rate-limited GitHub answer asks to wait: `retry-after` seconds, or until `x-ratelimit-reset` (epoch
+/// seconds) when `x-ratelimit-remaining` is 0, plus a second. None when the answer is not a rate limit (a 403 for a
+/// private repo, say).
+pub fn rate_limit_wait(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let num = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+    if let Some(s) = num("retry-after") {
+        return Some(Duration::from_secs(s + 1));
+    }
+    if num("x-ratelimit-remaining") != Some(0) {
+        return None;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Some(Duration::from_secs(num("x-ratelimit-reset").map_or(60, |reset| reset.saturating_sub(now)) + 1))
 }
 
 impl CodeHost for GitHub {
@@ -204,12 +251,7 @@ impl CodeHost for GitHub {
                 Some(c) => format!("{}/repos/{repo}/commits/{c}", self.api),
                 None => format!("{}/repos/{repo}", self.api),
             };
-            let mut rq = self.client.get(url).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
-            if let Some(t) = &self.token {
-                rq = rq.bearer_auth(t);
-            }
-            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("GitHub check of {repo} failed: {e}")))?;
-            match resp.status().as_u16() {
+            match self.status(&url, "application/vnd.github+json", repo).await? {
                 200 => Ok(true),
                 404 | 422 => Ok(false),
                 s => Err(LedgerError::Internal(format!("GitHub check of {repo} answered HTTP {s}"))),
@@ -221,16 +263,53 @@ impl CodeHost for GitHub {
     fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
         Box::pin(async move {
             let url = format!("{}/repos/{repo}/contents/{}?ref={}", self.api, encode_code_path(path), encode_project_path(commit));
-            let mut rq = self.client.get(url).header("Accept", "application/vnd.github.object+json").header("X-GitHub-Api-Version", "2022-11-28");
-            if let Some(t) = &self.token {
-                rq = rq.bearer_auth(t);
-            }
-            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("GitHub check of {repo}/{path} failed: {e}")))?;
-            match resp.status().as_u16() {
+            let what = format!("{repo}/{path}");
+            match self.status(&url, "application/vnd.github.object+json", &what).await? {
                 200 => Ok(true),
                 404 | 422 => Ok(false),
                 s => Err(LedgerError::Internal(format!("GitHub check of {repo}/{path} answered HTTP {s}"))),
             }
+        })
+    }
+}
+
+/// A code host whose answers are remembered for the life of the value: each (repo, commit) and (repo, commit, path) is
+/// asked once. For an operator tool checking many references that share commits (`backfill-run-code`); errors are not
+/// remembered, so the next ask tries again.
+pub struct CachedCodeHost {
+    inner: std::sync::Arc<dyn CodeHost>,
+    repos: std::sync::Mutex<std::collections::HashMap<(String, Option<String>), bool>>,
+    paths: std::sync::Mutex<std::collections::HashMap<(String, String, String), bool>>,
+}
+
+impl CachedCodeHost {
+    pub fn new(inner: std::sync::Arc<dyn CodeHost>) -> Self {
+        Self { inner, repos: Default::default(), paths: Default::default() }
+    }
+}
+
+impl CodeHost for CachedCodeHost {
+    fn exists<'a>(&'a self, repo: &'a str, commit: Option<&'a str>) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let key = (repo.to_string(), commit.map(str::to_owned));
+            if let Some(&found) = self.repos.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+                return Ok(found);
+            }
+            let found = self.inner.exists(repo, commit).await?;
+            self.repos.lock().unwrap_or_else(|e| e.into_inner()).insert(key, found);
+            Ok(found)
+        })
+    }
+
+    fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let key = (repo.to_string(), commit.to_string(), path.to_string());
+            if let Some(&found) = self.paths.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+                return Ok(found);
+            }
+            let found = self.inner.path_exists(repo, commit, path).await?;
+            self.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(key, found);
+            Ok(found)
         })
     }
 }
@@ -324,6 +403,23 @@ impl CodeHost for GitLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_limited_answer_names_its_wait_and_a_plain_403_does_not() {
+        let h = |pairs: &[(&'static str, &str)]| {
+            let mut m = reqwest::header::HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(*k, v.parse().unwrap());
+            }
+            m
+        };
+        assert_eq!(rate_limit_wait(&h(&[("retry-after", "30")])), Some(Duration::from_secs(31)));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let w = rate_limit_wait(&h(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", &(now + 100).to_string())])).unwrap();
+        assert!((99..=102).contains(&w.as_secs()), "{w:?}");
+        assert_eq!(rate_limit_wait(&h(&[("x-ratelimit-remaining", "12")])), None);
+        assert_eq!(rate_limit_wait(&h(&[])), None);
+    }
 
     #[test]
     fn repo_references() {

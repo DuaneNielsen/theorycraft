@@ -705,6 +705,30 @@ impl LedgerDb {
         Ok(Self { db, backend })
     }
 
+    /// The ledger on an open database as it is, writing nothing: no migration, no normalisation. For operator tools
+    /// (`backfill-run-code`) that must not change a ledger they only read in a dry run. Refuses a ledger whose migration
+    /// journal is behind `MIGRATIONS` (start the current server on it once, which migrates it, then run the tool).
+    pub fn open_existing(db: Db) -> LedgerResult<Self> {
+        // MIGRATIONS is numbered 1..=len with no gaps
+        let latest = MIGRATIONS.len() as i64;
+        let at: Option<i64> = db
+            .query_optional("SELECT MAX(version) FROM emcp_migrations", &[])
+            .ok()
+            .flatten()
+            .and_then(|r| r.get::<Option<i64>>(0).ok().flatten());
+        match at {
+            Some(v) if v >= latest => {}
+            v => {
+                return Err(LedgerError::BadRequest(format!(
+                    "the ledger's schema is at migration {} of {latest}: start the current emcp-ledger-v2 on it once (it migrates at start), then run this again",
+                    v.map_or_else(|| "none".to_string(), |v| v.to_string())
+                )));
+            }
+        }
+        let backend = if db.query("SELECT table_name FROM information_schema.tables LIMIT 1", &[]).is_ok() { "postgres" } else { "sqlite" };
+        Ok(Self { db, backend })
+    }
+
     /// Opens the ledger on the framework's database handle (`StartContext::open_db`). `legacy_owner` is the subject that owns
     /// the rows written before multi-user (see `backfill_multi_user`).
     pub fn open_app(db: Db, legacy_owner: &str) -> LedgerResult<Self> {
@@ -791,6 +815,22 @@ impl LedgerDb {
                 args![code.repo.trim(), code.commit.trim(), code.path.as_deref(), run_id],
             )?;
             Ok(())
+        })
+    }
+
+    /// Records code on runs that have none (the operator backfill, `backfill-run-code`), all in one transaction: each
+    /// (run_id, code) sets the run's code only while its code_repo is NULL, so code recorded meanwhile is never
+    /// replaced. Returns how many runs were set.
+    pub fn set_missing_run_code(&self, codes: &[(String, crate::models::CodeRef)]) -> LedgerResult<usize> {
+        self.tx(|tx| {
+            let mut n = 0usize;
+            for (run_id, code) in codes {
+                n += tx.execute(
+                    "UPDATE runs SET code_repo = ?, code_commit = ?, code_path = ? WHERE run_id = ? AND code_repo IS NULL",
+                    args![code.repo.trim(), code.commit.trim(), code.path.as_deref(), run_id.as_str()],
+                )? as usize;
+            }
+            Ok(n)
         })
     }
 

@@ -133,3 +133,34 @@ app:
 
 Tests: `tests/run_code_required.rs` (the service, stub hosts) and `tests/v2_run_code.rs` (REST and MCP, a JWT and a
 runner token, against a loopback mock of GitHub's API).
+
+## Backfilling code on existing runs (operator)
+
+No API sets code on an existing run: a run's code is recorded only when the run is written. Runs written before
+multi-user cite none. An operator backfills them from a mapping file on the ledger's host, like a migration:
+
+```bash
+emcp-ledger-v2 backfill-run-code --config <server yaml> --csv run-backfill.csv            # dry run: writes nothing
+emcp-ledger-v2 backfill-run-code --config <server yaml> --csv run-backfill.csv --apply    # back up the ledger first
+```
+
+- The CSV has a header and the columns `run_id,repo,commit,path,status,reason` (others, such as `note`, are ignored).
+  Only rows with status `clean` are backfilled; every other row is counted by its reason and never touched.
+- The ledger is the one the configuration names: `app.db_file` on SQLite (it must exist), or `storage.backend:
+  postgres` with `EMCP_LEDGER__STORAGE__URL` set. The tool opens it as it is, without migrating it; a ledger whose
+  schema is behind the binary is refused (start the server on it once first).
+- For each clean row: the run must exist (else it is listed under missing runs); a run that already has code is left
+  alone (skipped-existing); the repo, commit and path are checked exactly as `record_run` checks a code_ref (the
+  configured hosts and `app.run_code_hosts`; refusals as above), and a failed check is listed with its run id and the
+  refusal, the run untouched. With `--apply` the checked code is set, `--batch-size` runs (default 100) per
+  transaction, and only on runs that still have none, so code recorded meanwhile is never replaced.
+- Checks are cached: each (repo, commit) and (repo, commit, path) is asked once, so 686 rows sharing 40 commits and 53
+  paths make 93 GitHub calls. A public GitHub repo needs no token, but unauthenticated GitHub allows 60 calls an hour:
+  when it answers with a rate limit the tool waits for the reset (it says so on stderr) and carries on.
+  `app.github_token` raises the limit.
+- The summary: would set / set, skipped-existing, failed-check (run ids and why), missing runs, unmapped by reason.
+  Exit 0 when nothing failed, 1 when a check failed or a run is missing, 2 on a usage, configuration or database error.
+  Running it again is safe: runs already set are skipped.
+
+Tests: `tests/backfill_run_code.rs` (a stub host and the binary against a loopback mock of GitHub's API; SQLite and the
+nextest pg profile).
