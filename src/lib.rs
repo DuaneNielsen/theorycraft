@@ -5,6 +5,7 @@ pub mod inference;
 pub mod mcp;
 pub mod models;
 pub mod parity;
+pub mod pooled_lift;
 mod question_answer;
 pub mod rest;
 mod saturation;

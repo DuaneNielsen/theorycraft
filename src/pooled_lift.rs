@@ -1,0 +1,289 @@
+//! The pooled logit lift of a research question: one service function behind both the Questions view
+//! of the viewer and the MCP tool `question_answer`, so the two can never disagree on the numbers or on which theory
+//! leads.
+//!
+//! This is a port of the viewer's own pooling (`metaPoolLogitLift` and the study and ordering code of
+//! `renderQuestionsView` in ui/app.js as of ab13513354ac), kept arithmetically identical: the same clamps, floors,
+//! summation order and constants, so the figures match what the view showed when it computed them in the browser.
+//!
+//! - **Study**: one (benchmark, model) cell of one theory, on an active benchmark scored with log_gap_score, with at
+//!   least one treatment and one control value. Its lift is the difference of the mean logits (each score clamped to
+//!   [0.005, 0.995]); its variance is varT/nT + varC/nC with each sample variance floored at 0.04, and a single
+//!   treatment run borrowing the control variance.
+//! - **Pooling**: DerSimonian-Laird random effects over the studies (w_j = 1 / (v_j + tau²)), CI90 = delta ± 1.6449·se,
+//!   I² from Cochran's Q. Verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE from the CI, or NEEDS_RUNS when no study has
+//!   two treatment runs.
+//! - **Lead ordering**: the pooled lift (a theory with no powered study 500 below any powered one, a theory with no
+//!   study last), then the midpoint of the treatment score range, then the question's theory order. The lead is the
+//!   first theory with a pooled lift.
+//!
+//! Benchmarks are taken hardest first (lowest control median over the models), then by id; the models of a benchmark
+//! are every model with runs on it, sorted. That order only decides the summation order and the order of the studies.
+use std::cmp::Ordering;
+
+use serde_json::{Value, json};
+
+use crate::models::{LedgerError, LedgerResult};
+use crate::service::LedgerService;
+
+/// The scorer whose 0..1 progress score the lift is computed on (the viewer pools no other).
+pub const LIFT_SCORER: &str = "log_gap_score";
+/// The z of a two-sided 90% interval, as the viewer writes it.
+const Z90: f64 = 1.6449;
+/// The floor of a study arm's logit variance.
+const VAR_FLOOR: f64 = 0.04;
+
+/// One benchmark of a question, with its ranking (as `score_runs` returns it) for each model.
+#[derive(Debug, Clone)]
+pub struct BenchInput {
+    pub benchmark_id: String,
+    /// Scored with log_gap_score (the benchmark has it registered).
+    pub is_log_gap: bool,
+    /// status == active (quarantined and saturated benchmarks pool nothing).
+    pub active: bool,
+    /// (model, ranking) in the order the studies are taken; None where the ranking could not be computed.
+    pub rankings: Vec<(String, Option<Value>)>,
+}
+
+/// One study (benchmark x model) of one theory.
+#[derive(Debug, Clone)]
+pub struct Study {
+    pub benchmark_id: String,
+    pub model: String,
+    pub delta: f64,
+    pub variance: f64,
+    pub n: usize,
+}
+
+/// The DerSimonian-Laird pooled result.
+#[derive(Debug, Clone)]
+pub struct Pooled {
+    pub k: usize,
+    pub delta: f64,
+    pub se: f64,
+    pub ci90: [f64; 2],
+    pub tau2: f64,
+    pub i2_pct: f64,
+    pub verdict: &'static str,
+    pub weights_pct: Vec<f64>,
+}
+
+pub fn logit_clamped(s: f64) -> f64 {
+    let p = s.clamp(0.005, 0.995);
+    (p / (1.0 - p)).ln()
+}
+
+fn sum(xs: impl Iterator<Item = f64>) -> f64 {
+    xs.fold(0.0, |a, b| a + b)
+}
+
+/// The sample variance (n - 1); 0 under two values.
+pub fn sample_var(xs: &[f64]) -> f64 {
+    if xs.len() < 2 {
+        return 0.0;
+    }
+    let m = sum(xs.iter().copied()) / xs.len() as f64;
+    sum(xs.iter().map(|b| (b - m).powi(2))) / (xs.len() - 1) as f64
+}
+
+/// The logit lift and its variance of treatment `t` over control `c` (both non-empty, 0..1 scores).
+pub fn study_lift(c: &[f64], t: &[f64]) -> (f64, f64) {
+    let c_logits: Vec<f64> = c.iter().map(|v| logit_clamped(*v)).collect();
+    let t_logits: Vec<f64> = t.iter().map(|v| logit_clamped(*v)).collect();
+    let c_mean = sum(c_logits.iter().copied()) / c_logits.len() as f64;
+    let t_mean = sum(t_logits.iter().copied()) / t_logits.len() as f64;
+    let var_c = sample_var(&c_logits).max(VAR_FLOOR);
+    let var_t = if t_logits.len() >= 2 { sample_var(&t_logits).max(VAR_FLOOR) } else { var_c };
+    (t_mean - c_mean, var_t / t_logits.len() as f64 + var_c / c_logits.len() as f64)
+}
+
+/// DerSimonian-Laird random-effects pooling of `studies` (None when there are none).
+pub fn meta_pool(studies: &[Study]) -> Option<Pooled> {
+    if studies.is_empty() {
+        return None;
+    }
+    let k = studies.len();
+    let w_fe: Vec<f64> = studies.iter().map(|s| 1.0 / s.variance).collect();
+    let sum_w = sum(w_fe.iter().copied());
+    let sum_w2 = sum(w_fe.iter().map(|w| w * w));
+    let delta_fe = sum(studies.iter().zip(&w_fe).map(|(s, w)| w * s.delta)) / sum_w;
+    let (mut tau2, mut i2_pct) = (0.0, 0.0);
+    if k >= 2 {
+        let q = sum(studies.iter().zip(&w_fe).map(|(s, w)| w * (s.delta - delta_fe).powi(2)));
+        let df = (k - 1) as f64;
+        let c_denom = sum_w - sum_w2 / sum_w;
+        tau2 = if c_denom > 1e-12 { ((q - df) / c_denom).max(0.0) } else { 0.0 };
+        i2_pct = if q > 1e-9 { (((q - df) / q) * 100.0).max(0.0) } else { 0.0 };
+    }
+    let w_re: Vec<f64> = studies.iter().map(|s| 1.0 / (s.variance + tau2)).collect();
+    let sum_w_re = sum(w_re.iter().copied());
+    let delta = sum(studies.iter().zip(&w_re).map(|(s, w)| w * s.delta)) / sum_w_re;
+    let se = (1.0 / sum_w_re).sqrt();
+    let (lo, hi) = (delta - Z90 * se, delta + Z90 * se);
+    let verdict = if lo > 0.0 { "SIGNIFICANT_GAIN" } else if hi < 0.0 { "SIGNIFICANT_HARM" } else { "NOISE" };
+    let weights_pct = w_re.iter().map(|w| (w / sum_w_re) * 100.0).collect();
+    Some(Pooled { k, delta, se, ci90: [lo, hi], tau2, i2_pct, verdict, weights_pct })
+}
+
+fn median(vals: &[f64]) -> Option<f64> {
+    if vals.is_empty() {
+        return None;
+    }
+    let mut s = vals.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let m = s.len() / 2;
+    Some(if s.len() % 2 == 1 { s[m] } else { 0.5 * (s[m - 1] + s[m]) })
+}
+
+fn nums(v: &Value) -> Vec<f64> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect()
+}
+
+/// A benchmark's difficulty: the lowest control median over its models (infinite with no controls).
+fn hardest_control(b: &BenchInput) -> f64 {
+    let mut hardest = f64::INFINITY;
+    for (_, r) in &b.rankings {
+        let Some(r) = r else { continue };
+        if r["control_n"].as_u64().unwrap_or(0) == 0 {
+            continue;
+        }
+        let c_med = r["control_median"].as_f64().or_else(|| median(&nums(&r["control_values"])));
+        if let Some(m) = c_med.filter(|m| m.is_finite())
+            && m < hardest
+        {
+            hardest = m;
+        }
+    }
+    hardest
+}
+
+/// The pooled lift of every theory of one question, in lead order. Pure: `benches` carries the rankings.
+pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
+    let mut order: Vec<(f64, &BenchInput)> = benches.iter().map(|b| (hardest_control(b), b)).collect();
+    order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal).then_with(|| a.1.benchmark_id.cmp(&b.1.benchmark_id)));
+
+    struct Row {
+        tid: String,
+        studies: Vec<Study>,
+        pooled: Option<Pooled>,
+        powered: bool,
+        sort_score: f64,
+        agg: Option<(f64, f64)>,
+        mid: f64,
+    }
+    let mut rows: Vec<Row> = theory_ids
+        .iter()
+        .map(|tid| {
+            let mut studies = Vec::new();
+            let (mut mins, mut maxs) = (Vec::new(), Vec::new());
+            for (_, b) in &order {
+                for (model, r) in &b.rankings {
+                    let Some(r) = r else { continue };
+                    let Some(row) = r["rankings"].as_array().and_then(|a| a.iter().find(|x| x["theory_id"] == tid.as_str())) else {
+                        continue;
+                    };
+                    let vals = nums(&row["treatment_values"]);
+                    let ctrl = nums(&r["control_values"]);
+                    if b.is_log_gap && !vals.is_empty() && !ctrl.is_empty() && b.active {
+                        mins.push(vals.iter().copied().fold(f64::INFINITY, f64::min));
+                        maxs.push(vals.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+                        let (delta, variance) = study_lift(&ctrl, &vals);
+                        studies.push(Study { benchmark_id: b.benchmark_id.clone(), model: model.clone(), delta, variance, n: vals.len() });
+                    }
+                }
+            }
+            let mut pooled = meta_pool(&studies);
+            let powered = studies.iter().any(|s| s.n >= 2);
+            if let Some(p) = pooled.as_mut()
+                && !powered
+            {
+                p.verdict = "NEEDS_RUNS";
+            }
+            let sort_score = match &pooled {
+                Some(p) if powered => p.delta,
+                Some(p) => -500.0 + p.delta,
+                None => -999.0,
+            };
+            let agg = (!mins.is_empty()).then(|| {
+                (mins.iter().copied().fold(f64::INFINITY, f64::min), maxs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+            });
+            let mid = agg.map_or(-1.0, |(lo, hi)| 0.5 * (lo + hi));
+            Row { tid: tid.clone(), studies, pooled, powered, sort_score, agg, mid }
+        })
+        .collect();
+    // Stable, like Array.prototype.sort: ties keep the question's theory order.
+    rows.sort_by(|a, b| {
+        b.sort_score.partial_cmp(&a.sort_score).unwrap_or(Ordering::Equal).then_with(|| b.mid.partial_cmp(&a.mid).unwrap_or(Ordering::Equal))
+    });
+
+    let lead = rows.iter().find(|r| r.pooled.is_some()).map(|r| r.tid.clone());
+    let theories: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let studies: Vec<Value> = r
+                .studies
+                .iter()
+                .enumerate()
+                .map(|(j, s)| {
+                    json!({
+                        "benchmark_id": s.benchmark_id, "model": s.model, "delta": s.delta, "variance": s.variance, "n": s.n,
+                        "weight_pct": r.pooled.as_ref().map(|p| p.weights_pct[j]),
+                    })
+                })
+                .collect();
+            json!({
+                "theory_id": r.tid,
+                "rank": i + 1,
+                "pooled": r.pooled.as_ref().map(|p| json!({
+                    "k": p.k, "delta": p.delta, "se": p.se, "ci90": p.ci90, "tau2": p.tau2, "i2_pct": p.i2_pct, "verdict": p.verdict,
+                })),
+                "has_powered_study": r.powered,
+                "sort_score": r.sort_score,
+                "treatment_min": r.agg.map(|a| a.0),
+                "treatment_max": r.agg.map(|a| a.1),
+                "treatment_mid": r.mid,
+                "studies": studies,
+            })
+        })
+        .collect();
+    json!({
+        "benchmark_order": order.iter().map(|(d, b)| json!({"benchmark_id": b.benchmark_id, "control_median_hardest": d.is_finite().then_some(*d)})).collect::<Vec<_>>(),
+        "lead": lead,
+        "theories": theories,
+    })
+}
+
+impl LedgerService {
+    /// The pooled logit lift of every theory of one question, in lead order (module doc). `certified_only` narrows the runs and
+    /// controls to the certified ones, as the viewer's certified-only toggle does.
+    pub async fn question_pooled_lift(&self, question_id: &str, certified_only: bool) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if !self.db.list_questions(None)?.iter().any(|q| q.question_id == qid) {
+            return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
+        }
+        let theory_ids = self.db.list_question_theories(&qid)?;
+        let mut benches = Vec::new();
+        for bid in self.db.list_question_benchmarks(&qid)? {
+            let Some(b) = self.db.get_benchmark(&bid)? else { continue };
+            let is_log_gap = self.db.get_scorer(&bid, LIFT_SCORER)?.is_some();
+            let active = b.status == "active";
+            // Only an active log-gap benchmark yields studies; leaving the others out does not change the order of the rest.
+            if !(is_log_gap && active) {
+                continue;
+            }
+            let mut rankings = Vec::new();
+            for model in self.models_with_data(std::slice::from_ref(&bid))? {
+                let r = self.rank_benchmark_filtered(&bid, Some(LIFT_SCORER), &model, None, certified_only).await.ok();
+                rankings.push((model, r.and_then(|r| serde_json::to_value(&r).ok())));
+            }
+            benches.push(BenchInput { benchmark_id: bid, is_log_gap, active, rankings });
+        }
+        let mut out = pool_question(&benches, &theory_ids);
+        out["question_id"] = json!(qid);
+        out["certified_only"] = json!(certified_only);
+        out["scorer_id"] = json!(LIFT_SCORER);
+        out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+        Ok(out)
+    }
+}

@@ -114,6 +114,12 @@ pub struct QuestionAnswerIn {
     pub question_id: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct QuestionPooledLiftIn {
+    pub question_id: String,
+    /// Only the runs and controls the benchmark's owner certified (the viewer's certified-only toggle).
+    pub certified_only: Option<bool>,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct TopIn {
     pub model: Option<String>,
     /// Narrow to one question: its linked benchmarks and its theories.
@@ -457,8 +463,10 @@ async_handler!(QuestionLeaderboard, "question_leaderboard", "A question's leader
     |s, i| s.question_leaderboard(&i.question_id, &i.benchmark_id, i.certified_only == Some(true)));
 sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories.", OK, StatusIn,
     |s, i| s.list_questions(i.status.as_deref()));
-async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories with their pooled verdict (Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
+async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
     |s, i| s.question_answer(i.question_id.as_deref()));
+async_handler!(QuestionPooledLift, "question_pooled_lift", "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift.", OK, QuestionPooledLiftIn,
+    |s, i| s.question_pooled_lift(&i.question_id, i.certified_only == Some(true)));
 sync_handler!(write CreateQuestion, "create_question", "Create a research question. The caller owns it; an existing question_id is refused with already_owned.", CREATED, CreateQuestionReq,
     |s, c, i| s.create_question_as(i, c));
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
@@ -565,6 +573,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
         .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
         .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
+        .both(QuestionPooledLift(s()), Method::GET, "/api/v1/questions/{question_id}/pooled-lift")
         .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
         .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
         .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")

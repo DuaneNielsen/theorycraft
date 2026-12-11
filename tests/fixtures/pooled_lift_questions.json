@@ -1,0 +1,340 @@
+{
+  "_doc": "Fixture questions for the pooled logit lift. Each question lists its models (the order studies are taken in, like the viewer's MODELS), its theories (the question's theory order) and its benchmarks, each with is_log_gap, active and a score_runs ranking per model (null: the ranking could not be computed). tests/pooled_lift_expected.cjs runs the viewer's own code (ui/app.js at ab13513354ac) on this file and writes tests/fixtures/pooled_lift_expected.json; tests/pooled_lift_viewer.rs checks the ledger's port against it.",
+  "questions": [
+    {
+      "question_id": "QF1",
+      "models": [
+        "m-alpha",
+        "m-beta",
+        "m-gamma"
+      ],
+      "theory_ids": [
+        "TH-A",
+        "TH-B",
+        "TH-C",
+        "TH-D",
+        "TH-E"
+      ],
+      "benchmarks": [
+        {
+          "benchmark_id": "bm-easy",
+          "is_log_gap": true,
+          "active": true,
+          "rankings": {
+            "m-alpha": {
+              "control_n": 4,
+              "control_median": 0.7,
+              "control_values": [
+                0.62,
+                0.68,
+                0.72,
+                0.75
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-A",
+                  "treatment_values": [
+                    0.81,
+                    0.86,
+                    0.9
+                  ],
+                  "n_treatment": 3,
+                  "verdict": "SIGNIFICANT_GAIN"
+                },
+                {
+                  "theory_id": "TH-B",
+                  "treatment_values": [
+                    0.66,
+                    0.71
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "NOISE"
+                },
+                {
+                  "theory_id": "TH-C",
+                  "treatment_values": [
+                    0.55
+                  ],
+                  "n_treatment": 1,
+                  "verdict": "NEEDS_RUNS"
+                }
+              ]
+            },
+            "m-beta": {
+              "control_n": 3,
+              "control_median": 0.5,
+              "control_values": [
+                0.4,
+                0.5,
+                0.58
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-A",
+                  "treatment_values": [
+                    0.52,
+                    0.61,
+                    0.66,
+                    0.7
+                  ],
+                  "n_treatment": 4,
+                  "verdict": "NOISE"
+                },
+                {
+                  "theory_id": "TH-B",
+                  "treatment_values": [
+                    0.3,
+                    0.35,
+                    0.33
+                  ],
+                  "n_treatment": 3,
+                  "verdict": "SIGNIFICANT_HARM"
+                }
+              ]
+            },
+            "m-gamma": null
+          }
+        },
+        {
+          "benchmark_id": "bm-hard",
+          "is_log_gap": true,
+          "active": true,
+          "rankings": {
+            "m-alpha": {
+              "control_n": 5,
+              "control_median": 0.02,
+              "control_values": [
+                0,
+                0.01,
+                0.02,
+                0.02,
+                0.05
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-A",
+                  "treatment_values": [
+                    0.04,
+                    0.09
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "NOISE"
+                },
+                {
+                  "theory_id": "TH-B",
+                  "treatment_values": [
+                    0,
+                    0,
+                    0.01
+                  ],
+                  "n_treatment": 3,
+                  "verdict": "NOISE"
+                },
+                {
+                  "theory_id": "TH-E",
+                  "treatment_values": [
+                    1
+                  ],
+                  "n_treatment": 1,
+                  "verdict": "NEEDS_RUNS"
+                }
+              ]
+            },
+            "m-gamma": {
+              "control_n": 2,
+              "control_median": 0.1,
+              "control_values": [
+                0.1,
+                0.1
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-A",
+                  "treatment_values": [
+                    0.1,
+                    0.1,
+                    0.1
+                  ],
+                  "n_treatment": 3,
+                  "verdict": "NOISE"
+                },
+                {
+                  "theory_id": "TH-C",
+                  "treatment_values": [
+                    0.2
+                  ],
+                  "n_treatment": 1,
+                  "verdict": "NEEDS_RUNS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "benchmark_id": "bm-saturated",
+          "is_log_gap": true,
+          "active": false,
+          "rankings": {
+            "m-alpha": {
+              "control_n": 2,
+              "control_median": 0.99,
+              "control_values": [
+                0.98,
+                1
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-A",
+                  "treatment_values": [
+                    0.1,
+                    0.2
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "SIGNIFICANT_HARM"
+                },
+                {
+                  "theory_id": "TH-D",
+                  "treatment_values": [
+                    0.5,
+                    0.6
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "SIGNIFICANT_HARM"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "benchmark_id": "bm-raw",
+          "is_log_gap": false,
+          "active": true,
+          "rankings": {
+            "m-beta": {
+              "control_n": 2,
+              "control_median": 3.5,
+              "control_values": [
+                3,
+                4
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-D",
+                  "treatment_values": [
+                    9,
+                    9.5
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "SIGNIFICANT_GAIN"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "question_id": "QF2",
+      "models": [
+        "m-alpha",
+        "m-beta"
+      ],
+      "theory_ids": [
+        "TH-X",
+        "TH-Y",
+        "TH-Z"
+      ],
+      "benchmarks": [
+        {
+          "benchmark_id": "bm-one",
+          "is_log_gap": true,
+          "active": true,
+          "rankings": {
+            "m-alpha": {
+              "control_n": 3,
+              "control_median": 0.3,
+              "control_values": [
+                0.25,
+                0.3,
+                0.31
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-X",
+                  "treatment_values": [
+                    0.31
+                  ],
+                  "n_treatment": 1,
+                  "verdict": "NEEDS_RUNS"
+                },
+                {
+                  "theory_id": "TH-Y",
+                  "treatment_values": [
+                    0.29
+                  ],
+                  "n_treatment": 1,
+                  "verdict": "NEEDS_RUNS"
+                },
+                {
+                  "theory_id": "TH-Z",
+                  "treatment_values": [
+                    0.2,
+                    0.22,
+                    0.24,
+                    0.21
+                  ],
+                  "n_treatment": 4,
+                  "verdict": "SIGNIFICANT_HARM"
+                }
+              ]
+            },
+            "m-beta": {
+              "control_n": 0,
+              "control_median": null,
+              "control_values": [],
+              "rankings": [
+                {
+                  "theory_id": "TH-X",
+                  "treatment_values": [
+                    0.9,
+                    0.95
+                  ],
+                  "n_treatment": 2,
+                  "verdict": "NEEDS_RUNS"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "benchmark_id": "bm-two",
+          "is_log_gap": true,
+          "active": true,
+          "rankings": {
+            "m-alpha": {
+              "control_n": 3,
+              "control_median": 0.3,
+              "control_values": [
+                0.3,
+                0.35,
+                0.28
+              ],
+              "rankings": [
+                {
+                  "theory_id": "TH-Y",
+                  "treatment_values": [
+                    0.6,
+                    0.64,
+                    0.7
+                  ],
+                  "n_treatment": 3,
+                  "verdict": "SIGNIFICANT_GAIN"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

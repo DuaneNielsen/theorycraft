@@ -1,0 +1,77 @@
+// The Questions view renders the ledger's pooled logit lift: the meta lift, CI90, I², verdict, each study's lift
+// and weight and the theory order come from GET /api/v1/questions/{id}/pooled-lift (the service function question_answer
+// uses too); the viewer computes none of them. Run: node tests/pooled_lift_view.cjs (tests/pooled_lift_viewer.rs runs it
+// under cargo test).
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const elements = {};
+const el = (id) => (elements[id] ||= { id, innerHTML: '', textContent: '', value: '', querySelector: () => null, classList: { add() {}, remove() {}, toggle() {} } });
+const calls = [];
+// A ranking the viewer could pool itself: if it still did, the lift would be about +1.39 logit, not the server's +0.43.
+const ranking = { control_n: 3, control_values: [0.2, 0.25, 0.3], control_median: 0.25, rankings: [
+  { theory_id: 'TH-1', treatment_values: [0.5, 0.55], treatment_median: 0.525, n_treatment: 2, verdict: 'SIGNIFICANT_GAIN' },
+  { theory_id: 'TH-2', treatment_values: [0.6, 0.65], treatment_median: 0.625, n_treatment: 2, verdict: 'SIGNIFICANT_GAIN' },
+] };
+const lift = { question_id: 'Q1', lead: 'TH-2', theories: [
+  { theory_id: 'TH-2', rank: 1, pooled: { k: 1, delta: 0.4321, se: 0.2, ci90: [0.1111, 0.7531], tau2: 0, i2_pct: 42.4, verdict: 'SIGNIFICANT_GAIN' },
+    has_powered_study: true, sort_score: 0.4321, treatment_min: 0.6, treatment_max: 0.65, treatment_mid: 0.625,
+    studies: [{ benchmark_id: 'bm-gap', model: 'gemini-4-hydrogen-medium', delta: 1.2345, variance: 0.05, n: 2, weight_pct: 63.2 }] },
+  { theory_id: 'TH-1', rank: 2, pooled: { k: 1, delta: -0.25, se: 0.1, ci90: [-0.41, -0.09], tau2: 0, i2_pct: 0, verdict: 'SIGNIFICANT_HARM' },
+    has_powered_study: true, sort_score: -0.25, treatment_min: 0.5, treatment_max: 0.55, treatment_mid: 0.525,
+    studies: [{ benchmark_id: 'bm-gap', model: 'gemini-4-hydrogen-medium', delta: -0.25, variance: 0.01, n: 2, weight_pct: 100 }] },
+] };
+const ctx = vm.createContext({
+  URL,
+  URLSearchParams,
+  location: { href: 'https://theorycraft.test/' },
+  document: { addEventListener() {}, getElementById: el, querySelectorAll: () => [] },
+  fetch: async (url, opts) => {
+    calls.push(String(url));
+    const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    if (String(url).includes('/pooled-lift')) return json(lift);
+    if (String(url).endsWith('/api/v1/benchmarks/bm-gap/score')) {
+      const body = JSON.parse(opts.body);
+      return body.model === 'gemini-4-hydrogen-medium' ? json(ranking) : json({ control_n: 0, control_values: [], rankings: [] });
+    }
+    return json({});
+  },
+});
+vm.runInContext(fs.readFileSync('ui/app.js', 'utf8'), ctx);
+const run = (code) => vm.runInContext(code, ctx);
+
+(async () => {
+  assert.equal(typeof ctx.metaPoolLogitLift, 'undefined', 'the viewer no longer pools in JavaScript');
+  ctx.__state = {
+    benchmarks: [{ benchmark_id: 'bm-gap', version: 'v1', status: 'active', type: 'x', official_scorer: 'log_gap_score', scorers: [{ scorer_id: 'log_gap_score' }] }],
+    theories: [{ theory_id: 'TH-1', name: 'first theory', status: 'testing' }, { theory_id: 'TH-2', name: 'second theory', status: 'testing' }],
+    questions: [{ question_id: 'Q1', title: 'Lift', status: 'open', question: 'Which lifts?', benchmark_ids: ['bm-gap'], theory_ids: ['TH-1', 'TH-2'] }],
+  };
+  run('state.benchmarks = __state.benchmarks; state.theories = __state.theories; state.questions = __state.questions; state.lbCertifiedOnly = false');
+  await ctx.renderQuestionsView();
+  const html = el('questions-list').innerHTML;
+  assert.ok(calls.some((u) => u === '/api/v1/questions/Q1/pooled-lift'), calls.join('\n'));
+
+  // The server's order: TH-2 leads although the question lists TH-1 first.
+  const rowAt = (tid) => html.indexOf('data-toggle-q-row="Q1::' + tid + '"');
+  assert.ok(rowAt('TH-2') > 0 && rowAt('TH-1') > rowAt('TH-2'), 'TH-2 (rank 1) is rendered above TH-1');
+  // The server's pooled lift, CI90 and I² (not the +1.39 the rankings would give).
+  assert.match(html, /<strong>\+0\.43<\/strong> <span style="font-size:11px;">\[\+0\.11, \+0\.75\]<\/span>/);
+  assert.match(html, /<strong>-0\.25<\/strong>/);
+  assert.match(html, /I²=42%/);
+  // Each study's logit lift and weight are the server's.
+  assert.match(html, /\+1\.23 logit/);
+  assert.match(html, />63%</);
+  assert.ok(!/\+1\.39/.test(html), 'no figure computed in the browser');
+
+  // The certified-only toggle asks the ledger for the certified pooling.
+  calls.length = 0;
+  run('state.lbCertifiedOnly = true');
+  await ctx.renderQuestionsView();
+  assert.ok(calls.includes('/api/v1/questions/Q1/pooled-lift?certified_only=true'), calls.join('\n'));
+  console.log('pooled_lift_view: ok');
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

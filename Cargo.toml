@@ -32,6 +32,12 @@ name = "v2_mcp_read_tools"
 path = "tests/v2_mcp_read_tools.rs"
 test = false
 
+# question_answer and the Questions view agree on the pooled lift; emcp-testkit, one process per test.
+[[test]]
+name = "v2_pooled_lift"
+path = "tests/v2_pooled_lift.rs"
+test = false
+
 # Runner tokens (auth.api_tokens and the runner-token authorizer); one process per test like v2_auth.
 [[test]]
 name = "v2_runner_tokens"

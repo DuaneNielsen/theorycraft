@@ -59,6 +59,7 @@ pub fn rest_router() -> Router<Arc<LedgerService>> {
         .route("/api/v1/runs/{run_id}/evidence", patch(set_run_evidence))
         .route("/api/v1/leaderboard/top", get(top_theories))
         .route("/api/v1/questions", get(list_questions).post(create_question))
+        .route("/api/v1/questions/{id}/pooled-lift", get(question_pooled_lift))
         .route(
             "/api/v1/questions/{id}/links",
             axum::routing::put(set_question_links),
@@ -405,6 +406,20 @@ async fn list_questions(
     Query(q): Query<QuestionsQuery>,
 ) -> LedgerResult<Json<Value>> {
     Ok(Json(svc.list_questions(q.status.as_deref())?))
+}
+
+#[derive(Deserialize)]
+struct PooledLiftQuery {
+    certified_only: Option<bool>,
+}
+
+/// The Questions view's pooled logit lift (crate::pooled_lift).
+async fn question_pooled_lift(
+    State(svc): State<Arc<LedgerService>>,
+    Path(id): Path<String>,
+    Query(q): Query<PooledLiftQuery>,
+) -> LedgerResult<Json<Value>> {
+    Ok(Json(svc.question_pooled_lift(&id, q.certified_only == Some(true)).await?))
 }
 
 async fn create_question(

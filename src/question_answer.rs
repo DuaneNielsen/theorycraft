@@ -1,11 +1,13 @@
 //! `question_answer`: what is the current answer to a research question, and what evidence backs it.
 //! One read that composes the ledger's own functions, none of the statistics are recomputed here: `list_questions`
-//! (the question), `rule_advice` (each theory's pooled verdict, cells, gating), `benchmark_controls` (the control
-//! baseline) and `list_scorers` (how each benchmark is scored). This module only orders, selects and annotates.
+//! (the question), `question_pooled_lift` (the Questions view's pooled logit lift and lead order), `rule_advice` (each
+//! theory's gated Hedges g verdict, cells, gating), `benchmark_controls` (the control baseline) and `list_scorers` (how
+//! each benchmark is scored). This module only orders, selects and annotates.
 //!
-//! The pooled verdict is the server-side one: DerSimonian-Laird random effects over Hedges g (`rule_advice.pooled`).
-//! The Questions view in the viewer pools a logit lift in the browser; that figure is not a service function, so it is
-//! not repeated here.
+//! The lead and its `lift` are the Questions view's: the same service function feeds both, so an answer and
+//! the viewer agree on which theory leads and by how much. `pooled` beside it is the gated DerSimonian-Laird pooling
+//! over Hedges g (`rule_advice.pooled`), the evidence the theory rule judges. Only when no theory has a pooled lift (no
+//! active log_gap_score benchmark with runs) is the lead taken from the Hedges g ranking instead (`lead_basis`).
 use serde_json::{json, Value};
 
 use crate::models::{LedgerError, LedgerResult};
@@ -67,7 +69,7 @@ fn cell_view(c: &Value) -> Value {
     })
 }
 
-fn theory_view(rec: &crate::models::TheoryRecord, advice: &Value) -> Value {
+fn theory_view(rec: &crate::models::TheoryRecord, advice: &Value, lift: Option<&Value>) -> Value {
     json!({
         "theory_id": rec.theory_id,
         "title": rec.name,
@@ -76,6 +78,8 @@ fn theory_view(rec: &crate::models::TheoryRecord, advice: &Value) -> Value {
         "reference_url": (!rec.reference_url.is_empty()).then(|| rec.reference_url.clone()),
         "reference_citation": (!rec.reference_citation.is_empty()).then(|| rec.reference_citation.clone()),
         "implied_status": advice["implied_status"],
+        "lift": lift.map(|l| l["pooled"].clone()),
+        "lift_rank": lift.map(|l| l["rank"].clone()),
         "pooled": advice["pooled"],
         "cell_count": advice["cells"].as_array().map_or(0, Vec::len),
     })
@@ -174,18 +178,30 @@ impl LedgerService {
     async fn one_question_answer(&self, q: &Value, scorers: &Value) -> LedgerResult<Value> {
         let qid = q["question_id"].as_str().unwrap_or_default().to_string();
         let theory_ids = self.db.theories_of_question(&qid)?;
+        let lift = self.question_pooled_lift(&qid, false).await?;
+        let lift_of = |tid: &str| lift["theories"].as_array().and_then(|a| a.iter().find(|t| t["theory_id"] == tid));
         let mut ranked: Vec<(Value, Value)> = Vec::new();
         for tid in &theory_ids {
             let Some(rec) = self.db.get_theory(tid)? else { continue };
             let advice = self.rule_advice(tid).await?;
-            ranked.push((theory_view(&rec, &advice), advice));
+            ranked.push((theory_view(&rec, &advice, lift_of(tid)), advice));
         }
         ranked.sort_by(|a, b| {
             let (x, y) = (rank_key(&a.1), rank_key(&b.1));
             y.partial_cmp(&x).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0["theory_id"].as_str().cmp(&b.0["theory_id"].as_str()))
         });
+        let lead_basis = if lift["lead"].is_string() {
+            // The Questions view's order (stable: a theory the view does not list keeps its Hedges g place at the end).
+            ranked.sort_by_key(|p| p.0["lift_rank"].as_u64().unwrap_or(u64::MAX));
+            "pooled_logit_lift"
+        } else {
+            "gated_hedges_g"
+        };
         // A theory with no scored treatment cell has no evidence: it is never the lead.
-        let has_evidence = |p: &(Value, Value)| p.1["cells"].as_array().is_some_and(|c| c.iter().any(|c| c["n_treatment"].as_u64().unwrap_or(0) + c["n_treatment_ungated"].as_u64().unwrap_or(0) > 0));
+        let has_evidence = |p: &(Value, Value)| {
+            !p.0["lift"].is_null()
+                || p.1["cells"].as_array().is_some_and(|c| c.iter().any(|c| c["n_treatment"].as_u64().unwrap_or(0) + c["n_treatment_ungated"].as_u64().unwrap_or(0) > 0))
+        };
         let lead = ranked.first().filter(|p| has_evidence(p));
         let runners: Vec<Value> = ranked.iter().skip(usize::from(lead.is_some())).take(RUNNERS_UP).map(|p| p.0.clone()).collect();
 
@@ -219,6 +235,19 @@ impl LedgerService {
             })
         });
         let mut c = caveats(lead.map(|p| &p.1), runners.len(), theory_ids.len());
+        match (lead_basis, lead) {
+            ("pooled_logit_lift", Some((view, _))) => {
+                let l = &view["lift"];
+                if l["verdict"] != "SIGNIFICANT_GAIN" {
+                    c.push(json!({"code": "lift_not_significant", "detail": format!(
+                        "the lead's pooled logit lift is {} (CI90 [{}, {}], {} stud(ies)): not a significant gain over CONTROL",
+                        l["verdict"].as_str().unwrap_or("?"), l["ci90"][0], l["ci90"][1], l["k"])}));
+                }
+            }
+            ("gated_hedges_g", Some(_)) => c.push(json!({"code": "no_pooled_lift", "detail":
+                "no theory has a pooled logit lift (no active log_gap_score benchmark with runs): the lead is ranked by the gated Hedges g instead, and the Questions view shows no lead"})),
+            _ => {}
+        }
         for (view, adv) in &ranked {
             let n = adv["no_interleaved_control"].as_array().map_or(0, Vec::len);
             if n > 0 {
@@ -234,6 +263,8 @@ impl LedgerService {
             "question": q["question"],
             "status": q["status"],
             "lead": lead.map(|p| p.0.clone()),
+            "lead_basis": lead_basis,
+            "pooled_lift": lift,
             "runners_up": runners,
             "theories_considered": theory_ids.len(),
             "evidence_for_lead": evidence,

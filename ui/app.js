@@ -466,6 +466,13 @@ function populateFilterSelects() {
 
 // --- View 1: Leaderboard ---
 
+// The Questions view's pooled logit lift of one question (lead order, per-theory pooled lift and studies), computed by the
+// ledger so the view and question_answer agree. Follows the certified-only toggle like the rankings.
+async function fetchQuestionPooledLift(questionId) {
+  const certifiedOnly = state.lbCertifiedOnly === true;
+  return apiGet(`/api/v1/questions/${encodeURIComponent(questionId)}/pooled-lift${certifiedOnly ? '?certified_only=true' : ''}`);
+}
+
 async function fetchBenchmarkRanking(benchId, scorerId, model) {
   const certifiedOnly = state.lbCertifiedOnly === true;
   const key = `${benchId}::${scorerId}::${model}${certifiedOnly ? '::certified' : ''}`;
@@ -814,55 +821,6 @@ function buildLeaderboardCardHtml(bench, ranking, error, ctrlStat = null, opts =
   </article>`;
 }
 
-function logitClamped(s) {
-  const p = Math.max(0.005, Math.min(0.995, Number(s)));
-  return Math.log(p / (1 - p));
-}
-
-function sampleVarOf(xs) {
-  if (!xs || xs.length < 2) return 0;
-  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
-  return xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1);
-}
-
-/**
- * DerSimonian-Laird Random-Effects Meta-Analysis on Logit(log_gap_score) lift vs CONTROL.
- * Handles:
- *  - saturation asymmetry (logit scale penalizes failing saturated benchmarks heavily)
- *  - sample size weighting (n=1 borrows CONTROL variance; n=100 shrinks v_j but tau^2 caps dominance)
- *  - cross-benchmark pooling of consistent n=1 runs + I^2 consistency diagnostic
- */
-function metaPoolLogitLift(studies) {
-  if (!studies || studies.length === 0) return null;
-  const k = studies.length;
-  const wFe = studies.map((st) => 1 / st.variance);
-  const sumW = wFe.reduce((a, b) => a + b, 0);
-  const sumW2 = wFe.reduce((a, b) => a + b * b, 0);
-  const deltaFe = studies.reduce((acc, st, i) => acc + wFe[i] * st.delta, 0) / sumW;
-
-  let qStat = 0;
-  let tau2 = 0;
-  let i2Pct = 0;
-  if (k >= 2) {
-    qStat = studies.reduce((acc, st, i) => acc + wFe[i] * (st.delta - deltaFe) ** 2, 0);
-    const df = k - 1;
-    const cDenom = sumW - sumW2 / sumW;
-    tau2 = cDenom > 1e-12 ? Math.max(0, (qStat - df) / cDenom) : 0;
-    i2Pct = qStat > 1e-9 ? Math.max(0, ((qStat - df) / qStat) * 100) : 0;
-  }
-
-  const wRe = studies.map((st) => 1 / (st.variance + tau2));
-  const sumWRe = wRe.reduce((a, b) => a + b, 0);
-  const deltaRe = studies.reduce((acc, st, i) => acc + wRe[i] * st.delta, 0) / sumWRe;
-  const seRe = Math.sqrt(1 / sumWRe);
-  const lo = deltaRe - 1.6449 * seRe;
-  const hi = deltaRe + 1.6449 * seRe;
-  const verdict = lo > 0 ? 'SIGNIFICANT_GAIN' : hi < 0 ? 'SIGNIFICANT_HARM' : 'NOISE';
-  const weightsPct = wRe.map((w) => (w / sumWRe) * 100);
-
-  return { k, delta: deltaRe, se: seRe, ci90: [lo, hi], tau2, i2Pct, verdict, weightsPct };
-}
-
 function renderProgressRangeBarSvg(values, ctrlMed, color, width = 180) {
   const height = 22;
   const padX = 4;
@@ -1131,6 +1089,15 @@ async function renderQuestionsView() {
       }
     }
     await Promise.all(fetchJobs);
+    // The pooled logit lift of each shown question, computed by the ledger.
+    const liftByQ = {};
+    await Promise.all(
+      shownQuestions.map((q) =>
+        fetchQuestionPooledLift(q.question_id)
+          .then((d) => { liftByQ[q.question_id] = d; })
+          .catch(() => { liftByQ[q.question_id] = null; })
+      )
+    );
     const runCode = await loadRunCode();
 
     metaEl.innerHTML = state.qFocus
@@ -1143,6 +1110,8 @@ async function renderQuestionsView() {
       .map((q) => {
         const rawQBenches = q.benchmark_ids || [];
         const qTheories = q.theory_ids || [];
+        const qLift = liftByQ[q.question_id];
+        const liftTheory = (tid) => (qLift && (qLift.theories || []).find((t) => t.theory_id === tid)) || null;
 
         // Compute each benchmark's difficulty = lowest CONTROL progress (0% = hardest, 100% = easiest)
         const benchCtrlMed = {};
@@ -1229,15 +1198,17 @@ async function renderQuestionsView() {
             const tname = th ? th.name : tid;
             const tstatus = th ? th.status : 'testing';
 
-            let allMinVals = [];
-            let allMaxVals = [];
-            let countNorm = 0;
+            // The pooled logit lift, its studies and the lead order come from the ledger (GET
+            // /api/v1/questions/{id}/pooled-lift, the same service function as question_answer).
+            const lift = liftTheory(tid);
+            const studies = (lift && lift.studies) || [];
+            const studyOf = (bid, mid) => studies.find((s) => s.benchmark_id === bid && s.model === mid) || null;
+            const countNorm = studies.length;
             let nGain = 0;
             let nHarm = 0;
             let nNoise = 0;
             let nNeeds = 0;
             const theoryModelsSet = new Set();
-            const dlStudies = [];
             const detailMeta = [];
 
             for (const bid of qBenches) {
@@ -1260,36 +1231,17 @@ async function renderQuestionsView() {
                 const med = row.treatment_median !== null && row.treatment_median !== undefined ? row.treatment_median : medianOf(vals);
                 const ctrlMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(ctrlVals);
 
-                let studyIdx = null;
-                let logitDelta = null;
-                if (entry.isLogGap && vals.length > 0 && ctrlVals.length > 0 && activeQSet.has(bid)) {
-                  allMinVals.push(Math.min(...vals));
-                  allMaxVals.push(Math.max(...vals));
-                  countNorm += 1;
-
-                  const cLogits = ctrlVals.map(logitClamped);
-                  const tLogits = vals.map(logitClamped);
-                  const cMean = cLogits.reduce((a, b) => a + b, 0) / cLogits.length;
-                  const tMean = tLogits.reduce((a, b) => a + b, 0) / tLogits.length;
-                  logitDelta = tMean - cMean;
-                  const varC = Math.max(sampleVarOf(cLogits), 0.04);
-                  const varT = tLogits.length >= 2 ? Math.max(sampleVarOf(tLogits), 0.04) : varC;
-                  const vJ = varT / tLogits.length + varC / cLogits.length;
-                  studyIdx = dlStudies.length;
-                  dlStudies.push({ bid: `${bid}::${m.id}`, delta: logitDelta, variance: vJ, n: vals.length });
-                }
-                detailMeta.push({ bid, modelId: m.id, entry, ranking, row, vals, med, ctrlMed, studyIdx, logitDelta });
+                // The study's logit lift and pooled weight are the ledger's (question_pooled_lift), not computed here.
+                const study = studyOf(bid, m.id);
+                const logitDelta = study ? study.delta : null;
+                detailMeta.push({ bid, modelId: m.id, entry, ranking, row, vals, med, ctrlMed, study, logitDelta });
               }
               if (!foundAnyModelForBench) {
                 detailMeta.push({ bid, modelId: null, row: null });
               }
             }
 
-            const pooledRaw = metaPoolLogitLift(dlStudies);
-            const hasPoweredStudy = dlStudies.some((s) => (s.n || 0) >= 2);
-            const pooled = pooledRaw
-              ? { ...pooledRaw, verdict: hasPoweredStudy ? pooledRaw.verdict : 'NEEDS_RUNS' }
-              : null;
+            const pooled = lift && lift.pooled ? lift.pooled : null;
             const theoryModels = [...theoryModelsSet];
 
             // Sort drill-down rows hardest (lowest CONTROL progress) -> easiest (closest to 100%)
@@ -1307,8 +1259,8 @@ async function renderQuestionsView() {
 
             const detailRows = activeRunMeta
               .map((m) => {
-                const { bid, modelId, entry, row, vals, med, ctrlMed, studyIdx, logitDelta } = m;
-                const wPct = pooled && studyIdx !== null ? `${pooled.weightsPct[studyIdx].toFixed(0)}%` : '—';
+                const { bid, modelId, entry, row, vals, med, ctrlMed, study, logitDelta } = m;
+                const wPct = study && Number.isFinite(study.weight_pct) ? `${study.weight_pct.toFixed(0)}%` : '—';
                 const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
                 const col =
                   row.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
@@ -1350,11 +1302,12 @@ async function renderQuestionsView() {
             }
             const detailFooterHtml = detailFooters.join('');
 
-            const aggMin = allMinVals.length > 0 ? Math.min(...allMinVals) : null;
-            const aggMax = allMaxVals.length > 0 ? Math.max(...allMaxVals) : null;
+            const aggMin = lift && Number.isFinite(lift.treatment_min) ? lift.treatment_min : null;
+            const aggMax = lift && Number.isFinite(lift.treatment_max) ? lift.treatment_max : null;
             const ctrlMed01 = ctrlNormVals.length > 0 ? medianOf(ctrlNormVals) : null;
             const aggMid = aggMin !== null && aggMax !== null ? 0.5 * (aggMin + aggMax) : -1;
-            const sortScore = pooled ? (hasPoweredStudy ? pooled.delta : -500 + pooled.delta) : -999;
+            // The ledger's lead order (rank 1 leads); a theory it did not list goes last.
+            const liftRank = lift && Number.isFinite(lift.rank) ? lift.rank : Infinity;
             const barCol =
               pooled && pooled.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
                 : pooled && pooled.verdict === 'SIGNIFICANT_HARM' ? '#f87171'
@@ -1370,8 +1323,8 @@ async function renderQuestionsView() {
             const metaCellHtml = pooled
               ? (() => {
                   const lCls = pooled.verdict === 'SIGNIFICANT_GAIN' ? 'pos' : pooled.verdict === 'SIGNIFICANT_HARM' ? 'neg' : 'muted';
-                  const i2Text = pooled.k >= 2 ? ` · I²=${pooled.i2Pct.toFixed(0)}%` : '';
-                  const tip = `DerSimonian-Laird Random-Effects pooled logit lift across ${pooled.k} within-model (benchmark × model) study/studies: ${fmtSigned(pooled.delta, 2)} (CI90 [${fmtSigned(pooled.ci90[0], 2)}, ${fmtSigned(pooled.ci90[1], 2)}]). Weight w_j = 1 / (v_j + τ²). I²=${pooled.i2Pct.toFixed(0)}%.`;
+                  const i2Text = pooled.k >= 2 ? ` · I²=${pooled.i2_pct.toFixed(0)}%` : '';
+                  const tip = `DerSimonian-Laird Random-Effects pooled logit lift across ${pooled.k} within-model (benchmark × model) study/studies: ${fmtSigned(pooled.delta, 2)} (CI90 [${fmtSigned(pooled.ci90[0], 2)}, ${fmtSigned(pooled.ci90[1], 2)}]). Weight w_j = 1 / (v_j + τ²). I²=${pooled.i2_pct.toFixed(0)}%.`;
                   return `<td class="num" data-tip="${esc(tip)}">
                     <div class="${lCls}"><strong>${fmtSigned(pooled.delta, 2)}</strong> <span style="font-size:11px;">[${fmtSigned(pooled.ci90[0], 2)}, ${fmtSigned(pooled.ci90[1], 2)}]</span></div>
                     <div class="muted" style="font-size:11px;">${pooled.k} stud${pooled.k === 1 ? 'y' : 'ies'}${i2Text}</div>
@@ -1434,10 +1387,10 @@ async function renderQuestionsView() {
                 ${detailFooterHtml}
               </td>
             </tr>`;
-            return { tid, min: aggMin, max: aggMax, mid: aggMid, sortScore, col: barCol, html };
+            return { tid, min: aggMin, max: aggMax, mid: aggMid, liftRank, col: barCol, html };
           });
 
-        theoryRowObjs.sort((a, b) => b.sortScore - a.sortScore || b.mid - a.mid);
+        theoryRowObjs.sort((a, b) => (a.liftRank === b.liftRank ? 0 : a.liftRank < b.liftRank ? -1 : 1));
         const bestTheory = theoryRowObjs.find((o) => o.min !== null && o.max !== null) || null;
         const rowsHtml = theoryRowObjs.map((o) => o.html).join('');
 
