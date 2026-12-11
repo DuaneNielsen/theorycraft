@@ -1,4 +1,5 @@
 pub mod advice;
+pub mod compare_benchmarks;
 pub mod db;
 pub mod github;
 pub mod inference;

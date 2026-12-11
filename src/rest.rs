@@ -46,6 +46,7 @@ pub fn rest_router() -> Router<Arc<LedgerService>> {
             "/api/v1/benchmarks/{id}/official-scorer",
             patch(set_official_scorer),
         )
+        .route("/api/v1/benchmarks/compare", get(compare_benchmarks))
         .route("/api/v1/controls", get(get_controls))
         .route("/api/v1/runs", get(list_runs).post(record_run))
         .route("/api/v1/runs/{run_id}", get(get_run))
@@ -420,6 +421,19 @@ async fn question_pooled_lift(
     Query(q): Query<PooledLiftQuery>,
 ) -> LedgerResult<Json<Value>> {
     Ok(Json(svc.question_pooled_lift(&id, q.certified_only == Some(true)).await?))
+}
+
+#[derive(Deserialize)]
+struct CompareQuery {
+    model: Option<String>,
+}
+
+/// Which benchmark is hardest and which most sensitive (crate::compare_benchmarks).
+async fn compare_benchmarks(
+    State(svc): State<Arc<LedgerService>>,
+    Query(q): Query<CompareQuery>,
+) -> LedgerResult<Json<Value>> {
+    Ok(Json(svc.compare_benchmarks(q.model.as_deref()).await?))
 }
 
 async fn create_question(

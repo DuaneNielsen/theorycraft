@@ -39,6 +39,12 @@ path = "tests/v2_pooled_lift.rs"
 test = false
 
 # Runner tokens (auth.api_tokens and the runner-token authorizer); one process per test like v2_auth.
+# compare_benchmarks over MCP and REST, and question_answer's use of it; emcp-testkit, one process per test.
+[[test]]
+name = "v2_compare_benchmarks"
+path = "tests/v2_compare_benchmarks.rs"
+test = false
+
 [[test]]
 name = "v2_runner_tokens"
 path = "tests/v2_runner_tokens.rs"

@@ -114,6 +114,11 @@ pub struct QuestionAnswerIn {
     pub question_id: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct CompareBenchmarksIn {
+    /// One model's runs only. Omitted: every model, each benchmark taking its hardest model.
+    pub model: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct QuestionPooledLiftIn {
     pub question_id: String,
     /// Only the runs and controls the benchmark's owner certified (the viewer's certified-only toggle).
@@ -357,6 +362,8 @@ async_handler!(GetControlsSummary, "get_controls_summary", "One benchmark, every
     |s, i| s.benchmark_controls(&i.benchmark_id, i.model.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(GetControlsByModel, "get_controls_by_model", "One model's baseline controls & variance on one benchmark or every active one (the viewer's shape until it moves to get_controls_summary). Omitted, every model with runs on those benchmarks answers under by_model (no default model).", OK, ControlsIn,
     |s, i| s.get_controls_by_model(i.model.as_deref(), i.benchmark_id.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
+async_handler!(CompareBenchmarks, "compare_benchmarks", "Use this for \"which benchmark is hardest?\" and \"which benchmark is most sensitive?\": every benchmark compared in one call. hardest.bounded ranks by the lowest CONTROL median as a share of saturation (the official scorer's progress scale, 0 floor to 1 ceiling; a benchmark takes its hardest model); benchmarks whose scorer has no floor and ceiling are ranked separately in hardest.unbounded on the raw control median within each scorer, never mixed with the bounded ones. most_sensitive.ranked ranks by the median |pooled logit lift| across the benchmark's theories (question_pooled_lift's computation on log_gap_score) divided by the control run-to-run spread (logit SD, floored at 0.2). A benchmark that is not active, has fewer than 2 control runs on any one model or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer is listed under not_rankable with its reasons. model narrows to one model's runs.", OK, CompareBenchmarksIn,
+    |s, i| s.compare_benchmarks(i.model.as_deref()));
 sync_handler!(write SetControlType, "set_control_type", "Say whether a benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed reference program).", OK, Bench<SetControlTypeReq>,
     |s, c, i| s.set_control_type_as(&i.benchmark_id, i.req, c));
 sync_handler!(write SetInferenceEngine, "set_inference_engine", "Choose the engine that turns a cell's runs into its interval: welch_t (default), hodges_lehmann, cluster_bootstrap, or the 1-sample twins for a deterministic control.", OK, Bench<SetInferenceEngineReq>,
@@ -519,7 +526,7 @@ impl Handler for OpenApi {
 }
 
 /// Registers every handler on the builder: the legacy REST path and verb for each, and an MCP tool for every read
-/// (including health, list_questions, list_scorers, get_run, list_gates, theory_rule_advice, get_controls_by_model) and
+/// (including question_pooled_lift and compare_benchmarks; also health, list_questions, list_scorers, get_run, list_gates, theory_rule_advice, get_controls_by_model) and
 /// the 19 that were tools before plus the multi-user ones (create_question, create_benchmark, set_question_links,
 /// configure_question, submit_theory, submit_run, certify_run, question_leaderboard, whoami). The create routes answer 201 for an applied result and 200 for a refusal (`rest_status`).
 /// Every mutating call is a `write` (`REQUIRES_AUTH`): with auth on (`auth.mode: optional`) an anonymous caller gets
@@ -551,6 +558,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .rest(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
         .rest(SetControlType(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/control-type")
         .both(GetControlsSummary(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/controls")
+        .both(CompareBenchmarks(s()), Method::GET, "/api/v1/benchmarks/compare")
         .both(GetControlsByModel(s()), Method::GET, "/api/v1/controls")
         .both(ListScorers(s()), Method::GET, "/api/v1/scorers")
         .rest(TryScorer(s()), Method::POST, "/api/v1/scorers/{scorer_id}/try")

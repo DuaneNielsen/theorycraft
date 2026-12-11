@@ -31,7 +31,7 @@ pub const LIFT_SCORER: &str = "log_gap_score";
 /// The z of a two-sided 90% interval, as the viewer writes it.
 const Z90: f64 = 1.6449;
 /// The floor of a study arm's logit variance.
-const VAR_FLOOR: f64 = 0.04;
+pub(crate) const VAR_FLOOR: f64 = 0.04;
 
 /// One benchmark of a question, with its ranking (as `score_runs` returns it) for each model.
 #[derive(Debug, Clone)]

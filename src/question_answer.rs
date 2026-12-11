@@ -2,7 +2,8 @@
 //! One read that composes the ledger's own functions, none of the statistics are recomputed here: `list_questions`
 //! (the question), `question_pooled_lift` (the Questions view's pooled logit lift and lead order), `rule_advice` (each
 //! theory's gated Hedges g verdict, cells, gating), `benchmark_controls` (the control baseline) and `list_scorers` (how
-//! each benchmark is scored). This module only orders, selects and annotates.
+//! each benchmark is scored) and `compare_benchmarks` (how hard and how sensitive each of its benchmarks is, ranked among
+//! the question's benchmarks). This module only orders, selects and annotates.
 //!
 //! The lead and its `lift` are the Questions view's: the same service function feeds both, so an answer and
 //! the viewer agree on which theory leads and by how much. `pooled` beside it is the gated DerSimonian-Laird pooling
@@ -207,6 +208,9 @@ impl LedgerService {
 
         let mut benchmarks = Vec::new();
         let mut baseline = Vec::new();
+        // Difficulty and sensitivity of the question's benchmarks, ranked among themselves (compare_benchmarks).
+        let bids: Vec<String> = q["benchmark_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        let cmp = self.compare_benchmarks_of(Some(&bids), None).await?;
         for bid in q["benchmark_ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             let b = self.get_benchmark(bid)?;
             let sid = b["official_scorer"].as_str().unwrap_or_default();
@@ -219,6 +223,7 @@ impl LedgerService {
                 "direction": sc.map(|s| s["direction"].clone()),
                 "unit": sc.map(|s| s["unit"].clone()),
                 "how_scored": "list_scorers gives the full explanation of the scorer",
+                "comparison": crate::compare_benchmarks::benchmark_view(&cmp, bid),
             }));
             baseline.push(json!({"benchmark_id": bid, "by_model": control_view(&self.benchmark_controls(bid, None, None, None, false).await?)}));
         }
@@ -270,6 +275,12 @@ impl LedgerService {
             "evidence_for_lead": evidence,
             "control_baseline": baseline,
             "benchmarks": benchmarks,
+            "benchmark_comparison": {
+                "scope": "this question's benchmarks, ranked among themselves (compare_benchmarks ranks every benchmark)",
+                "hardest_benchmark": cmp["hardest_benchmark"],
+                "most_sensitive_benchmark": cmp["most_sensitive_benchmark"],
+                "definitions": cmp["definitions"],
+            },
             "caveats": all_caveats,
         }))
     }
