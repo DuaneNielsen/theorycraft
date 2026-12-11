@@ -1,13 +1,13 @@
 # Theorycraft (emcp-ledger) nextest profiles.
 #
 # default: SQLite, as `cargo test` (the v2 suites need nextest: emcp-testkit runs one process per test).
-# pg:      every suite on PostgreSQL 16 in a throwaway podman container (scripts/postgres-fixture.py), e.g.
+# pg:      every suite on PostgreSQL 16 in a throwaway podman container (ci/postgres-fixture.py), e.g.
 #          `PARITY_TARGET=v2 cargo nextest run --profile pg --workspace --all-targets`.
 #          Tests that upgrade an existing SQLite ledger file stay on SQLite (see tests/support/backend.rs).
 experimental = ["setup-scripts"]
 
 [scripts.setup.postgres]
-command = 'python3 scripts/postgres-fixture.py'
+command = 'python3 ci/postgres-fixture.py'
 
 [profile.pg]
 fail-fast = false

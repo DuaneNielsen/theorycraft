@@ -39,7 +39,7 @@ target/debug/emcp-ledger-v2 --config config/emcp-ledger-v2.yaml
 Configuration (YAML, or `EMCP_LEDGER__<SECTION>__<KEY>`): see [config/emcp-ledger-v2.yaml](../config/emcp-ledger-v2.yaml).
 It replaces the old flags: `--listen` = `server.rest.bind`, `--db` = `app.db_file`, `--scorers-dir` = `app.scorers_dir`, `--ui-dir` =
 `app.ui_dir`. `shutdown.grace` must exceed the slowest scorer (scorers run `kill_on_drop`); `server.mcp.session_mode: stateless` is the
-blue-green mode ([blue-green.md](https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/blue-green.md)). The framework keeps its own store
+blue-green mode ([blue-green.md](https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/blue-green.md)). The framework keeps its own store
 (events, tickets) in `<data_dir>/emcp-ledger.sqlite3`, separate from the ledger file.
 
 ## Tests

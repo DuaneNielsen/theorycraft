@@ -21,7 +21,7 @@ shutdown:
 # create_benchmark, submit_theory, submit_run, certify_run, record_run, ...) answers 401 with the protected-resource
 # metadata challenge until the caller signs in. Identity provider: WorkOS AuthKit (any OIDC issuer works;
 # see the efficient-mcp framework-v2 auth guide); the workos preset derives the issuer https://<authkit_domain>. Check the
-# setup with `emcp-ledger-v2 auth-check` (https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/auth.md). Runner tokens: docs/runner-tokens.md.
+# setup with `emcp-ledger-v2 auth-check` (https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/auth.md). Runner tokens: docs/runner-tokens.md.
 auth:
   enabled: false                  # true = multi-user
   mode: optional                  # no token = unauthenticated reader; a bad token = 401; writes need a token

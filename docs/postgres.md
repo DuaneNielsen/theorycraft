@@ -3,7 +3,7 @@
 The ledger's data layer (`src/db.rs`) is on framework-v2's portable database API (`emcp::db`), so one
 `emcp-ledger-v2` binary runs on SQLite or PostgreSQL by configuration. This is the app half of blue-green with Postgres as
 the backend; the framework half (its event, session and ticket store on the same database) is EMCP's.
-Read `https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/database.md` for the API.
+Read `https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/database.md` for the API.
 
 ## Configuration
 

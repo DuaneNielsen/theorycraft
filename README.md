@@ -115,7 +115,7 @@ node --test 'tests/*.cjs'                                           # viewer and
 python3 -m unittest tests/test_ledger_client.py                     # Python runner client
 ```
 
-The `pg` nextest profile starts a throwaway PostgreSQL container per run (`scripts/postgres-fixture.py`). More on the
+The `pg` nextest profile starts a throwaway PostgreSQL container per run (`ci/postgres-fixture.py`). More on the
 suites: [docs/port-protocol.md](docs/port-protocol.md#tests) and [docs/postgres.md](docs/postgres.md).
 
 ## Framework-v2 port (`emcp-ledger-v2`)

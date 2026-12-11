@@ -1,7 +1,7 @@
 # Runner tokens
 
 A research runner submits runs to the ledger without a person signing in each time. It uses a personal API token
-(the framework's `auth.api_tokens`, [`framework-v2/guides/auth.md`](https://github.com/DuaneNielsen/efficient-mcp/blob/main/framework-v2/guides/auth.md),
+(the framework's `auth.api_tokens`, [`guides/auth.md`](https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/auth.md),
 "Personal API tokens for unattended runners"). The signed-in user mints the token once, the agent stores it in the
 runner's token file, and every runner on that host reads the file.
 
