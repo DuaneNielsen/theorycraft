@@ -37,6 +37,7 @@ const state = {
   bvTheoryFilter: '', // optional theory_id filter (e.g. 'TH-052'); '' = all theories
   bvXAxis: 'tokens', // 'tokens' | 'agent_time_s'
   bvYScale: 'linear', // 'linear' | 'log'
+  bvRenderSeq: 0, // only the newest Benchmark View render may paint (a slower, older response is dropped)
 
   // View 2: Benchmarks & Controls
   selectedBenchmarkId: null,
@@ -56,6 +57,10 @@ const state = {
   runsIncludeFailed: true,
   selectedRunId: null,
   runOutcomesFilter: 'all', // 'all' | 'failed' | 'passed'
+  runsRenderSeq: 0,
+
+  // Applying a URL (page load, Back/Forward): nothing writes the address bar back while it runs.
+  routing: 0,
 
   // Live SSE
   sseEvents: [],
@@ -183,7 +188,11 @@ async function apiGet(path) {
   const res = await fetch(path, { cache: 'no-store', headers: { Accept: 'application/json' } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `GET ${path} failed (${res.status})`);
+    // The v2 server's error envelope is {error: {code, kind, message}}; older routes answer {error: "text"}.
+    const msg = data.error && typeof data.error === 'object' ? data.error.message : data.error;
+    const err = new Error(msg || `GET ${path} failed (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -432,14 +441,16 @@ function populateFilterSelects() {
     bvSel.innerHTML = state.benchmarks
       .map((b) => `<option value="${esc(b.benchmark_id)}">${esc(b.benchmark_id)} (${esc(b.version)} · ${esc(b.status)})</option>`)
       .join('');
-    if (prevBv && state.benchmarks.some((b) => b.benchmark_id === prevBv)) {
+    const prevKnown = Boolean(prevBv) && state.benchmarks.some((b) => b.benchmark_id === prevBv);
+    if (prevKnown) {
       bvSel.value = prevBv;
     } else if (state.benchmarks.some((b) => b.benchmark_id === 'frontier-spec-ab')) {
       bvSel.value = 'frontier-spec-ab';
     } else if (state.benchmarks.length > 0) {
       bvSel.value = state.benchmarks[0].benchmark_id;
     }
-    state.bvBenchmarkId = bvSel.value;
+    // A benchmark a link named that the ledger does not have stays named, so the view can say "no such benchmark".
+    if (!(state.bvBenchmarkId && !prevKnown)) state.bvBenchmarkId = bvSel.value;
   }
 
   // Runs Benchmark Select
@@ -912,15 +923,200 @@ function currentHref() {
   return typeof location !== 'undefined' && location && location.href ? location.href : '';
 }
 
-// Writes the questions view into the address bar: push for a move between views, replace while typing a filter.
-function syncQuestionsUrl(push = false) {
+// --- Shareable URLs for every tab ---
+// Each tab and what it shows live in the query string, the same convention as the question links, so a link
+// reproduces the view, a reload keeps it, and Back/Forward step through it:
+//   ?question=Q4 | ?search=text                       Questions, the default tab (no tab= needed)
+//   ?tab=leaderboard&model=M
+//   ?tab=benchmark&model=M&benchmark=B[&theory=TH][&scorer=S][&x=agent_time_s][&y=log]   Benchmark View (theory = filter)
+//   ?tab=benchmarks&model=M[&benchmark=B]             Benchmarks & Controls, with B's detail open
+//   ?tab=theories&model=M[&theory=TH]                 Theories, with TH's card open
+//   ?tab=scorers&model=M[&scorer=S]
+//   ?tab=runs&model=M[&benchmark=B][&arm=A][&status=S][&run=R]
+// model is the global MODEL selector. A theory card opened on another tab (not Benchmark View, where theory= is the
+// filter) is kept as theory= too. Parameters that are not ours survive.
+const TABS = ['questions', 'leaderboard', 'benchmark', 'benchmarks', 'theories', 'scorers', 'runs'];
+const ROUTE_KEYS = ['tab', 'model', 'question', 'search', 'benchmark', 'theory', 'scorer', 'x', 'y', 'arm', 'status', 'run'];
+const DEFAULT_MODEL = MODELS[0].id;
+
+// The view a URL names. Unknown tab -> questions; every other key is '' when absent.
+function routeFromUrl(href) {
+  const u = new URL(href, 'http://localhost/');
+  const route = {};
+  for (const k of ROUTE_KEYS) route[k] = k === 'search' ? u.searchParams.get(k) || '' : (u.searchParams.get(k) || '').trim();
+  if (!TABS.includes(route.tab)) route.tab = 'questions';
+  return route;
+}
+
+// The absolute URL of a route on the current page's URL (our keys rewritten, other parameters kept, hash dropped).
+function appUrl(route, href) {
+  const u = new URL(href);
+  for (const k of ROUTE_KEYS) u.searchParams.delete(k);
+  const r = route || {};
+  if (r.tab && r.tab !== 'questions' && TABS.includes(r.tab)) u.searchParams.set('tab', r.tab);
+  for (const k of ROUTE_KEYS.slice(1)) {
+    if (k === 'search' && r.question) continue; // a one-card link carries no search
+    const v = r[k];
+    if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
+  }
+  u.hash = '';
+  return u.toString();
+}
+
+// The Benchmark View's own route (also its copy link).
+function benchmarkViewRoute() {
+  return {
+    tab: 'benchmark',
+    model: state.model,
+    benchmark: state.bvBenchmarkId,
+    theory: state.bvTheoryFilter,
+    scorer: state.scorerOverrides[state.bvBenchmarkId] || '',
+    x: state.bvXAxis !== 'tokens' ? state.bvXAxis : '',
+    y: state.bvYScale !== 'linear' ? state.bvYScale : '',
+  };
+}
+
+// The route of what is on screen now.
+function routeFromState() {
+  const tab = state.activeTab;
+  if (tab === 'benchmark') return benchmarkViewRoute();
+  const route = { tab };
+  // Questions are across all models: the model is only named there when it is not the default.
+  if (tab !== 'questions' || state.model !== DEFAULT_MODEL) route.model = state.model;
+  if (tab === 'questions') {
+    route.question = state.qFocus;
+    route.search = state.qFocus ? '' : state.qSearch;
+  } else if (tab === 'benchmarks') {
+    route.benchmark = state.selectedBenchmarkId || '';
+  } else if (tab === 'scorers') {
+    route.scorer = state.selectedScorerId || '';
+  } else if (tab === 'runs') {
+    route.benchmark = state.runsBenchmarkId;
+    route.arm = state.runsArm;
+    route.status = state.runsStatus;
+    route.run = state.selectedRunId || '';
+  }
+  if (state.selectedTheoryId) route.theory = state.selectedTheoryId;
+  return route;
+}
+
+// Writes what is on screen into the address bar: push for a move (a tab, a selection), replace while typing a filter.
+// Quiet while a URL is being applied, so loading a link or going Back never adds a history entry.
+function syncUrl(push = false) {
+  if (state.routing) return;
   const href = currentHref();
   if (!href || typeof history === 'undefined') return;
-  const onQuestions = state.activeTab === 'questions';
-  const next = questionsUrl(onQuestions ? { question: state.qFocus, search: state.qSearch } : {}, href);
+  const next = appUrl(routeFromState(), href);
   if (next === href) return;
   if (push) history.pushState(null, '', next);
   else history.replaceState(null, '', next);
+}
+
+// The Questions tab's name for it.
+function syncQuestionsUrl(push = false) {
+  syncUrl(push);
+}
+
+// An absolute link to a route, for a copy-link button ('' where there is no URL support, as in some .cjs fixtures).
+function entityLink(route) {
+  if (typeof URL === 'undefined') return '';
+  return appUrl(route, currentHref() || 'http://localhost/');
+}
+
+function copyLinkButtonHtml(url, what) {
+  if (!url) return '';
+  return `<button type="button" class="ghost-btn q-copy-link" data-copy-link="${esc(url)}" title="Copy a link to this ${esc(what)}">Copy link</button>`;
+}
+
+// The entity a link names: the exact id, else the id ignoring case; null when there is none.
+function findById(list, key, id) {
+  const all = list || [];
+  return all.find((x) => x[key] === id) || all.find((x) => String(x[key]).toLowerCase() === String(id).toLowerCase()) || null;
+}
+
+function noSuchHtml(kind, id, hint = '') {
+  return `<div class="empty-state">No such ${esc(kind)}: <code>${esc(id)}</code>.${hint ? ' ' + esc(hint) : ''}</div>`;
+}
+
+// The global MODEL selector shows a linked model even when it is not one of the listed options.
+function ensureModelOption(model) {
+  const sel = document.getElementById('global-model-select');
+  if (!sel || !model) return;
+  const opts = sel.options ? [...sel.options] : [];
+  if (sel.options && !opts.some((o) => o.value === model)) {
+    const known = MODELS.some((m) => m.id === model);
+    sel.insertAdjacentHTML?.('beforeend', `<option value="${esc(model)}">${esc(model)}${known ? '' : ' (not in the model list)'}</option>`);
+  }
+  sel.value = model;
+}
+
+function setSelectValue(id, value) {
+  const sel = document.getElementById(id);
+  if (sel) sel.value = value;
+}
+
+// Runs fn with URL writes off for its synchronous part only: a slow render after it must not swallow the URL
+// writes of clicks the user makes meanwhile.
+function quietly(fn) {
+  state.routing += 1;
+  try {
+    return fn();
+  } finally {
+    state.routing -= 1;
+  }
+}
+
+// Shows the view a URL names: the tab, the model and the selection. Used on load and on Back/Forward.
+async function applyRoute(route) {
+  {
+    if (route.model) {
+      state.model = route.model;
+      ensureModelOption(route.model);
+    }
+    state.qFocus = route.tab === 'questions' ? route.question : '';
+    state.qSearch = route.tab === 'questions' && !route.question ? route.search : '';
+    if (route.tab === 'benchmark') {
+      if (route.benchmark) state.bvBenchmarkId = route.benchmark;
+      state.bvTheoryFilter = route.theory;
+      if (route.scorer && state.bvBenchmarkId) state.scorerOverrides[state.bvBenchmarkId] = route.scorer;
+      state.bvXAxis = route.x === 'agent_time_s' ? 'agent_time_s' : 'tokens';
+      state.bvYScale = route.y === 'log' ? 'log' : 'linear';
+      setSelectValue('bv-x-axis', state.bvXAxis);
+      setSelectValue('bv-y-scale', state.bvYScale);
+    } else if (route.tab === 'runs') {
+      state.runsBenchmarkId = route.benchmark;
+      state.runsArm = route.arm;
+      state.runsStatus = route.status;
+      setSelectValue('runs-benchmark-select', state.runsBenchmarkId);
+      setSelectValue('runs-arm-select', state.runsArm);
+      setSelectValue('runs-status-select', state.runsStatus);
+    } else if (route.tab === 'scorers') {
+      state.selectedScorerId = route.scorer || null;
+    }
+    await quietly(() => switchTab(route.tab));
+    if (route.tab === 'benchmarks' && route.benchmark) {
+      state.selectedBenchmarkId = route.benchmark;
+      await renderBenchmarkDetailPane(route.benchmark);
+      syncFlyoverBackdrop();
+    }
+    if (route.tab === 'runs' && route.run) {
+      state.selectedRunId = route.run;
+      await renderRunOutcomesPane(route.run);
+      syncFlyoverBackdrop();
+    }
+    if (route.tab !== 'benchmark' && route.theory) await quietly(() => openTheoryFlyover(route.theory));
+  }
+}
+
+// Back and Forward show the view the URL names.
+async function onPopState() {
+  await applyRoute(routeFromUrl(currentHref()));
+}
+
+// A flyover the user closed leaves the URL.
+function dismissFlyovers() {
+  closeAllDetailFlyovers();
+  syncUrl(true);
 }
 
 // Shows the cards that match the filter and the "N of M questions" count; the filter bar is hidden on a one-card view.
@@ -1659,10 +1855,17 @@ async function renderBenchmarkSingleView() {
   const metaEl = document.getElementById('bv-meta');
   const scorerSel = document.getElementById('bv-scorer-select');
 
-  const bench = state.benchmarks.find((b) => b.benchmark_id === state.bvBenchmarkId) || state.benchmarks[0];
+  // Every render takes a ticket; after its fetches only the newest one paints. Picking a benchmark or a model while
+  // the last one still loads used to let the older, slower response land last and show the wrong benchmark.
+  const seq = ++state.bvRenderSeq;
+  const wanted = state.bvBenchmarkId;
+  const bench = wanted ? findById(state.benchmarks, 'benchmark_id', wanted) : state.benchmarks[0];
   if (!bench) {
-    scatterEl.innerHTML = `<div class="empty-state">No benchmarks registered.</div>`;
+    scatterEl.innerHTML = wanted && state.benchmarks.length
+      ? noSuchHtml('benchmark', wanted, 'Pick one from the Benchmark menu above.')
+      : `<div class="empty-state">No benchmarks registered.</div>`;
     lbEl.innerHTML = '';
+    metaEl.innerHTML = '';
     return;
   }
   state.bvBenchmarkId = bench.benchmark_id;
@@ -1688,6 +1891,7 @@ async function renderBenchmarkSingleView() {
         ? fetchAllRuns({ benchmark_id: bench.benchmark_id, model: state.model, theory_id: tf }).catch(() => ({ runs: [] }))
         : Promise.resolve({ runs: [] }),
     ]);
+    if (seq !== state.bvRenderSeq) return;
     const ctrlStat = controlsForModel(ctrlRes, state.model);
 
     const viewRanking = tf
@@ -1701,7 +1905,7 @@ async function renderBenchmarkSingleView() {
     const filterChipHtml = tf
       ? ` <button type="button" class="theory-card-btn" data-clear-bv-theory title="Drop theory filter and show all theories on ${esc(bench.benchmark_id)}">Filter: ${esc(tf)} ✕</button>`
       : '';
-    metaEl.innerHTML = `<span>${esc(bench.benchmark_id)} (${esc(bench.version)}) · ${esc(state.model)}</span>${filterChipHtml}`;
+    metaEl.innerHTML = `<span>${esc(bench.benchmark_id)} (${esc(bench.version)}) · ${esc(state.model)}</span>${filterChipHtml} ${copyLinkButtonHtml(entityLink(benchmarkViewRoute()), 'benchmark view')}`;
 
     scatterEl.innerHTML = renderScatterPlotHtml(bench, viewRanking, state.bvXAxis, state.bvYScale);
 
@@ -1754,7 +1958,7 @@ async function renderBenchmarkSingleView() {
                 <th>Completed / Note</th>
               </tr>
             </thead>
-            <tbody>${rows || `<tr><td colspan="8" class="empty-state">No runs recorded for ${esc(tf)} on ${esc(bench.benchmark_id)} (${esc(state.model)}).</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="9" class="empty-state">No runs recorded for ${esc(tf)} on ${esc(bench.benchmark_id)} (${esc(state.model)}).</td></tr>`}</tbody>
           </table>
         </div>
       </article>`;
@@ -1762,6 +1966,7 @@ async function renderBenchmarkSingleView() {
 
     lbEl.innerHTML = buildLeaderboardCardHtml(bench, viewRanking, null, ctrlStat, { showAll: true }) + runsCardHtml;
   } catch (err) {
+    if (seq !== state.bvRenderSeq) return;
     scatterEl.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
   }
 }
@@ -2032,10 +2237,17 @@ function kvRow(label, valueHtml) {
 async function renderBenchmarkDetailPane(benchId) {
   const split = document.getElementById('benchmarks-split');
   const pane = document.getElementById('benchmark-detail-pane');
-  const bench = state.benchmarks.find((b) => b.benchmark_id === benchId);
+  const bench = findById(state.benchmarks, 'benchmark_id', benchId);
   if (!bench) {
-    split.classList.remove('with-detail');
-    pane.classList.add('hidden');
+    // A link to a benchmark the ledger does not have says so instead of showing nothing.
+    if (!benchId) {
+      split.classList.remove('with-detail');
+      pane.classList.add('hidden');
+      return;
+    }
+    split.classList.add('with-detail');
+    pane.classList.remove('hidden');
+    pane.innerHTML = `<div class="detail-header"><h3>${esc(benchId)}</h3><button class="icon-btn" type="button" data-close-bench-detail aria-label="Close">✕</button></div>${noSuchHtml('benchmark', benchId)}`;
     return;
   }
 
@@ -2170,6 +2382,7 @@ async function renderBenchmarkDetailPane(benchId) {
           <span class="mini-chip">${esc(bench.type)}</span>
           ${classPillHtml(bench.measurement_class)}
           <span class="mini-chip">${bench.ok_runs} ok runs</span>
+          ${copyLinkButtonHtml(entityLink({ tab: 'benchmarks', model: state.model, benchmark: bench.benchmark_id }), 'benchmark')}
         </div>
       </div>
       <button class="icon-btn" type="button" data-close-bench-detail aria-label="Close">✕</button>
@@ -2278,14 +2491,20 @@ function renderAdviceCells(advice) {
 
 async function openTheoryFlyover(theoryId) {
   closeAllDetailFlyovers();
+  const thMeta = findById(state.theories, 'theory_id', theoryId);
+  if (thMeta) theoryId = thMeta.theory_id;
   state.selectedTheoryId = theoryId;
+  syncUrl(true);
   const pane = document.getElementById('theory-detail-pane');
   pane.classList.remove('hidden');
   syncFlyoverBackdrop();
+  if (!thMeta && (state.theories || []).length > 0) {
+    pane.innerHTML = `<div class="detail-header"><h3>${esc(theoryId)}</h3><button class="icon-btn" type="button" data-close-theory-detail aria-label="Close">✕</button></div>${noSuchHtml('theory', theoryId)}`;
+    return;
+  }
   pane.innerHTML = `<div class="empty-state">Loading ${esc(theoryId)}…</div>`;
 
   try {
-    const thMeta = state.theories.find((t) => t.theory_id === theoryId);
     const path = `/api/v1/theories/${encodeURIComponent(theoryId)}`;
     const [data, advice] = await Promise.all([
       apiGet(`${path}/results?model=${encodeURIComponent(state.model)}`),
@@ -2368,6 +2587,7 @@ async function openTheoryFlyover(theoryId) {
             <span class="status-pill ${statusClass(th.status)}">${esc(th.status)}</span>
             <span class="mini-chip">${relevantBenches.length} mapped benchmark${relevantBenches.length === 1 ? '' : 's'}</span>
             <span class="mini-chip">${runs.length} run${runs.length === 1 ? '' : 's'} (${esc(state.model)})</span>
+            ${copyLinkButtonHtml(entityLink({ tab: 'theories', model: state.model, theory: th.theory_id }), 'theory')}
           </div>
         </div>
         <button class="icon-btn" type="button" data-close-theory-detail aria-label="Close">✕</button>
@@ -2503,7 +2723,7 @@ function scorerPageHtml(s) {
     (st.formula ? '<pre class="sc-formula">' + esc(st.formula) + '</pre>' : '') + '</div></li>').join('');
   const edge = (doc.edge_cases || []).map((e) => '<li>' + esc(e) + '</li>').join('');
   const hasDoc = !!(doc.steps && doc.steps.length);
-  return '<div class="sc-head"><div class="sc-title">' + esc(s.scorer_id) + '</div>' +
+  return '<div class="sc-head"><div class="sc-title">' + esc(s.scorer_id) + '</div>' + copyLinkButtonHtml(entityLink({ tab: 'scorers', model: state.model, scorer: s.scorer_id }), 'scorer') +
       '<span class="dir-pill">' + (s.direction === 'lower' ? '↓ lower is better' : '↑ higher is better') + '</span>' +
       (s.unit ? '<span class="mini-chip">' + esc(s.unit) + '</span>' : '') +
       (s.plugin_found === false ? '<span class="mini-chip">plugin missing</span>' : '') + '</div>' +
@@ -2644,8 +2864,13 @@ function scMountTry(s) {
 }
 
 function scShow(id) {
-  const s = (state.scorersData || []).find((x) => x.scorer_id === id) || (state.scorersData || [])[0];
-  if (!s) return;
+  const s = id ? findById(state.scorersData, 'scorer_id', id) : (state.scorersData || [])[0];
+  if (!s) {
+    // A link to a scorer the ledger does not have says so instead of showing another scorer.
+    const page = document.getElementById('sc-page');
+    if (page && id) page.innerHTML = noSuchHtml('scorer', id, 'Pick one from the list.');
+    return;
+  }
   state.selectedScorerId = s.scorer_id;
   document.querySelectorAll('[data-pick-scorer]').forEach((b) => b.classList.toggle('active', b.dataset.pickScorer === s.scorer_id));
   document.getElementById('sc-page').innerHTML = scorerPageHtml(s);
@@ -2660,7 +2885,7 @@ async function renderScorersView() {
     wrap.innerHTML = '<div class="sc-layout"><nav class="sc-list">' + state.scorersData.map((s) =>
       '<button type="button" class="sc-item-btn" data-pick-scorer="' + esc(s.scorer_id) + '"><span class="mono">' + esc(s.scorer_id) + '</span><span class="muted">' + esc(s.unit || '') + ' · ' + (s.benchmarks || []).length + ' benchmark' + ((s.benchmarks || []).length === 1 ? '' : 's') + '</span></button>').join('') +
       '</nav><div id="sc-page" class="sc-page"></div></div>';
-    wrap.querySelectorAll('[data-pick-scorer]').forEach((b) => b.addEventListener('click', () => scShow(b.dataset.pickScorer)));
+    wrap.querySelectorAll('[data-pick-scorer]').forEach((b) => b.addEventListener('click', () => { scShow(b.dataset.pickScorer); syncUrl(true); }));
     scShow(state.selectedScorerId);
   } catch (err) {
     wrap.innerHTML = '<div class="error-banner">' + esc(err.message) + '</div>';
@@ -2873,6 +3098,7 @@ async function renderRunsLedgerView() {
   const wrap = document.getElementById('runs-table-wrap');
   const meta = document.getElementById('runs-meta');
   wrap.innerHTML = `<div class="empty-state">Loading runs for <code>${esc(state.model)}</code>…</div>`;
+  const seq = ++state.runsRenderSeq;
 
   try {
     const data = await fetchAllRuns({
@@ -2881,6 +3107,7 @@ async function renderRunsLedgerView() {
       arm: state.runsArm,
       status: state.runsStatus,
     });
+    if (seq !== state.runsRenderSeq) return;
     let runs = data.runs || [];
     if (!state.runsIncludeFailed && !state.runsStatus) {
       runs = runs.filter((r) => r.status === 'ok' || r.status === 'running');
@@ -3000,6 +3227,7 @@ async function renderRunOutcomesPane(runObjOrId) {
           <h3>${esc(runId)}</h3>
           <div class="subtitle">${data.total_matching} matching outcome${data.total_matching === 1 ? '' : 's'}</div>
           ${runMeta && runMeta.submitted_by ? `<div class="subtitle run-submitter">${personHtml(runMeta.submitted_by, runMeta.submitted_by_name, 'submitted by')}</div>` : ''}
+          <div class="subtitle">${copyLinkButtonHtml(entityLink({ tab: 'runs', model: state.model, run: runId }), 'run')}</div>
         </div>
         <button class="icon-btn" type="button" data-close-run-outcomes aria-label="Close">✕</button>
       </div>
@@ -3018,7 +3246,8 @@ async function renderRunOutcomesPane(runObjOrId) {
       </div>
     `;
   } catch (err) {
-    pane.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
+    const head = `<div class="detail-header"><h3>${esc(runId)}</h3><button class="icon-btn" type="button" data-close-run-outcomes aria-label="Close">✕</button></div>`;
+    pane.innerHTML = head + (err.status === 404 ? noSuchHtml('run', runId) : `<div class="error-banner">${esc(err.message)}</div>`);
   }
 }
 
@@ -3145,8 +3374,9 @@ function openSseDrawer(open) {
 
 async function switchTab(tab) {
   closeAllDetailFlyovers();
-  state.activeTab = tab;
-  syncQuestionsUrl();
+  state.activeTab = TABS.includes(tab) ? tab : 'questions';
+  tab = state.activeTab;
+  syncUrl(true);
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     const active = btn.dataset.tab === tab;
     btn.classList.toggle('active', active);
@@ -3207,8 +3437,22 @@ function bindEvents() {
     if (bd) {
       e.preventDefault();
       e.stopPropagation();
-      state.selectedBenchmarkId = bd.dataset.openBenchmarkDetail;
+      // Switch first: switching tabs closes every detail pane, which used to drop the benchmark this link names.
       await switchTab('benchmarks');
+      state.selectedBenchmarkId = bd.dataset.openBenchmarkDetail;
+      syncUrl(false);
+      await renderBenchmarkDetailPane(state.selectedBenchmarkId);
+      syncFlyoverBackdrop();
+      return;
+    }
+    // Copy link on a single benchmark, theory, run or scorer (the question cards have their own).
+    const copy = e.target.closest('[data-copy-link]');
+    if (copy) {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = await copyText(copy.dataset.copyLink);
+      copy.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { copy.textContent = 'Copy link'; }, 2000);
     }
   }, true);
 
@@ -3225,6 +3469,7 @@ function bindEvents() {
   // Global model selector
   document.getElementById('global-model-select').addEventListener('change', (e) => {
     state.model = e.target.value;
+    syncUrl(true);
     renderActiveView();
   });
 
@@ -3275,6 +3520,7 @@ function bindEvents() {
     const bvTrigger = e.target.closest('[data-open-benchmark-view]');
     if (bvTrigger) {
       state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      state.bvTheoryFilter = '';
       await switchTab('benchmark');
       return;
     }
@@ -3300,13 +3546,7 @@ function bindEvents() {
   });
 
   // Back and forward move between one-card links, the filtered list and the full list.
-  window.addEventListener('popstate', async () => {
-    const route = questionRouteFromUrl(location.href);
-    state.qFocus = route.question;
-    state.qSearch = route.search;
-    if (state.activeTab === 'questions') await renderQuestionsView();
-    else if (route.question || route.search) await switchTab('questions');
-  });
+  window.addEventListener('popstate', onPopState);
 
   // View 1A: Questions tab header Fold All / Expand All, and back to all questions from a one-card link
   document.getElementById('questions-meta')?.addEventListener('click', async (e) => {
@@ -3419,26 +3659,31 @@ function bindEvents() {
   document.getElementById('bv-benchmark-select')?.addEventListener('change', (e) => {
     state.bvBenchmarkId = e.target.value;
     state.bvTheoryFilter = '';
+    syncUrl(true);
     renderBenchmarkSingleView();
   });
   document.getElementById('bv-meta')?.addEventListener('click', (e) => {
     if (e.target.closest('[data-clear-bv-theory]')) {
       state.bvTheoryFilter = '';
+      syncUrl(true);
       renderBenchmarkSingleView();
     }
   });
   document.getElementById('bv-scorer-select')?.addEventListener('change', (e) => {
     if (state.bvBenchmarkId) {
       state.scorerOverrides[state.bvBenchmarkId] = e.target.value;
+      syncUrl(true);
       renderBenchmarkSingleView();
     }
   });
   document.getElementById('bv-x-axis')?.addEventListener('change', (e) => {
     state.bvXAxis = e.target.value;
+    syncUrl(true);
     renderBenchmarkSingleView();
   });
   document.getElementById('bv-y-scale')?.addEventListener('change', (e) => {
     state.bvYScale = e.target.value;
+    syncUrl(true);
     renderBenchmarkSingleView();
   });
   document.getElementById('bv-scatter-card')?.addEventListener('click', async (e) => {
@@ -3449,11 +3694,13 @@ function bindEvents() {
     const sel = e.target.closest('select[data-scorer-bench]');
     if (!sel) return;
     state.scorerOverrides[sel.dataset.scorerBench] = sel.value;
+    syncUrl(true);
     renderBenchmarkSingleView();
   });
   document.getElementById('bv-leaderboard-card')?.addEventListener('click', async (e) => {
     if (e.target.closest('[data-clear-bv-theory]')) {
       state.bvTheoryFilter = '';
+      syncUrl(true);
       renderBenchmarkSingleView();
       return;
     }
@@ -3469,6 +3716,7 @@ function bindEvents() {
     const tr = e.target.closest('tr[data-select-bench]');
     if (!tr) return;
     state.selectedBenchmarkId = tr.dataset.selectBench;
+    syncUrl(true);
     document.querySelectorAll('#controls-matrix-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
     tr.classList.add('selected');
     renderBenchmarkDetailPane(state.selectedBenchmarkId);
@@ -3477,7 +3725,7 @@ function bindEvents() {
 
   document.getElementById('benchmark-detail-pane').addEventListener('click', (e) => {
     if (e.target.closest('[data-close-bench-detail]')) {
-      closeAllDetailFlyovers();
+      dismissFlyovers();
     }
   });
 
@@ -3511,14 +3759,17 @@ function bindEvents() {
   // Runs ledger controls
   document.getElementById('runs-benchmark-select').addEventListener('change', (e) => {
     state.runsBenchmarkId = e.target.value;
+    syncUrl(true);
     renderRunsLedgerView();
   });
   document.getElementById('runs-arm-select').addEventListener('change', (e) => {
     state.runsArm = e.target.value;
+    syncUrl(true);
     renderRunsLedgerView();
   });
   document.getElementById('runs-status-select').addEventListener('change', (e) => {
     state.runsStatus = e.target.value;
+    syncUrl(true);
     renderRunsLedgerView();
   });
   document.getElementById('runs-include-failed').addEventListener('change', (e) => {
@@ -3530,6 +3781,7 @@ function bindEvents() {
     if (!tr) return;
     state.selectedRunId = tr.dataset.selectRun;
     state.runOutcomesFilter = 'all';
+    syncUrl(true);
     document.querySelectorAll('#runs-table-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
     tr.classList.add('selected');
     renderRunOutcomesPane(state.selectedRunId);
@@ -3537,7 +3789,7 @@ function bindEvents() {
   });
   document.getElementById('run-outcomes-pane').addEventListener('click', (e) => {
     if (e.target.closest('[data-close-run-outcomes]')) {
-      closeAllDetailFlyovers();
+      dismissFlyovers();
       return;
     }
     const fBtn = e.target.closest('button[data-outcomes-filter]');
@@ -3550,16 +3802,16 @@ function bindEvents() {
   // Global Theory Detail Flyover close
   document.getElementById('theory-detail-pane').addEventListener('click', async (e) => {
     if (e.target.closest('[data-close-theory-detail]')) {
-      closeAllDetailFlyovers();
+      dismissFlyovers();
       return;
     }
   });
 
   // Flyover backdrop + Escape key dismiss
-  document.getElementById('detail-flyover-backdrop').addEventListener('click', () => closeAllDetailFlyovers());
+  document.getElementById('detail-flyover-backdrop').addEventListener('click', () => dismissFlyovers());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      closeAllDetailFlyovers();
+      dismissFlyovers();
       openSseDrawer(false);
     }
   });
@@ -3774,15 +4026,13 @@ async function init() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
-  const route = questionRouteFromUrl(location.href);
-  state.qFocus = route.question;
-  state.qSearch = route.search;
+  const route = routeFromUrl(location.href);
   bindEvents();
   bindConnect();
   connectSse();
   try {
     await loadMetadata();
-    await renderActiveView();
+    await applyRoute(route);
   } catch (err) {
     document.getElementById('leaderboard-cards').innerHTML =
       `<div class="error-banner">Failed to connect to the Theorycraft API: ${esc(err.message)}</div>`;

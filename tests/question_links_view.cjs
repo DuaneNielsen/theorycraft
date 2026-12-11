@@ -243,11 +243,12 @@ const shownIds = () => cards.filter((c) => !c.classList.contains('hidden')).map(
   await ctx.renderQuestionsView();
   assert.match(el('questions-list').innerHTML, /No such question: <code>Q4<\/code>/);
 
-  // Leaving the questions tab takes the question view out of the address bar.
+  // Leaving the questions tab takes the question view out of the address bar; the URL names the new tab instead
+  // (every tab has a URL now, see url_state_view.cjs).
   ctx.location.href = 'https://theorycraft.example.com/?question=Q4';
   run("state.activeTab = 'runs'");
   ctx.syncQuestionsUrl();
-  assert.equal(ctx.location.href, 'https://theorycraft.example.com/');
+  assert.equal(ctx.location.href, 'https://theorycraft.example.com/?tab=runs&model=gemini-4-hydrogen-medium');
 
   // The page wires the filter bar above the cards, and the shell cache was bumped for this change.
   const page = fs.readFileSync('ui/index.html', 'utf8');
