@@ -56,6 +56,8 @@ async fn tools_list_names_and_schemas() {
     want.push("question_pooled_lift");
     // which benchmark is hardest / most sensitive
     want.push("compare_benchmarks");
+    // delta_min over MCP for a signed-in owner
+    want.push("set_delta_min");
     want.sort();
     assert_eq!(names, want);
     for t in tools {

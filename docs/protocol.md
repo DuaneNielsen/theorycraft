@@ -10,7 +10,7 @@ Error contract: [errors.md](errors.md). Storage and PostgreSQL: [postgres.md](po
 - **Handlers** (`handlers.rs`): one definition per operation, served on its `/api/v1` REST path and verb
   (`tool_with_rest(H, PATCH, "/api/v1/runs/{run_id}/complete")`, path parameters merged into the input) and as an MCP tool.
   Every read is a tool; the writes `create_theory`, `update_run_status`, `set_run_evidence`, `try_scorer`,
-  `set_measurement_class`, `set_control_type`, `set_benchmark_delta_min`, `set_inference_engine` and the SSE `events`
+  `set_measurement_class`, `set_control_type`, `set_inference_engine` and the SSE `events`
   stream are REST-only, reasons in `register`. `get_skill` and the skills (`integrate-runner`, `build-scorer`,
   `configure-benchmark`) are MCP-only.
 - **Create routes**: the create handlers set `Handler::rest_status`: 201 for an applied create, 200 for a refusal.
