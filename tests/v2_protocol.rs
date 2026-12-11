@@ -162,11 +162,11 @@ async fn legacy_paths_and_verbs_are_the_registered_routes() {
     ] {
         assert!(routes.contains(&(m.to_string(), p.to_string())), "{m} {p} not registered: {routes:?}");
     }
-    // MCP: exactly the ledger's 34 tools (26 + multi-user step E's submit_theory, submit_run, certify_run + multi-user step F's
-    // question_leaderboard + multi-user step C's whoami + get_benchmark and openapi + list_runs), no framework
-    // webhook tools.
+    // MCP: exactly the ledger's 42 tools (26 + multi-user step E's submit_theory, submit_run, certify_run + multi-user step F's
+    // question_leaderboard + multi-user step C's whoami + get_benchmark and openapi + list_runs + seven
+    // read tools + question_answer), no framework webhook tools.
     let tools = s.mcp(None).await.list_tools().await;
-    assert_eq!(tools.len(), 34, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
+    assert_eq!(tools.len(), 42, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
     s.stop().await;
 }
 
@@ -499,7 +499,7 @@ async fn every_route_a_skill_names_resolves_on_the_router() {
     let paths = doc["paths"].as_object().expect("paths").clone();
     // The index is the router's: the ones that were missing, the hand-mounted SSE route, and the MCP tool of each.
     for (p, m, tool) in [
-        ("/api/v1/controls", "get", None),
+        ("/api/v1/controls", "get", Some("get_controls_by_model")),
         ("/api/v1/health/status-guard", "get", Some("status_guard")),
         ("/api/v1/benchmarks/{benchmark_id}", "get", Some("get_benchmark")),
         ("/api/v1/whoami", "get", Some("whoami")),

@@ -26,6 +26,12 @@ name = "v2_auth"
 path = "tests/v2_auth.rs"
 test = false
 
+# The MCP read tools and question_answer; emcp-testkit needs one process per test like v2_protocol.
+[[test]]
+name = "v2_mcp_read_tools"
+path = "tests/v2_mcp_read_tools.rs"
+test = false
+
 # Runner tokens (auth.api_tokens and the runner-token authorizer); one process per test like v2_auth.
 [[test]]
 name = "v2_runner_tokens"

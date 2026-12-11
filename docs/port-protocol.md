@@ -10,7 +10,10 @@ Error contract: [port-errors.md](port-errors.md).
 - **Handlers** (`handlers.rs`): one definition per operation. 38 REST routes on their legacy paths and verbs
   (`tool_with_rest(H, PATCH, "/api/v1/runs/{run_id}/complete")`, path parameters merged into the input); the 19 MCP tools are
   the same handlers, REST-only operations stayed REST-only at the port so the tool list was unchanged (tools added since,
-  e.g. `list_runs` for the paged `GET /api/v1/runs`, are in `handlers::register`). `get_skill` and the two skills
+  e.g. `list_runs` for the paged `GET /api/v1/runs` and seven reads `health`, `list_questions`,
+  `list_scorers`, `get_run`, `list_gates`, `theory_rule_advice`, `get_controls_by_model`, are in `handlers::register`; the
+  writes `create_theory`, `update_run_status`, `set_run_evidence`, `try_scorer`, `set_measurement_class`, `set_control_type`,
+  `set_benchmark_delta_min`, `set_inference_engine` and the SSE `events` stream stay REST-only, reasons in `register`). `get_skill` and the two skills
   (`skill://integrate-runner/SKILL.md`, `skill://build-scorer/SKILL.md`) are MCP-only.
 - **Create routes**: the seven create handlers set `Handler::rest_status`: 201 for an applied create, 200 for a refusal.
 - **Storage**: the framework's portable database, SQLite or PostgreSQL by `storage.backend` (see [postgres.md](postgres.md)).

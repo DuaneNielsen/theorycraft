@@ -1,6 +1,8 @@
 //! The ledger's operations, defined once and served over REST (the legacy /api/v1 paths and verbs) and MCP (the
 //! tools) by framework-v2. Each handler is a value holding the shared service; the bodies call the unchanged
-//! `LedgerService`. Operations that exist only as REST routes today stay REST-only so the MCP tool list is unchanged.
+//! `LedgerService`. Every read is also an MCP tool; the writes that stay REST-only are listed in `register`.
+//! The live SSE stream (`GET /api/v1/events`) is a hand route, not a handler, and has no tool: a tool call is one
+//! request and one result, a stream never ends.
 use emcp::http::StatusCode;
 use emcp::{AppError, AppResult, Handler, JsonSchema, Method, RequestContext, SessionUse, Value, json};
 use serde::Deserialize;
@@ -105,6 +107,11 @@ pub struct QueryOutcomesIn {
     pub status: Option<String>,
     pub split: Option<String>,
     pub category: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct QuestionAnswerIn {
+    /// One question (e.g. Q4). Omitted: every open question.
+    pub question_id: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct TopIn {
@@ -450,6 +457,8 @@ async_handler!(QuestionLeaderboard, "question_leaderboard", "A question's leader
     |s, i| s.question_leaderboard(&i.question_id, &i.benchmark_id, i.certified_only == Some(true)));
 sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories.", OK, StatusIn,
     |s, i| s.list_questions(i.status.as_deref()));
+async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories with their pooled verdict (Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
+    |s, i| s.question_answer(i.question_id.as_deref()));
 sync_handler!(write CreateQuestion, "create_question", "Create a research question. The caller owns it; an existing question_id is refused with already_owned.", CREATED, CreateQuestionReq,
     |s, c, i| s.create_question_as(i, c));
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
@@ -501,15 +510,22 @@ impl Handler for OpenApi {
     }
 }
 
-/// Registers every handler on the builder: the legacy REST path and verb for each, and an MCP tool for the 19
-/// that were tools before plus the multi-user ones (create_question, create_benchmark, set_question_links,
+/// Registers every handler on the builder: the legacy REST path and verb for each, and an MCP tool for every read
+/// (including health, list_questions, list_scorers, get_run, list_gates, theory_rule_advice, get_controls_by_model) and
+/// the 19 that were tools before plus the multi-user ones (create_question, create_benchmark, set_question_links,
 /// configure_question, submit_theory, submit_run, certify_run, question_leaderboard, whoami). The create routes answer 201 for an applied result and 200 for a refusal (`rest_status`).
 /// Every mutating call is a `write` (`REQUIRES_AUTH`): with auth on (`auth.mode: optional`) an anonymous caller gets
 /// 401 and the protected-resource challenge on its REST route and MCP tool; reads, whoami, tools/list, SSE and the
 /// static UI stay open. With auth off the flag is a no-op.
+/// REST-only by decision: the writes create_theory (submit_theory is the tool), update_run_status, set_run_evidence,
+/// set_measurement_class, set_control_type, set_benchmark_delta_min and set_inference_engine (benchmark settings corrected
+/// from the viewer or a REST call, not part of an agent's research loop; create_benchmark already takes
+/// measurement_class, control_type and delta_min), and try_scorer (a scorer-author dev aid that runs a plugin
+/// subprocess on caller-supplied input; score_runs already previews a scorer over MCP). The events SSE stream stays a
+/// hand route.
 pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'static str>) {
     let s = || sh.clone();
-    let b = Reg { b, writes: Vec::new(), routes: Vec::new() }.rest(Health(s()), Method::GET, "/api/v1/health")
+    let b = Reg { b, writes: Vec::new(), routes: Vec::new() }.both(Health(s()), Method::GET, "/api/v1/health")
         .both(Whoami(s()), Method::GET, "/api/v1/whoami")
         .both(StatusGuard(s()), Method::GET, "/api/v1/health/status-guard")
         // benchmarks
@@ -527,14 +543,14 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .rest(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
         .rest(SetControlType(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/control-type")
         .both(GetControlsSummary(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/controls")
-        .rest(GetControlsByModel(s()), Method::GET, "/api/v1/controls")
-        .rest(ListScorers(s()), Method::GET, "/api/v1/scorers")
+        .both(GetControlsByModel(s()), Method::GET, "/api/v1/controls")
+        .both(ListScorers(s()), Method::GET, "/api/v1/scorers")
         .rest(TryScorer(s()), Method::POST, "/api/v1/scorers/{scorer_id}/try")
         // runs
-        .rest(GetRun(s()), Method::GET, "/api/v1/runs/{run_id}")
+        .both(GetRun(s()), Method::GET, "/api/v1/runs/{run_id}")
         .both(ListRuns(s()), Method::GET, "/api/v1/runs")
         .both(RecordGate(s()), Method::POST, "/api/v1/gates")
-        .rest(ListGates(s()), Method::GET, "/api/v1/gates")
+        .both(ListGates(s()), Method::GET, "/api/v1/gates")
         .both(RecordRun(s()), Method::POST, "/api/v1/runs")
         .both(SubmitRun(s()), Method::POST, "/api/v1/runs/submit")
         .both(CertifyRun(s()), Method::POST, "/api/v1/runs/{run_id}/certify")
@@ -547,7 +563,8 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         // leaderboard, questions, theories
         .both(TopTheories(s()), Method::GET, "/api/v1/leaderboard/top")
         .both(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
-        .rest(ListQuestions(s()), Method::GET, "/api/v1/questions")
+        .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
+        .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
         .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
         .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
         .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")
@@ -557,7 +574,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(SetTheoryBenchmarks(s()), Method::PUT, "/api/v1/theories/{theory_id}/benchmarks")
         .both(CheckTheoryConfidence(s()), Method::GET, "/api/v1/theories/{theory_id}/confidence")
         .both(AttachTheoryLog(s()), Method::POST, "/api/v1/theories/{theory_id}/logs")
-        .rest(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
+        .both(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
         .both(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);

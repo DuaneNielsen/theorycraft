@@ -55,6 +55,8 @@ async fn tools_list_names_and_schemas() {
         want.extend(["get_benchmark", "openapi"]);
         // the paged run list
         want.push("list_runs");
+        // the read routes that were REST-only
+        want.extend(["health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model", "question_answer"]);
     }
     want.sort();
     assert_eq!(names, want);
