@@ -825,6 +825,10 @@ pub struct RecordRunReq {
     pub tags: Value,
     #[serde(default)]
     pub outcomes: Vec<OutcomeRecord>,
+    /// The exact code the run ran {repo, commit, host?}, as submit_run's: push it first, then cite the commit. Required
+    /// for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md).
+    #[serde(default)]
+    pub code_ref: Option<CodeRef>,
 }
 
 fn default_model() -> String {

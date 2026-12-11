@@ -59,14 +59,18 @@ What happens to the run (read from `src/service.rs`: `write_run`, `rank_benchmar
   `POST /api/v1/runs/{run_id}/certify` with their sign-in), once (`already_certified` after that), with an optional
   note on how they checked it. Anyone else gets `not_owner`, the question owner included. A token cannot certify,
   not even the benchmark owner's own token.
-- **It records no submitter and no code.** `record_run` stores neither `submitted_by` nor `code_ref`, and a run of
-  someone else's theory is not labelled `reproduced_by`. Put the runner commit in `tags.instrument` (e.g.
-  `a1b2c3d+tm:9f1e`) so the owner can find the code.
+- **It cites its code.** Signed in (a token included), `record_run` requires `code_ref {repo, commit}`: push the
+  experiment code first, then cite the commit. It is checked exactly like `submit_run`'s, and a run without it, or
+  citing a commit that is not there or a host the ledger does not take, is refused with `details.how_to` saying
+  what to send. The standard (`<owner>/th-<theory id>`, `<owner>/bench-<id>`, full sha) and each refusal:
+  [submitting-runs.md](submitting-runs.md), or the `submitting-runs` skill. The run records the token's minter as
+  `submitted_by` and the code; a run of someone else's theory is not labelled `reproduced_by`. Also put the runner
+  commit in `tags.instrument` (e.g. `a1b2c3d+tm:9f1e`).
 - **`tags.question` is required** on a v2 ledger: pass `question=` to `start_run`, or set `EMCP_QUESTION`.
 
 `submit_run` (`POST /api/v1/runs/submit`) is the other runner write, for one case only: a **finished** run that must
-carry its submitter and code. It takes `code_ref {repo, commit}` (required when signed in; a GitHub repo must have the
-commit, else `code_not_found`), records `submitted_by` (the token's minter), labels a run of another person's theory
+carry its submitter and code. It takes `code_ref {repo, commit}` (required when signed in and checked like
+`record_run`'s, [submitting-runs.md](submitting-runs.md)), records `submitted_by` (the token's minter), labels a run of another person's theory
 `reproduced_by` you, and refuses an existing `run_id` (`already_exists`). It stores the run complete with status
 `ok` and **no wave**, so only a gate that cites the run's `run_ids` covers it. It also ranks at once, uncertified,
 and is certified the same way. The research `LedgerClient` has no `submit_run` method.
@@ -105,6 +109,7 @@ run = ledger.start_run(
     benchmark_id="frontier-spec-ab", arm="TH-104", theory_id="TH-104",
     model="gemini-4-hydrogen-medium", wave="wave11", stage="scored",
     question="Q4", instrument="a1b2c3d+tm:9f1e",
+    code_ref={"repo": "kim/th-104", "commit": sha},  # pushed first; required when signed in
 )                                                  # record_run, status running; omit run_id to allocate one
 run_id = run["run_id"]
 ledger.append_outcomes(run_id, outcomes)           # append_run_outcomes, 200 items a chunk

@@ -50,3 +50,7 @@ app:
       url: http://forge:8929
       hosts: [forge]
       token_env: THEORYCRAFT_GITLAB_TOKEN
+  # The hosts a run's code_ref may name (record_run, submit_run; docs/submitting-runs.md). Unset = GitHub plus every
+  # code host above; a code_ref on any other host is refused (code_host_unsupported). Set [github] once experiment
+  # code is published there, and a run citing the GitLab is refused with code_host_not_allowed.
+  # run_code_hosts: [github]

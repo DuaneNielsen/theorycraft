@@ -771,6 +771,14 @@ impl LedgerDb {
         })
     }
 
+    /// Records the code a run ran (a record_run that cites code_ref), replacing what it recorded before.
+    pub fn set_run_code(&self, run_id: &str, repo: &str, commit: &str) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute("UPDATE runs SET code_repo = ?, code_commit = ? WHERE run_id = ?", args![repo, commit, run_id])?;
+            Ok(())
+        })
+    }
+
     // --- Users (display names) ---
 
     /// Records `user_id`'s display name (from a signed-in caller's token claims), replacing an older one.

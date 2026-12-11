@@ -122,14 +122,18 @@ never in the file.
   environment variable. See [docs/code-hosts.md](docs/code-hosts.md).
 - **Scorers and viewer.** `app.scorers_dir` (default `./scorers`) and `app.ui_dir` (default `./ui`).
 - **Ledger rules.** `app.require_run_question` (default on), `app.require_benchmark_class`, `app.legacy_owner` (owner of
-  rows written before multi-user).
+  rows written before multi-user), `app.run_code_hosts` (narrows the hosts a run's `code_ref` may name).
+- **Citing code.** Signed in, every run (`record_run` and `submit_run`, a runner token included) cites its pushed commit
+  as `code_ref {repo, commit}`; [docs/submitting-runs.md](docs/submitting-runs.md) is the repo standard and lists the
+  code refusals.
 
 ## Test
 
 ```bash
 cargo test                                                          # unit tests and the library-level suites
 cargo nextest run --test wire --test ledger_integration --test v2_protocol --test v2_auth \
-  --test v2_mcp_read_tools --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens
+  --test v2_mcp_read_tools --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens \
+  --test v2_run_code
 cargo nextest run --profile pg --lib --bins --tests                 # the suites on PostgreSQL 16 (needs podman)
 node --test 'tests/*.cjs'                                           # viewer and scorer tests
 python3 -m unittest tests/test_ledger_client.py                     # Python runner client

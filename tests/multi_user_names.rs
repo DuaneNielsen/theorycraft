@@ -135,16 +135,20 @@ async fn leaderboards_and_score_points_name_each_runs_submitter() {
 #[tokio::test]
 async fn a_signed_in_record_run_records_its_submitter_and_auth_off_records_none() {
     let s = legacy_ledger().await;
-    s.record_run_as(req(run("r-anon", "CONTROL", 2)), None).unwrap();
+    s.record_run_as(req(run("r-anon", "CONTROL", 2)), None).await.unwrap();
     let r = s.get_run("r-anon").unwrap();
     assert_eq!((r["submitted_by"].clone(), r["submitted_by_name"].clone()), (Value::Null, Value::Null), "{r}");
     s.remember_user_name("user_ana", "Ana").unwrap();
-    s.record_run_as(req(run("r-ana", "CONTROL", 2)), Some("user_ana")).unwrap();
+    let mut signed = run("r-ana", "CONTROL", 2);
+    signed["code_ref"] = json!({"repo": "ana/bench-bm", "commit": "abc1234"});
+    let out = s.record_run_as(req(signed), Some("user_ana")).await.unwrap();
+    assert_ne!(out["ok"], false, "{out}");
     let r = s.get_run("r-ana").unwrap();
     assert_eq!((r["submitted_by"].as_str(), r["submitted_by_name"].as_str()), (Some("user_ana"), Some("Ana")), "{r}");
     // re-recording the run as someone else keeps the first submitter
     s.record_run_as(req(json!({"run_id": "r-ana", "benchmark_id": "bm", "arm": "CONTROL", "model": MODEL, "status": "ok",
-        "tags": {"question": "Q1"}, "overwrite": true, "outcomes": outcomes(3)})), Some("user_kim")).unwrap();
+        "tags": {"question": "Q1"}, "overwrite": true, "outcomes": outcomes(3), "code_ref": {"repo": "kim/bench-bm", "commit": "abc1234"}})),
+        Some("user_kim")).await.unwrap();
     assert_eq!(s.get_run("r-ana").unwrap()["submitted_by"], "user_ana");
 }
 

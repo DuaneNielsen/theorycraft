@@ -26,6 +26,10 @@ Multi-user ledgers (auth on) need a bearer token on every write; reads work with
   `EMCP_LEDGER_SCOPE` and `EMCP_LEDGER_RESOURCE` (the ledger's MCP URL, the token's audience) are optional.
 
 With neither, no Authorization header is sent: a single-user ledger (auth off) behaves exactly as before.
+
+A signed-in ledger requires every run to cite the code it ran: pass `code_ref={"repo": "<owner>/th-<theory id>",
+"commit": "<full sha>"}` (pushed first) to `start_run` / `record_run`. With a token and no code_ref the client raises
+`CodeRefRequired` before sending anything. The standard: docs/submitting-runs.md (the `submitting-runs` skill).
 """
 from __future__ import annotations
 
@@ -149,6 +153,34 @@ class ClientCredentials:
             return self._token
 
 
+SUBMITTING_RUNS_HOW_TO = (
+    'Push your experiment code and cite the commit: code_ref {"repo": "<owner>/th-<theory id>", "commit": "<sha>"} '
+    '(GitHub). See get_skill("submitting-runs") or docs/submitting-runs.md.'
+)
+
+
+class CodeRefRequired(ValueError):
+    """A run for a signed-in ledger (the client has a token) was given no code_ref {repo, commit}: the ledger would refuse it."""
+
+
+def _checked_code_ref(code_ref: dict[str, Any] | None, signed_in: bool, what: str) -> dict[str, Any] | None:
+    """The code_ref to send: {repo, commit[, host]} with both set, or None. Signed in, a missing or incomplete one raises
+    CodeRefRequired with the how-to."""
+    if code_ref is not None:
+        if not isinstance(code_ref, dict):
+            raise TypeError(f"{what}: code_ref must be a dict {{repo, commit}}, not {type(code_ref).__name__}")
+        repo = str(code_ref.get("repo") or "").strip()
+        commit = str(code_ref.get("commit") or "").strip()
+        if repo and commit:
+            return {k: v for k, v in code_ref.items() if v is not None}
+        if signed_in:
+            raise CodeRefRequired(f"{what}: code_ref needs both repo and commit. {SUBMITTING_RUNS_HOW_TO}")
+        return code_ref
+    if signed_in:
+        raise CodeRefRequired(f"{what}: a signed-in ledger requires code_ref {{repo, commit}}. {SUBMITTING_RUNS_HOW_TO}")
+    return None
+
+
 class LedgerClient:
     def __init__(
         self,
@@ -170,6 +202,12 @@ class LedgerClient:
         self.fail_open = fail_open
         self.token = token or os.environ.get("EMCP_LEDGER_TOKEN") or None
         self.token_provider = token_provider if token_provider is not None else (None if self.token else ClientCredentials.from_env())
+
+    @property
+    def signed_in(self) -> bool:
+        """True when requests carry a bearer token (EMCP_LEDGER_TOKEN, token= or machine credentials): the ledger is
+        multi-user and every run must cite code_ref."""
+        return bool(self.token) or self.token_provider is not None
 
     def _bearer(self) -> str | None:
         if self.token:
@@ -374,6 +412,7 @@ class LedgerClient:
         benchmark_rev: str | None = None,
         evidence_path: str | None = None,
         overwrite: bool = False,
+        code_ref: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Start a run. V2 requires tags.question when app.require_run_question is on.
 
@@ -381,7 +420,42 @@ class LedgerClient:
 
         V2 accepts screener, pilot, smoke and scored (the default when absent).
         Smoke counts unless the theory preregisters scope.smoke_counts=False.
+
+        code_ref={"repo": ..., "commit": ...} (optionally "host") is the pushed commit of the code the run runs. A
+        signed-in ledger requires it: without one this raises CodeRefRequired and sends nothing (docs/submitting-runs.md).
         """
+        return self.record_run(
+            run_id=run_id, benchmark_id=benchmark_id, arm=arm, model=model, theory_id=theory_id, wave=wave,
+            paired_control_run_id=paired_control_run_id, question=question, tags=tags, benchmark_rev=benchmark_rev,
+            evidence_path=evidence_path, overwrite=overwrite, code_ref=code_ref, status="running", outcomes=[],
+            _what="start_run",
+        )
+
+    def record_run(
+        self,
+        *,
+        run_id: str = "",
+        benchmark_id: str,
+        arm: str,
+        model: str,
+        theory_id: str | None = None,
+        wave: str = "",
+        paired_control_run_id: str | None = None,
+        question: str | None = None,
+        tags: dict[str, Any] | None = None,
+        benchmark_rev: str | None = None,
+        evidence_path: str | None = None,
+        overwrite: bool = False,
+        code_ref: dict[str, Any] | None = None,
+        status: str = "ok",
+        outcomes: list[dict[str, Any]] | None = None,
+        tokens: int | None = None,
+        agent_time_s: float | None = None,
+        _what: str = "record_run",
+    ) -> dict[str, Any] | None:
+        """record_run (POST /api/v1/runs) in one call: a finished run with its outcomes (status ok by default), or a
+        running one (start_run). code_ref as start_run's: required when signed in (CodeRefRequired)."""
+        code = _checked_code_ref(code_ref, self.signed_in, _what)
         payload: dict[str, Any] = {
             "run_id": run_id,
             "benchmark_id": benchmark_id,
@@ -390,9 +464,15 @@ class LedgerClient:
             "model": model,
             "overwrite": overwrite,
             "wave": wave,
-            "status": "running",
-            "outcomes": [],
+            "status": status,
+            "outcomes": outcomes or [],
         }
+        if code is not None:
+            payload["code_ref"] = code
+        if tokens is not None:
+            payload["tokens"] = int(tokens)
+        if agent_time_s is not None:
+            payload["agent_time_s"] = float(agent_time_s)
         if question is not None:
             payload["tags"] = {**(tags or {}), "question": question}
         elif tags is not None:

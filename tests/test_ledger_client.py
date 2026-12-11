@@ -18,6 +18,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import emcp_ledger_client as elc  # noqa: E402
 
+CODE = {"repo": "kim/bench-bm", "commit": "0123456789abcdef0123456789abcdef01234567"}
+
 ENV_KEYS = ("EMCP_LEDGER_TOKEN", "EMCP_LEDGER_CLIENT_ID", "EMCP_LEDGER_CLIENT_SECRET", "EMCP_LEDGER_TOKEN_URL",
             "EMCP_LEDGER_SCOPE", "EMCP_LEDGER_RESOURCE")
 
@@ -112,7 +114,7 @@ class BearerTokenTest(unittest.TestCase):
     def test_env_token_is_sent_as_bearer_on_every_request(self) -> None:
         os.environ["EMCP_LEDGER_TOKEN"] = "abc.def.ghi"
         c = elc.LedgerClient(self.stub.url)
-        c.start_run(run_id="r1", benchmark_id="bm", arm="CONTROL", model="m")
+        c.start_run(run_id="r1", benchmark_id="bm", arm="CONTROL", model="m", code_ref=CODE)
         c.complete_run("r1", status="ok")
         self.assertEqual(c.whoami()["identity"], "abc.def.ghi")
         self.assertEqual({auth for _, _, auth in self.stub.seen}, {"Bearer abc.def.ghi"})
@@ -129,7 +131,7 @@ class BearerTokenTest(unittest.TestCase):
                            "EMCP_LEDGER_RESOURCE": "https://ledger.example/mcp", "EMCP_LEDGER_SCOPE": "ledger:write"})
         c = elc.LedgerClient(self.stub.url)
         self.assertIsInstance(c.token_provider, elc.ClientCredentials)
-        c.start_run(run_id="r1", benchmark_id="bm", arm="CONTROL", model="m")
+        c.start_run(run_id="r1", benchmark_id="bm", arm="CONTROL", model="m", code_ref=CODE)
         c.complete_run("r1", status="ok")
         self.assertEqual(len(self.stub.grants), 1, "the token is cached between requests")
         form, _ = self.stub.grants[0]
@@ -158,6 +160,62 @@ class BearerTokenTest(unittest.TestCase):
         out = elc.fetch_client_credentials_token(f"{self.stub.url}/oauth2/token", "runner-1", "s3cret")
         self.assertEqual((out["access_token"], out["expires_in"]), ("tok-2", 300))
 
+
+class CodeRefTest(unittest.TestCase):
+    """A signed-in ledger requires every run to cite its code (docs/submitting-runs.md): start_run and record_run send
+    code_ref, and with a token and none the client raises CodeRefRequired, with the how-to, before sending anything."""
+
+    def setUp(self) -> None:
+        self.stub = Stub()
+        self.addCleanup(self.stub.close)
+        env = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in ENV_KEYS}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_signed_in_start_run_without_code_ref_is_refused_before_sending(self) -> None:
+        c = elc.LedgerClient(self.stub.url, token="tok")
+        self.assertTrue(c.signed_in)
+        for bad in (None, {"repo": "kim/th-201"}, {"commit": "abc1234"}, {"repo": " ", "commit": "abc1234"}):
+            with self.assertRaises(elc.CodeRefRequired) as cm:
+                c.start_run(run_id="r1", benchmark_id="bm", arm="TH-201", theory_id="TH-201", model="m", code_ref=bad)
+            msg = str(cm.exception)
+            self.assertIn("start_run", msg)
+            self.assertIn('code_ref {"repo": "<owner>/th-<theory id>", "commit": "<sha>"}', msg)
+            self.assertIn('get_skill("submitting-runs")', msg)
+            self.assertIn("docs/submitting-runs.md", msg)
+        with self.assertRaises(elc.CodeRefRequired):
+            c.record_run(benchmark_id="bm", arm="CONTROL", model="m")
+        self.assertIsInstance(elc.CodeRefRequired("x"), ValueError)
+        self.assertEqual(self.stub.seen, [], "nothing was sent")
+
+    def test_signed_in_runs_send_their_code_ref(self) -> None:
+        c = elc.LedgerClient(self.stub.url, token="tok")
+        out = c.start_run(run_id="r1", benchmark_id="bm", arm="TH-201", theory_id="TH-201", model="m", question="Q4",
+                          code_ref={**CODE, "host": None})
+        self.assertEqual(out["echo"]["code_ref"], CODE, "a None host is dropped")
+        self.assertEqual((out["echo"]["status"], out["echo"]["outcomes"], out["echo"]["tags"]), ("running", [], {"question": "Q4"}))
+        done = c.record_run(run_id="r2", benchmark_id="bm", arm="CONTROL", model="m", outcomes=[{"item_id": "a", "status": "passed"}],
+                            tokens=10, agent_time_s=1.5, code_ref={"repo": "jdoe/research", "commit": "abc1234", "host": "forge"})
+        self.assertEqual(done["echo"]["code_ref"], {"repo": "jdoe/research", "commit": "abc1234", "host": "forge"})
+        self.assertEqual((done["echo"]["status"], done["echo"]["tokens"], done["echo"]["agent_time_s"]), ("ok", 10, 1.5))
+        self.assertEqual([(m, p) for m, p, _ in self.stub.seen], [("POST", "/api/v1/runs"), ("POST", "/api/v1/runs")])
+
+    def test_auth_off_needs_no_code_ref(self) -> None:
+        c = elc.LedgerClient(self.stub.url)
+        self.assertFalse(c.signed_in)
+        out = c.start_run(run_id="r1", benchmark_id="bm", arm="CONTROL", model="m")
+        self.assertNotIn("code_ref", out["echo"])
+        out = c.start_run(run_id="r2", benchmark_id="bm", arm="CONTROL", model="m", code_ref=CODE)
+        self.assertEqual(out["echo"]["code_ref"], CODE, "a given code_ref is sent with auth off too")
+        with self.assertRaises(TypeError):
+            c.start_run(run_id="r3", benchmark_id="bm", arm="CONTROL", model="m", code_ref="kim/th-1@abc")
+
+    def test_machine_credentials_count_as_signed_in(self) -> None:
+        creds = elc.ClientCredentials(f"{self.stub.url}/oauth2/token", "runner-1", "s3cret")
+        c = elc.LedgerClient(self.stub.url, token_provider=creds)
+        with self.assertRaises(elc.CodeRefRequired):
+            c.start_run(benchmark_id="bm", arm="CONTROL", model="m")
+        self.assertEqual(self.stub.grants, [], "no token was fetched for a run that would be refused")
 
 
 class ListRunsTest(unittest.TestCase):

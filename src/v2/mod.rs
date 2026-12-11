@@ -68,10 +68,15 @@ pub struct LedgerConfig {
     #[serde(default)]
     pub github_token: Option<String>,
     /// Code hosts besides GitHub whose repos and commits the code check verifies (docs/code-hosts.md), e.g. the
-    /// self-hosted GitLab: `[{kind: gitlab, url: "http://forge:8929", token_env: THEORYCRAFT_GITLAB_TOKEN}]`. A repo on a host
-    /// not listed is recorded unchecked.
+    /// self-hosted GitLab: `[{kind: gitlab, url: "http://forge:8929", token_env: THEORYCRAFT_GITLAB_TOKEN}]`. A signed-in
+    /// caller's repo on a host not listed (and not GitHub) is refused with code_host_unsupported.
     #[serde(default)]
     pub code_hosts: Vec<CodeHostConfig>,
+    /// The hosts a run's code_ref may name (record_run, submit_run; docs/submitting-runs.md): "github" and configured
+    /// code hosts by any of their names ("forge", "forge:8929"). Unset (the default) is ["github", every configured code
+    /// host]; ["github"] makes runs cite GitHub only (code_host_not_allowed). Benchmarks and scorers are not narrowed.
+    #[serde(default)]
+    pub run_code_hosts: Option<Vec<String>>,
 }
 
 /// One code host besides GitHub (`app.code_hosts[]`).
@@ -106,7 +111,9 @@ impl CodeHostConfig {
         authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase()
     }
 
-    /// The configured host, or None when its token variable is named but unset (left unchecked).
+    /// The configured host. When its token variable is named but unset the host is still a supported code host, but
+    /// its repos are recorded unchecked (never checked anonymously, so private repos are not refused for want of a
+    /// token); always Some since code on an unconfigured host is refused (code_host_unsupported).
     pub fn build(&self) -> AppResult<Option<crate::github::NamedCodeHost>> {
         if self.kind.trim() != "gitlab" {
             return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: unknown kind {:?} (gitlab is the only kind)", self.kind))));
@@ -116,21 +123,22 @@ impl CodeHostConfig {
             return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: url {:?} has no host", self.url))));
         }
         let label = format!("GitLab {host}");
+        let mut aliases = vec![host.clone()];
+        aliases.extend(self.hosts.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()));
+        let web = self.url.trim().trim_end_matches('/').to_string();
         let token = match self.token_env.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             None => None,
             Some(var) => match std::env::var(var).ok().filter(|t| !t.trim().is_empty()) {
                 Some(t) => Some(t),
                 None => {
                     tracing::warn!(host = %host, token_env = %var, "code host token variable is unset: repos on this host are recorded unchecked");
-                    return Ok(None);
+                    return Ok(Some(crate::github::NamedCodeHost { label, aliases, web, host: Arc::new(crate::github::Unchecked) }));
                 }
             },
         };
-        let mut aliases = vec![host.clone()];
-        aliases.extend(self.hosts.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()));
         let gitlab = crate::github::GitLab::new(&self.url, &label, token).map_err(AppError::internal)?;
         tracing::info!(host = %host, aliases = ?aliases, "code host configured");
-        Ok(Some(crate::github::NamedCodeHost { label, aliases, web: self.url.trim().trim_end_matches('/').to_string(), host: Arc::new(gitlab) }))
+        Ok(Some(crate::github::NamedCodeHost { label, aliases, web, host: Arc::new(gitlab) }))
     }
 }
 
@@ -212,6 +220,8 @@ impl AppLifecycle for Lifecycle {
                 svc = svc.with_named_code_host(h);
             }
         }
+        let svc = svc.with_run_code_hosts(cfg.run_code_hosts.clone());
+        tracing::info!(run_code_hosts = ?svc.code_hosts_for(crate::service::CodeUse::Run), "hosts a run may cite");
         let svc = Arc::new(svc);
 
         match svc.refresh_scorer_contracts().await {
@@ -306,7 +316,7 @@ pub fn build_app_with(shared: Shared) -> App {
     let (registered, writes) = handlers::register(b, &shared);
     // Runner tokens (auth.api_tokens): an API-token caller may read, submit runs and gate its minter's work (handlers.rs).
     b = registered.authorizer(handlers::runner_token_policy(writes));
-    for name in ["integrate-runner", "build-scorer", "configure-benchmark"] {
+    for name in crate::skills::SKILL_NAMES {
         let (summary, body) = get_skill_body(name).expect("built-in skill");
         b = b.skill(Skill { name, summary, body });
     }

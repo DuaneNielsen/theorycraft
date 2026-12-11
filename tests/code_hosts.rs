@@ -49,6 +49,14 @@ fn code(v: &Value) -> &str {
     v["code"].as_str().unwrap_or("")
 }
 
+/// A code refusal's details without the how-to every one carries (asserted present; its content: tests/run_code_required.rs).
+fn sans_how_to(r: &Value) -> Value {
+    let mut d = r["details"].clone();
+    assert!(d["how_to"]["message"].as_str().is_some_and(|m| m.contains("submitting-runs")), "no how_to: {r}");
+    d.as_object_mut().unwrap().remove("how_to");
+    d
+}
+
 fn outcomes() -> Value {
     json!([{"item_id": "vis_01_parse", "split": "visible", "category": "parser", "status": "passed"}])
 }
@@ -132,8 +140,8 @@ async fn a_commit_or_repo_missing_from_the_gitlab_is_refused_naming_that_host() 
     let (s, _, gitlab) = world().await;
     let r = s.submit_run_as(req(run("q4-x", json!({"repo": "git@forge:jdoe/research", "commit": "deadbee"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
-    assert_eq!(r["details"], json!({"repo": "git@forge:jdoe/research", "commit": "deadbee", "host": "GitLab forge:8929"}));
-    assert!(r["reason"].as_str().unwrap().ends_with("which is not on GitLab forge:8929"), "{r}");
+    assert_eq!(sans_how_to(&r), json!({"repo": "git@forge:jdoe/research", "commit": "deadbee", "host": "GitLab forge:8929"}));
+    assert!(r["reason"].as_str().unwrap().starts_with("the run names git@forge:jdoe/research@deadbee, which is not on GitLab forge:8929. Push"), "{r}");
     assert!(s.db.get_run("q4-x").unwrap().is_none(), "not recorded");
     let r = s.submit_run_as(req(run("q4-y", json!({"repo": "jdoe/nope", "commit": "abc1234", "host": "forge"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
@@ -158,22 +166,25 @@ async fn github_behaviour_is_unchanged() {
     // details), and the reason says how to name a self-hosted GitLab
     let r = s.submit_run_as(req(run("q4-gh", json!({"repo": "jdoe/research", "commit": "abc1234"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
-    assert_eq!(r["details"], json!({"repo": "jdoe/research", "commit": "abc1234"}));
+    assert_eq!(sans_how_to(&r), json!({"repo": "jdoe/research", "commit": "abc1234"}));
     assert!(r["reason"].as_str().unwrap().contains("which is not on GitHub"), "{r}");
     assert!(r["reason"].as_str().unwrap().contains("git@forge:group/name"), "{r}");
     assert!(gitlab.asked().is_empty());
 }
 
 #[tokio::test]
-async fn a_repo_on_a_host_that_is_not_configured_is_recorded_unchecked() {
+async fn a_repo_on_a_host_that_is_not_configured_is_refused() {
     let (s, github, gitlab) = world().await;
-    for (id, cr) in [
-        ("o-1", json!({"repo": "https://gitlab.example/alice/runner", "commit": "abc123"})),
-        ("o-2", json!({"repo": "alice/runner", "commit": "abc123", "host": "codeberg.org"})),
-        ("o-3", json!({"repo": "git@elsewhere:alice/runner", "commit": "abc123"})),
+    for (id, cr, host) in [
+        ("o-1", json!({"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}), "gitlab.example"),
+        ("o-2", json!({"repo": "alice/runner", "commit": "abc123", "host": "codeberg.org"}), "codeberg.org"),
+        ("o-3", json!({"repo": "git@elsewhere:alice/runner", "commit": "abc123"}), "elsewhere"),
     ] {
         let r = s.submit_run_as(req(run(id, cr.clone())), Some("q4")).await.unwrap();
-        assert_eq!(r["ok"], true, "{cr}: {r}");
+        assert_eq!(code(&r), "code_host_unsupported", "{cr}: {r}");
+        assert_eq!(r["details"]["host"], host, "{r}");
+        assert_eq!(r["details"]["supported"], json!(["GitHub", "GitLab forge:8929"]), "{r}");
+        assert!(s.db.get_run(id).unwrap().is_none(), "{id} not recorded");
     }
     assert!(github.asked().is_empty() && gitlab.asked().is_empty());
 }
@@ -292,7 +303,10 @@ async fn without_the_token_a_private_project_is_not_found_and_an_outage_is_an_er
 async fn a_configured_host_whose_token_variable_is_unset_stays_unchecked() {
     let cfg: CodeHostConfig =
         serde_json::from_value(json!({"url": "http://forge:8929", "hosts": ["forge"], "token_env": "THEORYCRAFT_TEST_UNSET_TOKEN_11293"})).unwrap();
-    assert!(cfg.build().unwrap().is_none());
+    // still a supported host (its runs are not refused as unsupported), but nothing is asked of it
+    let h = cfg.build().unwrap().expect("configured without a token: supported, unchecked");
+    assert_eq!((h.label.as_str(), h.aliases.clone()), ("GitLab forge:8929", vec!["forge:8929".to_string(), "forge".to_string()]));
+    assert!(h.host.exists("jdoe/anything", Some("deadbee")).await.unwrap(), "unchecked: every reference passes");
     let cfg: CodeHostConfig = serde_json::from_value(json!({"url": "http://forge:8929/", "hosts": ["gitlab.forge"]})).unwrap();
     let h = cfg.build().unwrap().unwrap();
     assert_eq!((h.label.as_str(), h.aliases.clone()), ("GitLab forge:8929", vec!["forge:8929".to_string(), "gitlab.forge".to_string()]));
@@ -310,11 +324,13 @@ async fn a_run_lists_its_code_with_a_link_to_the_commit() {
         ("gh", json!({"repo": "kim/ctrl", "commit": "c0ffee"})),
         ("lab", json!({"repo": "git@forge:jdoe/research", "commit": "abc1234"})),
         ("lab2", json!({"repo": "jdoe/research", "commit": "abc1234", "host": "forge"})),
-        ("elsewhere", json!({"repo": "https://git.example.org/team/code", "commit": "f00d"})),
     ] {
         let r = s.submit_run_as(req(run(id, code_ref)), Some("q4")).await.unwrap();
         assert_eq!(r["ok"], true, "{id}: {r}");
     }
+    // auth off, a code_ref on any host is recorded unchecked (no link for a host the ledger does not know)
+    s.record_run(req(json!({"run_id": "elsewhere", "benchmark_id": "frontier-spec-ab", "arm": "TH-400", "theory_id": "TH-400",
+        "code_ref": {"repo": "https://git.example.org/team/code", "commit": "f00d"}}))).unwrap();
     // a run recorded without code (record_run) carries none
     s.record_run(req(json!({"run_id": "plain", "benchmark_id": "frontier-spec-ab", "arm": "TH-400", "theory_id": "TH-400"}))).unwrap();
     let page = s.list_runs(&req(json!({"fields": "run_id,code_ref", "limit": 50}))).unwrap();

@@ -56,6 +56,14 @@ fn code(v: &Value) -> &str {
     v["code"].as_str().unwrap_or("")
 }
 
+/// A code refusal's details without the how-to every one carries (asserted present; its content: tests/run_code_required.rs).
+fn sans_how_to(r: &Value) -> Value {
+    let mut d = r["details"].clone();
+    assert!(d["how_to"]["message"].as_str().is_some_and(|m| m.contains("submitting-runs")), "no how_to: {r}");
+    d.as_object_mut().unwrap().remove("how_to");
+    d
+}
+
 fn bench(id: &str, repo: &str) -> Value {
     json!({"benchmark_id": id, "type": "spec_fidelity", "measurement_class": "binary_battery",
            "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
@@ -116,7 +124,7 @@ async fn a_benchmark_naming_a_repo_that_is_not_on_github_is_refused_and_nothing_
     let (s, _) = world().await;
     let r = s.create_benchmark_as(req(bench("lit-recall-2", "kim/bench-lit-recall-2")), Some("kim")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
-    assert_eq!(r["details"], json!({"repo": "kim/bench-lit-recall-2", "commit": null}));
+    assert_eq!(sans_how_to(&r), json!({"repo": "kim/bench-lit-recall-2", "commit": null}));
     assert!(s.db.get_benchmark("lit-recall-2").unwrap().is_none());
 }
 
@@ -125,18 +133,23 @@ async fn a_new_benchmark_needs_its_github_repo_when_signed_in() {
     let (s, gh) = world().await;
     let mut b = bench("lit-recall", "");
     b.as_object_mut().unwrap().remove("github_repo");
-    let e = s.create_benchmark_as(req(b), Some("kim")).await.unwrap_err();
-    assert_eq!(e.message(), "github_repo is required");
+    let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
+    assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("github_repo")), "{r}");
+    assert!(r["reason"].as_str().unwrap().starts_with("github_repo is required"), "{r}");
+    assert_eq!(r["details"]["how_to"]["example"], json!({"github_repo": "<owner>/bench-lit-recall"}), "{r}");
     assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
-async fn a_repo_on_another_host_is_recorded_unchecked() {
+async fn a_repo_on_a_host_that_is_not_configured_is_refused() {
     let (s, gh) = world().await;
+    // no code host is configured here, so the GitLab is as unknown as any other host
     let r = s.create_benchmark_as(req(bench("lit-recall", "http://forge:8929/acme/monorepo")), Some("kim")).await.unwrap();
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(gh.calls.load(Ordering::SeqCst), 0, "only github.com repos are checked");
+    assert_eq!(code(&r), "code_host_unsupported", "{r}");
+    assert_eq!(sans_how_to(&r), json!({"repo": "http://forge:8929/acme/monorepo", "commit": null, "host": "forge:8929", "supported": ["GitHub"]}));
+    assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
+    assert_eq!(gh.calls.load(Ordering::SeqCst), 0, "nothing is asked of an unknown host");
 }
 
 // ---- register_scorer: direction, unit and plugin code ----
@@ -168,8 +181,9 @@ async fn a_scorer_needs_its_unit_and_code_ref_when_signed_in() {
     for bad in [json!(null), json!({"repo": "acme/scorers", "commit": "9c8d7e6"}), json!({"repo": "acme/scorers", "path": "x.mjs"})] {
         let mut b = jeffreys();
         b["code_ref"] = bad;
-        let e = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap_err();
-        assert!(e.message().starts_with("code_ref {repo, commit, path} is required"), "{}", e.message());
+        let r = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap();
+        assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
+        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit, path} is required"), "{r}");
     }
     assert!(s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().is_none());
 }
@@ -180,7 +194,7 @@ async fn a_scorer_whose_code_is_not_on_github_is_refused_and_not_registered() {
     let mut b = jeffreys();
     b["code_ref"]["commit"] = json!("deadbee");
     let r = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap();
-    assert_eq!((code(&r), r["details"].clone()), ("code_not_found", json!({"repo": "acme/scorers", "commit": "deadbee"})), "{r}");
+    assert_eq!((code(&r), sans_how_to(&r)), ("code_not_found", json!({"repo": "acme/scorers", "commit": "deadbee"})), "{r}");
     assert!(s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().is_none());
 }
 
@@ -241,7 +255,7 @@ async fn a_run_whose_commit_is_not_on_github_is_refused_and_not_recorded() {
     s.submit_theory_as(req(json!({"theory_id": "TH-201", "name": "Schema-first prompting", "question_id": "Q-SPEC"})), Some("kim")).await.unwrap();
     let r = s.submit_run_as(req(run("kim-4", "TH-201", "kim/th-201", "deadbee")), Some("kim")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
-    assert_eq!(r["details"], json!({"repo": "kim/th-201", "commit": "deadbee"}));
+    assert_eq!(sans_how_to(&r), json!({"repo": "kim/th-201", "commit": "deadbee"}));
     assert!(s.db.get_run("kim-4").unwrap().is_none());
 }
 
@@ -251,8 +265,9 @@ async fn a_run_needs_its_code_ref_when_signed_in() {
     for bad in [json!(null), json!({"repo": "ana/th-300"}), json!({"commit": "b4d1e5f"})] {
         let mut b = run("kim-r1", "TH-300", "", "");
         b["code_ref"] = bad;
-        let e = s.submit_run_as(req(b), Some("kim")).await.unwrap_err();
-        assert!(e.message().starts_with("code_ref {repo, commit} is required"), "{}", e.message());
+        let r = s.submit_run_as(req(b), Some("kim")).await.unwrap();
+        assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
+        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
     }
     assert!(s.db.get_run("kim-r1").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0);

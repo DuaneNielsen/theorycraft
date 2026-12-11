@@ -58,6 +58,13 @@ name = "v2_runner_tokens"
 path = "tests/v2_runner_tokens.rs"
 test = false
 
+# Every signed-in run cites its code (docs/submitting-runs.md) over REST and MCP, JWT and runner token; one process per
+# test like v2_auth.
+[[test]]
+name = "v2_run_code"
+path = "tests/v2_run_code.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]

@@ -54,7 +54,9 @@ pub const CODES: &[(&str, &str)] = &[
     ("scorer_not_registered", "the metric is not registered on the benchmark; details.owner (who registers it) and details.registered"),
     ("already_exists", "submit_theory / submit_run: the theory or run id exists; never overwritten (details.theory_id or details.run_id)"),
     ("already_certified", "certify_run: a run is certified once; details.certified_by"),
-    ("code_not_found", "the repo or commit a benchmark, scorer or run names is not on its code host (GitHub, or a configured GitLab: details.host); details.repo and details.commit"),
+    ("code_not_found", "the repo or commit a benchmark, scorer or run names is not on its code host (GitHub, or a configured GitLab: details.host); details.repo, details.commit and details.how_to"),
+    ("code_host_unsupported", "a signed-in caller's repo is on a host that is neither GitHub nor a configured code host; details.host, details.supported and details.how_to"),
+    ("code_host_not_allowed", "a run's code_ref names a host app.run_code_hosts leaves out (e.g. GitLab on a GitHub-only ledger); details.host, details.allowed and details.how_to"),
     ("model_required", "a read that answers for one model (score_runs) was given none; details.models lists the models with data on details.benchmark_id"),
     ("RUNS_QUERY_INVALID", "list_runs: an unknown field name in fields, or an order other than asc or desc"),
     ("REFUSED", "any other validation refusal (fallback)"),
@@ -63,7 +65,7 @@ pub const CODES: &[(&str, &str)] = &[
 /// The codes the service returns as typed refusals (`models::refused`), not derived from a message by `classify`.
 pub const TYPED_CODES: &[&str] = &[
     "already_owned", "not_owner", "unknown_benchmark", "scorer_not_registered", "unknown_question", "already_exists",
-    "already_certified", "code_not_found", "model_required",
+    "already_certified", "code_not_found", "model_required", "code_host_unsupported", "code_host_not_allowed",
 ];
 
 /// Classifies a `BadRequest` message into (code, details).

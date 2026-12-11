@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 #[path = "support/backend.rs"]
 mod backend;
+#[path = "support/code_mock.rs"]
+mod code_mock;
 #[path = "support/issuer.rs"]
 mod issuer;
 use issuer::{Issuer, RESOURCE};
@@ -23,13 +25,16 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The ledger with auth on, as the shipped config has it plus the issuer: mode optional, api_tokens on.
+/// The ledger with auth on, as the shipped config has it plus the issuer: mode optional, api_tokens on. Its code check
+/// asks a loopback mock (support/code_mock.rs): GitHub, and the GitLab named gitlab.example the fixtures' code is on.
 async fn ledger(issuer: &Issuer) -> TestServer {
+    let code = code_mock::CodeMock::start().await;
     let yaml = format!(
-        "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n\
+        "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\", {}}}\n\
          auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}, api_tokens: {{enabled: true}}}}\n",
         root().join("scorers").display(),
         root().join("ui").display(),
+        code.app_yaml(),
         issuer.url
     );
     TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml)).await
@@ -174,6 +179,11 @@ async fn world(issuer: &Issuer) -> World {
     World { token_id: t["id"].as_str().unwrap().to_string(), s, alice, token }
 }
 
+/// The code a fixture run cites (record_run requires it signed in, docs/submitting-runs.md); on the mock GitLab.
+fn code() -> Value {
+    json!({"repo": "https://gitlab.example/alice/runner", "commit": "abc123"})
+}
+
 fn outcomes() -> Value {
     json!([{"item_id": "a", "split": "visible", "status": "passed"}, {"item_id": "b", "split": "visible", "status": "failed"}])
 }
@@ -194,7 +204,7 @@ async fn a_runner_token_submits_runs_over_rest_and_mcp_as_its_minter() {
     assert_eq!(who["owns"]["benchmarks"], json!(["bm"]), "{who}");
 
     // REST: every runner write applies.
-    let run = |id: &str| json!({"tags": {"question": "Q1"}, "run_id": id, "benchmark_id": "bm", "arm": "CONTROL", "model": "gemini-x", "status": "running", "outcomes": []});
+    let run = |id: &str| json!({"tags": {"question": "Q1"}, "run_id": id, "benchmark_id": "bm", "arm": "CONTROL", "model": "gemini-x", "status": "running", "outcomes": [], "code_ref": code()});
     applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&run("c1")), &h).await);
     applied_rest("append_run_outcomes", rest.call("POST", "/api/v1/runs/c1/outcomes", Some(&json!({"outcomes": outcomes()})), &h).await);
     applied_rest("complete_run", rest.call("PATCH", "/api/v1/runs/c1/complete", Some(&json!({"status": "ok"})), &h).await);
@@ -264,7 +274,7 @@ async fn a_runner_token_is_refused_every_other_write_and_jwt_is_unaffected() {
     applied_rest("submit_run", rest.call("POST", "/api/v1/runs/submit", Some(&json!({"run_id": "t1", "benchmark_id": "bm", "theory_id": "TH-1",
         "model": "gemini-x", "code_ref": {"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}, "outcomes": outcomes()})), &h).await);
     applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
-        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes()})), &h).await);
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes(), "code_ref": code()})), &h).await);
 
     // REST: each refused write is a 403 naming the tool, before its handler runs (even with an empty body).
     for (m, p, name) in REFUSED {
@@ -428,7 +438,7 @@ async fn a_runner_token_records_gates_only_on_its_minters_work() {
 
     // Owned work still does not open certify or invalidate to the token.
     applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
-        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "wave": "w1", "outcomes": outcomes()})), &h).await);
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "wave": "w1", "outcomes": outcomes(), "code_ref": code()})), &h).await);
     for (m, p, name) in [("POST", "/api/v1/runs/c1/certify", "certify_run"), ("POST", "/api/v1/runs/invalidate", "invalidate_runs")] {
         let (st, b) = rest.call(m, p, Some(&json!({"run_ids": ["c1"], "reason": "r", "cause": "infra_failure"})), &h).await;
         assert_eq!(st, 403, "{name}: {b}");
@@ -509,7 +519,7 @@ async fn reads_name_owners_and_submitters_from_the_writers_token_claims() {
     let pat = bearer(minted["structuredContent"]["token"].as_str().unwrap());
     let hp = [("authorization", pat.as_str())];
     applied_rest("record_run", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c1", "benchmark_id": "bm",
-        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes()})), &hp).await);
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "outcomes": outcomes(), "code_ref": code()})), &hp).await);
     applied_rest("submit_run", rest.call("POST", "/api/v1/runs/submit", Some(&json!({"run_id": "t1", "benchmark_id": "bm", "theory_id": "TH-1",
         "model": "gemini-x", "code_ref": {"repo": "https://gitlab.example/alice/runner", "commit": "abc123"}, "outcomes": outcomes()})), &hp).await);
     let (_, runs) = rest.call("GET", "/api/v1/runs?benchmark_id=bm&fields=submitted_by,submitted_by_name", None, &[]).await;

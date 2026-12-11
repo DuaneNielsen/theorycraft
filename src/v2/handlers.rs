@@ -147,7 +147,7 @@ pub struct TheoryIdIn {
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct GetSkillIn {
-    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark"]))]
+    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs"]))]
     pub name: String,
 }
 
@@ -426,9 +426,9 @@ fn runner_gate_refusal(minter: &str, benchmark_id: &str) -> AppError {
 }
 sync_handler!(ListGates, "list_gates", "List recorded validity gates.", OK, Empty,
     |s, _i| s.db.list_gates().map(|gates| json!({"gates": gates})));
-sync_handler!(write RecordRun, "record_run", "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Omit run_id (or pass 'auto') for atomic server-side allocation. A signed-in caller is recorded as its submitter.", CREATED, RecordRunReq,
+async_handler!(write RecordRun, "record_run", "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit} is required and checked like submit_run's: push the experiment code first and cite the commit (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter.", CREATED, RecordRunReq,
     |s, c, i| s.record_run_as(i, c));
-async_handler!(write SubmitRun, "submit_run", "Submit a run with the exact code it ran: code_ref {repo, commit}, checked to exist on its code host (code_not_found). The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on an unconfigured host is recorded unchecked. theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists.", CREATED, SubmitRunReq,
+async_handler!(write SubmitRun, "submit_run", "Submit a run with the exact code it ran: code_ref {repo, commit}, checked to exist on its code host (code_not_found). The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed); every code refusal carries details.how_to (get_skill(\"submitting-runs\")). theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists.", CREATED, SubmitRunReq,
     |s, c, i| s.submit_run_as(i, c));
 sync_handler!(write CertifyRun, "certify_run", "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified).", OK, RunOf<CertifyRunReq>,
     |s, c, i| s.certify_run(&i.run_id, i.req, c));
@@ -504,7 +504,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer or configure-benchmark).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark or submitting-runs).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;

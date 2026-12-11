@@ -7,7 +7,7 @@ macro_rules! route_preamble {
 }
 
 pub const INTEGRATE_RUNNER_SKILL: &str = concat!("# Integrating a Benchmark Runner with Theorycraft (REST + SSE)\n", route_preamble!(), r#"0. Auth and which write (multi-user ledger). The runner token is per person, not per agent session: ONE signed-in MCP session mints it once (create_api_token {label: "research runners <host>"}) and stores it in the token file, $XDG_CONFIG_HOME/theorycraft/token (else ~/.config/theorycraft/token; %APPDATA%\theorycraft\token on Windows). Create the file empty with mode 600 (umask 077), then write the token into it with your file tool; never echo the token or put it in a command, chat, commit or log. Check the mode is 600 and that GET /api/v1/whoami with the token names the user (authenticated: true). Every runner on that machine, and every later agent session, uses the file: the research LedgerClient (emcp_ledger_client.py) reads it by itself, so a new session needs no browser sign-in of its own. An agent can also reach the ledger's MCP for run-only work by sending the token as a bearer header (Claude Code: claude mcp add --transport http --header "Authorization: Bearer $(cat ~/.config/theorycraft/token)" theorycraft https://<host>/mcp). A signed-in MCP session is needed only for the writes a token cannot make. A token reads everything and writes runs: record_run, submit_run, append_run_outcomes, complete_run, set_run_evidence, update_run_status; it may also record_gate (step 5) on a benchmark its minter owns or that a question its minter owns links. Every other write, including certify_run, invalidation (step 4), a gate on anyone else's benchmark and every question or benchmark create or edit, answers 403 RUNNER_TOKEN_FORBIDDEN. Revoke a token with revoke_api_token {id} (signed in); a revoked token gets 401.
-   Recommended runner path: steps 1-3 (record_run, then append_run_outcomes, then complete_run), which the research LedgerClient does with start_run, append_outcomes and complete_run. It is the only path that streams outcomes, records failed and timed-out runs, and sets wave, so a wave gate can cover the run. The run ranks as soon as it completes ok, uncertified; ranking never waits for certification or a gate. Only the benchmark's owner certifies it, signed in, with certify_run (POST /api/v1/runs/{run_id}/certify), once; a token cannot certify, even the owner's. Certification is a badge and a certified_only filter, never a gate. A record_run run records no submitter and no code: put the runner commit in tags.instrument. Use submit_run (POST /api/v1/runs/submit) only for a finished run that must carry its submitter and code: it needs code_ref {repo, commit} (a GitHub repo must have the commit), is stored complete (status ok) with no wave, and a run of someone else's theory is labelled reproduced_by you. Worked example and details: docs/runner-tokens.md.
+   Recommended runner path: steps 1-3 (record_run, then append_run_outcomes, then complete_run), which the research LedgerClient does with start_run, append_outcomes and complete_run. It is the only path that streams outcomes, records failed and timed-out runs, and sets wave, so a wave gate can cover the run. The run ranks as soon as it completes ok, uncertified; ranking never waits for certification or a gate. Only the benchmark's owner certifies it, signed in, with certify_run (POST /api/v1/runs/{run_id}/certify), once; a token cannot certify, even the owner's. Certification is a badge and a certified_only filter, never a gate. Signed in (a runner token included), record_run requires code_ref {repo, commit}, the pushed commit of the experiment code, checked exactly like submit_run's; it records the token's minter as submitter and the code with the run (refusals carry details.how_to; the standard is the submitting-runs skill, get_skill("submitting-runs"), and docs/submitting-runs.md). Also put the runner commit in tags.instrument. Use submit_run (POST /api/v1/runs/submit) only for a finished run that must carry its submitter and code: it needs code_ref {repo, commit} like record_run, is stored complete (status ok) with no wave, and a run of someone else's theory is labelled reproduced_by you. Worked example and details: docs/runner-tokens.md.
 1. On run start: POST /api/v1/runs with { run_id, benchmark_id, benchmark_rev, arm, theory_id, model, status: "running", outcomes: [] }. Server emits SSE event `run.started`.
 2. Stream high-res outcomes: POST /api/v1/runs/{run_id}/outcomes in chunks (e.g. 200 items/batch for 600+ test suites) with { item_id, split, category, status, numeric_value?, weight?, duration_ms, error? }.
 3. On run finish: PATCH /api/v1/runs/{run_id}/complete with { status: "ok"|"failed"|"timeout", tokens, agent_time_s, failure_reason?, cause?, analysis_ref?, timed_out? }. A timeout status sets timed_out=true and counts as ok. With no outcomes its official score is zero. You can also set timed_out=true explicitly. Keep misuse of a working tool and empty or broken builds ok (no output scores zero). Server emits SSE event `run.completed`.
@@ -36,8 +36,24 @@ pub const CONFIGURE_BENCHMARK_SKILL: &str = concat!("# Configuring a Benchmark: 
 7. **Read N_req** in control_profile.n_req: the estimated treatment runs for a CI90 to clear delta_min at about 80% power (effect assumed 2 x delta_min). quick_screening (5 runs or fewer): use for fast screening of many theories. standard (up to 12). exhaustive_proof (more, no number suffices with this many controls, or a crash-prone control): run more controls first, then spend the trials on a few theories. Re-read after every new batch of controls.
 8. **Changing the official scorer later** (set_official_scorer, PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer) re-ranks everything and needs delta_min re-stated in the new unit: do both together, with the owners' verdict diff sent and no wave in flight."#);
 
+/// The standard for citing code on a run, a benchmark and a scorer (docs/submitting-runs.md says the same at length).
+pub const SUBMITTING_RUNS_SKILL: &str = concat!("# Submitting Runs: cite the exact code (code_ref)\n", route_preamble!(), r#"Every run a signed-in caller writes cites the commit of the code it ran, and the ledger checks it exists before it records anything. This holds for both run writes: record_run (POST /api/v1/runs, the runner path; a runner token included, since it acts as its minter) and submit_run (POST /api/v1/runs/submit). With auth off nothing is required.
+
+1. Push first, then cite. Commit and push the experiment code, then send code_ref {"repo": "<owner>/<name>", "commit": "<sha>"} with the run. Send the full 40-character sha (a short sha or a tag also resolves, but only a full sha cannot move or collide). An unpushed commit is refused with code_not_found.
+2. Where code lives (the standard):
+   - a theory's experiment code: <owner>/th-<theory id>, e.g. TH-201 -> kim/th-201; every run of the theory cites a commit there;
+   - a benchmark's code (the harness, its control runs): <owner>/bench-<benchmark id>, named once as create_benchmark's github_repo (POST /api/v1/benchmarks); a control run cites a commit there;
+   - scorer plugins: <owner>/scorers, plus the plugin's path in code_ref {repo, commit, path} on register_scorer (POST /api/v1/benchmarks/{benchmark_id}/scorers).
+3. Hosts. owner/name is GitHub. A configured code host (a self-hosted GitLab) is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host ("forge") with a bare group/name. A repo on any other host is refused. The ledger's app.run_code_hosts may narrow runs to GitHub only; then a run citing the GitLab is refused too.
+4. Refusals (each answers ok: false with details.how_to: a message saying what to send, an example body, the allowed hosts, this skill and docs/submitting-runs.md):
+   - FIELD_REQUIRED (details.field code_ref, or github_repo for a benchmark): no code was cited. Push and cite the commit.
+   - code_not_found: the repo or commit is not on its host. Push the commit, check the repo name and its host.
+   - code_host_unsupported: the repo is on a host that is neither GitHub nor a configured code host (details.supported).
+   - code_host_not_allowed: the host is configured but this ledger takes run code only from details.allowed (GitHub once experiment code is published there).
+5. Example (record_run, the runner path): POST /api/v1/runs with {"benchmark_id": "frontier-spec-ab", "arm": "TH-201", "theory_id": "TH-201", "model": "...", "status": "running", "tags": {"question": "Q4"}, "code_ref": {"repo": "kim/th-201", "commit": "<full sha>"}, "outcomes": []}, then stream outcomes and complete it (integrate-runner). The research LedgerClient takes code_ref= on start_run and refuses to start a signed-in run without one. The run then lists code_ref {repo, commit, url} so the benchmark owner can inspect or rerun it before certifying."#);
+
 /// Every shipped skill by name (the get_skill enum and the framework's skill resources).
-pub const SKILL_NAMES: [&str; 3] = ["integrate-runner", "build-scorer", "configure-benchmark"];
+pub const SKILL_NAMES: [&str; 4] = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs"];
 
 const HTTP_METHODS: [&str; 5] = ["GET", "POST", "PATCH", "PUT", "DELETE"];
 
@@ -88,6 +104,10 @@ pub fn get_skill_body(name: &str) -> Option<(&'static str, &'static str)> {
         "configure-benchmark" => Some((
             "How to onboard a benchmark and choose its measurement class, control type, scorer, inference engine, delta_min and N_req tier.",
             CONFIGURE_BENCHMARK_SKILL,
+        )),
+        "submitting-runs" => Some((
+            "How to cite the exact code a run ran (code_ref {repo, commit}): the repo standard, pushing first, and what each code refusal means.",
+            SUBMITTING_RUNS_SKILL,
         )),
         _ => None,
     }
@@ -157,7 +177,30 @@ mod tests {
         ] {
             assert!(s.contains(needle), "integrate-runner skill lacks: {needle}");
         }
+        // record_run needs code like submit_run, and the runner skill points at the standard
+        for needle in ["record_run requires code_ref {repo, commit}", "get_skill(\"submitting-runs\")", "docs/submitting-runs.md"] {
+            assert!(s.contains(needle), "integrate-runner skill lacks: {needle}");
+        }
         let gate_lines: Vec<&str> = s.lines().filter(|l| l.contains("Who records the gate:")).collect();
         assert_eq!(gate_lines.len(), 1, "the smoke-gate owner must stay one line: {gate_lines:?}");
+    }
+
+    // the submitting-runs skill states the standard and names every code refusal,
+    // and the doc it shares with every refusal's how-to exists.
+    #[test]
+    fn submitting_runs_states_the_standard_and_every_code_refusal() {
+        let (_, s) = get_skill_body("submitting-runs").expect("shipped");
+        for needle in ["record_run (POST /api/v1/runs", "submit_run (POST /api/v1/runs/submit)", "a runner token included",
+            "<owner>/th-<theory id>", "<owner>/bench-<benchmark id>", "<owner>/scorers", "Push first, then cite", "full 40-character sha",
+            "FIELD_REQUIRED", "code_not_found", "code_host_unsupported", "code_host_not_allowed", "details.how_to", "app.run_code_hosts"] {
+            assert!(s.contains(needle), "submitting-runs skill lacks: {needle}");
+        }
+        let doc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(crate::service::SUBMITTING_RUNS_DOC);
+        let doc = std::fs::read_to_string(&doc).unwrap_or_else(|e| panic!("{}: {e}", doc.display()));
+        for needle in ["code_host_unsupported", "code_host_not_allowed", "`<owner>/th-<theory id>`", "run_code_hosts", "submitting-runs"] {
+            assert!(doc.contains(needle), "docs/submitting-runs.md lacks: {needle}");
+        }
+        let runner = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/runner-tokens.md")).unwrap();
+        assert!(runner.contains("(submitting-runs.md)"), "docs/runner-tokens.md links the standard");
     }
 }

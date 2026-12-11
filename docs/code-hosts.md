@@ -1,8 +1,9 @@
 # Code hosts: where a code_ref may point
 
-Signed in (multi-user), `create_benchmark` (`github_repo`), `register_scorer` and `submit_run` (`code_ref`) name the code
-they ran, and the ledger checks that the repo and commit exist with one API call to the code's host. Nothing is cloned
-or run. A missing repo or commit is the `code_not_found` refusal and nothing is recorded.
+Signed in (multi-user), `create_benchmark` (`github_repo`), `register_scorer`, `record_run` and `submit_run`
+(`code_ref`) name the code they ran, and the ledger checks that the repo and commit exist with one API call to the
+code's host. Nothing is cloned or run. A missing repo or commit is the `code_not_found` refusal and nothing is
+recorded. The standard for what to cite, and every refusal, is [submitting-runs.md](submitting-runs.md).
 
 ## Which host a reference names
 
@@ -13,7 +14,7 @@ or run. A missing repo or commit is the `code_not_found` refusal and nothing is 
 | `http://forge:8929/jdoe/research(.git)` | the same GitLab | when configured |
 | `forge:8929/jdoe/research`, `forge/jdoe/research` | the same GitLab | when configured |
 | `jdoe/research` with `host: "forge"` | the same GitLab | when configured |
-| a URL or `host` naming any other host | that host | never |
+| a URL or `host` naming any other host | that host | refused (`code_host_unsupported`) |
 
 - A bare `owner/name` with no `host` is a GitHub repo, as before. That is the usual cause of a `code_not_found` for
   code on a self-hosted GitLab: name the host. The refusal says so.
@@ -22,9 +23,13 @@ or run. A missing repo or commit is the `code_not_found` refusal and nothing is 
   given as a URL is recorded as given.
 - Host names match with the port ignored, case-insensitively: `git@forge:` (SSH) and `http://forge:8929/` (web) are
   the same GitLab.
-- A repo on a host that is not configured is recorded unchecked (the phase 1 rule for "another host").
+- A repo on a host that is neither GitHub nor configured is refused with `code_host_unsupported` (`details.host`,
+  `details.supported`). It used to be recorded unchecked.
+- `app.run_code_hosts` narrows the hosts a run may cite (default: GitHub plus every configured host; `[github]` is
+  GitHub only, `code_host_not_allowed`): [submitting-runs.md](submitting-runs.md#configuration-apprun_code_hosts).
+- Every code refusal carries `details.how_to` (what to send, an example body, the hosts, the skill and the doc).
 - A refusal from a configured host names it: `details.host` is e.g. `"GitLab forge:8929"`; a GitHub refusal keeps
-  `details {repo, commit}` exactly as before.
+  `details {repo, commit}` as before, plus `details.how_to`.
 - Certification does not re-check the code: the benchmark owner certifies a submitted run whatever its host.
 
 ## Configuring a GitLab
@@ -45,7 +50,8 @@ app:
   (401 for a bad token, an outage) is an error, never a pass.
 - GitLab answers 404 for a private project without a token that can read it, so private repos (`jdoe/research` is
   private) need the token. When `token_env` names a variable that is unset or empty, the host is **left unchecked**
-  (a warning at start, naming the variable, never the token): a missing token never turns into refusals. Omit
+  (a warning at start, naming the variable, never the token): it is still a supported host, its repos are recorded
+  unchecked, and a missing token never turns into refusals. Omit
   `token_env` for a GitLab whose repos are public; it is then asked anonymously.
 - The token is read from the environment only, never from the file, and is never logged or put in an error.
 - Set `THEORYCRAFT_GITLAB_TOKEN` in the server's environment from your secret store (a token with read_api on the

@@ -13,7 +13,7 @@ use crate::models::{
     CreateBenchmarkVersionReq, CreateTheoryReq, LedgerError, LedgerResult, OutcomeRecord,
     RankedTheoryRow, RecordRunReq, RegisterScorerReq, RunRecord, ScorerRecord,
     SetBenchmarkStatusReq, SetOfficialScorerReq, SseEvent, TheoryLogRecord, TheoryRecord,
-    SetRunEvidenceReq, UpdateRunStatusReq,
+    SetRunEvidenceReq, UpdateRunStatusReq, CodeRef,
 };
 use crate::github::{code_url, host_matches, parse_repo_with, path_ok, CodeHost, NamedCodeHost, RepoRef, Unchecked};
 use crate::scorers::ScorerEngine;
@@ -393,9 +393,11 @@ pub struct LedgerService {
     event_sink: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<SseEvent>>,
     /// Where the repo and commit a signed-in caller names are checked (multi-user phase 1); `Unchecked` by default.
     code_host: Arc<dyn CodeHost>,
-    /// The other code hosts (a GitLab such as a self-hosted one, `app.code_hosts`); a repo on a host not listed here is
-    /// recorded unchecked.
+    /// The other code hosts (a GitLab such as a self-hosted one, `app.code_hosts`); a signed-in caller's repo on a host not
+    /// listed here is refused (code_host_unsupported).
     code_hosts: Vec<NamedCodeHost>,
+    /// The hosts a run may cite (`app.run_code_hosts`); None is GitHub plus every configured code host.
+    run_code_hosts: Option<Vec<String>>,
     /// Display names already recorded this process, so a signed-in caller's writes record its name once, not per call.
     recorded_names: std::sync::Mutex<HashMap<String, String>>,
 }
@@ -420,6 +422,38 @@ pub fn claims_display_name(claims: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Where the standard for citing code is written down (the `submitting-runs` skill says the same).
+pub const SUBMITTING_RUNS_DOC: &str = "docs/submitting-runs.md";
+
+/// What a code reference is for: its how-to differs, and `app.run_code_hosts` narrows only a run's hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeUse {
+    Benchmark,
+    Scorer,
+    Run,
+}
+
+impl CodeUse {
+    fn subject(self) -> &'static str {
+        match self {
+            CodeUse::Benchmark => "the benchmark",
+            CodeUse::Scorer => "the scorer",
+            CodeUse::Run => "the run",
+        }
+    }
+}
+
+/// "github" / "github.com" as an `app.run_code_hosts` entry.
+fn is_github_name(h: &str) -> bool {
+    matches!(h.trim().to_ascii_lowercase().as_str(), "github" | "github.com" | "www.github.com")
+}
+
+/// A theory id as the repo suffix of its code: "TH-201" -> "201" (so the repo is "<owner>/th-201").
+fn theory_slug(theory_id: &str) -> String {
+    let t = theory_id.trim().to_ascii_lowercase();
+    t.strip_prefix("th-").map(str::to_owned).unwrap_or(t)
+}
+
 /// The certifier with auth off (no signed-in caller): the framework's `auth.default_user` default.
 pub const LOCAL_USER: &str = "local";
 
@@ -434,6 +468,7 @@ impl LedgerService {
             event_sink: std::sync::OnceLock::new(),
             code_host: Arc::new(Unchecked),
             code_hosts: Vec::new(),
+            run_code_hosts: None,
             recorded_names: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -464,41 +499,186 @@ impl LedgerService {
         self
     }
 
-    /// The phase 1 code check: a github.com repo (and commit, when given) must exist on GitHub, a repo on a configured
-    /// code host (a GitLab) on that host; a repo on any other host is not checked. `host_hint` is the code_ref's own
-    /// `host`, read as a host name in "host/path". Returns the code_not_found refusal naming `what` when it does not
-    /// exist.
-    async fn code_not_found(&self, what: &str, repo: &str, commit: Option<&str>, host_hint: Option<&str>) -> LedgerResult<Option<Value>> {
+    /// Which hosts a run may cite (`app.run_code_hosts`): "github" and configured hosts by name ("forge:8929", "forge").
+    /// None (the default) is GitHub plus every configured code host; `["github"]` is GitHub only (code_host_not_allowed).
+    pub fn with_run_code_hosts(mut self, hosts: Option<Vec<String>>) -> Self {
+        self.run_code_hosts = hosts.map(|v| v.into_iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect());
+        self
+    }
+
+    /// Whether a run may cite GitHub (`app.run_code_hosts`).
+    fn run_may_use_github(&self) -> bool {
+        self.run_code_hosts.as_ref().is_none_or(|l| l.iter().any(|h| is_github_name(h)))
+    }
+
+    /// Whether a run may cite the configured host `h` (`app.run_code_hosts`, by any of its names or its label).
+    fn run_may_use(&self, h: &NamedCodeHost) -> bool {
+        self.run_code_hosts.as_ref().is_none_or(|l| l.iter().any(|e| e.eq_ignore_ascii_case(&h.label) || host_matches(e, &h.aliases)))
+    }
+
+    /// The hosts code for `use_` may be on, by label: GitHub and every configured code host; for a run, only those
+    /// `app.run_code_hosts` allows.
+    pub fn code_hosts_for(&self, use_: CodeUse) -> Vec<String> {
+        let run = use_ == CodeUse::Run;
+        let mut out = Vec::new();
+        if !run || self.run_may_use_github() {
+            out.push("GitHub".to_string());
+        }
+        out.extend(self.code_hosts.iter().filter(|h| !run || self.run_may_use(h)).map(|h| h.label.clone()));
+        out
+    }
+
+    /// What a caller must send to cite its code (every code refusal carries it): a sentence for the refusal's reason and
+    /// `details.how_to`, an example body with the docs and skill that explain the standard (docs/submitting-runs.md).
+    /// `benchmark_id` and `theory_id` fill the example when known.
+    pub fn code_how_to(&self, use_: CodeUse, benchmark_id: Option<&str>, theory_id: Option<&str>) -> (String, Value) {
+        let hosts = self.code_hosts_for(use_);
+        let others: Vec<&str> = hosts.iter().map(String::as_str).filter(|h| *h != "GitHub").collect();
+        let github = hosts.iter().any(|h| h == "GitHub");
+        let on = match (github, others.is_empty()) {
+            (true, true) => "GitHub".to_string(),
+            (true, false) => format!("GitHub, or {} by URL or code_ref.host", others.join(", ")),
+            (false, false) => format!("{} by URL or code_ref.host", others.join(", ")),
+            (false, true) => "no code host is allowed".to_string(),
+        };
+        let bench = benchmark_id.map(str::trim).filter(|s| !s.is_empty());
+        let theory = theory_id.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("CONTROL"));
+        let (what, cite, example) = match use_ {
+            CodeUse::Run => {
+                let repo = match (theory, bench) {
+                    (Some(t), _) => format!("<owner>/th-{}", theory_slug(t)),
+                    (None, Some(b)) => format!("<owner>/bench-{b}"),
+                    (None, None) => "<owner>/th-<theory id>".to_string(),
+                };
+                let mut ex = json!({});
+                if let Some(b) = bench {
+                    ex["benchmark_id"] = json!(b);
+                }
+                if let Some(t) = theory {
+                    ex["theory_id"] = json!(t);
+                }
+                ex["code_ref"] = json!({"repo": repo, "commit": "<full 40-char commit sha>"});
+                ("Push your experiment code and cite the commit", format!("code_ref {{\"repo\": \"{repo}\", \"commit\": \"<sha>\"}}"), ex)
+            }
+            CodeUse::Scorer => {
+                let ex = json!({"code_ref": {"repo": "<owner>/scorers", "commit": "<full 40-char commit sha>", "path": "<scorer file>"}});
+                ("Push the scorer plugin and cite it", "code_ref {\"repo\": \"<owner>/scorers\", \"commit\": \"<sha>\", \"path\": \"<scorer file>\"}".to_string(), ex)
+            }
+            CodeUse::Benchmark => {
+                let repo = format!("<owner>/bench-{}", bench.unwrap_or("<benchmark id>"));
+                let ex = json!({"github_repo": repo});
+                ("Push the benchmark code and name its repo", format!("github_repo \"{repo}\""), ex)
+            }
+        };
+        let sentence = format!("{what}: {cite} ({on}). See get_skill(\"submitting-runs\") or {SUBMITTING_RUNS_DOC}.");
+        let how_to = json!({
+            "message": sentence,
+            "example": example,
+            "hosts": hosts,
+            "skill": "submitting-runs",
+            "docs": SUBMITTING_RUNS_DOC,
+        });
+        (sentence, how_to)
+    }
+
+    /// The refusal for code that was not given at all (FIELD_REQUIRED, `details.field`), with the how-to.
+    fn code_required(&self, use_: CodeUse, field: &str, why: &str, benchmark_id: Option<&str>, theory_id: Option<&str>) -> Value {
+        let (sentence, how_to) = self.code_how_to(use_, benchmark_id, theory_id);
+        refused("FIELD_REQUIRED", format!("{field} is required: {why}. {sentence}"), json!({ "field": field.split_whitespace().next().unwrap_or(field), "how_to": how_to }))
+    }
+
+    /// The code check for a signed-in caller. A github.com repo (and commit, when given) must exist on GitHub, a repo on
+    /// a configured code host (a GitLab) on that host; a repo on any other host is refused (code_host_unsupported), and
+    /// a run citing a host `app.run_code_hosts` leaves out is refused (code_host_not_allowed). `host_hint` is the
+    /// code_ref's own `host`, read as a host name in "host/path". Every refusal names `use_`'s subject and carries
+    /// `details.how_to` (`code_how_to`).
+    async fn code_refusal(
+        &self,
+        use_: CodeUse,
+        repo: &str,
+        commit: Option<&str>,
+        host_hint: Option<&str>,
+        (benchmark_id, theory_id): (Option<&str>, Option<&str>),
+    ) -> LedgerResult<Option<Value>> {
+        let what = use_.subject();
         let mut known: Vec<String> = self.code_hosts.iter().flat_map(|h| h.aliases.iter().cloned()).collect();
         known.extend(host_hint.map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned));
         let commit_ok = commit.is_none_or(|c| c.chars().all(|x| x.is_ascii_alphanumeric() || matches!(x, '-' | '_' | '.')));
-        let (found, on) = match parse_repo_with(repo, &known) {
-            RepoRef::Malformed => (false, None),
-            RepoRef::GitHub(r) => (commit_ok && self.code_host.exists(&r, commit).await?, None),
-            RepoRef::Other { host, path } => match self.code_hosts.iter().find(|h| host_matches(&host, &h.aliases)) {
-                None => (true, None),
-                Some(h) => (commit_ok && path_ok(&path) && h.host.exists(&path, commit).await?, Some(h.label.clone())),
-            },
+        let at = commit.map(|c| format!("@{c}")).unwrap_or_default();
+        let run = use_ == CodeUse::Run;
+        let refuse = |code: &str, reason: String, mut details: Value| {
+            let (sentence, how_to) = self.code_how_to(use_, benchmark_id, theory_id);
+            details["how_to"] = how_to;
+            Some(refused(code, format!("{reason}. {sentence}"), details))
         };
-        Ok((!found).then(|| {
-            let at = commit.map(|c| format!("@{c}")).unwrap_or_default();
-            match on {
-                // GitHub: the refusal is as before, plus where code on another host goes
-                None => refused(
-                    "code_not_found",
+        let not_allowed = |host: &str| {
+            refuse(
+                "code_host_not_allowed",
+                format!("{what} names {repo}{at}, on {host}, which this ledger does not take run code from (app.run_code_hosts)"),
+                json!({ "repo": repo, "commit": commit, "host": host, "allowed": self.code_hosts_for(CodeUse::Run) }),
+            )
+        };
+        Ok(match parse_repo_with(repo, &known) {
+            RepoRef::GitHub(_) if run && !self.run_may_use_github() => not_allowed("GitHub"),
+            RepoRef::GitHub(r) if commit_ok && self.code_host.exists(&r, commit).await? => None,
+            // GitHub (or not a repo reference at all): the refusal is as before, plus where code on another host goes
+            RepoRef::GitHub(_) | RepoRef::Malformed => refuse(
+                "code_not_found",
+                format!(
+                    "{what} names {repo}{at}, which is not on GitHub (code on a self-hosted GitLab or another configured host: \
+                     give its URL, e.g. git@forge:group/name, or code_ref.host)"
+                ),
+                json!({ "repo": repo, "commit": commit }),
+            ),
+            RepoRef::Other { host, path } => match self.code_hosts.iter().find(|h| host_matches(&host, &h.aliases)) {
+                None => refuse(
+                    "code_host_unsupported",
                     format!(
-                        "{what} names {repo}{at}, which is not on GitHub (code on a self-hosted GitLab or another configured host: \
-                         give its URL, e.g. git@forge:group/name, or code_ref.host)"
+                        "{what} names {repo}{at}, on {host}, which is neither GitHub nor a configured code host (supported: {})",
+                        self.code_hosts_for(CodeUse::Benchmark).join(", ")
                     ),
-                    json!({ "repo": repo, "commit": commit }),
+                    json!({ "repo": repo, "commit": commit, "host": host, "supported": self.code_hosts_for(CodeUse::Benchmark) }),
                 ),
-                Some(label) => refused(
+                Some(h) if run && !self.run_may_use(h) => not_allowed(&h.label),
+                Some(h) if commit_ok && path_ok(&path) && h.host.exists(&path, commit).await? => None,
+                Some(h) => refuse(
                     "code_not_found",
-                    format!("{what} names {repo}{at}, which is not on {label}"),
-                    json!({ "repo": repo, "commit": commit, "host": label }),
+                    format!("{what} names {repo}{at}, which is not on {}", h.label),
+                    json!({ "repo": repo, "commit": commit, "host": h.label }),
                 ),
-            }
-        }))
+            },
+        })
+    }
+
+    /// A run's code for the record: the code_ref's (repo, commit), `host` folded into the repo. A signed-in caller (a
+    /// runner token included) must give one and it must pass `code_refusal`; the refusal comes back as Err. With auth
+    /// off (None) a given code_ref is recorded unchecked and none is required.
+    async fn run_code(
+        &self,
+        code_ref: Option<&CodeRef>,
+        caller: Option<&str>,
+        benchmark_id: &str,
+        theory_id: Option<&str>,
+    ) -> LedgerResult<Result<Option<(String, String)>, Value>> {
+        let qualified = code_ref.map(|c| c.qualified());
+        let code = qualified.as_ref().and_then(|c| c.repo_commit()).map(|(r, c)| (r.to_owned(), c.to_owned()));
+        if caller.is_none() {
+            return Ok(Ok(code));
+        }
+        let Some((repo, commit)) = &code else {
+            return Ok(Err(self.code_required(
+                CodeUse::Run,
+                "code_ref {repo, commit}",
+                "it is what the benchmark owner inspects or reruns before certifying",
+                Some(benchmark_id),
+                theory_id,
+            )));
+        };
+        let host_hint = code_ref.and_then(|c| c.host.as_deref());
+        Ok(match self.code_refusal(CodeUse::Run, repo, Some(commit), host_hint, (Some(benchmark_id), theory_id)).await? {
+            Some(r) => Err(r),
+            None => Ok(code),
+        })
     }
 
     pub fn with_validity_rules(mut self, require_run_question: bool) -> Self {
@@ -749,9 +929,10 @@ impl LedgerService {
         let github_repo = req.github_repo.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         if caller.is_some() {
             let Some(repo) = github_repo.as_deref() else {
-                return Err(LedgerError::BadRequest("github_repo is required".into()));
+                return Ok(self.code_required(CodeUse::Benchmark, "github_repo", "it is the repo that holds the benchmark's code",
+                    Some(&req.benchmark_id), None));
             };
-            if let Some(r) = self.code_not_found("the benchmark", repo, None, None).await? {
+            if let Some(r) = self.code_refusal(CodeUse::Benchmark, repo, None, None, (Some(&req.benchmark_id), None)).await? {
                 return Ok(r);
             }
         }
@@ -937,11 +1118,10 @@ impl LedgerService {
             }
             let path_ok = code.as_ref().and_then(|c| c.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
             let Some((repo, commit)) = code.as_ref().and_then(|c| c.repo_commit()).filter(|_| path_ok) else {
-                return Err(LedgerError::BadRequest(
-                    "code_ref {repo, commit, path} is required: it is the scorer plugin that computes the score".into(),
-                ));
+                return Ok(self.code_required(CodeUse::Scorer, "code_ref {repo, commit, path}", "it is the scorer plugin that computes the score",
+                    Some(id), None));
             };
-            if let Some(r) = self.code_not_found("the scorer", repo, Some(commit), host_hint.as_deref()).await? {
+            if let Some(r) = self.code_refusal(CodeUse::Scorer, repo, Some(commit), host_hint.as_deref(), (Some(id), None)).await? {
                 return Ok(r);
             }
         }
@@ -3118,16 +3298,37 @@ impl LedgerService {
 
     // --- Runs & High-Resolution Outcomes ---
 
+    /// `record_run` with auth off: nothing is required; a given code_ref is recorded unchecked.
     pub fn record_run(&self, req: RecordRunReq) -> LedgerResult<Value> {
-        Ok(self.write_run(req, None)?.expect("record_run upserts"))
+        let code = req.code_ref.as_ref().map(|c| c.qualified()).and_then(|c| c.repo_commit().map(|(r, c)| (r.to_owned(), c.to_owned())));
+        self.record_run_with(req, code, None)
     }
 
-    /// `record_run` on behalf of `caller`: a signed-in caller (a runner token acts as its minter) is recorded as the
-    /// run's submitter when the run has none yet. None (auth off) records as before.
-    pub fn record_run_as(&self, req: RecordRunReq, caller: Option<&str>) -> LedgerResult<Value> {
-        let out = self.record_run(req)?;
-        if let (Some(who), Some(run_id)) = (caller, out["run_id"].as_str()) {
-            self.db.set_run_submitter(run_id, who)?;
+    /// `record_run` on behalf of `caller`. A signed-in caller (a runner token acts as its minter) must cite the code
+    /// the run ran, `code_ref {repo, commit}`, checked exactly as submit_run's (`run_code`: FIELD_REQUIRED,
+    /// code_not_found, code_host_unsupported, code_host_not_allowed, each with `details.how_to`); it is recorded as
+    /// the run's submitter when the run has none yet, and the code with the run. None (auth off) records as before.
+    pub async fn record_run_as(&self, req: RecordRunReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let theory = req.theory_id.clone().or_else(|| Some(req.arm.clone()).filter(|a| a.trim().to_ascii_uppercase().starts_with("TH-")));
+        let code = match self.run_code(req.code_ref.as_ref(), caller, req.benchmark_id.trim(), theory.as_deref()).await? {
+            Ok(code) => code,
+            Err(refusal) => return Ok(refusal),
+        };
+        self.record_run_with(req, code, caller)
+    }
+
+    /// record_run's write, then the submitter (when it has none) and the code (as given; never cleared by a run that
+    /// gives none).
+    fn record_run_with(&self, req: RecordRunReq, code: Option<(String, String)>, caller: Option<&str>) -> LedgerResult<Value> {
+        let mut out = self.write_run(req, None)?.expect("record_run upserts");
+        if let Some(run_id) = out["run_id"].as_str().map(str::to_owned) {
+            if let Some(who) = caller {
+                self.db.set_run_submitter(&run_id, who)?;
+            }
+            if let Some((repo, commit)) = &code {
+                self.db.set_run_code(&run_id, repo, commit)?;
+                out["code_ref"] = self.run_code_ref(&run_id)?;
+            }
         }
         Ok(out)
     }
@@ -3268,19 +3469,11 @@ impl LedgerService {
         if !run_id.is_empty() && !run_id.eq_ignore_ascii_case("auto") && self.db.get_run(&run_id)?.is_some() {
             return Ok(run_exists(&run_id));
         }
-        let qualified = req.code_ref.as_ref().map(|c| c.qualified());
-        let code = qualified.as_ref().and_then(|c| c.repo_commit());
-        let host_hint = req.code_ref.as_ref().and_then(|c| c.host.as_deref());
-        if caller.is_some() {
-            let Some((repo, commit)) = code else {
-                return Err(LedgerError::BadRequest(
-                    "code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying".into(),
-                ));
-            };
-            if let Some(r) = self.code_not_found("the run", repo, Some(commit), host_hint).await? {
-                return Ok(r);
-            }
-        }
+        let theory_ref = theory.as_ref().map(|t| t.theory_id.clone());
+        let code = match self.run_code(req.code_ref.as_ref(), caller, &b.benchmark_id, theory_ref.as_deref()).await? {
+            Ok(code) => code,
+            Err(refusal) => return Ok(refusal),
+        };
         let theory_submitted_by = match &theory {
             Some(t) => self.db.theory_submitted_by(&t.theory_id)?,
             None => None,
@@ -3300,8 +3493,8 @@ impl LedgerService {
         }
         let sub = RunProvenance {
             submitted_by: caller.map(str::to_owned),
-            code_repo: code.map(|(r, _)| r.to_owned()),
-            code_commit: code.map(|(_, c)| c.to_owned()),
+            code_repo: code.as_ref().map(|(r, _)| r.clone()),
+            code_commit: code.as_ref().map(|(_, c)| c.clone()),
             reproduced_by: reproduced_by.clone(),
             ..Default::default()
         };
@@ -3326,6 +3519,7 @@ impl LedgerService {
             evidence_path: None,
             tags,
             outcomes: req.outcomes,
+            code_ref: None,
         };
         let Some(mut out) = self.write_run(rec, Some(&sub))? else {
             return Ok(run_exists(&run_id));
