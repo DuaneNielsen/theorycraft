@@ -13,15 +13,16 @@ use serde_json::json;
 #[path = "support/backend.rs"]
 mod backend;
 
-/// (table, column) for every column the migration adds.
-const NEW_COLUMNS: [(&str, &str); 19] = [
+/// (table, column) for every column the migration adds (and migration 7's code paths: runs.code_path,
+/// benchmarks.code_commit, benchmarks.code_path).
+const NEW_COLUMNS: [(&str, &str); 22] = [
     ("questions", "owner"), ("questions", "baseline_arm"), ("questions", "baseline_model"),
     ("question_benchmarks", "scorer_id"),
-    ("benchmarks", "owner"), ("benchmarks", "github_repo"),
+    ("benchmarks", "owner"), ("benchmarks", "github_repo"), ("benchmarks", "code_commit"), ("benchmarks", "code_path"),
     ("theories", "submitted_by"),
     ("scorers", "code_repo"), ("scorers", "code_commit"), ("scorers", "code_path"),
     ("runs", "submitted_by"), ("runs", "code_repo"), ("runs", "code_commit"), ("runs", "certified_by"),
-    ("runs", "certified_at"), ("runs", "certification_note"), ("runs", "reproduced_by"),
+    ("runs", "certified_at"), ("runs", "certification_note"), ("runs", "reproduced_by"), ("runs", "code_path"),
     ("ledger_migrations", "name"), ("theory_logs", "author"),
 ];
 

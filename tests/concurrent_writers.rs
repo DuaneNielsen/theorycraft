@@ -138,7 +138,7 @@ fn a_submitted_run_id_is_written_once_when_two_colours_race() {
     let (_t, blue, green) = colours();
     seed_benchmark(&blue);
     let (b, g) = race(&blue, &green, 10, |db, i| {
-        let sub = RunProvenance { submitted_by: Some(format!("{:p}", db)), code_repo: None, code_commit: None,
+        let sub = RunProvenance { submitted_by: Some(format!("{:p}", db)), code_repo: None, code_commit: None, code_path: None,
             reproduced_by: None, certified_by: None, certified_at: None, certification_note: None };
         let mut r = run(&format!("sub-{i}"));
         db.insert_submitted_run(&mut r, &[outcome(format!("{:p}", db))], &sub).unwrap()

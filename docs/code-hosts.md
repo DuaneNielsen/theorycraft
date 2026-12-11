@@ -1,15 +1,16 @@
 # Code hosts: where a code_ref may point
 
-Signed in (multi-user), `create_benchmark` (`github_repo`), `register_scorer`, `record_run` and `submit_run`
-(`code_ref`) name the code they ran, and the ledger checks that the repo and commit exist with one API call to the
-code's host. Nothing is cloned or run. A missing repo or commit is the `code_not_found` refusal and nothing is
+Signed in (multi-user), `create_benchmark`, `register_scorer`, `record_run` and `submit_run` name their code as
+`code_ref {repo, commit, path?, host?}` (`create_benchmark` also takes the older `github_repo`), and the ledger checks
+that the repo and commit exist with one API call to the code's host, and that the path (a folder or file in the repo,
+when given) exists at that commit with one more. Nothing is cloned or run. A missing repo or commit is the `code_not_found` refusal and nothing is
 recorded. The standard for what to cite, and every refusal, is [submitting-runs.md](submitting-runs.md).
 
 ## Which host a reference names
 
 | `repo` (and `host`) | host | checked |
 |---|---|---|
-| `kim/th-201`, `github.com/kim/th-201`, a github.com URL | GitHub | always |
+| `kim/lab`, `github.com/kim/lab`, a github.com URL | GitHub | always |
 | `git@forge:jdoe/research` | the GitLab configured for `forge` | when configured |
 | `http://forge:8929/jdoe/research(.git)` | the same GitLab | when configured |
 | `forge:8929/jdoe/research`, `forge/jdoe/research` | the same GitLab | when configured |
@@ -48,6 +49,10 @@ app:
 - The check is `GET <url>/api/v4/projects/<url-encoded path>/repository/commits/<sha>` (`/projects/<path>` for a
   benchmark's repo with no commit), with the token as `PRIVATE-TOKEN`. 200 is found, 404 is not found; any other answer
   (401 for a bad token, an outage) is an error, never a pass.
+- A `path` is then `GET .../repository/tree?path=<path>&ref=<sha>` (a folder) and, when that is 404 (GitLab answers a
+  file there with 404, "path not treeish"), `GET .../repository/files/<url-encoded path>?ref=<sha>` (a file), with the
+  same token. On GitHub it is `GET /repos/<owner>/<name>/contents/<path>?ref=<sha>`, which answers a file and a folder
+  alike. An unchecked host (below) does not check paths either.
 - GitLab answers 404 for a private project without a token that can read it, so private repos (`jdoe/research` is
   private) need the token. When `token_env` names a variable that is unset or empty, the host is **left unchecked**
   (a warning at start, naming the variable, never the token): it is still a supported host, its repos are recorded
@@ -61,7 +66,7 @@ app:
 
 ```json
 {"run_id": "auto", "benchmark_id": "frontier-spec-ab", "theory_id": "TH-400",
- "code_ref": {"repo": "git@forge:jdoe/research", "commit": "<full or short sha>"},
+ "code_ref": {"repo": "git@forge:jdoe/research", "commit": "<full or short sha>", "path": "theories/TH-400"},
  "outcomes": []}
 ```
 

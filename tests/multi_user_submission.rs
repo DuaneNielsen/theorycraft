@@ -129,14 +129,22 @@ async fn a_benchmark_naming_a_repo_that_is_not_on_github_is_refused_and_nothing_
 }
 
 #[tokio::test]
-async fn a_new_benchmark_needs_its_github_repo_when_signed_in() {
+async fn a_new_benchmark_needs_its_code_when_signed_in() {
     let (s, gh) = world().await;
     let mut b = bench("lit-recall", "");
     b.as_object_mut().unwrap().remove("github_repo");
     let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
-    assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("github_repo")), "{r}");
-    assert!(r["reason"].as_str().unwrap().starts_with("github_repo is required"), "{r}");
-    assert_eq!(r["details"]["how_to"]["example"], json!({"github_repo": "<owner>/bench-lit-recall"}), "{r}");
+    assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
+    assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
+    assert_eq!(r["details"]["how_to"]["example"],
+        json!({"code_ref": {"repo": "<owner>/<repo>", "commit": "<full 40-char commit sha>", "path": "benchmarks/lit-recall"}}), "{r}");
+    assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
+    // a code_ref with no commit is not enough (only the older github_repo names a repo alone)
+    let mut b = bench("lit-recall", "");
+    b.as_object_mut().unwrap().remove("github_repo");
+    b["code_ref"] = json!({"repo": "kim/bench-lit-recall", "path": "benchmarks/lit-recall"});
+    let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
+    assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
     assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0);
 }
@@ -164,7 +172,8 @@ fn jeffreys() -> Value {
 async fn the_owner_registers_a_scorer_with_its_unit_and_plugin_code() {
     let (s, gh) = world().await;
     let r = s.register_scorer_as("frontier-spec-ab", req(jeffreys()), Some("duane")).await.unwrap();
-    assert_eq!(r["code_ref"], json!({"repo": "acme/scorers", "commit": "9c8d7e6", "path": "hidden_s_test.mjs"}), "{r}");
+    assert_eq!(r["code_ref"], json!({"repo": "acme/scorers", "commit": "9c8d7e6", "path": "hidden_s_test.mjs",
+        "url": "https://github.com/acme/scorers/tree/9c8d7e6/hidden_s_test.mjs"}), "{r}");
     let x = s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().unwrap();
     assert_eq!(x.unit, "fraction");
     assert_eq!(s.db.scorer_code_ref("frontier-spec-ab", "hidden_s_test").unwrap().unwrap().commit, "9c8d7e6");
@@ -178,14 +187,20 @@ async fn a_scorer_needs_its_unit_and_code_ref_when_signed_in() {
     let mut no_unit = jeffreys();
     no_unit.as_object_mut().unwrap().remove("unit");
     assert_eq!(s.register_scorer_as("frontier-spec-ab", req(no_unit), Some("duane")).await.unwrap_err().message(), "unit is required");
-    for bad in [json!(null), json!({"repo": "acme/scorers", "commit": "9c8d7e6"}), json!({"repo": "acme/scorers", "path": "x.mjs"})] {
+    for bad in [json!(null), json!({"commit": "9c8d7e6", "path": "x.mjs"}), json!({"repo": "acme/scorers", "path": "x.mjs"})] {
         let mut b = jeffreys();
         b["code_ref"] = bad;
         let r = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap();
         assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
-        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit, path} is required"), "{r}");
+        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
     }
     assert!(s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().is_none());
+    // the path is optional: a plugin that is its whole repo cites the repo and commit alone
+    let mut b = jeffreys();
+    b["code_ref"] = json!({"repo": "acme/scorers", "commit": "9c8d7e6"});
+    let r = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap();
+    assert_eq!(r["code_ref"]["path"], Value::Null, "{r}");
+    assert!(s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().is_some());
 }
 
 #[tokio::test]

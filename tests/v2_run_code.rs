@@ -122,10 +122,10 @@ fn assert_refused(r: &Value, want: &str) {
     let h = &r["details"]["how_to"];
     let msg = h["message"].as_str().unwrap_or_else(|| panic!("no how_to: {r}"));
     assert!(r["reason"].as_str().unwrap().ends_with(msg), "{r}");
-    assert!(msg.contains("code_ref {\"repo\": \"<owner>/th-1\", \"commit\": \"<sha>\"}") && msg.contains("get_skill(\"submitting-runs\")")
+    assert!(msg.contains("code_ref {\"repo\": \"<owner>/<repo>\", \"commit\": \"<sha>\", \"path\": \"theories/TH-1\"}") && msg.contains("get_skill(\"submitting-runs\")")
         && msg.contains("docs/submitting-runs.md"), "{msg}");
     assert_eq!((h["skill"].as_str(), h["docs"].as_str()), (Some("submitting-runs"), Some("docs/submitting-runs.md")), "{r}");
-    assert_eq!(h["example"]["code_ref"]["repo"], "<owner>/th-1", "{r}");
+    assert_eq!((h["example"]["code_ref"]["repo"].as_str(), h["example"]["code_ref"]["path"].as_str()), (Some("<owner>/<repo>"), Some("theories/TH-1")), "{r}");
 }
 
 #[tokio::test]
@@ -182,6 +182,64 @@ async fn record_run_and_submit_run_refuse_runs_without_real_code_on_rest_and_mcp
     s.stop().await;
 }
 
+/// Code anywhere (docs/submitting-runs.md): a run whose code is a folder in a monorepo cites the path, which is checked
+/// at that commit on its host (GitHub's contents API, a GitLab's repository tree) and returned on every read, REST and
+/// MCP alike, with a link to that folder at that commit; a path the repo lacks is refused (code_not_found,
+/// details.path) on both surfaces. A benchmark and a scorer cite their code the same way.
+#[tokio::test]
+async fn code_in_a_monorepo_cites_its_path_which_is_checked_stored_and_returned() {
+    backend::select_testkit_backend();
+    let (issuer, code) = (Issuer::start().await, CodeMock::start().await);
+    let s = ledger(&code, Some(&issuer), None).await;
+    let (jwt, token) = world(&s, &issuer).await;
+    let mono = json!({"repo": "DuaneNielsen/theorycraft-experiments", "commit": SHA, "path": "theories/TH-1"});
+    let auth = format!("Bearer {token}");
+    let h = [("authorization", auth.as_str())];
+    let (st, r) = s.rest().call("POST", "/api/v1/runs", Some(&record("mono", Some(mono.clone()))), &h).await;
+    assert_eq!(st, 201, "{r}");
+    let want = json!({"repo": "DuaneNielsen/theorycraft-experiments", "commit": SHA, "path": "theories/TH-1",
+        "url": format!("https://github.com/DuaneNielsen/theorycraft-experiments/tree/{SHA}/theories/TH-1")});
+    assert_eq!(r["code_ref"], want, "{r}");
+    assert!(code.asked().iter().any(|p| p == &format!("/repos/DuaneNielsen/theorycraft-experiments/contents/theories/TH-1?ref={SHA}")), "{:?}", code.asked());
+    let (_, run) = s.rest().call("GET", "/api/v1/runs/mono", None, &[]).await;
+    assert_eq!(run["code_ref"], want, "REST read: {run}");
+    let (_, run) = mcp_call(&s, "get_run", json!({"run_id": "mono"}), Some(&jwt)).await;
+    assert_eq!(run["code_ref"], want, "MCP read: {run}");
+    let (_, page) = s.rest().call("GET", "/api/v1/runs?benchmark_id=bm&fields=run_id,code_ref", None, &[]).await;
+    assert_eq!(page["runs"][0]["code_ref"], want, "list_runs: {page}");
+    // on the GitLab, a folder is asked of the repository tree
+    let (_, r) = mcp_call(&s, "submit_run", submit("mono-lab", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "theories/TH-1"})), Some(&jwt)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(code.asked().iter().any(|p| p == "/api/v4/projects/kim%2Flab/repository/tree?path=theories%2FTH-1&ref=abc1234&per_page=1"), "{:?}", code.asked());
+    // a path the repo lacks at that commit is refused alike on both surfaces, nothing recorded
+    for (route, tool, body) in [
+        ("/api/v1/runs", "record_run", record("mono-bad", Some(json!({"repo": "kim/lab", "commit": SHA, "path": "theories/nope"})))),
+        ("/api/v1/runs/submit", "submit_run", submit("mono-bad-s", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "nope.py"}))),
+    ] {
+        let (_, r) = both(&s, route, tool, body, &token).await;
+        assert_refused(&r, "code_not_found");
+        assert!(r["details"]["path"].is_string(), "{r}");
+    }
+    // a benchmark and a scorer cite their code the same way, and a read of the benchmark returns both
+    let ah = format!("Bearer {jwt}");
+    let ah = [("authorization", ah.as_str())];
+    let (st, r) = s.rest().call("POST", "/api/v1/benchmarks", Some(&json!({"benchmark_id": "bm2", "type": "spec_fidelity",
+        "measurement_class": "binary_battery", "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher",
+        "official_scorer_unit": "bits", "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": SHA, "path": "benchmarks/bm2"}})), &ah).await;
+    assert!((st == 200 || st == 201) && r["ok"] == json!(true), "{st} {r}");
+    let (st, r) = s.rest().call("POST", "/api/v1/benchmarks/bm2/scorers", Some(&json!({"scorer_id": "hidden_s_test", "unit": "fraction",
+        "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": SHA, "path": "scorers/hidden_s_test.mjs"}})), &ah).await;
+    assert!((st == 200 || st == 201) && r["code_ref"]["path"] == json!("scorers/hidden_s_test.mjs"), "{st} {r}");
+    let (_, b) = mcp_call(&s, "get_benchmark", json!({"benchmark_id": "bm2"}), Some(&jwt)).await;
+    assert_eq!(b["code_ref"]["url"], format!("https://github.com/DuaneNielsen/theorycraft-experiments/tree/{SHA}/benchmarks/bm2"), "{b}");
+    let sc = b["scorers"].as_array().unwrap().iter().find(|x| x["scorer_id"] == "hidden_s_test").cloned().unwrap_or_default();
+    assert_eq!(sc["code_ref"]["path"], "scorers/hidden_s_test.mjs", "{b}");
+    // a benchmark that named only its repo (github_repo) reads back with no commit and no path
+    let (_, b) = s.rest().call("GET", "/api/v1/benchmarks/bm", None, &[]).await;
+    assert_eq!(b["code_ref"], json!({"repo": "alice/bench-bm", "commit": null, "path": null, "url": "https://github.com/alice/bench-bm"}), "{b}");
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn run_code_hosts_github_switches_runs_to_github_only() {
     backend::select_testkit_backend();
@@ -234,12 +292,12 @@ async fn the_submitting_runs_skill_is_served() {
     let (_, r) = mcp_call(&s, "get_skill", json!({"name": "submitting-runs"}), None).await;
     assert_eq!(r["uri"], "skill://submitting-runs/SKILL.md", "{r}");
     let body = r["body"].as_str().unwrap();
-    for needle in ["<owner>/th-<theory id>", "<owner>/bench-<benchmark id>", "<owner>/scorers", "Push first, then cite",
+    for needle in ["Your code can be anywhere", "DuaneNielsen/theorycraft-experiments", "theories/<id>", "a repo of its own", "Push first, then cite",
         "full 40-character sha", "code_host_unsupported", "code_host_not_allowed", "code_not_found", "FIELD_REQUIRED", "details.how_to"] {
         assert!(body.contains(needle), "skill lacks {needle}");
     }
     let tools = s.mcp(None).await.list_tools().await;
     let rr = tools.iter().find(|t| t["name"] == "record_run").unwrap();
-    assert!(rr["description"].as_str().unwrap().contains("code_ref {repo, commit} is required"), "{rr}");
+    assert!(rr["description"].as_str().unwrap().contains("code_ref {repo, commit, path?} is required"), "{rr}");
     s.stop().await;
 }

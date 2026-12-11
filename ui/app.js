@@ -1179,7 +1179,8 @@ function questionBenchmarksHtml(benchChips) {
 
 // A question's theory row leads with the method's title (the id is the tooltip and heads the expanded part), then its
 // links: the paper (the theory's reference_url, its citation as the tooltip) and the code (the latest treatment run's
-// code_ref, linked to that commit). A link that has no target is left out.
+// code_ref, linked to that commit at its path: the ledger's url, e.g. github.com/<repo>/tree/<commit>/<path>, so code in
+// a monorepo opens its own folder). A link that has no target is left out.
 const httpUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u.trim()) ? u.trim() : '');
 function theoryLinksHtml(theory, code) {
   const link = (href, label, tip) =>
@@ -1188,7 +1189,7 @@ function theoryLinksHtml(theory, code) {
   const paper = httpUrl(theory && theory.reference_url);
   if (paper) parts.push(link(paper, 'Paper', (theory.reference_citation || paper)));
   const codeUrl = httpUrl(code && code.url);
-  if (codeUrl) parts.push(link(codeUrl, 'Code', `${code.repo || ''}@${code.commit || ''}`));
+  if (codeUrl) parts.push(link(codeUrl, 'Code', `${code.repo || ''}@${code.commit || ''}${code.path ? ` ${code.path}` : ''}`));
   return parts.length ? `<span class="q-theory-links">${parts.join('')}</span>` : '';
 }
 
@@ -1207,7 +1208,7 @@ function latestCodeRefs(runs) {
   for (const r of runs || []) {
     const c = r.code_ref;
     if (!c || !c.url) continue;
-    const entry = { repo: c.repo, commit: c.commit, url: c.url, created_at: r.created_at };
+    const entry = { repo: c.repo, commit: c.commit, path: c.path || null, url: c.url, created_at: r.created_at };
     if (r.arm === 'CONTROL' || !r.theory_id) {
       if (newer(entry, control)) control = entry;
     } else if (newer(entry, byTheory[r.theory_id])) {

@@ -124,7 +124,8 @@ never in the file.
 - **Ledger rules.** `app.require_run_question` (default on), `app.require_benchmark_class`, `app.legacy_owner` (owner of
   rows written before multi-user), `app.run_code_hosts` (narrows the hosts a run's `code_ref` may name).
 - **Citing code.** Signed in, every run (`record_run` and `submit_run`, a runner token included) cites its pushed commit
-  as `code_ref {repo, commit}`; [docs/submitting-runs.md](docs/submitting-runs.md) is the repo standard and lists the
+  as `code_ref {repo, commit, path?}` (any repo: one monorepo with a path per theory, or a repo of its own; benchmarks and
+  scorers cite theirs the same way); [docs/submitting-runs.md](docs/submitting-runs.md) is the standard and lists the
   code refusals.
 
 ## Test

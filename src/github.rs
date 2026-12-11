@@ -1,6 +1,7 @@
 //! Phase 1 code check (multi-user): the repo and commit a benchmark,
 //! a scorer or a submitted run names must exist on its code host: GitHub, or a GitLab configured in `app.code_hosts`
-//! (docs/code-hosts.md). One API call each, nothing is cloned or run. Each check sits behind [`CodeHost`] so
+//! (docs/code-hosts.md), and a path inside the repo, when one is given, must exist at that commit. One API call
+//! each (two for a file on GitLab), nothing is cloned or run. Each check sits behind [`CodeHost`] so
 //! tests stub it and never reach a real host; the v2 server installs [`GitHub`] and one [`GitLab`] per configured host.
 use std::time::Duration;
 
@@ -9,9 +10,34 @@ use futures::future::BoxFuture;
 use crate::models::{LedgerError, LedgerResult};
 
 /// Where code lives. `exists` answers whether `repo` (the path on that host: "owner/name" on GitHub, "group/.../name" on
-/// GitLab) exists and, when `commit` is given, has it.
+/// GitLab) exists and, when `commit` is given, has it. `path_exists` answers whether `path` (a folder or a file, relative
+/// to the repo root) exists in `repo` at `commit`; it is asked only after `exists` found the repo and commit. A host
+/// that checks nothing (`Unchecked`, a test stub that does not care) keeps the default, which finds every path.
 pub trait CodeHost: Send + Sync {
     fn exists<'a>(&'a self, repo: &'a str, commit: Option<&'a str>) -> BoxFuture<'a, LedgerResult<bool>>;
+
+    fn path_exists<'a>(&'a self, _repo: &'a str, _commit: &'a str, _path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A code path as recorded: trimmed, no leading "./", no leading or trailing slash; None for the repo root (absent,
+/// empty, "/" or ".").
+pub fn clean_code_path(path: Option<&str>) -> Option<String> {
+    let p = path?.trim();
+    let p = p.strip_prefix("./").unwrap_or(p).trim_matches('/');
+    (!p.is_empty() && p != ".").then(|| p.to_string())
+}
+
+/// A cleaned code path is usable: every segment non-empty, not "." or "..", and free of backslashes and control
+/// characters. Anything else is refused (code_not_found) before a host is asked.
+pub fn code_path_ok(path: &str) -> bool {
+    path.split('/').all(|s| !s.is_empty() && s != "." && s != ".." && !s.chars().any(|c| c == '\\' || c.is_control()))
+}
+
+/// A code path for a URL: each segment percent-encoded, the slashes kept ("theories/TH 1" -> "theories/TH%201").
+pub fn encode_code_path(path: &str) -> String {
+    path.split('/').map(encode_project_path).collect::<Vec<_>>().join("/")
 }
 
 /// A configured code host other than GitHub (`app.code_hosts`): the names a reference may use for it and its check.
@@ -26,20 +52,31 @@ pub struct NamedCodeHost {
     pub host: std::sync::Arc<dyn CodeHost>,
 }
 
-/// The web page of `commit` in `repo`, for a link: github.com/owner/name/tree/commit on GitHub,
-/// <web root>/group/name/-/tree/commit on a configured GitLab. None for a repo on an unconfigured host, a malformed repo
-/// or a commit that is not a plain ref name.
-pub fn code_url(repo: &str, commit: &str, hosts: &[NamedCodeHost]) -> Option<String> {
-    let commit = commit.trim();
-    if commit.is_empty() || !commit.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+/// The web page of `commit` in `repo` (at `path`, a folder or file in it, when given), for a link:
+/// github.com/owner/name/tree/commit[/path] on GitHub, <web root>/group/name/-/tree/commit[/path] on a configured
+/// GitLab. With no commit (a benchmark that named only its repo) the repo's own page, or the path at HEAD. None for a
+/// repo on an unconfigured host, a malformed repo, a commit that is not a plain ref name or a malformed path.
+pub fn code_url(repo: &str, commit: Option<&str>, path: Option<&str>, hosts: &[NamedCodeHost]) -> Option<String> {
+    let commit = commit.map(str::trim).filter(|c| !c.is_empty());
+    if commit.is_some_and(|c| !c.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))) {
         return None;
     }
+    let path = clean_code_path(path);
+    if path.as_deref().is_some_and(|p| !code_path_ok(p)) {
+        return None;
+    }
+    let tail = match (commit, path.as_deref()) {
+        (None, None) => String::new(),
+        (c, None) => format!("/tree/{}", c.unwrap_or("HEAD")),
+        (c, Some(p)) => format!("/tree/{}/{}", c.unwrap_or("HEAD"), encode_code_path(p)),
+    };
     let known: Vec<String> = hosts.iter().flat_map(|h| h.aliases.iter().cloned()).collect();
     match parse_repo_with(repo, &known) {
-        RepoRef::GitHub(r) => Some(format!("https://github.com/{r}/tree/{commit}")),
-        RepoRef::Other { host, path } => {
+        RepoRef::GitHub(r) => Some(format!("https://github.com/{r}{tail}")),
+        RepoRef::Other { host, path: repo_path } => {
             let h = hosts.iter().find(|h| host_matches(&host, &h.aliases))?;
-            Some(format!("{}/{path}/-/tree/{commit}", h.web.trim_end_matches('/')))
+            let tail = if tail.is_empty() { tail } else { format!("/-{tail}") };
+            Some(format!("{}/{repo_path}{tail}", h.web.trim_end_matches('/')))
         }
         RepoRef::Malformed => None,
     }
@@ -179,6 +216,23 @@ impl CodeHost for GitHub {
             }
         })
     }
+
+    /// `GET /repos/{owner}/{name}/contents/{path}?ref={commit}`: 200 for a file or a folder, 404 when there is none.
+    fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let url = format!("{}/repos/{repo}/contents/{}?ref={}", self.api, encode_code_path(path), encode_project_path(commit));
+            let mut rq = self.client.get(url).header("Accept", "application/vnd.github.object+json").header("X-GitHub-Api-Version", "2022-11-28");
+            if let Some(t) = &self.token {
+                rq = rq.bearer_auth(t);
+            }
+            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("GitHub check of {repo}/{path} failed: {e}")))?;
+            match resp.status().as_u16() {
+                200 => Ok(true),
+                404 | 422 => Ok(false),
+                s => Err(LedgerError::Internal(format!("GitHub check of {repo}/{path} answered HTTP {s}"))),
+            }
+        })
+    }
 }
 
 /// Percent-encodes a GitLab project path for `/projects/:id` ("group/name" -> "group%2Fname").
@@ -240,6 +294,31 @@ impl CodeHost for GitLab {
             }
         })
     }
+
+    /// A folder is `GET .../repository/tree?path=:path&ref=:sha` (200); GitLab answers a file there with 404 ("not
+    /// treeish"), so a 404 is asked again as a file, `GET .../repository/files/:path?ref=:sha` (200 found, 404 not).
+    fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let project = format!("{}/api/v4/projects/{}/repository", self.url, encode_project_path(repo));
+            let (p, c) = (encode_project_path(path), encode_project_path(commit));
+            for url in [format!("{project}/tree?path={p}&ref={c}&per_page=1"), format!("{project}/files/{p}?ref={c}")] {
+                let mut rq = self.client.get(url);
+                if let Some(t) = &self.token {
+                    rq = rq.header("PRIVATE-TOKEN", t);
+                }
+                let resp = rq
+                    .send()
+                    .await
+                    .map_err(|e| LedgerError::Internal(format!("{} check of {repo}/{path} failed: {}", self.label, e.without_url())))?;
+                match resp.status().as_u16() {
+                    200 => return Ok(true),
+                    404 => continue,
+                    s => return Err(LedgerError::Internal(format!("{} check of {repo}/{path} answered HTTP {s}", self.label))),
+                }
+            }
+            Ok(false)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -270,6 +349,31 @@ mod tests {
         for bad in ["", "kim", "kim/th-201/x", "kim/th 201", "/th-201"] {
             assert_eq!(parse_repo(bad), RepoRef::Malformed, "{bad}");
         }
+    }
+
+    #[test]
+    fn code_paths_are_cleaned_checked_and_linked() {
+        assert_eq!(clean_code_path(None), None);
+        for root in ["", " ", "/", ".", "./"] {
+            assert_eq!(clean_code_path(Some(root)), None, "{root:?}");
+        }
+        assert_eq!(clean_code_path(Some(" ./theories/TH-201/ ")).as_deref(), Some("theories/TH-201"));
+        assert_eq!(clean_code_path(Some("/scorers/jeffreys.py")).as_deref(), Some("scorers/jeffreys.py"));
+        assert!(code_path_ok("theories/TH-201") && code_path_ok("a b/c.py"));
+        for bad in ["a//b", "../x", "a/../b", "a/./b", "a\\b"] {
+            assert!(!code_path_ok(bad), "{bad}");
+        }
+        let gl = NamedCodeHost { label: "GitLab forge:8929".into(), aliases: vec!["forge:8929".into()], web: "http://forge:8929".into(), host: std::sync::Arc::new(Unchecked) };
+        let hosts = [gl];
+        let url = |r: &str, c: Option<&str>, p: Option<&str>| code_url(r, c, p, &hosts);
+        assert_eq!(url("kim/lab", Some("abc"), None).as_deref(), Some("https://github.com/kim/lab/tree/abc"));
+        assert_eq!(url("kim/lab", Some("abc"), Some("theories/TH 1")).as_deref(), Some("https://github.com/kim/lab/tree/abc/theories/TH%201"));
+        assert_eq!(url("kim/lab", None, None).as_deref(), Some("https://github.com/kim/lab"));
+        assert_eq!(url("kim/lab", None, Some("benchmarks/bm")).as_deref(), Some("https://github.com/kim/lab/tree/HEAD/benchmarks/bm"));
+        assert_eq!(url("git@forge:dn/research", Some("abc"), Some("q/x")).as_deref(), Some("http://forge:8929/dn/research/-/tree/abc/q/x"));
+        assert_eq!(url("git@forge:dn/research", None, None).as_deref(), Some("http://forge:8929/dn/research"));
+        assert_eq!(url("kim/lab", Some("abc"), Some("../x")), None);
+        assert_eq!(url("kim/lab", Some("a b"), None), None);
     }
 
     #[test]

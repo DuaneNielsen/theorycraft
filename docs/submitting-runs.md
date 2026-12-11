@@ -10,53 +10,82 @@ This page is the standard. The same text, shorter, is the `submitting-runs` skil
 
 ## Which writes
 
+Every code reference has one shape, `code_ref {repo, commit, path?, host?}`, on every write that cites code:
+
 | write | route | code it cites |
 |---|---|---|
-| `record_run` (the runner path) | `POST /api/v1/runs` | `code_ref {repo, commit}` |
-| `submit_run` | `POST /api/v1/runs/submit` | `code_ref {repo, commit}` |
-| `create_benchmark` | `POST /api/v1/benchmarks` | `github_repo` |
-| `register_scorer` | `POST /api/v1/benchmarks/{benchmark_id}/scorers` | `code_ref {repo, commit, path}` |
+| `record_run` (the runner path) | `POST /api/v1/runs` | `code_ref` |
+| `submit_run` | `POST /api/v1/runs/submit` | `code_ref` |
+| `create_benchmark` | `POST /api/v1/benchmarks` | `code_ref` (or `github_repo`) |
+| `register_scorer` | `POST /api/v1/benchmarks/{benchmark_id}/scorers` | `code_ref` |
 
 - `record_run` and `submit_run` check `code_ref` the same way (one helper in `src/service.rs`, `run_code`).
 - A runner token acts as its minter, so a runner's `record_run` needs `code_ref` like a signed-in session's.
 - `append_run_outcomes` and `complete_run` take no code: the run already has it from `record_run`.
-- The run records the code; a read of the run (`GET /api/v1/runs/{run_id}`, `list_runs` with `fields=code_ref`) shows
-  `code_ref {repo, commit, url}`, the url linking the commit's page.
+- `create_benchmark` still takes the older `github_repo` (the repo alone, no commit or path); `code_ref` wins when
+  both are given.
+- Every read returns the code as `code_ref {repo, commit, path, url}`: a run (`GET /api/v1/runs/{run_id}`, `list_runs`
+  with `fields=code_ref`), a benchmark and each of its scorers (`GET /api/v1/benchmarks/{benchmark_id}`,
+  `list_benchmarks`), on REST and MCP alike. `path` is null for the repo root; `url` opens that folder or file at that
+  commit (`https://github.com/<owner>/<repo>/tree/<commit>/<path>`), and is what the viewer's Code link follows.
 
 ## The standard
 
 1. **Push first, then cite.** Commit and push the code, then send the commit. An unpushed commit is `code_not_found`.
 2. **Send the full 40-character sha.** A short sha or a tag also resolves on the host, but only a full sha cannot move or
    collide later. A commit may hold only letters, digits, `-`, `_` and `.`; anything else is `code_not_found`.
-3. **Where code lives:**
+3. **Your code can be anywhere.** Any repo name is accepted; no naming convention is enforced. Two layouts, both fine,
+   and they mix:
 
-   | code | repo | e.g. |
+   | layout | repo | path |
    |---|---|---|
-   | a theory's experiment code | `<owner>/th-<theory id>` | TH-201: `kim/th-201` |
-   | a benchmark (harness, control runs) | `<owner>/bench-<benchmark id>` | `acme/bench-frontier-spec-ab` |
-   | scorer plugins | `<owner>/scorers`, plus the file as `path` | `acme/scorers`, `jeffreys_net_bits.py` |
+   | one monorepo | `DuaneNielsen/theorycraft-experiments` | `theories/<id>` |
+   | (same repo) | `DuaneNielsen/theorycraft-experiments` | `benchmarks/<id>`, `scorers/<file>` |
+   | a repo of its own | e.g. `kim/th-201`, `acme/bench-frontier-spec-ab` | none (the root) |
 
-   - A run of a theory cites a commit in the theory's repo; a control run cites a commit in the benchmark's repo.
-   - The benchmark's repo is given once, as `create_benchmark`'s `github_repo`.
+   - Give **repo + commit, plus path if the code is not at the repo root.** The path is a folder or a file, relative to
+     the repo root (`theories/TH-201`, `scorers/jeffreys_net_bits.py`); a leading `./` or slash is dropped.
+   - The path is checked to exist at that commit, on the same host and with the same token as the repo and commit
+     (GitHub's contents API; a GitLab's repository tree, then its files API for a file). A path with an empty, `.` or
+     `..` segment is refused. A host left unchecked (no token, [code-hosts.md](code-hosts.md)) does not check paths
+     either.
+   - A reproducer running seven theories keeps them in one monorepo, a path each; a theory's designer may keep a repo
+     of their own for it. The ledger treats both the same.
 4. **Hosts.** `owner/name` is GitHub. A configured code host (a self-hosted GitLab, [code-hosts.md](code-hosts.md)) is
    named by URL (`git@forge:group/name`, `http://forge:8929/group/name`) or by `code_ref.host` (`"forge"`) with a bare
    `group/name`. Any other host is refused.
 
 ## Examples
 
-The runner path (`record_run`, then outcomes, then `complete_run`; [runner-tokens.md](runner-tokens.md)):
+The runner path (`record_run`, then outcomes, then `complete_run`; [runner-tokens.md](runner-tokens.md)), code in a
+monorepo:
 
 ```json
 {"benchmark_id": "frontier-spec-ab", "arm": "TH-201", "theory_id": "TH-201", "model": "gemini-4-hydrogen-medium",
  "status": "running", "tags": {"question": "Q4"},
- "code_ref": {"repo": "kim/th-201", "commit": "<full 40-character sha>"}, "outcomes": []}
+ "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<full 40-character sha>",
+              "path": "theories/TH-201"},
+ "outcomes": []}
 ```
 
-The research `LedgerClient` (`emcp_ledger_client.py`):
+The same run with the theory in a repo of its own: `"code_ref": {"repo": "kim/th-201", "commit": "<sha>"}`.
+
+A benchmark (`create_benchmark`) and a scorer plugin (`register_scorer`) cite theirs the same way:
+
+```json
+{"benchmark_id": "frontier-spec-ab", "...": "...",
+ "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<sha>", "path": "benchmarks/frontier-spec-ab"}}
+{"scorer_id": "hidden_s_test", "unit": "bits",
+ "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<sha>", "path": "scorers/hidden_s_test.mjs"}}
+```
+
+The research `LedgerClient` (`emcp_ledger_client.py`); `code_ref(repo, commit, path=None, host=None)` builds the dict:
 
 ```python
+from emcp_ledger_client import code_ref
 ledger.start_run(benchmark_id="frontier-spec-ab", arm="TH-201", theory_id="TH-201", model="gemini-4-hydrogen-medium",
-                 question="Q4", code_ref={"repo": "kim/th-201", "commit": sha})
+                 question="Q4",
+                 code_ref=code_ref("DuaneNielsen/theorycraft-experiments", sha, path="theories/TH-201"))
 ```
 
 With a token (a signed-in ledger) the client refuses to start a run without `code_ref` before it sends anything.
@@ -66,20 +95,23 @@ With a token (a signed-in ledger) the client refuses to start a run without `cod
 Each answers `{"ok": false, "applied": false, "code", "reason", "details"}` (HTTP 200; on MCP a normal tool result),
 and nothing is recorded. The reason ends with what to send, e.g.
 
-> Push your experiment code and cite the commit: code_ref {"repo": "<owner>/th-201", "commit": "<sha>"} (GitHub).
-> See get_skill("submitting-runs") or docs/submitting-runs.md.
+> Push your experiment code and cite the commit: code_ref {"repo": "<owner>/<repo>", "commit": "<sha>", "path":
+> "theories/TH-201"} (GitHub). The code can be anywhere: one monorepo with a path per theory, benchmark or scorer, or a
+> repo of its own; give repo and commit, plus path when it is not the repo root. See get_skill("submitting-runs") or
+> docs/submitting-runs.md.
 
 `details.how_to` carries the same as data: `message`, `example` (a body to send), `hosts` (where this code may be),
 `skill` (`submitting-runs`) and `docs` (`docs/submitting-runs.md`).
 
 | code | meaning | fix |
 |---|---|---|
-| `FIELD_REQUIRED` | no code cited (`details.field`: `code_ref` or `github_repo`) | push, cite the commit |
-| `code_not_found` | the repo or commit is not on its host | push it; check repo and host |
+| `FIELD_REQUIRED` | no code cited (`details.field`: `code_ref`) | push, cite the commit |
+| `code_not_found` | repo, commit or path not on its host | push it; check repo, host, path |
 | `code_host_unsupported` | not GitHub and not a configured host | use GitHub or a listed host |
 | `code_host_not_allowed` | the ledger takes run code from other hosts | cite `details.allowed` |
 
-- `code_not_found` has `details.repo` and `details.commit`, plus `details.host` for a configured GitLab. A bare
+- `code_not_found` has `details.repo` and `details.commit`, plus `details.host` for a configured GitLab, and
+  `details.path` when it is the path that is missing (the repo and commit were found). A bare
   `owner/name` is a GitHub repo: code on a self-hosted GitLab must name its host (the reason says how).
 - `code_host_unsupported` names the host (`details.host`) and the supported ones (`details.supported`).
 - `code_host_not_allowed` applies to runs only (`record_run`, `submit_run`), when `app.run_code_hosts` leaves the

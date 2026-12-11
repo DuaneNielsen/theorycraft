@@ -383,8 +383,13 @@ pub struct CreateBenchmarkReq {
     /// stochastic (default) | deterministic: the benchmark's control type (as set_control_type).
     #[serde(default)]
     pub control_type: Option<String>,
-    /// The repo that holds the benchmark's code: "owner/name" on GitHub, or a repo on a configured GitLab by URL
-    /// ("git@forge:group/name"). Required for a signed-in caller and checked to exist (code_not_found).
+    /// The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark,
+    /// or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller
+    /// gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit.
+    #[serde(default)]
+    pub code_ref: Option<CodeRef>,
+    /// The repo alone (the older form of code_ref, no commit or path): "owner/name" on GitHub, or a repo on a configured
+    /// GitLab by URL ("git@forge:group/name"). Checked to exist (code_not_found). Ignored when code_ref is given.
     #[serde(default)]
     pub github_repo: Option<String>,
 }
@@ -471,14 +476,17 @@ pub struct RegisterScorerReq {
     pub description: String,
     #[serde(default)]
     pub plugin_path: Option<String>,
-    /// The plugin's code {repo, commit, path, host?}. Required (with unit) for a signed-in caller; the repo and commit
-    /// are checked to exist on their host, GitHub or a configured GitLab (code_not_found).
+    /// The plugin's code {repo, commit, path?, host?}: any repo, the commit, and the plugin's file or folder in it when
+    /// that is not the root. Required (with unit) for a signed-in caller; the repo, commit and path are checked to exist
+    /// on their host, GitHub or a configured GitLab (code_not_found).
     #[serde(default)]
     pub code_ref: Option<CodeRef>,
 }
 
-/// Where code lives: a repo and commit on a code host, plus the file for a scorer plugin. The host is github.com unless
-/// `host` or the repo itself names another (docs/code-hosts.md).
+/// Where code lives: a repo and commit on a code host, plus an optional path (a folder or file inside the repo; the repo
+/// root when absent). Any repo is accepted, one monorepo for everything or a repo per theory alike; no naming convention
+/// is enforced. The host is github.com unless `host` or the repo itself names another (docs/code-hosts.md,
+/// docs/submitting-runs.md).
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct CodeRef {
     /// "owner/name" on GitHub; on another host its path ("jdoe/research", with `host`) or its clone URL
@@ -487,6 +495,8 @@ pub struct CodeRef {
     pub repo: String,
     #[serde(default)]
     pub commit: String,
+    /// A folder or file inside the repo ("theories/TH-201", "scorers/jeffreys.py"); absent is the repo root. Checked to
+    /// exist at `commit` when given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The code host when `repo` is a bare path: "github.com" (the default) or a configured host ("forge", the local
@@ -497,7 +507,8 @@ pub struct CodeRef {
 
 impl CodeRef {
     /// The code ref with `host` folded into `repo`: a bare path on a host other than GitHub becomes "host/path", so
-    /// the one recorded repo string names its host. A repo that is already a URL or names a host keeps its form.
+    /// the one recorded repo string names its host. A repo that is already a URL or names a host keeps its form. The path
+    /// is cleaned (`github::clean_code_path`): no leading "./" or slashes, and None for the root.
     pub fn qualified(&self) -> CodeRef {
         let host = self.host.as_deref().map(str::trim).filter(|h| !h.is_empty());
         let repo = self.repo.trim();
@@ -512,7 +523,7 @@ impl CodeRef {
             }
             _ => repo.to_string(),
         };
-        CodeRef { repo, commit: self.commit.clone(), path: self.path.clone(), host: None }
+        CodeRef { repo, commit: self.commit.trim().to_string(), path: crate::github::clean_code_path(self.path.as_deref()), host: None }
     }
 
     /// The trimmed (repo, commit), when both are given.
@@ -552,8 +563,10 @@ pub struct SubmitRunReq {
     pub control: bool,
     #[serde(default = "default_model")]
     pub model: String,
-    /// The exact code the run ran {repo, commit, host?}. Required for a signed-in caller; checked to exist on its host
-    /// (GitHub, or a configured GitLab such as a self-hosted one: host "forge" or repo "git@forge:group/name").
+    /// The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is
+    /// not the whole repo (a monorepo's "theories/TH-201"). Required for a signed-in caller; checked to exist on its host
+    /// (GitHub, or a configured GitLab such as a self-hosted one: host "forge" or repo "git@forge:group/name"), the path at
+    /// that commit.
     #[serde(default)]
     pub code_ref: Option<CodeRef>,
     #[serde(default)]
@@ -580,6 +593,8 @@ pub struct RunProvenance {
     pub submitted_by: Option<String>,
     pub code_repo: Option<String>,
     pub code_commit: Option<String>,
+    /// The folder or file in the repo the run's code is (None: the repo root).
+    pub code_path: Option<String>,
     pub reproduced_by: Option<String>,
     pub certified_by: Option<String>,
     pub certified_at: Option<String>,
@@ -825,7 +840,7 @@ pub struct RecordRunReq {
     pub tags: Value,
     #[serde(default)]
     pub outcomes: Vec<OutcomeRecord>,
-    /// The exact code the run ran {repo, commit, host?}, as submit_run's: push it first, then cite the commit. Required
+    /// The exact code the run ran {repo, commit, path?, host?}, as submit_run's: push it first, then cite the commit. Required
     /// for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md).
     #[serde(default)]
     pub code_ref: Option<CodeRef>,

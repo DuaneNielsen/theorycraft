@@ -180,7 +180,8 @@ class CodeRefTest(unittest.TestCase):
                 c.start_run(run_id="r1", benchmark_id="bm", arm="TH-201", theory_id="TH-201", model="m", code_ref=bad)
             msg = str(cm.exception)
             self.assertIn("start_run", msg)
-            self.assertIn('code_ref {"repo": "<owner>/th-<theory id>", "commit": "<sha>"}', msg)
+            self.assertIn('code_ref {"repo": "<owner>/<repo>", "commit": "<sha>", "path": "theories/<theory id>"}', msg)
+            self.assertIn("one monorepo with a path per theory, or a repo of its own", msg)
             self.assertIn('get_skill("submitting-runs")', msg)
             self.assertIn("docs/submitting-runs.md", msg)
         with self.assertRaises(elc.CodeRefRequired):
@@ -199,6 +200,19 @@ class CodeRefTest(unittest.TestCase):
         self.assertEqual(done["echo"]["code_ref"], {"repo": "jdoe/research", "commit": "abc1234", "host": "forge"})
         self.assertEqual((done["echo"]["status"], done["echo"]["tokens"], done["echo"]["agent_time_s"]), ("ok", 10, 1.5))
         self.assertEqual([(m, p) for m, p, _ in self.stub.seen], [("POST", "/api/v1/runs"), ("POST", "/api/v1/runs")])
+
+    def test_code_ref_helper_carries_the_path(self) -> None:
+        self.assertEqual(elc.code_ref("kim/th-201", "abc1234"), {"repo": "kim/th-201", "commit": "abc1234"})
+        mono = elc.code_ref("DuaneNielsen/theorycraft-experiments", "abc1234", path="theories/TH-201")
+        self.assertEqual(mono, {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "abc1234", "path": "theories/TH-201"})
+        self.assertEqual(elc.code_ref("jdoe/research", "abc1234", path=" ", host="forge"),
+                         {"repo": "jdoe/research", "commit": "abc1234", "host": "forge"}, "an empty path is the root")
+        c = elc.LedgerClient(self.stub.url, token="tok")
+        out = c.start_run(run_id="r1", benchmark_id="bm", arm="TH-201", theory_id="TH-201", model="m", question="Q4", code_ref=mono)
+        self.assertEqual(out["echo"]["code_ref"], mono, "the path is sent")
+        out = c.start_run(run_id="r2", benchmark_id="bm", arm="TH-201", theory_id="TH-201", model="m", question="Q4",
+                          code_ref={**CODE, "path": "", "host": None})
+        self.assertEqual(out["echo"]["code_ref"], CODE, "an empty path and a None host are dropped")
 
     def test_auth_off_needs_no_code_ref(self) -> None:
         c = elc.LedgerClient(self.stub.url)

@@ -169,6 +169,13 @@ const shownIds = () => cards.filter((c) => !c.classList.contains('hidden')).map(
   assert.equal(lc.byTheory['TH-1'].commit, 'new', 'the newest run with code wins');
   assert.equal(lc.byTheory['TH-2'], undefined, 'a code_ref with no link target is skipped');
   assert.equal(lc.control.commit, 'k');
+  // code in a monorepo: the run's code_ref carries its path, the Code link opens that folder at the commit
+  const mono = ctx.latestCodeRefs([{ theory_id: 'TH-7', arm: 'TH-7', created_at: '2026-12-10', code_ref: { repo: 'DuaneNielsen/theorycraft-experiments',
+    commit: 'abc1234', path: 'theories/TH-7', url: 'https://github.com/DuaneNielsen/theorycraft-experiments/tree/abc1234/theories/TH-7' } }]);
+  assert.equal(mono.byTheory['TH-7'].path, 'theories/TH-7');
+  const monoLinks = ctx.theoryLinksHtml(null, mono.byTheory['TH-7']);
+  assert.match(monoLinks, /href="https:\/\/github.com\/DuaneNielsen\/theorycraft-experiments\/tree\/abc1234\/theories\/TH-7"[^>]*title="DuaneNielsen\/theorycraft-experiments@abc1234 theories\/TH-7"[^>]*>Code ↗<\/a>/);
+  assert.equal(lc.byTheory['TH-1'].path, null, 'a run at the repo root has no path');
   const modelsRow = ctx.rowModelsHtml('TH-093', ['a', 'b'], (m) => '<i>' + m + '</i>');
   assert.match(modelsRow, /class="q-row-models"><span class="theory-id">TH-093<\/span><i>a<\/i><i>b<\/i>/);
   const codeInfo = { at: Date.now(), byTheory: { 'TH-093': { repo: 'o/n', commit: 'c0ffee', url: 'https://github.com/o/n/tree/c0ffee' } },

@@ -105,12 +105,13 @@ fn assert_how_to(r: &Value) {
     let h = &r["details"]["how_to"];
     let msg = h["message"].as_str().unwrap_or_else(|| panic!("no how_to: {r}"));
     assert!(reason.ends_with(msg), "the reason ends with the how-to: {r}");
-    for needle in ["code_ref {\"repo\": \"<owner>/th-201\", \"commit\": \"<sha>\"}", "get_skill(\"submitting-runs\")", "docs/submitting-runs.md"] {
+    for needle in ["code_ref {\"repo\": \"<owner>/<repo>\", \"commit\": \"<sha>\", \"path\": \"theories/TH-201\"}", "get_skill(\"submitting-runs\")",
+        "docs/submitting-runs.md", "one monorepo with a path per theory, benchmark or scorer, or a repo of its own"] {
         assert!(msg.contains(needle), "how-to lacks {needle}: {msg}");
     }
     assert!(msg.starts_with("Push your experiment code and cite the commit: "), "{msg}");
     assert_eq!((h["skill"].as_str(), h["docs"].as_str()), (Some("submitting-runs"), Some("docs/submitting-runs.md")), "{r}");
-    assert_eq!(h["example"]["code_ref"]["repo"], "<owner>/th-201", "{r}");
+    assert_eq!(h["example"]["code_ref"], json!({"repo": "<owner>/<repo>", "commit": "<full 40-char commit sha>", "path": "theories/TH-201"}), "{r}");
     assert_eq!((h["example"]["benchmark_id"].as_str(), h["example"]["theory_id"].as_str()), (Some("frontier-spec-ab"), Some("TH-201")), "{r}");
 }
 
@@ -133,7 +134,7 @@ async fn a_signed_in_record_run_with_its_code_is_recorded_with_its_submitter_and
     let (s, github, _) = world(None).await;
     let r = s.record_run_as(req(record("r-ok", Some(json!({"repo": "kim/th-201", "commit": SHA})))), Some("kim")).await.unwrap();
     assert_eq!((r["run_id"].as_str(), r["status"].as_str()), (Some("r-ok"), Some("running")), "{r}");
-    assert_eq!(r["code_ref"], json!({"repo": "kim/th-201", "commit": SHA, "url": format!("https://github.com/kim/th-201/tree/{SHA}")}), "{r}");
+    assert_eq!(r["code_ref"], json!({"repo": "kim/th-201", "commit": SHA, "path": null, "url": format!("https://github.com/kim/th-201/tree/{SHA}")}), "{r}");
     assert_eq!(*github.asked.lock().unwrap(), vec![("kim/th-201".to_string(), Some(SHA.to_string()))]);
     let p = s.db.run_provenance("r-ok").unwrap().unwrap();
     assert_eq!((p.submitted_by.as_deref(), p.code_repo.as_deref(), p.code_commit.as_deref()), (Some("kim"), Some("kim/th-201"), Some(SHA)));
@@ -201,7 +202,7 @@ async fn a_repo_on_an_unknown_host_is_refused_not_recorded_unchecked() {
         .await
         .unwrap();
     assert_eq!(code(&r), "code_host_unsupported", "{r}");
-    assert_eq!(r["details"]["how_to"]["example"], json!({"github_repo": "<owner>/bench-elsewhere"}), "{r}");
+    assert_eq!(r["details"]["how_to"]["example"], json!({"code_ref": {"repo": "<owner>/<repo>", "commit": "<full 40-char commit sha>", "path": "benchmarks/elsewhere"}}), "{r}");
     assert!(s.db.get_benchmark("elsewhere").unwrap().is_none());
     assert_eq!((github.asked(), gitlab.asked()), (0, 0), "nothing is asked of an unknown host");
 }
@@ -227,7 +228,7 @@ async fn run_code_hosts_github_only_refuses_a_run_on_the_gitlab() {
             assert_eq!(code(&r), "code_host_not_allowed", "{r}");
             assert_eq!((r["details"]["host"].as_str(), r["details"]["allowed"].clone()), (Some("GitLab forge:8929"), json!(["GitHub"])), "{r}");
             assert!(r["reason"].as_str().unwrap().contains("(app.run_code_hosts)"), "{r}");
-            assert!(r["details"]["how_to"]["message"].as_str().unwrap().contains("\"<sha>\"} (GitHub)."), "{r}");
+            assert!(r["details"]["how_to"]["message"].as_str().unwrap().contains("\"} (GitHub)."), "{r}");
             assert_how_to(&r);
         }
     }
@@ -287,11 +288,11 @@ async fn a_record_run_naming_its_theory_only_by_arm_gets_that_theorys_how_to() {
     b.as_object_mut().unwrap().remove("theory_id");
     let r = s.record_run_as(req(b), Some("kim")).await.unwrap();
     assert_how_to(&r);
-    // a control run's how-to names the benchmark's repo
+    // a control run's how-to names the benchmark's folder
     let mut c = record("ctrl", None);
     c["arm"] = json!("CONTROL");
     c.as_object_mut().unwrap().remove("theory_id");
     let r = s.record_run_as(req(c), Some("kim")).await.unwrap();
-    assert_eq!(r["details"]["how_to"]["example"]["code_ref"]["repo"], "<owner>/bench-frontier-spec-ab", "{r}");
+    assert_eq!(r["details"]["how_to"]["example"]["code_ref"]["path"], "benchmarks/frontier-spec-ab", "{r}");
     assert!(r["details"]["how_to"]["example"].get("theory_id").is_none(), "{r}");
 }

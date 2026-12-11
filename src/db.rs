@@ -48,15 +48,27 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// before the journal existed (idempotent on such a file); steps 2-4 are the one-time backfills keyed in
 /// `ledger_migrations`, so a ledger that already recorded a key never runs that backfill again. Step 5 gives every
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
-/// is the `users` table of display names.
-pub static MIGRATIONS: [Migration; 6] = [
+/// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
+pub static MIGRATIONS: [Migration; 7] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
     Migration::new(4, "benchmark_measurement_class", backfill_benchmark_classes),
     Migration::new(5, "theory_benchmarks_retired", retired_theory_benchmarks),
     Migration::new(6, "users", users_table),
+    Migration::new(7, "code_paths", code_paths),
 ];
+
+/// Migration 7: every code reference is {repo, commit, path?} (docs/submitting-runs.md), so code may live anywhere in
+/// any repo. A run gains `code_path`; a benchmark, which named only its repo (`github_repo`), gains `code_commit` and
+/// `code_path`. Scorers already had `code_path`. Expand-only: existing rows keep NULL, read as the repo root (and a
+/// benchmark with no commit as its repo alone), so every older row stays valid.
+fn code_paths(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    for (table, column) in [("runs", "code_path"), ("benchmarks", "code_commit"), ("benchmarks", "code_path")] {
+        tx.add_column_if_missing(table, column, "TEXT")?;
+    }
+    Ok(())
+}
 
 /// Migration 6: readable names for user ids. A signed-in caller's display name (its token's `name` claim, else
 /// `email`) is recorded when it writes; reads join it and fall back to the id. Nothing here calls the identity provider.
@@ -772,9 +784,12 @@ impl LedgerDb {
     }
 
     /// Records the code a run ran (a record_run that cites code_ref), replacing what it recorded before.
-    pub fn set_run_code(&self, run_id: &str, repo: &str, commit: &str) -> LedgerResult<()> {
+    pub fn set_run_code(&self, run_id: &str, code: &crate::models::CodeRef) -> LedgerResult<()> {
         self.tx(|tx| {
-            tx.execute("UPDATE runs SET code_repo = ?, code_commit = ? WHERE run_id = ?", args![repo, commit, run_id])?;
+            tx.execute(
+                "UPDATE runs SET code_repo = ?, code_commit = ?, code_path = ? WHERE run_id = ?",
+                args![code.repo.trim(), code.commit.trim(), code.path.as_deref(), run_id],
+            )?;
             Ok(())
         })
     }
@@ -816,7 +831,7 @@ impl LedgerDb {
         bench: &BenchmarkRecord,
         initial_scorer: &ScorerRecord,
         owner: &str,
-        github_repo: Option<&str>,
+        code: Option<&crate::models::CodeRef>,
     ) -> LedgerResult<Option<Option<String>>> {
         self.tx(|tx| {
             let have: Option<Option<String>> =
@@ -825,10 +840,10 @@ impl LedgerDb {
                 return Ok(have);
             }
             Self::write_benchmark(tx, bench, initial_scorer)?;
-            tx.execute(
-                "UPDATE benchmarks SET owner = ?, github_repo = ? WHERE benchmark_id = ?",
-                args![owner, github_repo, &bench.benchmark_id],
-            )?;
+            tx.execute("UPDATE benchmarks SET owner = ? WHERE benchmark_id = ?", args![owner, &bench.benchmark_id])?;
+            if let Some(c) = code {
+                Self::write_benchmark_code(tx, &bench.benchmark_id, c)?;
+            }
             Ok(None)
         })
     }
@@ -840,16 +855,54 @@ impl LedgerDb {
             .flatten())
     }
 
-    pub fn set_benchmark_github_repo(&self, benchmark_id: &str, repo: &str) -> LedgerResult<()> {
-        self.db.execute("UPDATE benchmarks SET github_repo = ? WHERE benchmark_id = ?", args![repo, benchmark_id])?;
+    /// Records a benchmark's code {repo, commit?, path?}: the repo in `github_repo` (its name predates other hosts), an
+    /// empty commit as NULL (a benchmark that named only its repo).
+    pub fn set_benchmark_code(&self, benchmark_id: &str, code: &crate::models::CodeRef) -> LedgerResult<()> {
+        self.tx(|tx| Ok(Self::write_benchmark_code(tx, benchmark_id, code)?))
+    }
+
+    fn write_benchmark_code(tx: &DbTx, benchmark_id: &str, code: &crate::models::CodeRef) -> DbResult<()> {
+        let commit = Some(code.commit.trim()).filter(|c| !c.is_empty());
+        tx.execute(
+            "UPDATE benchmarks SET github_repo = ?, code_commit = ?, code_path = ? WHERE benchmark_id = ?",
+            args![code.repo.trim(), commit, code.path.as_deref(), benchmark_id],
+        )?;
         Ok(())
     }
 
-    /// Records a scorer plugin's code {repo, commit, path}.
+    /// A benchmark's code {repo, commit, path} when it has a repo on record; `commit` is empty for one that named only
+    /// its repo (github_repo, or a benchmark from before migration 7).
+    pub fn benchmark_code_ref(&self, benchmark_id: &str) -> LedgerResult<Option<crate::models::CodeRef>> {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = self.one(
+            "SELECT github_repo, code_commit, code_path FROM benchmarks WHERE benchmark_id = ?",
+            args![benchmark_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok(row.and_then(|(repo, commit, path)| {
+            let repo = repo.filter(|r| !r.trim().is_empty())?;
+            Some(crate::models::CodeRef { repo, commit: commit.unwrap_or_default(), path, host: None })
+        }))
+    }
+
+    /// Every scorer's code on one benchmark, by scorer id (scorers with no code on record are left out).
+    pub fn scorer_code_refs(&self, benchmark_id: &str) -> LedgerResult<HashMap<String, crate::models::CodeRef>> {
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = self.all(
+            "SELECT scorer_id, code_repo, code_commit, code_path FROM scorers WHERE benchmark_id = ?",
+            args![benchmark_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, repo, commit, path)| Some((id, crate::models::CodeRef { repo: repo?, commit: commit?, path, host: None })))
+            .collect())
+    }
+
+    /// Records a scorer plugin's code {repo, commit, path?}.
     pub fn set_scorer_code_ref(&self, benchmark_id: &str, scorer_id: &str, code: &crate::models::CodeRef) -> LedgerResult<()> {
         self.db.execute(
             "UPDATE scorers SET code_repo = ?, code_commit = ?, code_path = ? WHERE benchmark_id = ? AND scorer_id = ?",
-            args![code.repo.trim(), code.commit.trim(), code.path.as_deref().map(str::trim), benchmark_id, scorer_id],
+            args![code.repo.trim(), code.commit.trim(), crate::github::clean_code_path(code.path.as_deref()), benchmark_id, scorer_id],
         )?;
         Ok(())
     }
@@ -1781,11 +1834,12 @@ impl LedgerDb {
             let count = count_outcomes(tx, &record.run_id)?;
             if let Some(sub) = submission {
                 tx.execute(
-                    "UPDATE runs SET submitted_by = ?, code_repo = ?, code_commit = ?, reproduced_by = ? WHERE run_id = ?",
+                    "UPDATE runs SET submitted_by = ?, code_repo = ?, code_commit = ?, code_path = ?, reproduced_by = ? WHERE run_id = ?",
                     args![
                         sub.submitted_by.as_deref(),
                         sub.code_repo.as_deref(),
                         sub.code_commit.as_deref(),
+                        sub.code_path.as_deref(),
                         sub.reproduced_by.as_deref(),
                         &record.run_id,
                     ],
@@ -1841,7 +1895,7 @@ impl LedgerDb {
     /// A run's submitter, code, reproduction label and certification (None for an unknown run).
     pub fn run_provenance(&self, run_id: &str) -> LedgerResult<Option<crate::models::RunProvenance>> {
         self.one(
-            "SELECT submitted_by, code_repo, code_commit, reproduced_by, certified_by, certified_at, certification_note
+            "SELECT submitted_by, code_repo, code_commit, reproduced_by, certified_by, certified_at, certification_note, code_path
              FROM runs WHERE run_id = ?",
             args![run_id],
             |r| {
@@ -1853,6 +1907,7 @@ impl LedgerDb {
                     certified_by: r.get(4)?,
                     certified_at: r.get(5)?,
                     certification_note: r.get(6)?,
+                    code_path: r.get(7)?,
                 })
             },
         )
@@ -2398,7 +2453,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();

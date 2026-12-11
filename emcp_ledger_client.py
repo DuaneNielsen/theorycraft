@@ -27,9 +27,12 @@ Multi-user ledgers (auth on) need a bearer token on every write; reads work with
 
 With neither, no Authorization header is sent: a single-user ledger (auth off) behaves exactly as before.
 
-A signed-in ledger requires every run to cite the code it ran: pass `code_ref={"repo": "<owner>/th-<theory id>",
-"commit": "<full sha>"}` (pushed first) to `start_run` / `record_run`. With a token and no code_ref the client raises
-`CodeRefRequired` before sending anything. The standard: docs/submitting-runs.md (the `submitting-runs` skill).
+A signed-in ledger requires every run to cite the code it ran: pass `code_ref={"repo": ..., "commit": "<full sha>",
+"path": ...}` (pushed first) to `start_run` / `record_run`, built with `code_ref(repo, commit, path=None, host=None)`.
+The code can be anywhere: one monorepo with a path per theory (`code_ref("DuaneNielsen/theorycraft-experiments", sha,
+path="theories/TH-201")`) or a repo of its own (`code_ref("kim/th-201", sha)`, no path: the root). With a token and no
+code_ref the client raises `CodeRefRequired` before sending anything. The standard: docs/submitting-runs.md (the
+`submitting-runs` skill).
 """
 from __future__ import annotations
 
@@ -154,9 +157,26 @@ class ClientCredentials:
 
 
 SUBMITTING_RUNS_HOW_TO = (
-    'Push your experiment code and cite the commit: code_ref {"repo": "<owner>/th-<theory id>", "commit": "<sha>"} '
-    '(GitHub). See get_skill("submitting-runs") or docs/submitting-runs.md.'
+    'Push your experiment code and cite the commit: code_ref {"repo": "<owner>/<repo>", "commit": "<sha>", '
+    '"path": "theories/<theory id>"} (GitHub). The code can be anywhere: one monorepo with a path per theory, or a repo '
+    'of its own; give repo and commit, plus path when it is not the repo root. '
+    'See get_skill("submitting-runs") or docs/submitting-runs.md.'
 )
+
+
+def code_ref(repo: str, commit: str, path: str | None = None, host: str | None = None) -> dict[str, str]:
+    """A code reference {repo, commit[, path][, host]} for start_run / record_run (docs/submitting-runs.md).
+
+    repo is any repo ("owner/name" on GitHub, or a configured GitLab by URL or with host=); commit is the pushed sha
+    (send the full 40 characters); path is the folder or file in the repo when the code is not the whole repo
+    ("theories/TH-201" in a monorepo), None or "" for the root.
+    """
+    out = {"repo": repo, "commit": commit}
+    if path is not None and str(path).strip():
+        out["path"] = str(path).strip()
+    if host is not None and str(host).strip():
+        out["host"] = str(host).strip()
+    return out
 
 
 class CodeRefRequired(ValueError):
@@ -164,15 +184,15 @@ class CodeRefRequired(ValueError):
 
 
 def _checked_code_ref(code_ref: dict[str, Any] | None, signed_in: bool, what: str) -> dict[str, Any] | None:
-    """The code_ref to send: {repo, commit[, host]} with both set, or None. Signed in, a missing or incomplete one raises
-    CodeRefRequired with the how-to."""
+    """The code_ref to send: {repo, commit[, path][, host]} with repo and commit set (a None or empty path or host is
+    dropped), or None. Signed in, a missing or incomplete one raises CodeRefRequired with the how-to."""
     if code_ref is not None:
         if not isinstance(code_ref, dict):
-            raise TypeError(f"{what}: code_ref must be a dict {{repo, commit}}, not {type(code_ref).__name__}")
+            raise TypeError(f"{what}: code_ref must be a dict {{repo, commit[, path]}}, not {type(code_ref).__name__}")
         repo = str(code_ref.get("repo") or "").strip()
         commit = str(code_ref.get("commit") or "").strip()
         if repo and commit:
-            return {k: v for k, v in code_ref.items() if v is not None}
+            return {k: v for k, v in code_ref.items() if v is not None and not (k in ("path", "host") and not str(v).strip())}
         if signed_in:
             raise CodeRefRequired(f"{what}: code_ref needs both repo and commit. {SUBMITTING_RUNS_HOW_TO}")
         return code_ref
@@ -421,8 +441,10 @@ class LedgerClient:
         V2 accepts screener, pilot, smoke and scored (the default when absent).
         Smoke counts unless the theory preregisters scope.smoke_counts=False.
 
-        code_ref={"repo": ..., "commit": ...} (optionally "host") is the pushed commit of the code the run runs. A
-        signed-in ledger requires it: without one this raises CodeRefRequired and sends nothing (docs/submitting-runs.md).
+        code_ref={"repo": ..., "commit": ...} (optionally "path", the folder or file in the repo when the code is not the
+        whole repo, and "host"; build it with code_ref(repo, commit, path=...)) is the pushed commit of the code the run
+        runs. A signed-in ledger requires it: without one this raises CodeRefRequired and sends nothing
+        (docs/submitting-runs.md).
         """
         return self.record_run(
             run_id=run_id, benchmark_id=benchmark_id, arm=arm, model=model, theory_id=theory_id, wave=wave,

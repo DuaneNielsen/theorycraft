@@ -18,15 +18,20 @@ use serde_json::{Value, json};
 #[path = "support/backend.rs"]
 mod backend;
 
-/// A code host: repo path -> commits. Records every (repo, commit) it is asked about.
+/// A code host: repo path -> commits. Records every (repo, commit) it is asked about, and every (repo, commit, path) a
+/// path check asks; every path exists except one with a segment named "nope".
 struct Stub {
     repos: HashMap<&'static str, Vec<&'static str>>,
     asked: Mutex<Vec<(String, Option<String>)>>,
+    paths: Mutex<Vec<(String, String, String)>>,
 }
 
 impl Stub {
     fn new(repos: &[(&'static str, &[&'static str])]) -> Arc<Self> {
-        Arc::new(Stub { repos: repos.iter().map(|(r, c)| (*r, c.to_vec())).collect(), asked: Mutex::new(vec![]) })
+        Arc::new(Stub { repos: repos.iter().map(|(r, c)| (*r, c.to_vec())).collect(), asked: Mutex::new(vec![]), paths: Mutex::new(vec![]) })
+    }
+    fn paths(&self) -> Vec<(String, String, String)> {
+        self.paths.lock().unwrap().clone()
     }
     fn asked(&self) -> Vec<(String, Option<String>)> {
         self.asked.lock().unwrap().clone()
@@ -39,6 +44,16 @@ impl CodeHost for Stub {
         let found = self.repos.get(repo).is_some_and(|c| commit.is_none_or(|x| c.contains(&x)));
         Box::pin(async move { Ok(found) })
     }
+
+    fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        self.paths.lock().unwrap().push((repo.to_string(), commit.to_string(), path.to_string()));
+        let found = !path.split('/').any(|s| s == "nope");
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+fn paths(repo: &str, commit: &str, path: &str) -> Vec<(String, String, String)> {
+    vec![(repo.to_string(), commit.to_string(), path.to_string())]
 }
 
 fn req<T: DeserializeOwned>(v: Value) -> T {
@@ -214,7 +229,8 @@ async fn a_scorer_and_a_benchmark_may_keep_their_code_on_the_gitlab() {
         .await
         .unwrap();
     assert_ne!(code(&r), "code_not_found", "{r}");
-    assert_eq!(r["code_ref"], json!({"repo": "forge/jdoe/scorers", "commit": "5ca1ab1", "path": "hidden_s_test.mjs"}), "{r}");
+    assert_eq!(r["code_ref"], json!({"repo": "forge/jdoe/scorers", "commit": "5ca1ab1", "path": "hidden_s_test.mjs",
+        "url": "http://forge:8929/jdoe/scorers/-/tree/5ca1ab1/hidden_s_test.mjs"}), "{r}");
     assert_eq!(gitlab.asked(), asked("jdoe/scorers", "5ca1ab1"));
     let r = s
         .create_benchmark_as(
@@ -229,12 +245,121 @@ async fn a_scorer_and_a_benchmark_may_keep_their_code_on_the_gitlab() {
     assert_eq!(gitlab.asked().last().unwrap(), &("jdoe/research".to_string(), None));
 }
 
+// ---- code anywhere: {repo, commit, path?} (docs/submitting-runs.md) ----
+
+/// A run in a monorepo cites the folder its code is in: the path is cleaned, checked at that commit on the repo's own
+/// host, recorded and returned with a link to that folder; the repo root needs no path and asks nothing more.
+#[tokio::test]
+async fn a_run_in_a_monorepo_cites_its_path_checked_on_the_repos_host() {
+    let (s, github, gitlab) = world().await;
+    let r = s.submit_run_as(req(run("mono", json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": " ./theories/TH-400/ "}))), Some("q4")).await.unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(github.paths(), paths("kim/ctrl", "c0ffee", "theories/TH-400"), "the cleaned path, asked of GitHub");
+    assert!(gitlab.paths().is_empty());
+    assert_eq!(
+        s.get_run("mono").unwrap()["code_ref"],
+        json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": "theories/TH-400", "url": "https://github.com/kim/ctrl/tree/c0ffee/theories/TH-400"})
+    );
+    let p = s.db.run_provenance("mono").unwrap().unwrap();
+    assert_eq!(p.code_path.as_deref(), Some("theories/TH-400"));
+    // the runner path (record_run) records it too, on the GitLab
+    let r = s
+        .record_run_as(req(json!({"run_id": "mono-lab", "benchmark_id": "frontier-spec-ab", "arm": "TH-400", "theory_id": "TH-400",
+            "status": "running", "tags": {"question": "Q-SPEC"},
+            "code_ref": {"repo": "git@forge:jdoe/research", "commit": "abc1234", "path": "q4/exp.py"}})), Some("q4"))
+        .await
+        .unwrap();
+    assert_eq!(r["code_ref"]["url"], "http://forge:8929/jdoe/research/-/tree/abc1234/q4/exp.py", "{r}");
+    assert_eq!(gitlab.paths(), paths("jdoe/research", "abc1234", "q4/exp.py"));
+    // the repo root ("/", ".", or no path) is no path: nothing more is asked, and the read says null
+    let before = github.paths().len();
+    for (i, root) in [json!("/"), json!("."), Value::Null].into_iter().enumerate() {
+        let id = format!("root-{i}");
+        let r = s.submit_run_as(req(run(&id, json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": root}))), Some("q4")).await.unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(s.get_run(&id).unwrap()["code_ref"]["path"], Value::Null);
+    }
+    assert_eq!(github.paths().len(), before, "the root is not asked");
+}
+
+#[tokio::test]
+async fn a_path_missing_at_that_commit_is_refused_with_details_path_and_nothing_is_recorded() {
+    let (s, github, _) = world().await;
+    let r = s.submit_run_as(req(run("gone", json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": "theories/nope"}))), Some("q4")).await.unwrap();
+    assert_eq!(code(&r), "code_not_found", "{r}");
+    assert_eq!(sans_how_to(&r), json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": "theories/nope"}));
+    assert!(r["reason"].as_str().unwrap().contains("names kim/ctrl@c0ffee, which has no theories/nope"), "{r}");
+    assert!(s.db.get_run("gone").unwrap().is_none());
+    // a path that climbs out of the repo, or has an empty segment, is refused before any host is asked about it
+    let before = github.paths().len();
+    for bad in ["../etc", "theories//TH-400", "a/./b"] {
+        let r = s.submit_run_as(req(run("bad", json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": bad}))), Some("q4")).await.unwrap();
+        assert_eq!((code(&r), r["details"]["path"].as_str()), ("code_not_found", Some(bad)), "{r}");
+    }
+    assert_eq!(github.paths().len(), before);
+    // a missing repo or commit is refused as before, without asking about the path
+    let r = s.submit_run_as(req(run("gone2", json!({"repo": "kim/ctrl", "commit": "deadbee", "path": "theories/TH-400"}))), Some("q4")).await.unwrap();
+    assert_eq!(sans_how_to(&r), json!({"repo": "kim/ctrl", "commit": "deadbee"}), "{r}");
+    assert_eq!(github.paths().len(), before);
+}
+
+/// Any repo is accepted, under no naming convention: a benchmark and a scorer cite {repo, commit, path?} as runs do, and
+/// a read of the benchmark returns its code and each scorer's.
+#[tokio::test]
+async fn a_benchmark_and_a_scorer_cite_code_like_a_run_and_read_it_back() {
+    let (s, github, _) = world().await;
+    let r = s
+        .create_benchmark_as(
+            req(json!({"benchmark_id": "mono-bench", "type": "spec_fidelity", "measurement_class": "binary_battery",
+                "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
+                "code_ref": {"repo": "acme/bench", "commit": "seed", "path": "benchmarks/mono-bench"}})),
+            Some("q4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["github_repo"], "acme/bench", "{r}");
+    let want = json!({"repo": "acme/bench", "commit": "seed", "path": "benchmarks/mono-bench", "url": "https://github.com/acme/bench/tree/seed/benchmarks/mono-bench"});
+    assert_eq!(r["code_ref"], want, "{r}");
+    assert_eq!(github.paths(), paths("acme/bench", "seed", "benchmarks/mono-bench"));
+    assert_eq!(s.get_benchmark("mono-bench").unwrap()["code_ref"], want);
+    let r = s
+        .register_scorer_as("mono-bench", req(json!({"scorer_id": "hidden_s_test", "unit": "pass rate",
+            "code_ref": {"repo": "acme/bench", "commit": "seed", "path": "scorers/hidden_s_test.mjs"}})), Some("q4"))
+        .await
+        .unwrap();
+    assert_eq!(r["code_ref"]["path"], "scorers/hidden_s_test.mjs", "{r}");
+    let b = s.get_benchmark("mono-bench").unwrap();
+    let sc: HashMap<String, Value> = b["scorers"].as_array().unwrap().iter().map(|x| (x["scorer_id"].as_str().unwrap().to_string(), x["code_ref"].clone())).collect();
+    assert_eq!(sc["hidden_s_test"]["url"], "https://github.com/acme/bench/tree/seed/scorers/hidden_s_test.mjs", "{b}");
+    assert_eq!(sc["jeffreys_net_bits"], Value::Null, "a scorer with no code on record: {b}");
+    // a path the benchmark's repo lacks is refused, nothing created
+    let r = s
+        .create_benchmark_as(
+            req(json!({"benchmark_id": "mono-gone", "type": "spec_fidelity", "measurement_class": "binary_battery",
+                "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
+                "code_ref": {"repo": "acme/bench", "commit": "seed", "path": "benchmarks/nope"}})),
+            Some("q4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!((code(&r), r["details"]["path"].as_str()), ("code_not_found", Some("benchmarks/nope")), "{r}");
+    assert!(s.db.get_benchmark("mono-gone").unwrap().is_none());
+    // a benchmark that named only its repo (github_repo) reads back with no commit and no path, linked to the repo
+    assert_eq!(
+        s.get_benchmark("frontier-spec-ab").unwrap()["code_ref"],
+        json!({"repo": "acme/bench", "commit": null, "path": null, "url": "https://github.com/acme/bench"})
+    );
+}
+
 // ---- the GitLab client against a loopback server that answers like GitLab's API ----
 
 const TOKEN: &str = "glpat-test-secret-token";
 
-/// Serves /api/v4/projects/jdoe%2Fresearch[/repository/commits/abc1234] with 200 when the PRIVATE-TOKEN is
-/// right, 404 otherwise (GitLab hides a private project); /api/v4/projects/broken... answers 500. Records raw paths.
+/// Serves /api/v4/projects/jdoe%2Fresearch[/repository/commits/abc1234], the folder q4/exp in its tree and the file
+/// q4/exp/run.py in its files at abc1234, with 200 when the PRIVATE-TOKEN is right, 404 otherwise (GitLab hides a
+/// private project; a file asked of the tree is 404 too); /api/v4/projects/broken... answers 500. Records raw paths
+/// with their queries.
 async fn mock_gitlab() -> (String, Arc<Mutex<Vec<String>>>) {
     use axum::http::{HeaderMap, StatusCode, Uri};
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -243,14 +368,19 @@ async fn mock_gitlab() -> (String, Arc<Mutex<Vec<String>>>) {
         let seen = seen2.clone();
         async move {
             let path = uri.path().to_string();
-            seen.lock().unwrap().push(path.clone());
+            // the path, with the query when there is one (a path check's path and ref are query parameters)
+            let full = uri.path_and_query().map_or_else(|| path.clone(), |p| p.as_str().to_string());
+            seen.lock().unwrap().push(full.clone());
             let authed = headers.get("PRIVATE-TOKEN").and_then(|v| v.to_str().ok()) == Some(TOKEN);
             if path.starts_with("/api/v4/projects/broken") {
                 return StatusCode::INTERNAL_SERVER_ERROR;
             }
             let known = matches!(
-                path.as_str(),
-                "/api/v4/projects/jdoe%2Fresearch" | "/api/v4/projects/jdoe%2Fresearch/repository/commits/abc1234"
+                full.as_str(),
+                "/api/v4/projects/jdoe%2Fresearch"
+                    | "/api/v4/projects/jdoe%2Fresearch/repository/commits/abc1234"
+                    | "/api/v4/projects/jdoe%2Fresearch/repository/tree?path=q4%2Fexp&ref=abc1234&per_page=1"
+                    | "/api/v4/projects/jdoe%2Fresearch/repository/files/q4%2Fexp%2Frun.py?ref=abc1234"
             );
             if known && authed { StatusCode::OK } else { StatusCode::NOT_FOUND }
         }
@@ -281,6 +411,34 @@ async fn the_gitlab_client_asks_the_commits_api_with_the_url_encoded_path_and_th
     // a url given with its /api/v4 suffix is the same instance
     let gl = GitLab::new(&format!("{url}/api/v4/"), "GitLab test", Some(TOKEN.into())).unwrap();
     assert!(gl.exists("jdoe/research", Some("abc1234")).await.unwrap());
+}
+
+/// A folder is found in the repository tree; GitLab answers a file there with 404, so a file is then asked of the
+/// files API; a path in neither is not found. Both carry the token and the URL-encoded path and commit.
+#[tokio::test]
+async fn the_gitlab_client_finds_a_folder_in_the_tree_and_a_file_in_the_files_api() {
+    let (url, seen) = mock_gitlab().await;
+    let gl = GitLab::new(&url, "GitLab test", Some(TOKEN.into())).unwrap();
+    assert!(gl.path_exists("jdoe/research", "abc1234", "q4/exp").await.unwrap());
+    assert!(gl.path_exists("jdoe/research", "abc1234", "q4/exp/run.py").await.unwrap());
+    assert!(!gl.path_exists("jdoe/research", "abc1234", "q4/missing").await.unwrap());
+    let tree = "/api/v4/projects/jdoe%2Fresearch/repository/tree";
+    let files = "/api/v4/projects/jdoe%2Fresearch/repository/files";
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        vec![
+            format!("{tree}?path=q4%2Fexp&ref=abc1234&per_page=1"),
+            format!("{tree}?path=q4%2Fexp%2Frun.py&ref=abc1234&per_page=1"),
+            format!("{files}/q4%2Fexp%2Frun.py?ref=abc1234"),
+            format!("{tree}?path=q4%2Fmissing&ref=abc1234&per_page=1"),
+            format!("{files}/q4%2Fmissing?ref=abc1234"),
+        ]
+    );
+    // without the token the private project's paths are not found either; an outage is an error, never a pass
+    let anon = GitLab::new(&url, "GitLab test", None).unwrap();
+    assert!(!anon.path_exists("jdoe/research", "abc1234", "q4/exp").await.unwrap());
+    let e = gl.path_exists("broken/repo", "abc1234", "x").await.unwrap_err().to_string();
+    assert!(e.contains("GitLab test check of broken/repo/x answered HTTP 500") && !e.contains(TOKEN), "{e}");
 }
 
 #[tokio::test]

@@ -84,7 +84,7 @@ async fn a_pre_port_ledger_with_retired_theory_benchmarks_copies_to_postgres_and
     let conn = rusqlite::Connection::open(&file).unwrap();
     let journal: Vec<i64> = conn.prepare("SELECT version FROM emcp_migrations ORDER BY version").unwrap()
         .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
-    assert_eq!(journal, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(journal, [1, 2, 3, 4, 5, 6, 7]);
     let source_counts = sqlite_counts(&conn);
     drop(conn);
     assert!(!source_counts.contains_key("theory_benchmarks"), "{source_counts:?}");

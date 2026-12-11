@@ -258,7 +258,8 @@ mod tests {
             ("github_repo is required", "github_repo"),
             ("unit is required", "unit"),
             ("question_id is required", "question_id"),
-            ("code_ref {repo, commit, path} is required: it is the scorer plugin that computes the score", "code_ref"),
+            ("code_ref {repo, commit} is required: it is the scorer plugin that computes the score", "code_ref"),
+            ("code_ref {repo, commit} is required: it is the code the benchmark's runs are measured with", "code_ref"),
             ("code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying", "code_ref"),
         ] {
             assert_eq!(classify(msg), ("FIELD_REQUIRED", json!({"field": field})), "{msg}");
