@@ -1,6 +1,6 @@
-//! Behaviour that exists only on the framework-v2 port (src/v2): the event stream's ids, replay and gap marker,
-//! draining, the legacy REST routes in the handler registry, the static PWA, and opening an existing ledger file.
-//! The legacy-parity suite (tests/parity) covers everything both servers share.
+//! The server's framework behaviour (src/v2): the event stream's ids, replay and gap marker, draining, the REST routes
+//! in the handler registry, the static PWA, and opening an existing ledger file. The wire suite (tests/wire) covers the
+//! ledger's REST, MCP and SSE contract.
 //!
 //! emcp-testkit needs one process per test, so run this file with nextest: `cargo nextest run --test v2_protocol`.
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ async fn start(extra_app: &str, extra: &str) -> (TestServer, String) {
     start_file(extra_app, extra).await
 }
 
-/// SQLite only: serves the existing ledger file named by `db_file` in `extra_app` (these tests upgrade a pre-port file).
+/// SQLite only: serves the existing ledger file named by `db_file` in `extra_app` (these tests upgrade a pre-journal file).
 async fn start_file(extra_app: &str, extra: &str) -> (TestServer, String) {
     let s = TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml(extra_app, extra))).await;
     let base = s.mcp_url.trim_end_matches("/mcp").to_string();
@@ -345,7 +345,7 @@ async fn an_existing_ledger_file_is_served_as_is_and_ids_continue() {
     let (st, t) = rest.post("/api/v1/theories", &json!({"name": "second","owner_question_id":"Q1"}), None).await;
     assert_eq!((st, t["theory_id"].as_str()), (201, Some("TH-002")), "{t}");
     s.stop().await;
-    // and the file is still a plain ledger the standalone code opens (expand-only, nothing imported or rewritten)
+    // and the file is still a plain ledger the library opens (expand-only, nothing imported or rewritten)
     let db = emcp_ledger::db::LedgerDb::open(&file).unwrap();
     assert_eq!(db.get_theory("TH-001").unwrap().unwrap().status, "rejected");
 }

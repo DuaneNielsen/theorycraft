@@ -2,27 +2,10 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use emcp_testkit::{McpClient, RestClient};
 use serde_json::{json, Value};
-
-/// Which server family answers: today's standalone server (`Legacy`: every refusal is HTTP 400 `{"error": msg}`)
-/// or the framework-v2 port (`Framework`: semantic refusals are 200 `{ok:false, applied:false, code, reason, details}`,
-/// protocol faults the `{error:{code,message,kind,details,request_id,trace_id}}` envelope). Decided once per process.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shape {
-    Legacy,
-    Framework,
-}
-
-static SHAPE: OnceLock<Shape> = OnceLock::new();
-
-/// The error shape of the target under test (valid once `Env::start` has run).
-pub fn shape() -> Shape {
-    *SHAPE.get().expect("Env::start decides the error shape")
-}
 
 /// A server under test plus the emcp-testkit clients that drive it (by URL; the kit never starts the server).
 pub struct Env {
@@ -31,10 +14,7 @@ pub struct Env {
     pub fresh: bool,
     rest: RestClient,
     mcp: McpClient,
-    _tmp: Option<tempfile::TempDir>,
-    _v2: Option<emcp_testkit::TestServer>,
-    /// The in-process standalone server's ledger (None for the other targets).
-    _db: Option<Arc<emcp_ledger::db::LedgerDb>>,
+    _server: Option<emcp_testkit::TestServer>,
 }
 
 pub struct Resp {
@@ -62,66 +42,37 @@ fn wrap((status, body): (u16, Value)) -> Resp {
 }
 
 impl Env {
-    /// Target selection: `PARITY_BASE_URL` drives an already running throwaway server (never a
-    /// production ledger on the default port 4190; the error shape is detected from `/_emcp/health`); `PARITY_TARGET=v2` boots the
-    /// framework-v2 port in-process (fresh data directory per test); unset boots today's server in-process on a
-    /// free loopback port with a temp sqlite.
+    /// Target selection: `WIRE_BASE_URL` drives an already running throwaway server (never a
+    /// production ledger on the default port 4190); unset boots the server in-process (fresh data directory per test).
     pub async fn start() -> Env {
-        if let Ok(u) = std::env::var("PARITY_BASE_URL") {
+        if let Ok(u) = std::env::var("WIRE_BASE_URL") {
             let base = u.trim_end_matches('/').to_string();
             assert!(
                 !base.contains(":4190"),
-                "refusing to run the parity suite against the default ledger port (4190): {base}"
+                "refusing to run the wire suite against the default ledger port (4190): {base}"
             );
             let rest = RestClient::for_url(&base);
-            let framework = rest.get("/_emcp/health", None).await.0 == 200;
-            let _ = SHAPE.set(if framework { Shape::Framework } else { Shape::Legacy });
             let mcp = McpClient::connect_url(&format!("{base}/mcp"), None).await;
-            return Env { base, fresh: false, rest, mcp, _tmp: None, _v2: None, _db: None };
+            return Env { base, fresh: false, rest, mcp, _server: None };
         }
-        if std::env::var("PARITY_TARGET").as_deref() == Ok("v2") {
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let yaml = format!(
-                "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n",
-                root.join("scorers").display(),
-                root.join("ui").display()
-            );
-            crate::backend::select_testkit_backend();
-            let server = emcp_testkit::TestServer::start(emcp_ledger::v2::build_app(), emcp_testkit::TestConfig::default().yaml(&yaml)).await;
-            let base = server.mcp_url.trim_end_matches("/mcp").to_string();
-            let _ = SHAPE.set(Shape::Framework);
-            let rest = RestClient::for_url(&base);
-            let mcp = McpClient::connect_url(&server.mcp_url, None).await;
-            return Env { base, fresh: true, rest, mcp, _tmp: None, _v2: Some(server), _db: None };
-        }
-        let _ = SHAPE.set(Shape::Legacy);
-        use emcp_ledger::build_router_with_ui;
-        use emcp_ledger::scorers::ScorerEngine;
-        use emcp_ledger::service::LedgerService;
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let db = Arc::new(crate::backend::ledger(&tmp.path().join("parity.sqlite")));
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let scorers = Arc::new(ScorerEngine::new(&root.join("scorers")));
-        let service = Arc::new(LedgerService::new(db.clone(), scorers));
-        let router = build_router_with_ui(service, root.join("ui"));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
-            axum::serve(listener, router).await.expect("serve");
-        });
-        let base = format!("http://{addr}");
+        let yaml = format!(
+            "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n",
+            root.join("scorers").display(),
+            root.join("ui").display()
+        );
+        crate::backend::select_testkit_backend();
+        let server = emcp_testkit::TestServer::start(emcp_ledger::v2::build_app(), emcp_testkit::TestConfig::default().yaml(&yaml)).await;
+        let base = server.mcp_url.trim_end_matches("/mcp").to_string();
         let rest = RestClient::for_url(&base);
-        let mcp = McpClient::connect_url(&format!("{base}/mcp"), None).await;
-        Env { base, fresh: true, rest, mcp, _tmp: Some(tmp), _v2: None, _db: Some(db) }
+        let mcp = McpClient::connect_url(&server.mcp_url, None).await;
+        Env { base, fresh: true, rest, mcp, _server: Some(server) }
     }
 
     /// Run creation is server-stamped. Historical fixtures can backdate runs on an owned ledger, through the ledger's
     /// own database handle (either backend). None for a server driven by URL.
     pub fn fixture_db(&self) -> Option<emcp::db::Db> {
-        if let Some(server) = &self._v2 {
-            return Some(server.context().db("ledger").expect("the ledger database is open"));
-        }
-        Some(self._db.as_ref()?.db().clone())
+        Some(self._server.as_ref()?.context().db("ledger").expect("the ledger database is open"))
     }
 
     pub async fn get(&self, path: &str) -> Resp {
@@ -156,7 +107,7 @@ impl Env {
     }
     pub async fn tool(&self, name: &str, args: Value) -> ToolResult {
         let r = self.rpc("tools/call", json!({"name": name, "arguments": args})).await;
-        if shape() == Shape::Framework && r["error"]["code"] == json!(-32602) {
+        if r["error"]["code"] == json!(-32602) {
             // A tool the server does not have is a protocol fault: JSON-RPC invalid params, not a tool result.
             return ToolResult { is_error: true, text: r["error"]["message"].as_str().unwrap_or("").to_string(), structured: Value::Null };
         }
@@ -191,21 +142,15 @@ pub struct ToolResult {
 // ---------------------------------------------------------------------------------------------
 // Error assertions. The ONLY place that knows how an error is shaped on the wire.
 //
-// Legacy: REST answers {"error": "<message>"} with 400 for every refusal (404/409 for unknown/clashing ids); an MCP
-// tool failure is {isError: true, content[0].text}.
-// Framework (the port): a semantic refusal is a normal 200 result {ok:false, applied:false, code, reason, details}
-// (MCP isError false, same body as structuredContent); a protocol fault (unknown id 404, id clash 409, input that
-// does not match the schema 400, unknown tool) is the envelope {"error": {code, message, kind, details, request_id,
-// trace_id}} (MCP isError true carrying the envelope as text). The tests keep asking "400" for a refusal; under the
-// Framework shape that means "refused as data".
+// A semantic refusal is a normal 200 result {ok:false, applied:false, code, reason, details} (MCP isError false, same
+// body as structuredContent); a protocol fault (unknown id 404, id clash 409, input that does not match the schema 400,
+// unknown tool) is the envelope {"error": {code, message, kind, details, request_id, trace_id}} (MCP isError true
+// carrying the envelope as text). The tests ask "400" for a refusal: refused as data.
 // ---------------------------------------------------------------------------------------------
 
-/// The human message inside a REST error body (legacy string, or the framework envelope's message).
+/// The human message inside a REST error envelope.
 pub fn error_message(body: &Value) -> Option<&str> {
-    match body.get("error")? {
-        Value::String(s) => Some(s),
-        e => e.get("message").and_then(|m| m.as_str()),
-    }
+    body.get("error")?.get("message").and_then(|m| m.as_str())
 }
 
 fn is_upper_snake(s: &str) -> bool {
@@ -222,35 +167,24 @@ pub fn assert_refusal_body(body: &Value) -> &str {
     body["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or_else(|| panic!("refusal must carry a reason: {body}"))
 }
 
+/// 400 is a refusal (refused as data); anything else is a fault in the envelope.
 #[track_caller]
 pub fn assert_error(r: &Resp, status: u16) {
-    match shape() {
-        Shape::Legacy => {
-            assert_eq!(r.status, status, "status; body: {}", r.body);
-            let m = error_message(&r.body);
-            assert!(m.is_some_and(|m| !m.is_empty()), "error body must carry a message: {}", r.body);
-        }
-        // 400 is a refusal: refused as data. Anything else is a fault in the envelope.
-        Shape::Framework if status == 400 => {
-            assert_eq!(r.status, 200, "a refusal is a normal result; body: {}", r.body);
-            assert_refusal_body(&r.body);
-        }
-        Shape::Framework => {
-            assert_eq!(r.status, status, "status; body: {}", r.body);
-            let e = &r.body["error"];
-            assert!(e["code"].as_str().is_some_and(is_upper_snake), "envelope code must be UPPER_SNAKE: {}", r.body);
-            assert!(e["message"].as_str().is_some_and(|m| !m.is_empty()), "envelope must carry a message: {}", r.body);
-        }
+    if status == 400 {
+        assert_eq!(r.status, 200, "a refusal is a normal result; body: {}", r.body);
+        assert_refusal_body(&r.body);
+    } else {
+        assert_eq!(r.status, status, "status; body: {}", r.body);
+        let e = &r.body["error"];
+        assert!(e["code"].as_str().is_some_and(is_upper_snake), "envelope code must be UPPER_SNAKE: {}", r.body);
+        assert!(e["message"].as_str().is_some_and(|m| !m.is_empty()), "envelope must carry a message: {}", r.body);
     }
 }
 
 #[track_caller]
 pub fn assert_error_contains(r: &Resp, status: u16, needle: &str) {
     assert_error(r, status);
-    let m = match (shape(), status) {
-        (Shape::Framework, 400) => assert_refusal_body(&r.body),
-        _ => error_message(&r.body).unwrap(),
-    };
+    let m = if status == 400 { assert_refusal_body(&r.body) } else { error_message(&r.body).unwrap() };
     assert!(m.contains(needle), "error message {m:?} should contain {needle:?}");
 }
 
@@ -261,7 +195,7 @@ pub fn assert_rejected(r: &Resp) {
     assert!(r.status == 400 || r.status == 422, "expected 400/422, got {}; body: {}", r.status, r.body);
 }
 
-/// How the framework words a protocol fault the legacy server worded differently.
+/// How the framework words a protocol fault, from the needle a test names.
 fn framework_needle(needle: &str) -> String {
     if let Some(rest) = needle.strip_prefix("unknown tool: ") {
         format!("unknown tool {rest}")
@@ -274,38 +208,28 @@ fn framework_needle(needle: &str) -> String {
     }
 }
 
-/// An MCP tool failure. Legacy: isError true with the message as text. Framework: either a refusal (isError false,
-/// structuredContent {ok:false, ..., reason}) or a fault (isError true, the envelope as text; an unknown tool is a
-/// JSON-RPC invalid-params error, mapped by `Env::tool`).
+/// An MCP tool failure: either a refusal (isError false, structuredContent {ok:false, ..., reason}) or a fault
+/// (isError true, the envelope as text; an unknown tool is a JSON-RPC invalid-params error, mapped by `Env::tool`).
 #[track_caller]
 pub fn assert_tool_error(r: &ToolResult, needle: &str) {
-    match shape() {
-        Shape::Legacy => {
-            assert!(r.is_error, "expected a tool error, got success: {}", r.text);
-            assert!(r.text.contains(needle), "tool error {:?} should contain {needle:?}", r.text);
-        }
-        Shape::Framework if r.is_error => {
-            let n = framework_needle(needle);
-            assert!(r.text.contains(&n) || r.text.contains(needle), "tool fault {:?} should contain {n:?}", r.text);
-        }
-        Shape::Framework => {
-            let reason = assert_refusal_body(&r.structured);
-            assert!(reason.contains(needle), "tool refusal {reason:?} should contain {needle:?}");
-        }
+    if r.is_error {
+        let n = framework_needle(needle);
+        assert!(r.text.contains(&n) || r.text.contains(needle), "tool fault {:?} should contain {n:?}", r.text);
+    } else {
+        let reason = assert_refusal_body(&r.structured);
+        assert!(reason.contains(needle), "tool refusal {reason:?} should contain {needle:?}");
     }
 }
 
-/// A JSON-RPC protocol error (unknown method / resource). The framework (rmcp) words the message with just the
-/// subject (`no/such`), the legacy server as `method not found: no/such`.
+/// A JSON-RPC protocol error (unknown method / resource). rmcp words the message with just the subject (`no/such`,
+/// `unknown resource <uri>`), and names a missing resource -32002 (resource not found).
 #[track_caller]
 pub fn assert_rpc_error(resp: &Value, code: i64, needle: &str) {
-    // MCP names a missing resource -32002 (resource not found); the legacy server used -32602 (invalid params).
-    let want = if shape() == Shape::Framework && needle.starts_with("unknown resource") { -32002 } else { code };
+    let want = if needle.starts_with("unknown resource") { -32002 } else { code };
     assert_eq!(resp["error"]["code"], json!(want), "{resp}");
     let tail = needle.rsplit(": ").next().unwrap_or(needle);
-    // rmcp words a missing resource "unknown resource <uri>" (the legacy server: "unknown resource uri: <uri>").
-    let fw_resource = needle.strip_suffix(" uri").unwrap_or(needle);
-    let ok = |m: &str| m.contains(needle) || (shape() == Shape::Framework && (m.contains(tail) || m.contains(fw_resource)));
+    let resource = needle.strip_suffix(" uri").unwrap_or(needle);
+    let ok = |m: &str| m.contains(needle) || m.contains(tail) || m.contains(resource);
     assert!(resp["error"]["message"].as_str().is_some_and(ok), "{resp}");
     assert!(resp.get("result").is_none(), "{resp}");
 }
@@ -423,20 +347,18 @@ pub async fn mk_bench(env: &Env, id: &str, extra: Value) {
         }
     }
     env.post("/api/v1/benchmarks", body).await.expect(201);
-    if shape() == Shape::Framework {
-        let questions = env.get("/api/v1/questions").await.expect(200);
-        if find(&questions["questions"], "question_id", "Q1").is_none() {
-            env.post("/api/v1/questions", json!({"question_id":"Q1","title":"Parity fixture"})).await.expect(201);
-        }
-        // A theory competes on its question's benchmarks: link the fixture benchmark to Q1.
-        let questions = env.get("/api/v1/questions").await.expect(200);
-        let mut linked = find(&questions["questions"], "question_id", "Q1").map(|q| q["benchmark_ids"].clone()).unwrap_or(json!([]));
-        linked.as_array_mut().expect("benchmark_ids").push(json!(id));
-        env.put("/api/v1/questions/Q1/links", json!({"benchmark_ids": linked})).await.expect(200);
-        env.post("/api/v1/gates", json!({"gate_id": format!("{id}-fixture-smoke"), "benchmark_id": id,
-            "wave": "fixture", "kind": "smoke", "passed": true, "run_ids": [],
-            "reason": "parity scoring fixture", "evidence_path": "tests/parity/support.rs"})).await.expect(201);
+    let questions = env.get("/api/v1/questions").await.expect(200);
+    if find(&questions["questions"], "question_id", "Q1").is_none() {
+        env.post("/api/v1/questions", json!({"question_id":"Q1","title":"Parity fixture"})).await.expect(201);
     }
+    // A theory competes on its question's benchmarks: link the fixture benchmark to Q1.
+    let questions = env.get("/api/v1/questions").await.expect(200);
+    let mut linked = find(&questions["questions"], "question_id", "Q1").map(|q| q["benchmark_ids"].clone()).unwrap_or(json!([]));
+    linked.as_array_mut().expect("benchmark_ids").push(json!(id));
+    env.put("/api/v1/questions/Q1/links", json!({"benchmark_ids": linked})).await.expect(200);
+    env.post("/api/v1/gates", json!({"gate_id": format!("{id}-fixture-smoke"), "benchmark_id": id,
+        "wave": "fixture", "kind": "smoke", "passed": true, "run_ids": [],
+        "reason": "wire scoring fixture", "evidence_path": "tests/wire/support.rs"})).await.expect(201);
 }
 
 pub async fn mk_theory(env: &Env, name: &str) -> String {

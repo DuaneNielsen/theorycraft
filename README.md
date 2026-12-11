@@ -1,24 +1,37 @@
 # Theorycraft
 
-> Theorycraft is the product name. The crate, binary (`emcp-ledger-v2`), env prefix (`EMCP_LEDGER`), SQLite file and Python client module (`emcp_ledger_client`) keep their historical `emcp-ledger` names until a coordinated rename and redeploy.
+Theorycraft is a research ledger. It records research **questions**, the **theories** that try to answer them, the
+**benchmarks** a question is measured on, and every **run** of a theory or a control on a benchmark, down to per-test
+outcomes. From those runs it computes **verdicts** with their **evidence**: per-cell confidence intervals against the
+control, pooled effects, the status a theory's results imply under the research rule, and which runs back each claim.
+Agents and people use it over **MCP** and **REST**; a **live viewer** in the browser shows leaderboards, controls,
+theories and runs as they arrive.
 
-Standalone Rust + SQLite experiment ledger, pluggable scorer host, MCP Streamable HTTP server, live SSE event bus, and zero-build read-only PWA viewer for tracking benchmarks, theories, questions, and experiment runs.
+It is one server, built on [Efficient MCP](https://github.com/DuaneNielsen/efficient-mcp) (the `emcp`
+crate): every operation is defined once and served as a REST route and an MCP tool, with the
+framework's errors, event stream, configuration, auth and storage.
+
+> Theorycraft is the product name. The crate, binary (`emcp-ledger-v2`), env prefix (`EMCP_LEDGER`), SQLite file and
+> Python client module (`emcp_ledger_client`) keep their historical `emcp-ledger` names until a coordinated rename and
+> redeploy.
 
 ## Architecture
 
-- **Storage (`src/db.rs`):** SQLite WAL (`emcp_ledger.sqlite`) storing raw per-test / per-corpus `outcomes[]`, benchmark versions (`v1`, `v2`, quarantine/saturation history), research questions with their linked benchmarks and theories (a theory's benchmarks are its questions' `benchmark_ids`, see below), `theory_logs`, and SHA-256–keyed `run_scores` cache.
-- **Atomic ID Allocation:** Creating theories, questions, or runs without an explicit ID atomically allocates the next sequential identifier (`TH-NNN`, `Q<n>`, or run ID) inside a SQLite transaction, preventing collisions across concurrent agents. Supplying an existing ID is rejected unless `overwrite=true` is explicitly passed.
+- **Storage (`src/db.rs`):** SQLite (WAL, `emcp_ledger.sqlite`) or PostgreSQL through Efficient MCP's portable database, storing raw per-test / per-corpus `outcomes[]`, benchmark versions (`v1`, `v2`, quarantine/saturation history), research questions with their linked benchmarks and theories (a theory's benchmarks are its questions' `benchmark_ids`, see below), `theory_logs`, and SHA-256–keyed `run_scores` cache.
+- **Atomic ID Allocation:** Creating theories, questions, or runs without an explicit ID atomically allocates the next sequential identifier (`TH-NNN`, `Q<n>`, or run ID) inside one database transaction, preventing collisions across concurrent agents. Supplying an existing ID is rejected unless `overwrite=true` is explicitly passed.
 - **Pluggable Scorers (`scorers/`):** Language-agnostic executable plugins (`--describe` + batch JSON `stdin -> stdout`). One subprocess spawn per benchmark; cached per `(run_id, scorer_id, plugin_sha256)`. A scorer declares its meaningful zero (`floor_kind` fixed / data_dependent / none, plus `floor` and `ceiling`, per run for data-dependent scorers); controls and rule-advice cells then report `progress` on that scale (0 = the floor, 1 = the ceiling), and the viewer draws control, method and its interval on one bar.
   - Included plugins: `bpb_weighted_eval.mjs`, `hidden_s_test.mjs`, `jeffreys_net_bits.mjs`, `lit_discovery_eval.mjs`, `log_gap_score.mjs`, `oracle_pass_rate.mjs`, `overall_pass_rate.mjs`, `speedup_eval.mjs`.
-- **REST + Live SSE (`src/rest.rs`):**
-  - `GET /api/v1/events` — live SSE stream (`run.started`, `run.completed`)
-  - `GET /api/v1/runs` (MCP `list_runs` on the v2 server) — one page of runs, `{runs, total, limit, offset, next, fields}`
+- **REST + Live SSE (`src/v2/handlers.rs`; every operation is defined once and served as a REST route and, for reads and most
+  writes, an MCP tool):**
+  - `GET /api/v1/events` — live SSE stream (`run.started`, `run.outcomes`, `run.completed`, `run.updated`, `ledger.updated`)
+    with `Last-Event-ID` replay
+  - `GET /api/v1/runs` (MCP `list_runs`) — one page of runs, `{runs, total, limit, offset, next, fields}`
    . Filters `benchmark_id`, `benchmark_rev`, `model`, `arm`, `theory_id`, `status`, `wave`; `limit` (default 50, at
     most 500, 0 for the count only), `offset` (pass the previous page's `next`; null on the last page), `order` (`asc` default,
     `desc` newest first). The default fields are compact: `run_id`, `benchmark_id`, `theory_id`, `model`, `arm`, `status`,
     `score` (the official scorer's last cached value, null until scored), `wave`, `created_at`, `completed_at`,
     `submitted_by_name`. `fields=all` (or `fields=a,b,c`) returns the rest (`benchmark_rev`, `tokens`, `agent_time_s`, `tags`,
-    `failure_reason`, `evidence_path`, `submitted_by`, ...); an unknown name is refused (`RUNS_QUERY_INVALID` on v2). A reader of
+    `failure_reason`, `evidence_path`, `submitted_by`, ...); an unknown name is refused (`RUNS_QUERY_INVALID`). A reader of
     every run follows `next` (the viewer's `fetchAllRuns`, the Python client's `iter_runs`).
   - `POST /api/v1/benchmarks/:id/score` — evaluates raw `outcomes[]` through any registered scorer, returning `control_values[]`, `treatment_values[]`, `n_failed`, per-run `points[]`, and CI90 rankings
   - `GET /api/v1/controls` — per-model baseline distributions (`values[]`, `min`, `median`, `max`, `cv_pct`, `variance_band`)
@@ -27,7 +40,7 @@ Standalone Rust + SQLite experiment ledger, pluggable scorer host, MCP Streamabl
   - `GET /api/v1/benchmarks/compare` (MCP `compare_benchmarks`, `?model=`) — which benchmark is hardest and which most sensitive, in one call (`src/compare_benchmarks.rs`): hardest = lowest control median as a share of saturation (the scorer's progress scale; scorers without a floor and ceiling ranked separately on the raw median), most sensitive = median |pooled logit lift| across theories over the control logit SD; benchmarks that are not active, have fewer than 2 control runs or (sensitivity) fewer than 2 theories with a lift are listed under `not_rankable` with reasons. `question_answer` ranks its own benchmarks with it (`benchmarks[].comparison`, `benchmark_comparison`)
   - `PUT /api/v1/theories/:id/benchmarks` — deprecated no-op (returns the derived relevance, `applied: false`)
 - **MCP Streamable HTTP (`POST /mcp`):** Full MCP tool surface for querying benchmarks, theories, runs, controls, and scoring, plus built-in skill resources (`emcp://openapi`, the route index: an OpenAPI 3.1 document generated from the router, also `GET /api/v1/openapi` and the `openapi` tool; `emcp://skills/integrate-runner`, `emcp://skills/build-scorer`, `emcp://skills/configure-benchmark`).
-- **Read-Only PWA Viewer (`ui/`):** Zero-build static Progressive Web App (`index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `sw.js`, and app icons) served directly by `emcp-ledger`:
+- **Read-Only PWA Viewer (`ui/`):** Zero-build static Progressive Web App (`index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `sw.js`, and app icons) served by the server itself (`src/ui.rs`):
   - **Leaderboard:** Multi-benchmark summary with `[CONTROL]` pinned at row 0, aligned 16-bin histograms, on-the-fly Mann-Whitney U `p` & Cliff's `δ`, and clickable Theory Flyover cards.
   - **Benchmark View:** Dedicated single-benchmark view with **Score vs. Tokens / Agent Time** scatter plot (Linear/Log toggle, `[CONTROL]` crosshairs, failed run `×` markers) + full benchmark leaderboard.
   - **Benchmarks & Controls:** Per-model baseline health, inline control histograms, and a fixed right-side flyover for **Controls by Model**, versions, scorers, and rerun candidates.
@@ -59,18 +72,18 @@ Benchmarks belong to a question; a theory competes on a question by posting resu
 - Rust (edition 2024; a recent stable toolchain) and [cargo-nextest](https://nexte.st/) for the suites that need one process per test.
 - Node.js 20+ for the scorer plugins in `scorers/` and the viewer tests (`tests/*.cjs`); Python 3.10+ for the runner client.
 - Optional: podman, to run the test suites on PostgreSQL 16.
-- The framework-v2 crates (`emcp`, `emcp-ids`, `emcp-testkit`) come from
+- The Efficient MCP crates (`emcp`, `emcp-ids`, `emcp-testkit`) come from
   [efficient-mcp](https://github.com/DuaneNielsen/efficient-mcp) as git dependencies; cargo fetches them.
 
 ## Build
 
 ```bash
-cargo build --release          # builds both binaries: emcp-ledger and emcp-ledger-v2
+cargo build --release          # target/release/emcp-ledger-v2
 ```
 
 ## Run
 
-The framework-v2 server (`emcp-ledger-v2`) is the one to deploy: REST + MCP + SSE + the PWA viewer on one port.
+One server (`emcp-ledger-v2`): REST + MCP + SSE + the PWA viewer on one port.
 
 ```bash
 EMCP_LEDGER__SERVER__REST__BIND=127.0.0.1:4190 \
@@ -79,12 +92,14 @@ EMCP_LEDGER__APP__DB_FILE=/abs/path/ledger.sqlite \
 ```
 
 Open `http://127.0.0.1:4190/` for the viewer; MCP clients connect to `http://127.0.0.1:4190/mcp`.
+REST is under `/api/v1` and the live SSE stream at `/api/v1/events`.
+`emcp-ledger-v2 parity-check --a <ledger> --b <ledger>` compares what two ledgers serve (used when moving a ledger to
+PostgreSQL, see [docs/postgres.md](docs/postgres.md)); every other invocation is the framework's server CLI.
 
-The original standalone server (`emcp-ledger`, SQLite only, no auth) still builds:
-
-```bash
-./target/release/emcp-ledger --listen 127.0.0.1:4190 --db ./emcp_ledger.sqlite --scorers-dir ./scorers --ui-dir ./ui
-```
+Refusals and faults: a semantic refusal (status rule, validation) is a normal 200 result
+`{ok: false, applied: false, code, reason, details}`; a protocol fault is the framework's error envelope
+([docs/errors.md](docs/errors.md)). The protocol layer (handlers, events, storage, viewer routes) is described in
+[docs/protocol.md](docs/protocol.md).
 
 ## Configure
 
@@ -106,28 +121,25 @@ never in the file.
 - **Code hosts.** GitHub is built in; a self-hosted GitLab is added under `app.code_hosts` with its token in an
   environment variable. See [docs/code-hosts.md](docs/code-hosts.md).
 - **Scorers and viewer.** `app.scorers_dir` (default `./scorers`) and `app.ui_dir` (default `./ui`).
+- **Ledger rules.** `app.require_run_question` (default on), `app.require_benchmark_class`, `app.legacy_owner` (owner of
+  rows written before multi-user).
 
 ## Test
 
 ```bash
-cargo test                                                          # unit + integration (both servers in-process)
-PARITY_TARGET=v2 cargo nextest run --test parity --test v2_protocol --test v2_auth --test v2_runner_tokens
+cargo test                                                          # unit tests and the library-level suites
+cargo nextest run --test wire --test ledger_integration --test v2_protocol --test v2_auth \
+  --test v2_mcp_read_tools --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens
 cargo nextest run --profile pg --lib --bins --tests                 # the suites on PostgreSQL 16 (needs podman)
 node --test 'tests/*.cjs'                                           # viewer and scorer tests
 python3 -m unittest tests/test_ledger_client.py                     # Python runner client
 ```
 
 The `pg` nextest profile starts a throwaway PostgreSQL container per run (`ci/postgres-fixture.py`). More on the
-suites: [docs/port-protocol.md](docs/port-protocol.md#tests) and [docs/postgres.md](docs/postgres.md).
-
-## Framework-v2 port (`emcp-ledger-v2`)
-
-A second binary serves the same ledger on EMCP framework-v2 (REST + MCP handlers defined once, framework errors, events with
-`Last-Event-ID` replay, storage on SQLite or PostgreSQL through the framework's portable database). The standalone server
-is kept for existing deployments. See [docs/port-protocol.md](docs/port-protocol.md) (layout, running, tests),
-[docs/port-errors.md](docs/port-errors.md) (refusal codes), [docs/postgres.md](docs/postgres.md) (PostgreSQL backend,
-migrations, tests on PostgreSQL) and [docs/code-hosts.md](docs/code-hosts.md) (where a `code_ref` may point: GitHub or
-a self-hosted GitLab).
+suites: [docs/protocol.md](docs/protocol.md#tests) and [docs/postgres.md](docs/postgres.md). The suites that start the
+server use emcp-testkit, which needs one process per test, so they run under nextest. `tests/wire` is the black-box suite
+(REST, MCP and SSE over HTTP only); `WIRE_BASE_URL=http://127.0.0.1:<port>` points it at a running throwaway server
+(never a production ledger on the default port 4190).
 
 ## Runner tokens (multi-user)
 

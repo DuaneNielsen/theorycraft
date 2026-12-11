@@ -1,4 +1,3 @@
-use serde_json::{json, Value};
 
 /// The lines every shipped skill starts with: where the routes are, the route index and the whoami probe.
 macro_rules! route_preamble {
@@ -94,64 +93,12 @@ pub fn get_skill_body(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The standalone (pre-cutover) server's hand-written endpoint catalog, served as its emcp://openapi resource. The
-/// framework-v2 server serves a route index generated from its router instead (v2/routes.rs, GET /api/v1/openapi).
-pub fn openapi_spec() -> Value {
-    json!({
-        "openapi": "3.1.0",
-        "info": {
-            "title": "EMCP High-Resolution Experiment Ledger API",
-            "version": "3.0.0"
-        },
-        "endpoints": [
-            { "method": "POST", "path": "/api/v1/gates", "body": ["gate_id", "wave", "benchmark_id", "theory_id", "instrument", "task_subset", "model_family", "benchmark_rev", "kind", "passed", "run_ids", "evidence_path", "reason"], "desc": "v2: record a smoke or canary validity gate" },
-            { "method": "GET", "path": "/api/v1/gates", "desc": "v2: list validity gates" },
-            { "method": "GET", "path": "/api/v1/health", "desc": "Health check" },
-            { "method": "GET", "path": "/api/v1/health/status-guard", "desc": "v2: report accepted and rejected theories without a backing cell under the current rule" },
-            { "method": "GET", "path": "/api/v1/events", "query": ["benchmark_id"], "stream": "sse", "events": ["run.started", "run.completed"], "desc": "Live SSE stream of experiment lifecycle events" },
-            { "method": "GET", "path": "/api/v1/benchmarks", "query": ["status", "type"], "desc": "List benchmarks with version history, status, and official scorer" },
-            { "method": "POST", "path": "/api/v1/benchmarks", "body": ["benchmark_id", "type", "version", "official_scorer", "measurement_class"], "desc": "Register a benchmark with initial version and official scorer" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/status", "body": ["status", "reason"], "desc": "Quarantine, invalidate, or mark a benchmark version saturated" },
-            { "method": "POST", "path": "/api/v1/benchmarks/:id/versions", "body": ["version", "reason"], "desc": "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs" },
-            { "method": "GET", "path": "/api/v1/benchmarks/:id/rerun-candidates", "query": ["from_version", "model"], "desc": "List theories previously showing no effect on a flawed version to rerun on current version. Omit model and every model with runs answers under by_model" },
-            { "method": "GET", "path": "/api/v1/controls", "query": ["model", "benchmark_id", "version", "scorer_id", "certified_only"], "desc": "Per-model baseline controls & variance (N, mean, SD, CV%, min/max, variance_band). Omit model and every model with runs on the benchmark(s) answers under by_model (no default model)" },
-            { "method": "GET", "path": "/api/v1/benchmarks/:id/controls", "query": ["model", "version", "scorer_id", "certified_only"], "desc": "One benchmark, every model: baseline controls & variance of each model the ledger holds runs for" },
-            { "method": "POST", "path": "/api/v1/runs", "body": ["run_id", "benchmark_id", "arm", "theory_id", "model", "status", "tokens", "agent_time_s", "outcomes", "tags", "timed_out", "cause", "analysis_ref"], "desc": "Record a raw run with full per-test / per-instance outcomes[]" },
-            { "method": "GET", "path": "/api/v1/runs/:run_id", "desc": "Read one run including timed_out" },
-            { "method": "GET", "path": "/api/v1/runs", "query": ["benchmark_id", "benchmark_rev", "model", "arm", "theory_id", "status", "wave", "limit", "offset", "fields", "order"], "desc": "List runs one page at a time ({runs, total, limit, offset, next, fields}): default 50 per page (max 500) in compact fields; page by passing next as offset; fields=all or fields=a,b,c for more" },
-            { "method": "POST", "path": "/api/v1/runs/:run_id/outcomes", "body": ["outcomes"], "desc": "Stream/append chunked per-test outcomes (for 600+ test suites)" },
-            { "method": "GET", "path": "/api/v1/runs/:run_id/outcomes", "query": ["status", "split", "category"], "desc": "Query individual test/instance outcomes with error tracebacks" },
-            { "method": "PATCH", "path": "/api/v1/runs/:run_id/complete", "body": ["status", "tokens", "agent_time_s", "failure_reason", "timed_out", "cause", "analysis_ref"], "desc": "Mark a running experiment complete and emit run.completed SSE event" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/control-type", "body": ["control_type"], "desc": "v2: stochastic (default; an LLM baseline across seeds) or deterministic (a fixed reference program with one control value, read with the 1-sample engines). GET /controls adds a control_profile per benchmark: q1, q3, iqr, crash_tail_rate (controls below Q1 - 1.5 IQR), multimodal_hint, headroom and n_req (estimated treatment trials for a CI90 to clear delta_min at 80% power, assuming an effect of 2 x delta_min, with a quick_screening / standard / exhaustive_proof tier)" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/inference-engine", "body": ["inference_engine"], "desc": "v2: choose the interval engine for a benchmark's cells: welch_t (default), hodges_lehmann (exact Hodges-Lehmann interval, exact Mann-Whitney p, Cliff's delta), cluster_bootstrap (whole-run bootstrap interval, permutation p on the mean), or hodges_lehmann_1sample / cluster_bootstrap_1sample for a deterministic control (one fixed control value). Cells report inference_engine, p_value and cliffs_delta" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/class", "body": ["measurement_class"], "desc": "v2: classify the benchmark as binary_battery (jeffreys_net_bits), continuous (speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted) or judge_rubric (lit_discovery_eval); the official scorer must fit the class, and promoting a scorer that does not fit is refused (class_scorer_mismatch)" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/delta-min", "body": ["delta_min", "mode", "note"], "desc": "Pre-register the benchmark's minimum practically significant effect (null clears). mode absolute (default, scorer units) or relative (delta_min is a fraction, 0.10 = 10%, of each cell's CONTROL median, for multiplicative scorers); note records rationale/provenance. Also accepted as delta_min, delta_min_mode, delta_min_note on POST /benchmarks" },
-            { "method": "GET", "path": "/api/v1/theories/:id/rule-advice", "desc": "Advice only: per-cell verdicts (on v2: benchmark, revision, model family, instrument, task subset), pooled Hedges-g, and the status the research status rule implies. On v2, ungated cells do not contribute to status; each carries n_control_ungated, n_treatment_ungated, ungated_reason and needed_gates (record_gate scopes that would cover it). A harm-unexplained cell keeps its verdict and usual pooling eligibility. Its harm counts only after a mechanism log cites a run of that cell. A cell with timeouts reports timed_out {treatment, control}, including timeouts later invalidated. A cell with invalid runs carries excluded_invalid {treatment, control, by_cause, reasons[{cause, failure_category, failure_reason, n}]}; a cell whose treatment runs are all invalid is listed with verdict VOIDED (no stats) and named in flags and reasons" },
-            { "method": "POST", "path": "/api/v1/theories", "body": ["theory_id", "name", "status", "status_log", "tool_mediated", "scope"], "desc": "Status must be testing|accepted|rejected|inconclusive|retired (confirmed = accepted). Omit status to keep it; new theories start testing; changing an existing status needs status_log {author, run_ids, body} citing existing run ids (retired may omit run_ids). accepted/rejected additionally need cited runs that are ok runs of the theory or controls, and a scored treatment + scored control in the same (benchmark, model family) cell; accepted also needs a cell that beats its control. A cross-model theory with no same-model control cell cites its scored comparison in status_log.comparison" },
-            { "method": "POST", "path": "/api/v1/runs/invalidate", "body": ["run_ids", "wave", "benchmark_id", "arm", "theory_id", "status", "reason", "failure_category", "cause", "analysis_ref"], "desc": "Mark bad experiments invalid in one call: explicit run_ids, or every run of a wave (narrow with the filters; status:running clears stale runs). reason and cause are mandatory (instrument_defect requires analysis_ref; other causes are infra_failure, leak, protocol_violation); outcomes are kept, scores recomputed. Run statuses are running|ok|invalid|timeout; failed is stored as invalid" },
-            { "method": "PATCH", "path": "/api/v1/runs/:run_id/evidence", "body": ["evidence_path"], "desc": "Record where the run's raw evidence was archived (e.g. /srv/research-evidence/<benchmark>/<run-id>/). Also accepted as evidence_path on POST /runs and PATCH complete" },
-            { "method": "PATCH", "path": "/api/v1/runs/:run_id/status", "body": ["status", "reason", "failure_category", "cause", "analysis_ref"], "desc": "Mark a run failed/invalid/timeout with mandatory reason" },
-            { "method": "POST", "path": "/api/v1/benchmarks/:id/scorers", "body": ["scorer_id", "direction", "unit", "description", "plugin_path"], "desc": "Register an alternate pluggable scorer" },
-            { "method": "POST", "path": "/api/v1/benchmarks/:id/score", "body": ["scorer_id", "model", "version"], "desc": "Re-score saved raw outcomes through any candidate scorer for one model. model is required: without it the answer is a model_required refusal listing the models with data (details.models)" },
-            { "method": "PATCH", "path": "/api/v1/benchmarks/:id/official-scorer", "body": ["scorer_id", "reason", "model"], "desc": "Promote a scorer to official and immediately re-rank all tested theories, for model or, omitted, for every model with runs (by_model)" },
-            { "method": "GET", "path": "/api/v1/leaderboard/top", "query": ["model", "limit", "only_significant", "question_id", "certified_only"], "desc": "Top N theories that improve performance for each active benchmark. Omit model and every model with runs answers under by_model (no default model). Each benchmark lists the theories left out of top under excluded, each with a reason (e.g. needs runs: n_control 1, n_treatment 1)" },
-            { "method": "GET", "path": "/api/v1/questions/:id/leaderboard", "query": ["benchmark_id", "certified_only"], "desc": "A question's leaderboard on one linked benchmark: certified_runs and reproduced_by per row, uncertified controls flagged. With no baseline configured, every model with runs answers under by_model" },
-            { "method": "GET", "path": "/api/v1/theories", "query": ["status"], "desc": "List all theories, coverage, and log counts" },
-            { "method": "POST", "path": "/api/v1/theories", "body": ["theory_id", "name", "hypothesis", "status"], "desc": "Create or update a theory" },
-            { "method": "GET", "path": "/api/v1/theories/:id/confidence", "query": ["model"], "desc": "Check which active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS. Omit model and every model the theory has runs for answers under by_model" },
-            { "method": "POST", "path": "/api/v1/theories/:id/logs", "body": ["kind", "body", "run_ids", "author"], "desc": "Attach timestamped experiment log/autopsy/decision to a theory" },
-            { "method": "GET", "path": "/api/v1/theories/:id/results", "query": ["model"], "desc": "Get full theory details, logs, and per-benchmark CI90 results. Omit model for every model's runs, with models listed and confidence per model (by_model)" }
-        ]
-    })
-}
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::v2::routes::route_matches;
 
-    // every route a shipped skill names is a route the framework-v2 router serves (its generated
+    // every route a shipped skill names is a route the server's router serves (its generated
     // route index), with the method the skill gives. tests/v2_protocol.rs requests each one on a running server.
     #[test]
     fn every_route_a_skill_names_is_in_the_route_index() {

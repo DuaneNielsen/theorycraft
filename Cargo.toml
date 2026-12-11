@@ -6,15 +6,23 @@ license = "MIT"
 publish = false
 
 [[bin]]
-name = "emcp-ledger"
-path = "src/main.rs"
-
-[[bin]]
 name = "emcp-ledger-v2"
 path = "src/bin/emcp-ledger-v2.rs"
 
 # Needs one process per test (emcp-testkit): not part of plain `cargo test`; run it with
 # `cargo nextest run --test v2_protocol`.
+# The black-box wire suite (REST, MCP, SSE); emcp-testkit, one process per test: `cargo nextest run --test wire`.
+[[test]]
+name = "wire"
+path = "tests/wire/main.rs"
+test = false
+
+# The ledger's behaviour end to end over HTTP and through the started service; emcp-testkit, one process per test.
+[[test]]
+name = "ledger_integration"
+path = "tests/ledger_integration.rs"
+test = false
+
 [[test]]
 name = "v2_protocol"
 path = "tests/v2_protocol.rs"
@@ -50,7 +58,7 @@ name = "v2_runner_tokens"
 path = "tests/v2_runner_tokens.rs"
 test = false
 
-# `db copy` of a pre-port SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
+# `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]
 name = "ledger_pg_copy"
@@ -67,7 +75,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 axum = "=0.8.9"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "process", "io-util"] }
 emcp-ids = { git = "https://github.com/DuaneNielsen/efficient-mcp", branch = "main" }
-# Framework-v2 (the port, src/v2 + src/bin/emcp-ledger-v2.rs); the standalone server above does not use it.
+# Efficient MCP: the server framework (src/v2 + src/bin/emcp-ledger-v2.rs).
 emcp = { git = "https://github.com/DuaneNielsen/efficient-mcp", branch = "main" }
 schemars = "=1.2.3"
 serde = { version = "1", features = ["derive"] }
@@ -84,7 +92,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 [dev-dependencies]
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }
 tempfile = "3"
-# Black-box parity suite (tests/parity): drives any running server by URL through the kit's clients.
+# The in-process test server and its clients (tests/wire, the v2_* suites, ledger_integration).
 emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", branch = "main" }
 # tests/v2_auth.rs: the framework's mock issuer (a throwaway ES256 key behind loopback OIDC discovery).
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }

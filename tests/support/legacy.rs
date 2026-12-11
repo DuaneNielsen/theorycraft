@@ -1,4 +1,4 @@
-//! A ledger file from before the port, shared by the suites that upgrade or copy one. Included by each test crate with
+//! A ledger file from before the migration journal, shared by the suites that upgrade or copy one. Included by each test crate with
 //! `#[path]`.
 #![allow(dead_code)]
 
@@ -6,8 +6,8 @@ use std::path::Path;
 
 use serde_json::json;
 
-/// Seeds a ledger file with today's server code and makes it a file from before the port: the standalone server then
-/// kept no migration journal and no one-time backfill keys (the framework's start ran those). Then opens it through
+/// Seeds a ledger file with the current library code and makes it a file from before the migration journal: no journal and
+/// no one-time backfill keys (the framework's start runs those). Then opens it through
 /// the framework's app database handle.
 pub async fn seed_legacy_ledger(path: &Path) {
     use emcp_ledger::db::LedgerDb;

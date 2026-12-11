@@ -1,7 +1,7 @@
-# Port error contract (framework-v2)
+# Error contract
 
-The port (`emcp-ledger-v2`) separates two kinds of failure on purpose. Today's server answers every refusal as HTTP 400
-`{"error": "<message>"}`; the port does not.
+The server (`emcp-ledger-v2`) separates two kinds of failure on purpose: a semantic refusal is a normal result, a protocol
+fault is the Efficient MCP error envelope.
 
 ## Semantic refusal: a normal result
 
@@ -71,7 +71,7 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `REFUSED` | any other validation refusal (fallback) |
 
 The STATUS_CITED_*, STATUS_NEEDS_SCORED_CELL, STATUS_NO_WINNING_CELL and DELTA_MIN_* refusals come from the hygiene and
-relative-delta_min work that landed earlier; the parity suite covers them on both servers.
+relative-delta_min work that landed earlier; the wire suite (`tests/wire`) covers them.
 
 ## Protocol fault: the framework envelope
 
@@ -82,13 +82,13 @@ relative-delta_min work that landed earlier; the parity suite covers them on bot
 
 REST uses the HTTP status below; MCP answers `isError: true` with the envelope as the text (and `structuredContent`).
 
-| today | port | code |
+| fault | answer | code |
 |---|---|---|
-| 404 unknown id | 404 | `NOT_FOUND` |
-| 409 id clash | 409 | `CONFLICT` |
-| 400 malformed JSON, missing or mistyped field | 422 (400 for unparseable JSON) | `INVALID_INPUT` |
-| 500 storage error | 500 | `INTERNAL` (cause logged, never sent) |
-| MCP unknown tool (isError result) | JSON-RPC error -32602 | n/a |
-| MCP unknown resource, -32602 | -32002 | n/a |
+| unknown id | 404 | `NOT_FOUND` |
+| id clash | 409 | `CONFLICT` |
+| malformed JSON, missing or mistyped field | 422 (400 for unparseable JSON) | `INVALID_INPUT` |
+| storage error | 500 | `INTERNAL` (cause logged, never sent) |
+| MCP unknown tool | JSON-RPC error -32602 | n/a |
+| MCP unknown resource | JSON-RPC error -32002 | n/a |
 
 Unknown REST paths are the framework's JSON 404 and wrong verbs 405.

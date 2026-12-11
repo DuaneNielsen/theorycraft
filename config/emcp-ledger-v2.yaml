@@ -1,9 +1,9 @@
-# emcp-ledger-v2 configuration (framework-v2 port of Theorycraft). Every key can also be set as
+# emcp-ledger-v2 configuration (the Theorycraft server). Every key can also be set as
 # EMCP_LEDGER__<SECTION>__<KEY>. The values below are example defaults: a deployment sets its own bind and absolute app
 # paths (environment or its own copy of this file); never point a test run at a production ledger file.
 server:
   rest:
-    bind: 127.0.0.1:4391          # --listen of the standalone server
+    bind: 127.0.0.1:4391          # the listen address
   mcp:
     session_mode: stateless       # blue-green: any colour serves any request
 
@@ -20,7 +20,7 @@ shutdown:
 # aud matches). mode: optional keeps reads, whoami, tools/list, SSE and the viewer open; every write (create_question,
 # create_benchmark, submit_theory, submit_run, certify_run, record_run, ...) answers 401 with the protected-resource
 # metadata challenge until the caller signs in. Identity provider: WorkOS AuthKit (any OIDC issuer works;
-# see the efficient-mcp framework-v2 auth guide); the workos preset derives the issuer https://<authkit_domain>. Check the
+# see the efficient-mcp auth guide); the workos preset derives the issuer https://<authkit_domain>. Check the
 # setup with `emcp-ledger-v2 auth-check` (https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/auth.md). Runner tokens: docs/runner-tokens.md.
 auth:
   enabled: false                  # true = multi-user

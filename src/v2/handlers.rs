@@ -1,5 +1,5 @@
-//! The ledger's operations, defined once and served over REST (the legacy /api/v1 paths and verbs) and MCP (the
-//! tools) by framework-v2. Each handler is a value holding the shared service; the bodies call the unchanged
+//! The ledger's operations, defined once and served over REST (the /api/v1 paths and verbs) and MCP (the
+//! tools) by the framework. Each handler is a value holding the shared service; the bodies call the unchanged
 //! `LedgerService`. Every read is also an MCP tool; the writes that stay REST-only are listed in `register`.
 //! The live SSE stream (`GET /api/v1/events`) is a hand route, not a handler, and has no tool: a tool call is one
 //! request and one result, a stream never ends.
@@ -525,7 +525,7 @@ impl Handler for OpenApi {
     }
 }
 
-/// Registers every handler on the builder: the legacy REST path and verb for each, and an MCP tool for every read
+/// Registers every handler on the builder: the REST path and verb for each, and an MCP tool for every read
 /// (including question_pooled_lift and compare_benchmarks; also health, list_questions, list_scorers, get_run, list_gates, theory_rule_advice, get_controls_by_model) and
 /// the 19 that were tools before plus the multi-user ones (create_question, create_benchmark, set_question_links,
 /// configure_question, submit_theory, submit_run, certify_run, question_leaderboard, whoami). The create routes answer 201 for an applied result and 200 for a refusal (`rest_status`).

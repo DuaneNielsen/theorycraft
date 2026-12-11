@@ -1,8 +1,8 @@
-//! Theorycraft on EMCP framework-v2 (phase P3): the protocol layer only. The ledger itself
-//! (`service`, `db`, `stats`, `advice`, `scorers`) is the same code the standalone server runs.
+//! The Theorycraft server on Efficient MCP (`emcp`): the protocol layer only. The ledger itself (`service`, `db`, `stats`,
+//! `advice`, `scorers`) is library code the handlers call.
 //!
-//! - **handlers** (`handlers.rs`): one definition per operation, served on the legacy `/api/v1` REST paths and verbs
-//!   and (the 19 legacy tools plus the multi-user ones) as MCP tools;
+//! - **handlers** (`handlers.rs`): one definition per operation, served on its `/api/v1` REST path and verb and
+//!   (every read and most writes) as an MCP tool;
 //! - **errors** (`refusal.rs`): semantic refusals are normal results, protocol faults the framework envelope;
 //! - **storage**: the framework's portable database (`StartContext::open_db("ledger", db_file)`), SQLite or PostgreSQL by
 //!   `storage.backend`/`storage.url`. The ledger's numbered migrations (`db::MIGRATIONS`) are registered with
@@ -274,7 +274,7 @@ async fn events_sse(State(ctx): State<CustomHttpContext>, headers: HeaderMap, Qu
     ctx.events().sse(&headers, q.benchmark_id)
 }
 
-/// The identity the port runs under. Env prefix `EMCP_LEDGER` (so `EMCP_LEDGER__SERVER__REST__BIND`, `EMCP_LEDGER__APP__DB_FILE`).
+/// The server's identity. Env prefix `EMCP_LEDGER` (so `EMCP_LEDGER__SERVER__REST__BIND`, `EMCP_LEDGER__APP__DB_FILE`).
 pub fn identity() -> AppIdentity {
     AppIdentity {
         name: "emcp-ledger",
@@ -292,9 +292,14 @@ pub fn openapi_document() -> serde_json::Value {
     shared.openapi()
 }
 
-/// Builds the framework-v2 application.
+/// Builds the application.
 pub fn build_app() -> App {
-    let shared = Shared::default();
+    build_app_with(Shared::default())
+}
+
+/// Builds the application around `shared`: a caller holding a clone reaches the started ledger service
+/// (`Shared::svc`), as the in-process tests do.
+pub fn build_app_with(shared: Shared) -> App {
     // The MCP tool list is the ledger's own tools: no built-in webhook tools.
     let mut b = AppBuilder::new(identity()).without_webhooks().config_schema::<LedgerConfig>()
         .database_migrations("ledger", &crate::db::MIGRATIONS);
@@ -319,7 +324,7 @@ pub fn build_app() -> App {
             Router::new()
                 .route("/api/v1/events", get(events_sse))
                 .with_state(ctx)
-                .merge(crate::rest::ui_router(ui_dir))
+                .merge(crate::ui::ui_router(ui_dir))
         })
         .build()
         .expect("valid registry")

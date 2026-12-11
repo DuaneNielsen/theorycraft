@@ -1,4 +1,4 @@
-//! Theorycraft on EMCP framework-v2 (the port; see src/v2). The standalone `emcp-ledger` binary stays until cutover.
+//! The Theorycraft server: the ledger on Efficient MCP (src/v2).
 //!
 //! `emcp-ledger-v2 parity-check --a <ledger> --b <ledger>` compares what two ledgers serve (src/parity.rs,
 //! docs/postgres.md); every other invocation is the framework's server CLI.

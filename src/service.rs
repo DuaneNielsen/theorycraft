@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use emcp::paging::{ListSpec, PageOrder, PageWindow, PagedList};
 use serde_json::{json, Value};
-use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::db::{now_iso8601, LedgerDb};
@@ -389,9 +388,8 @@ pub struct LedgerService {
     require_benchmark_class: bool,
     pub db: Arc<LedgerDb>,
     pub scorers: Arc<ScorerEngine>,
-    pub events_tx: broadcast::Sender<SseEvent>,
-    /// Optional second sink (framework-v2 port): every emitted event is also queued here, in order and without
-    /// loss, for the forwarder that publishes it to the framework event stream.
+    /// The event sink: every emitted event is queued here, in order and without loss, for the forwarder that publishes
+    /// it to the framework event stream (unset: events are dropped).
     event_sink: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<SseEvent>>,
     /// Where the repo and commit a signed-in caller names are checked (multi-user phase 1); `Unchecked` by default.
     code_host: Arc<dyn CodeHost>,
@@ -422,19 +420,17 @@ pub fn claims_display_name(claims: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The certifier with auth off (no signed-in caller): framework-v2's `auth.default_user` default.
+/// The certifier with auth off (no signed-in caller): the framework's `auth.default_user` default.
 pub const LOCAL_USER: &str = "local";
 
 impl LedgerService {
     pub fn new(db: Arc<LedgerDb>, scorers: Arc<ScorerEngine>) -> Self {
-        let (events_tx, _) = broadcast::channel(1024);
         Self {
             enforce_validity: false,
             require_run_question: false,
             require_benchmark_class: false,
             db,
             scorers,
-            events_tx,
             event_sink: std::sync::OnceLock::new(),
             code_host: Arc::new(Unchecked),
             code_hosts: Vec::new(),
@@ -630,10 +626,6 @@ impl LedgerService {
         let _ = self.event_sink.set(tx);
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<SseEvent> {
-        self.events_tx.subscribe()
-    }
-
     fn emit(&self, event_type: &str, benchmark_id: &str, payload: Value) {
         let ev = SseEvent {
             event_type: event_type.to_string(),
@@ -641,9 +633,8 @@ impl LedgerService {
             payload,
         };
         if let Some(sink) = self.event_sink.get() {
-            let _ = sink.send(ev.clone());
+            let _ = sink.send(ev);
         }
-        let _ = self.events_tx.send(ev);
     }
 
     // --- Benchmarks ---

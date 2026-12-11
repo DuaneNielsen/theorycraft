@@ -44,7 +44,7 @@ from typing import Any, Callable
 class LedgerRefusal(RuntimeError):
     """The ledger understood the request and did not apply it: HTTP 200 with {"ok": false, "applied": false, "code", "reason", "details"}.
 
-    Since the framework-v2 cutover a semantic refusal (status rule, validation, unknown id) is a normal 200 result, not an HTTP error.
+    A semantic refusal (status rule, validation, unknown id) is a normal 200 result, not an HTTP error.
     """
 
     def __init__(self, method: str, path: str, body: dict[str, Any]) -> None:

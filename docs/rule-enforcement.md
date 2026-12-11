@@ -1,8 +1,7 @@
-# Rule enforcement on the v2 server: agreed definitions
+# Rule enforcement: agreed definitions
 
 Rule text: research README item 5 (adopted 2026-12-08). Definitions below are Q1's, sent
 to the THEORYCRAFT owner 2026-12-08; each task implements them as written and records any deviation in its MR.
-Port only (framework-v2 server); the legacy server is not changed.
 
 ## invalidation causes (exact enum)
 
@@ -63,12 +62,12 @@ harm-unexplained: a cell with significant harm but no mechanism theory log citin
 
 ## run stages
 
-On v2, set `tags.stage` on either arm to `screener`, `pilot`, `smoke` or `scored`. Omission means scored.
+Set `tags.stage` on either arm to `screener`, `pilot`, `smoke` or `scored`. Omission means scored.
 Screeners and pilots never contribute to advice. Clean smoke runs count by default. Set the preregistered
 theory field `scope.smoke_counts` to false to exclude smoke runs too. Stage filtering precedes cell formation,
 control pairing, scoring and saturation. A cell containing only excluded runs disappears.
 Advice reports totals in `excluded_stage.{screener,pilot,smoke}` and the run IDs grouped by stage in
-`excluded_stage.cells[].run_ids` beside the full cell key. On the first upgraded v2 open, untagged runs
+`excluded_stage.cells[].run_ids` beside the full cell key. When a ledger from before stages is first opened, untagged runs
 whose wave contains screener or pilot receive the screener stage. Subsequent opens preserve newly recorded runs.
 
 ## interleaved control
@@ -97,22 +96,22 @@ filtered. Runs without the tags fall in one legacy key (`instrument="unversioned
 
 Model family is the vendor, the first dash-separated token of the model string (already implemented).
 
-On v2 each missing tag defaults independently. Theory scope accepts optional exact-string selectors
+Each missing tag defaults independently. Theory scope accepts optional exact-string selectors
 `instrument` and `task_subset`. Rule-advice reports both tag values and the benchmark revision on scored,
 voided, out-of-scope and unmatched-control entries. The pooled estimate includes eligible in-scope cells.
 
 A gate with cited runs takes its revision, family, instrument and subset from those runs. For a tagged
 wave gate recorded before the runs exist, supply the family and tags explicitly (revision defaults to the
 current one). Untagged wave gates without citations retain their family-wide coverage for the legacy key.
-The legacy server retains its original grouping. Both servers echo the stored tags on run creation.
+Run creation echoes the stored tags.
 
 ## saturation
 
-V2 rule-advice uses scored ok outcomes from every arm in the cell, including other model variants in the
+Rule-advice uses scored ok outcomes from every arm in the cell, including other model variants in the
 same family. The control mean and relative delta_min use the controls retained for the comparison.
 A cell with headroom strictly below its resolved delta_min remains visible with its local verdict and
 `saturated: true`. REJECT and INCONCLUSIVE counts and the random-effects pool omit it. Significant
-harm retains its usual validity and mechanism requirements. Legacy rule-advice keeps its previous response.
+harm retains its usual validity and mechanism requirements.
 
 | Scorer | Attainable ceiling and headroom (scorer units) |
 | --- | --- |
@@ -129,7 +128,7 @@ Stat-free VOIDED cells have null measurements. A missing control mean leaves hea
 
 ## Powered evidence for rejection (TH-094)
 
-V2 implies `rejected` when at least two eligible powered cells have a REJECT verdict,
+The advice implies `rejected` when at least two eligible powered cells have a REJECT verdict,
 the pool has a REJECT verdict and at least two powered contributors, or at least two powered
 cells show significant harm with a mechanism log citing a run in each cell. Saturated cells
 can contribute explained harm but are excluded from the other two routes.
@@ -137,16 +136,15 @@ can contribute explained harm but are excluded from the other two routes.
 Use the existing per-cell `powered` flag. The smaller scored arm must have at least six runs,
 or four to five with exact two-sided Mann–Whitney p < 0.05. Unpowered contributors still affect
 the pooled estimate. A NEEDS_RUNS cell without an effect estimate contributes nothing to the pool.
-Explained harm at any power still blocks acceptance. Legacy advice retains its counted-cell pool
-threshold and counts harm regardless of power. The manual status-change gate continues to check
+Explained harm at any power still blocks acceptance. The manual status-change gate continues to check
 cited evidence independently of the implied status.
 
 ## run questions
 
-V2 REST and MCP run creation accept a registered question ID in `tags.question`.
+REST and MCP run creation accept a registered question ID in `tags.question`.
 Set `EMCP_LEDGER__APP__REQUIRE_RUN_QUESTION=false` (YAML `app.require_run_question`)
 to accept missing tags with a structured warning while runners are updated. Unknown
-IDs are refused in either mode. Legacy creation accepts arbitrary tags.
+IDs are refused in either mode.
 
 Advice reports the theory's owner_question_id and, for each cell, the IDs and question
 counts of its stage-eligible ok treatment and control runs before scoring and gate

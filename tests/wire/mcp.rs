@@ -21,14 +21,10 @@ async fn protocol_initialize_ping_notifications_and_unknown_method() {
     assert!(info["capabilities"]["tools"].is_object());
     assert!(info["capabilities"]["resources"].is_object());
     // the server echoes the client's protocol version. The framework (rmcp) requires it to equal the
-    // MCP-Protocol-Version header the kit sends (2025-11-25); the legacy server echoes anything.
+    // MCP-Protocol-Version header the kit sends (2025-11-25).
     let init_params = |v: &str| json!({"protocolVersion": v, "capabilities": {}, "clientInfo": {"name": "parity", "version": "1"}});
     let init = env.rpc("initialize", init_params("2025-11-25")).await;
     assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
-    if shape() == Shape::Legacy {
-        let init = env.rpc("initialize", init_params("2025-03-26")).await;
-        assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-    }
     assert_eq!(env.rpc("ping", json!({})).await["result"], json!({}));
     assert_rpc_error(&env.rpc("no/such", json!({})).await, -32601, "method not found: no/such");
     // a notification (no id) is accepted with an empty 202
@@ -44,24 +40,22 @@ async fn tools_list_names_and_schemas() {
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     let mut want = TOOLS.to_vec();
-    if shape() == Shape::Framework {
-        want.extend(["invalidate_runs", "record_gate", "status_guard"]);
-        want.extend(["create_question", "create_benchmark", "set_question_links", "configure_question"]);
-        want.extend(["submit_theory", "submit_run", "certify_run"]);
-        want.push("question_leaderboard");
-        // multi-user step C: the caller's identity and what it owns
-        want.push("whoami");
-        // one benchmark by id, and the route index
-        want.extend(["get_benchmark", "openapi"]);
-        // the paged run list
-        want.push("list_runs");
-        // the read routes that were REST-only
-        want.extend(["health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model", "question_answer"]);
-        // the Questions view's pooled logit lift
-        want.push("question_pooled_lift");
-        // which benchmark is hardest / most sensitive
-        want.push("compare_benchmarks");
-    }
+    want.extend(["invalidate_runs", "record_gate", "status_guard"]);
+    want.extend(["create_question", "create_benchmark", "set_question_links", "configure_question"]);
+    want.extend(["submit_theory", "submit_run", "certify_run"]);
+    want.push("question_leaderboard");
+    // multi-user step C: the caller's identity and what it owns
+    want.push("whoami");
+    // one benchmark by id, and the route index
+    want.extend(["get_benchmark", "openapi"]);
+    // the paged run list
+    want.push("list_runs");
+    // the read routes that were REST-only
+    want.extend(["health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model", "question_answer"]);
+    // the Questions view's pooled logit lift
+    want.push("question_pooled_lift");
+    // which benchmark is hardest / most sensitive
+    want.push("compare_benchmarks");
     want.sort();
     assert_eq!(names, want);
     for t in tools {
@@ -123,23 +117,11 @@ async fn resources_openapi_catalog() {
             ("PATCH", "/api/v1/benchmarks/:id/official-scorer"), ("GET", "/api/v1/leaderboard/top"), ("GET", "/api/v1/theories"),
             ("GET", "/api/v1/theories/:id/confidence"), ("POST", "/api/v1/theories/:id/logs"), ("GET", "/api/v1/theories/:id/results"),
         ];
-        if shape() == Shape::Legacy {
-            // the standalone server's hand-written catalog
-            assert_eq!(spec["info"]["version"], "3.0.0");
-            let eps = spec["endpoints"].as_array().unwrap();
-            for (m, p) in want {
-                assert!(eps.iter().any(|e| e["method"] == m && e["path"] == p), "openapi lacks {m} {p}");
-            }
-            let ev = eps.iter().find(|e| e["path"] == "/api/v1/events").unwrap();
-            assert_eq!(ev["stream"], "sse");
-            assert_eq!(ev["events"], json!(["run.started", "run.completed"]));
-        } else {
-            // the framework serves the route index generated from its router (OpenAPI paths, {param} patterns)
-            let paths = spec["paths"].as_object().unwrap();
-            for (m, p) in want.into_iter().chain([("GET", "/api/v1/benchmarks/:id"), ("GET", "/api/v1/whoami"), ("GET", "/api/v1/openapi")]) {
-                let p = p.replace("/benchmarks/:id", "/benchmarks/{benchmark_id}").replace("/theories/:id", "/theories/{theory_id}").replace(":run_id", "{run_id}");
-                assert!(paths.get(&p).and_then(|o| o.get(m.to_ascii_lowercase())).is_some(), "route index lacks {m} {p}");
-            }
+        // the framework serves the route index generated from its router (OpenAPI paths, {param} patterns)
+        let paths = spec["paths"].as_object().unwrap();
+        for (m, p) in want.into_iter().chain([("GET", "/api/v1/benchmarks/:id"), ("GET", "/api/v1/whoami"), ("GET", "/api/v1/openapi")]) {
+            let p = p.replace("/benchmarks/:id", "/benchmarks/{benchmark_id}").replace("/theories/:id", "/theories/{theory_id}").replace(":run_id", "{run_id}");
+            assert!(paths.get(&p).and_then(|o| o.get(m.to_ascii_lowercase())).is_some(), "route index lacks {m} {p}");
         }
     }
 }
@@ -186,17 +168,12 @@ async fn every_tool_round_trip() {
     let conf = env.tool_ok("check_theory_confidence", json!({"theory_id": tid, "model": model})).await;
     assert_eq!(conf["confident_benchmarks"][0]["benchmark_id"], bm.as_str());
     let ctl = env.tool_ok("get_controls_summary", json!({"model": model, "benchmark_id": bm})).await;
-    if shape() == Shape::Framework {
-        // multi-user step F: the tool reads one benchmark across every model (here narrowed to one); GET /api/v1/controls keeps the
-        // per-model shape for the viewer until it moves.
-        assert_eq!((ctl["models"][0]["model"].as_str(), ctl["models"][0]["n_ok"].as_u64()), (Some(model.as_str()), Some(4)), "{ctl}");
-        assert_eq!(ctl, env.get(&format!("/api/v1/benchmarks/{bm}/controls?model={model}")).await.expect(200));
-        let old = env.get(&format!("/api/v1/controls?model={model}&benchmark_id={bm}")).await.expect(200);
-        assert_eq!(old["controls"][0]["n_ok"], 4);
-    } else {
-        assert_eq!(ctl["controls"][0]["n_ok"], 4);
-        assert_eq!(ctl, env.get(&format!("/api/v1/controls?model={model}&benchmark_id={bm}")).await.expect(200));
-    }
+    // multi-user step F: the tool reads one benchmark across every model (here narrowed to one); GET /api/v1/controls keeps the
+    // per-model shape for the viewer until it moves.
+    assert_eq!((ctl["models"][0]["model"].as_str(), ctl["models"][0]["n_ok"].as_u64()), (Some(model.as_str()), Some(4)), "{ctl}");
+    assert_eq!(ctl, env.get(&format!("/api/v1/benchmarks/{bm}/controls?model={model}")).await.expect(200));
+    let old = env.get(&format!("/api/v1/controls?model={model}&benchmark_id={bm}")).await.expect(200);
+    assert_eq!(old["controls"][0]["n_ok"], 4);
     let q = env.tool_ok("query_run_outcomes", json!({"run_id": treat[0], "status": "failed"})).await;
     assert_eq!(q["total_matching"], 2);
 

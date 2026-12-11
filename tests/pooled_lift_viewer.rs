@@ -1,7 +1,7 @@
 //! The ledger's pooled logit lift (src/pooled_lift.rs) is the Questions view's, number for number.
 //! tests/fixtures/pooled_lift_expected.json is the viewer's own JavaScript (ui/app.js at ab13513354ac, before the ledger
 //! took the pooling over) run on tests/fixtures/pooled_lift_questions.json by tests/pooled_lift_expected.cjs; this test
-//! runs the port on the same fixture and compares every figure, the verdicts, the study order and the lead order.
+//! runs the ledger's Rust pooling on the same fixture and compares every figure, the verdicts, the study order and the lead order.
 use std::path::PathBuf;
 
 use emcp_ledger::pooled_lift::{BenchInput, pool_question};

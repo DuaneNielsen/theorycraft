@@ -45,7 +45,7 @@ pub fn code_url(repo: &str, commit: &str, hosts: &[NamedCodeHost]) -> Option<Str
     }
 }
 
-/// No code host configured (the standalone server, library use): every reference is recorded unchecked.
+/// No code host configured (library use, tests): every reference is recorded unchecked.
 pub struct Unchecked;
 
 impl CodeHost for Unchecked {

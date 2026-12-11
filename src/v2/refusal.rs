@@ -1,7 +1,4 @@
-//! Error mapping for the framework-v2 port.
-//!
-//! Today's server answers every refusal as HTTP 400 `{"error": msg}`. On framework-v2 the two kinds of failure
-//! are separated on purpose:
+//! Error mapping: the two kinds of failure are separated on purpose:
 //!
 //! - a **semantic refusal** (the hygiene, status-rule and validation checks in `service.rs`: `LedgerError::BadRequest`)
 //!   is a normal answer: REST 200 / MCP `isError: false` with
@@ -10,8 +7,8 @@
 //!   409 `CONFLICT`, input that does not match the schema (malformed JSON, missing field) is 400 `INVALID_INPUT`,
 //!   storage failures are 500 `INTERNAL`.
 //!
-//! The refusal code is derived from the service's message (the messages are stable strings the parity suite
-//! already pins), so `service.rs` stays unchanged. `CODES` is the code table; `docs/port-errors.md` lists it.
+//! The refusal code is derived from the service's message (the messages are stable strings the wire suite
+//! pins), so `service.rs` raises plain errors. `CODES` is the code table; `docs/errors.md` lists it.
 use serde_json::{Value, json};
 
 use crate::models::{LedgerError, LedgerResult};

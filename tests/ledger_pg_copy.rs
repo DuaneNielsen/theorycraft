@@ -1,5 +1,5 @@
 //! `emcp-ledger-v2 db copy` (the framework's SQLite-to-PostgreSQL copy, docs/postgres.md) on a ledger file from before
-//! the port that still held the per-theory benchmark list: opened once with today's code, the copy into a
+//! the migration journal that still held the per-theory benchmark list: opened once with today's code, the copy into a
 //! throwaway PostgreSQL database carries every table, `theory_benchmarks_retired` included, with matching row counts and
 //! checksums. PostgreSQL only (it needs a target): run it under the nextest `pg` profile, whose setup script
 //! (ci/postgres-fixture.py) starts the postgres:16 container; emcp-testkit gives the test a private database in it.
@@ -67,7 +67,7 @@ async fn a_pre_port_ledger_with_retired_theory_benchmarks_copies_to_postgres_and
     let url = target.postgres_url().expect("a PostgreSQL target: run under the nextest pg profile").to_string();
     let file = source.root().join("ledger.sqlite");
 
-    // A ledger file from before the port and before questions owned benchmarks: no journal, no backfill keys, the per-theory list.
+    // A ledger file from before the migration journal and before questions owned benchmarks: no journal, no backfill keys, the per-theory list.
     legacy::seed_legacy_ledger(&file).await;
     let conn = rusqlite::Connection::open(&file).unwrap();
     conn.execute_batch("DROP TABLE IF EXISTS theory_benchmarks_retired;

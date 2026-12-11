@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use emcp_ledger::build_router_with_ui;
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -18,7 +17,7 @@ struct TestServer {
     base_url: String,
     service: Arc<LedgerService>,
     client: Client,
-    _tmp: tempfile::TempDir,
+    _server: emcp_testkit::TestServer,
 }
 
 static WARNINGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -37,29 +36,46 @@ async fn start_server() -> TestServer {
         tracing::subscriber::set_global_default(subscriber).expect("install integration warning capture");
     });
 
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let db_path = tmp.path().join("test_ledger.sqlite");
-    let db = Arc::new(backend::ledger(&db_path));
-    let scorers_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
-    let ui_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
-    let scorers = Arc::new(ScorerEngine::new(&scorers_dir));
-    let service = Arc::new(LedgerService::new(db, scorers));
-    let router = build_router_with_ui(service.clone(), ui_dir);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\", require_run_question: false}}\n",
+        root.join("scorers").display(),
+        root.join("ui").display()
+    );
+    backend::select_testkit_backend();
+    let shared = emcp_ledger::v2::Shared::default();
+    let server = emcp_testkit::TestServer::start(emcp_ledger::v2::build_app_with(shared.clone()), emcp_testkit::TestConfig::default().yaml(&yaml)).await;
+    // The server's ledger and scorer engine, without the validity rules: the service-level reads and fixtures here
+    // exercise the ledger's arithmetic; the wire suite and the HTTP reads below cover the rules as served.
+    let started = shared.svc().expect("the ledger is started");
+    let service = Arc::new(LedgerService::new(started.db.clone(), started.scorers.clone()));
+    let base_url = server.mcp_url.trim_end_matches("/mcp").to_string();
+    let client = Client::new();
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("local_addr");
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
+    TestServer { base_url, service, client, _server: server }
+}
 
-    TestServer {
-        base_url: format!("http://{addr}"),
-        service,
-        client: Client::new(),
-        _tmp: tmp,
+/// A theory body with its owner question unless it names one: Q1, which the fixtures never register, so every benchmark
+/// stays relevant to the theory.
+fn theory(mut body: Value) -> Value {
+    if body.get("owner_question_id").is_none() {
+        body["owner_question_id"] = json!("Q1");
     }
+    body
+}
+
+/// A semantic refusal: a normal 200 result {ok:false, applied:false, code, reason}. Returns the body.
+async fn refused(resp: reqwest::Response) -> Value {
+    let status = resp.status().as_u16();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    assert_eq!((status, &body["ok"], &body["applied"]), (200, &json!(false), &json!(false)), "expected a refusal: {body}");
+    body
+}
+
+/// `refused` for a (status, body) pair.
+#[track_caller]
+fn assert_refused(st: u16, body: &Value) {
+    assert_eq!((st, &body["ok"], &body["applied"]), (200, &json!(false), &json!(false)), "expected a refusal: {body}");
 }
 
 fn outcome(item_id: &str, split: &str, category: &str, status: &str, err: Option<&str>) -> Value {
@@ -133,7 +149,7 @@ async fn seed_wave10_world(srv: &TestServer) {
     ] {
         let resp = c
             .post(format!("{b}/api/v1/theories"))
-            .json(&json!({ "theory_id": tid, "name": name, "status": status }))
+            .json(&theory(json!({ "theory_id": tid, "name": name, "status": status })))
             .send()
             .await
             .unwrap();
@@ -405,7 +421,7 @@ async fn rest_runner_lifecycle_and_live_sse() {
         .send()
         .await
         .unwrap();
-    assert_eq!(bad.status(), 400);
+    refused(bad).await;
 }
 
 #[tokio::test]
@@ -627,7 +643,7 @@ async fn quarantine_v1_publish_v2_and_rerun_candidates() {
         .send()
         .await
         .unwrap();
-    assert_eq!(bad.status(), 400);
+    refused(bad).await;
 
     // 4. Quarantine v1 with mandatory reason
     let q: Value = c
@@ -687,65 +703,21 @@ async fn quarantine_v1_publish_v2_and_rerun_candidates() {
 async fn mcp_streamable_http_tools_and_skills() {
     let srv = start_server().await;
     seed_wave10_world(&srv).await;
-    let c = &srv.client;
-    let mcp_url = format!("{}/mcp", srv.base_url);
+    let mcp = emcp_testkit::McpClient::connect_url(&format!("{}/mcp", srv.base_url), None).await;
 
-    // 1. initialize
-    let init: Value = c
-        .post(&mcp_url)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": { "protocolVersion": "2025-11-25" }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(init["result"]["serverInfo"]["name"], "emcp-ledger");
-    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    // 1. initialize (the client's handshake)
+    assert_eq!(mcp.server_info["serverInfo"]["name"], "emcp-ledger");
+    assert_eq!(mcp.server_info["protocolVersion"], "2025-11-25");
 
     // 2. tools/list
-    let tools_list: Value = c
-        .post(&mcp_url)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/list",
-            "params": {}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let tools_list = mcp.rpc("tools/list", json!({})).await;
     let tools = tools_list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
     assert!(tools.iter().any(|t| t["name"] == "top_theories"));
     assert!(tools.iter().any(|t| t["name"] == "get_skill"));
 
     // 3. tools/call top_theories
-    let top_call: Value = c
-        .post(&mcp_url)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {
-                "name": "top_theories",
-                "arguments": { "model": "gemini-4-hydrogen-medium", "limit": 5, "only_significant": true }
-            }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let top_call = mcp.rpc("tools/call", json!({"name": "top_theories",
+        "arguments": { "model": "gemini-4-hydrogen-medium", "limit": 5, "only_significant": true }})).await;
     assert_eq!(top_call["result"]["isError"], false);
     let sc = &top_call["result"]["structuredContent"];
     let dna = sc["by_benchmark"]
@@ -757,27 +729,8 @@ async fn mcp_streamable_http_tools_and_skills() {
     assert_eq!(dna["top"][0]["theory_id"], "TH-097");
 
     // 4. tools/call get_skill for integrate-runner and build-scorer
-    for (req_id, skill_name, needle) in [
-        (4, "integrate-runner", "POST /api/v1/runs"),
-        (5, "build-scorer", "--describe"),
-    ] {
-        let resp: Value = c
-            .post(&mcp_url)
-            .json(&json!({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "method": "tools/call",
-                "params": {
-                    "name": "get_skill",
-                    "arguments": { "name": skill_name }
-                }
-            }))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+    for (skill_name, needle) in [("integrate-runner", "POST /api/v1/runs"), ("build-scorer", "--describe")] {
+        let resp = mcp.rpc("tools/call", json!({"name": "get_skill", "arguments": { "name": skill_name }})).await;
         assert_eq!(resp["result"]["isError"], false);
         let body = resp["result"]["structuredContent"]["body"]
             .as_str()
@@ -786,38 +739,13 @@ async fn mcp_streamable_http_tools_and_skills() {
     }
 
     // 5. resources/list and resources/read
-    let res_list: Value = c
-        .post(&mcp_url)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "resources/list",
-            "params": {}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(res_list["result"]["resources"].as_array().unwrap().len(), 4);
+    let res_list = mcp.rpc("resources/list", json!({})).await;
+    let uris: Vec<&str> = res_list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
+    assert!(uris.contains(&"emcp://openapi"), "{uris:?}");
 
-    let res_read: Value = c
-        .post(&mcp_url)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": "resources/read",
-            "params": { "uri": "emcp://openapi" }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let res_read = mcp.rpc("resources/read", json!({ "uri": "emcp://openapi" })).await;
     let openapi_text = res_read["result"]["contents"][0]["text"].as_str().unwrap();
-    assert!(openapi_text.contains("/api/v1/events"));
+    assert!(openapi_text.contains("/api/v1/runs"));
 }
 
 #[tokio::test]
@@ -908,13 +836,13 @@ async fn theory_benchmark_mapping_raw_points_and_speedup_scorer() {
     assert_eq!(q.status(), 201);
     let th = c
         .post(format!("{b}/api/v1/theories"))
-        .json(&json!({
+        .json(&theory(json!({
             "theory_id": "TH-999",
             "owner_question_id": "Q5",
             "name": "Demo Continuous Theory",
             "hypothesis": "Improves speedup distribution.",
             "status": "testing"
-        }))
+        })))
         .send()
         .await
         .unwrap();
@@ -1042,7 +970,7 @@ async fn atomic_id_allocation_and_collision_guards() {
     // 1. Auto-allocate theory IDs when omitted or "auto"
     let t1: Value = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "name": "Alpha Theory" }))
+        .json(&theory(json!({ "name": "Alpha Theory" })))
         .send()
         .await
         .unwrap()
@@ -1053,7 +981,7 @@ async fn atomic_id_allocation_and_collision_guards() {
 
     let t2: Value = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "theory_id": "auto", "name": "Beta Theory" }))
+        .json(&theory(json!({ "theory_id": "auto", "name": "Beta Theory" })))
         .send()
         .await
         .unwrap()
@@ -1065,7 +993,7 @@ async fn atomic_id_allocation_and_collision_guards() {
     // Explicit jump advances the sequence so subsequent auto-allocations never collide
     let t10: Value = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "theory_id": "TH-010", "name": "Jump Theory" }))
+        .json(&theory(json!({ "theory_id": "TH-010", "name": "Jump Theory" })))
         .send()
         .await
         .unwrap()
@@ -1076,7 +1004,7 @@ async fn atomic_id_allocation_and_collision_guards() {
 
     let t11: Value = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "name": "Next Auto Theory" }))
+        .json(&theory(json!({ "name": "Next Auto Theory" })))
         .send()
         .await
         .unwrap()
@@ -1088,7 +1016,7 @@ async fn atomic_id_allocation_and_collision_guards() {
     // 2. Collision guard: reusing TH-010 with a DIFFERENT name returns 409 Conflict
     let clash = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "theory_id": "TH-010", "name": "Different Agent Theory" }))
+        .json(&theory(json!({ "theory_id": "TH-010", "name": "Different Agent Theory" })))
         .send()
         .await
         .unwrap();
@@ -1097,16 +1025,16 @@ async fn atomic_id_allocation_and_collision_guards() {
     // A status change without a status_log citing run ids is refused (status rule)
     let no_log = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "theory_id": "TH-010", "name": "Jump Theory", "status": "confirmed" }))
+        .json(&theory(json!({ "theory_id": "TH-010", "name": "Jump Theory", "status": "confirmed" })))
         .send()
         .await
         .unwrap();
-    assert_eq!(no_log.status(), 400);
+    refused(no_log).await;
 
     // Same name re-post (no status change) succeeds without overwrite
     let same_name = c
         .post(format!("{base}/api/v1/theories"))
-        .json(&json!({ "theory_id": "TH-010", "name": "Jump Theory" }))
+        .json(&theory(json!({ "theory_id": "TH-010", "name": "Jump Theory" })))
         .send()
         .await
         .unwrap();
@@ -1238,7 +1166,7 @@ async fn run_evidence_path_roundtrip() {
         .send()
         .await
         .unwrap();
-    assert!(r.status().is_client_error());
+    refused(r).await;
 }
 
 #[tokio::test]
@@ -1250,7 +1178,7 @@ async fn emcp_ids_case_fold_and_lower_explicit_ids() {
         let c = c.clone();
         let url = format!("{b}/api/v1/theories");
         async move {
-            let r = c.post(url).json(&body).send().await.unwrap();
+            let r = c.post(url).json(&theory(body)).send().await.unwrap();
             let st = r.status().as_u16();
             let v: Value = r.json().await.unwrap_or(json!({}));
             (st, v)
@@ -1284,6 +1212,12 @@ async fn theory_status_rule_enforcement_delta_min_and_advice() {
     let post = |path: &str, body: Value| {
         let c = c.clone();
         let url = format!("{b}{path}");
+        // The status rule's evidence must be gated: every run is in wave "sr", which has a passed smoke gate.
+        let body = match path {
+            "/api/v1/theories" => theory(body),
+            "/api/v1/runs" => { let mut b = body; b["wave"] = json!("sr"); b }
+            _ => body,
+        };
         async move {
             let r = c.post(url).json(&body).send().await.unwrap();
             let st = r.status().as_u16();
@@ -1294,17 +1228,20 @@ async fn theory_status_rule_enforcement_delta_min_and_advice() {
     let (st, _) = post("/api/v1/benchmarks", json!({"benchmark_id": "sr-bench", "type": "spec_fidelity", "version": "v1",
         "official_scorer": "overall_pass_rate", "official_scorer_direction": "higher", "delta_min": 0.05})).await;
     assert_eq!(st, 201);
+    let (st, v) = post("/api/v1/gates", json!({"gate_id": "sr-smoke", "benchmark_id": "sr-bench", "wave": "sr", "kind": "smoke",
+        "passed": true, "run_ids": [], "reason": "fixture", "evidence_path": "tests/ledger_integration.rs"})).await;
+    assert_eq!(st, 201, "{v}");
     let list: Value = c.get(format!("{b}/api/v1/benchmarks")).send().await.unwrap().json().await.unwrap();
     assert_eq!(list["benchmarks"][0]["delta_min"], 0.05);
     let r = c.patch(format!("{b}/api/v1/benchmarks/sr-bench/delta-min")).json(&json!({"delta_min": null})).send().await.unwrap();
     assert_eq!(r.status(), 200);
     let r = c.patch(format!("{b}/api/v1/benchmarks/sr-bench/delta-min")).json(&json!({"delta_min": -1})).send().await.unwrap();
-    assert_eq!(r.status(), 400);
+    refused(r).await;
     // new theory must start at testing; unknown status rejected; confirmed folds to accepted
-    let (st, _) = post("/api/v1/theories", json!({"name": "t1", "status": "accepted"})).await;
-    assert_eq!(st, 400);
-    let (st, _) = post("/api/v1/theories", json!({"name": "t1", "status": "bogus"})).await;
-    assert_eq!(st, 400);
+    let (st, v) = post("/api/v1/theories", json!({"name": "t1", "status": "accepted"})).await;
+    assert_refused(st, &v);
+    let (st, v) = post("/api/v1/theories", json!({"name": "t1", "status": "bogus"})).await;
+    assert_refused(st, &v);
     let (st, v) = post("/api/v1/theories", json!({"name": "t1"})).await;
     assert!(st == 200 || st == 201, "{st} {v}");
     let tid = v["theory_id"].as_str().unwrap().to_string();
@@ -1314,19 +1251,19 @@ async fn theory_status_rule_enforcement_delta_min_and_advice() {
         "outcomes": [outcome("a", "public", "c", "passed", None), outcome("b", "public", "c", "failed", None)]})).await;
     assert_eq!(st, 201);
     // status change needs status_log with existing run ids
-    let (st, _) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "confirmed"})).await;
-    assert_eq!(st, 400);
-    let (st, _) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "confirmed",
+    let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "confirmed"})).await;
+    assert_refused(st, &v);
+    let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "confirmed",
         "status_log": {"author": "t", "run_ids": ["nope"], "body": "x"}})).await;
-    assert_eq!(st, 400);
+    assert_refused(st, &v);
     // light hygiene: no results of the theory yet -> accepted/rejected refused with a reason
     let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "accepted",
         "status_log": {"author": "t", "run_ids": ["sr-run-1"], "body": "x"}})).await;
-    assert_eq!(st, 400);
+    assert_refused(st, &v);
     assert!(v.to_string().contains("scored treatment"), "{v}");
-    let (st, _) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "rejected",
+    let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "rejected",
         "status_log": {"author": "t", "run_ids": ["sr-run-1"], "body": "x"}})).await;
-    assert_eq!(st, 400);
+    assert_refused(st, &v);
     let (st, _) = post("/api/v1/runs", json!({"run_id": "sr-run-1b", "benchmark_id": "sr-bench", "arm": "CONTROL", "model": "m-x", "status": "ok",
         "outcomes": [outcome("a", "public", "c", "passed", None), outcome("b", "public", "c", "failed", None)]})).await;
     assert_eq!(st, 201);
@@ -1336,14 +1273,14 @@ async fn theory_status_rule_enforcement_delta_min_and_advice() {
     assert_eq!(st, 201);
     let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "accepted",
         "status_log": {"author": "t", "run_ids": ["sr-run-1", "sr-run-2"], "body": "x"}})).await;
-    assert_eq!(st, 400);
+    assert_refused(st, &v);
     assert!(v.to_string().contains("beats its control"), "{v}");
     // a cited run of some other theory is refused
     let (st, _) = post("/api/v1/runs", json!({"run_id": "sr-other", "benchmark_id": "sr-bench", "arm": "TH-999", "theory_id": "TH-999", "model": "m-x", "status": "ok", "outcomes": []})).await;
     assert_eq!(st, 201);
-    let (st, _) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "accepted",
+    let (st, v) = post("/api/v1/theories", json!({"theory_id": tid, "name": "t1", "status": "accepted",
         "status_log": {"author": "t", "run_ids": ["sr-other"], "body": "x"}})).await;
-    assert_eq!(st, 400);
+    assert_refused(st, &v);
     // a winning scored treatment against the scored control is accepted
     let (st, _) = post("/api/v1/runs", json!({"run_id": "sr-run-3", "benchmark_id": "sr-bench", "arm": &tid, "theory_id": tid, "model": "m-x", "status": "ok",
         "outcomes": [outcome("a", "public", "c", "passed", None), outcome("b", "public", "c", "passed", None)]})).await;
@@ -1380,7 +1317,7 @@ async fn theory_scope_roundtrip_and_logged() {
         let c = c.clone();
         let url = format!("{b}/api/v1/theories");
         async move {
-            let r = c.post(url).json(&body).send().await.unwrap();
+            let r = c.post(url).json(&theory(body)).send().await.unwrap();
             let st = r.status().as_u16();
             (st, r.json::<Value>().await.unwrap_or(json!({})))
         }
@@ -1437,15 +1374,15 @@ async fn failed_runs_become_invalid_and_bad_experiments_invalidate_in_bulk() {
     assert_eq!(get("inv-1")["status"], "invalid");
     assert!(get("inv-1")["failure_reason"].as_str().unwrap().contains("failed"));
     // unknown statuses are refused
-    let (st, _) = send("PATCH", "/api/v1/runs/inv-2/status", json!({"status": "bogus", "reason": "x"})).await;
-    assert_eq!(st, 400);
+    let (st, v) = send("PATCH", "/api/v1/runs/inv-2/status", json!({"status": "bogus", "reason": "x"})).await;
+    assert_refused(st, &v);
     // bulk: needs a reason and a selector
     let (st, _) = send("POST", "/api/v1/runs/invalidate", json!({"wave": "w-bad"})).await;
     assert!(st == 400 || st == 422, "{st}");
-    let (st, _) = send("POST", "/api/v1/runs/invalidate", json!({"wave": "w-bad", "reason": "  "})).await;
-    assert_eq!(st, 400);
-    let (st, _) = send("POST", "/api/v1/runs/invalidate", json!({"reason": "r"})).await;
-    assert_eq!(st, 400);
+    let (st, v) = send("POST", "/api/v1/runs/invalidate", json!({"wave": "w-bad", "reason": "  "})).await;
+    assert_refused(st, &v);
+    let (st, v) = send("POST", "/api/v1/runs/invalidate", json!({"reason": "r"})).await;
+    assert_refused(st, &v);
     let (st, v) = send("POST", "/api/v1/runs/invalidate", json!({"wave": "w-bad", "reason": "harness crashed", "cause": "infra_failure", "status": "running"})).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["count"], 2, "{v}");
@@ -1475,10 +1412,10 @@ async fn relative_delta_min_mode_and_note_roundtrip() {
             (r.status().as_u16(), r.json::<Value>().await.unwrap_or(json!({})))
         }
     };
-    let (st, _) = patch(json!({"delta_min": 0.1, "mode": "percent"})).await;
-    assert_eq!(st, 400);
-    let (st, _) = patch(json!({"delta_min": 50.0, "mode": "relative"})).await;
-    assert_eq!(st, 400);
+    let (st, v) = patch(json!({"delta_min": 0.1, "mode": "percent"})).await;
+    assert_refused(st, &v);
+    let (st, v) = patch(json!({"delta_min": 50.0, "mode": "relative"})).await;
+    assert_refused(st, &v);
     let (st, v) = patch(json!({"delta_min": 0.1, "mode": "relative", "note": "set after the fact; binding for future waves"})).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["mode"], "relative");
@@ -1497,6 +1434,7 @@ async fn rule_advice_excluded_invalid_counts_and_voided_cell() {
     let post = |path: &str, body: Value| {
         let c = c.clone();
         let url = format!("{b}{path}");
+        let body = if path == "/api/v1/theories" { theory(body) } else { body };
         async move {
             let r = c.post(url).json(&body).send().await.unwrap();
             let st = r.status().as_u16();
@@ -1546,7 +1484,8 @@ async fn rule_advice_excluded_invalid_counts_and_voided_cell() {
         let (st, _) = post("/api/v1/runs", bad_run(format!("ex-void-t{i}"), "ex-void", &tid, Some(tid.clone()), "harness", "bad wave")).await;
         assert_eq!(st, 201);
     }
-    let a: Value = c.get(format!("{b}/api/v1/theories/{tid}/rule-advice")).send().await.unwrap().json().await.unwrap();
+    // The advice without the validity rules (these runs name no wave); the wire suite reads it as served.
+    let a = srv.service.rule_advice(&tid).await.unwrap();
     let cell = |bm: &str| a["cells"].as_array().unwrap().iter().find(|x| x["benchmark_id"] == bm).unwrap_or_else(|| panic!("no cell {bm}: {a}")).clone();
 
     let e = cell("ex-bench");
@@ -1578,7 +1517,7 @@ async fn rule_advice_excluded_invalid_counts_and_voided_cell() {
     assert_eq!(st, 201);
     let (st, body) = post("/api/v1/theories", json!({"theory_id": t2, "name": "all-void", "status": "accepted",
         "status_log": {"author": "t", "run_ids": ["ex-void-c0"], "body": "x"}})).await;
-    assert_eq!(st, 400, "{body}");
+    assert_refused(st, &body);
 }
 
 /// The suite runs where it says: PostgreSQL under the nextest pg profile, SQLite otherwise.

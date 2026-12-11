@@ -40,7 +40,7 @@ pub fn now_iso8601() -> String {
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
-/// The busy timeout of a ledger the standalone server or a test opens itself (the framework uses storage.busy_timeout).
+/// The busy timeout of a ledger a tool or a test opens itself (the framework uses storage.busy_timeout).
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// The ledger's numbered schema migrations, registered with the framework (`AppBuilder::database_migrations`) and run
@@ -240,7 +240,7 @@ const ADDED_COLUMNS: [(&str, &str, &str); 35] = [
     ("runs", "reproduced_by", "TEXT"),
 ];
 
-/// Boolean columns added after creation. A SQLite ledger created before the port declares them INTEGER (0/1); new
+/// Boolean columns added after creation. A SQLite ledger created before the migration journal declares them INTEGER (0/1); new
 /// ledgers declare BOOLEAN. Both read back through `flag`.
 const ADDED_FLAGS: [(&str, &str); 2] = [("runs", "timed_out"), ("theories", "tool_mediated")];
 
@@ -661,7 +661,7 @@ pub struct LedgerDb {
 }
 
 impl LedgerDb {
-    /// Opens (creating it if needed) a SQLite ledger file outside the framework: the standalone server and tests.
+    /// Opens (creating it if needed) a SQLite ledger file outside the framework: tests and tools such as parity-check's copies.
     pub fn open<P: AsRef<Path>>(path: P) -> LedgerResult<Self> {
         Self::from_db(Db::open_sqlite(path.as_ref(), BUSY_TIMEOUT)?)
     }

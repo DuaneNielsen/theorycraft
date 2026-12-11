@@ -1,6 +1,6 @@
 # The ledger on PostgreSQL
 
-The ledger's data layer (`src/db.rs`) is on framework-v2's portable database API (`emcp::db`), so one
+The ledger's data layer (`src/db.rs`) is on [Efficient MCP](https://github.com/DuaneNielsen/efficient-mcp)'s portable database API (`emcp::db`), so one
 `emcp-ledger-v2` binary runs on SQLite or PostgreSQL by configuration. This is the app half of blue-green with Postgres as
 the backend; the framework half (its event, session and ticket store on the same database) is EMCP's.
 Read `https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/database.md` for the API.
@@ -22,8 +22,8 @@ storage:
 
 ## Schema and migrations
 
-`db::MIGRATIONS` is registered with `AppBuilder::database_migrations("ledger", ...)` and applied by `open_db` (the
-standalone server and tests apply it in `LedgerDb::from_db`). The journal is `emcp_migrations`.
+`db::MIGRATIONS` is registered with `AppBuilder::database_migrations("ledger", ...)` and applied by `open_db` (a
+ledger opened outside the framework, as in the tests, applies it in `LedgerDb::from_db`). The journal is `emcp_migrations`.
 
 | version | name | what |
 |---|---|---|
@@ -95,7 +95,7 @@ is kept under `<work dir>/reads` when something differs (or always, with `--work
 
 ### Runbook
 
-1. **Stop the writers:** stop both colours (and any `emcp-ledger` standalone unit) so nothing writes the SQLite ledger.
+1. **Stop the writers:** stop both colours so nothing writes the SQLite ledger.
 2. **Final backup:** `sqlite3 <live ledger> ".backup /path/to/final.backup.sqlite"`. Everything below reads the backup,
    never the live file.
 3. **Prepare the target:** an empty PostgreSQL database created with the C collation (see Configuration); the role can
@@ -115,7 +115,7 @@ Every read-modify-write in `LedgerDb` is one `Db::transaction` (IMMEDIATE on SQL
 whole on a serialization failure), with network calls, scorer subprocesses and event publication outside it.
 `tests/concurrent_writers.rs` races two handles (two colours) on one ledger.
 
-Known gap (pre-existing, not introduced by the port): a score computed by a scorer subprocess is cached after the
+Known gap (pre-existing, not introduced by PostgreSQL): a score computed by a scorer subprocess is cached after the
 subprocess returns, outside any transaction, so a run rewritten while its score is being computed can get a stale cache
 entry until its next write invalidates it.
 
@@ -126,16 +126,16 @@ The suites run on SQLite by default. The nextest `pg` profile runs them on Postg
 
 ```bash
 cargo nextest run --profile pg --lib --bins --test ledger_integration --test concurrent_writers \
-  --test multi_user_leaderboard --test multi_user_migration --test multi_user_names --test multi_user_ownership --test multi_user_submission --test model_scope --test parity --test code_hosts
-PARITY_TARGET=v2 cargo nextest run --profile pg --test parity --test v2_protocol --test v2_auth --test v2_runner_tokens \
+  --test multi_user_leaderboard --test multi_user_migration --test multi_user_names --test multi_user_ownership --test multi_user_submission --test model_scope --test code_hosts
+cargo nextest run --profile pg --test wire --test v2_protocol --test v2_auth --test v2_runner_tokens \
   --test ledger_pg_copy
 ```
 
-`tests/ledger_pg_copy.rs` is PostgreSQL-only (`test = false`, run under the `pg` profile): it builds a pre-port,
+`tests/ledger_pg_copy.rs` is PostgreSQL-only (`test = false`, run under the `pg` profile): it builds a pre-journal,
 pre-question-owned-benchmarks ledger file with retired rows, opens it with today's code, runs `emcp-ledger-v2 db copy` into a private
 database in the container and checks every table's rows and checksum, `theory_benchmarks_retired` included.
 
-`tests/support/backend.rs` picks the backend. Tests that build or upgrade a pre-port SQLite ledger file stay on SQLite on
+`tests/support/backend.rs` picks the backend. Tests that build or upgrade a pre-journal SQLite ledger file stay on SQLite on
 both runs (`pre_cause_database_migrates_and_reads_invalid_as_unspecified`, `retired_theory_benchmarks_table_is_kept_unread`,
 `the_retired_table_migration_leaves_an_existing_sqlite_table_alone`,
 `an_old_schema_ledger_migrates_and_is_backfilled_per_the_ruling_once`, and the three v2_protocol tests that serve an existing

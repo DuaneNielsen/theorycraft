@@ -129,11 +129,9 @@ async fn delta_min_absolute_set_clear_validate_and_drives_advice() {
     env.patch(&format!("/api/v1/benchmarks/{bm}/delta-min"), json!({"delta_min": 0.9})).await.expect(200);
     let a = env.get(&format!("/api/v1/theories/{tid}/rule-advice")).await.expect(200);
     assert_eq!(cell(&a)["verdict"], "REJECT", "gain ~0.4 is below a 0.9 smallest-effect-of-interest");
-    if shape() == Shape::Framework {
-        assert_eq!(cell(&a)["saturated"], true);
-        assert_eq!(a["pooled"]["k"], 0);
-        assert!(a["pooled"]["verdict"].is_null());
-    }
+    assert_eq!(cell(&a)["saturated"], true);
+    assert_eq!(a["pooled"]["k"], 0);
+    assert!(a["pooled"]["verdict"].is_null());
     // null clears it: judged against 0 and flagged
     let r = env.patch(&format!("/api/v1/benchmarks/{bm}/delta-min"), json!({"delta_min": null})).await.expect(200);
     assert!(r["delta_min"].is_null());
@@ -174,15 +172,13 @@ async fn delta_min_relative_mode_note_and_resolution() {
     assert_eq!(c["delta_min_spec"], 0.1);
     let resolved = c["delta_min"].as_f64().unwrap();
     assert!((resolved - 0.045).abs() < 0.005, "resolved delta_min {resolved}");
-    if shape() == Shape::Framework {
-        env.patch(&url, json!({"delta_min":0.6,"mode":"relative"})).await.expect(200);
-        let a = env.get(&format!("/api/v1/theories/{tid}/rule-advice")).await.expect(200);
-        let c = find_cell(&a, &bm);
-        let h = c["headroom"].as_f64().unwrap();
-        assert!(c["delta_min"].as_f64().unwrap() < h && h < 0.6);
-        assert_eq!(c["saturated"], false);
-        assert_eq!(a["pooled"]["k"], 1);
-    }
+    env.patch(&url, json!({"delta_min":0.6,"mode":"relative"})).await.expect(200);
+    let a = env.get(&format!("/api/v1/theories/{tid}/rule-advice")).await.expect(200);
+    let c = find_cell(&a, &bm);
+    let h = c["headroom"].as_f64().unwrap();
+    assert!(c["delta_min"].as_f64().unwrap() < h && h < 0.6);
+    assert_eq!(c["saturated"], false);
+    assert_eq!(a["pooled"]["k"], 1);
     // absolute stays the default and can be set back
     let r = env.patch(&url, json!({"delta_min": 0.2})).await.expect(200);
     assert_eq!(r["mode"], "absolute");
@@ -289,11 +285,9 @@ async fn out_of_scope_harm_does_not_block_and_is_flagged() {
         mk_run(&env, &format!("{bm}-t{i}"), &bm, &tid, Some(&tid), &model, *p, 10).await;
     }
     let a = env.get(&format!("/api/v1/theories/{tid}/rule-advice")).await.expect(200);
-    if shape() == Shape::Framework {
-        assert_eq!(find_cell(&a, &bm)["harm-unexplained"], true);
-        env.post(&format!("/api/v1/theories/{tid}/logs"), json!({"kind":"mechanism","author":"t",
-            "run_ids":[format!("{bm}-t0")],"body":"loss analysis"})).await.ok();
-    }
+    assert_eq!(find_cell(&a, &bm)["harm-unexplained"], true);
+    env.post(&format!("/api/v1/theories/{tid}/logs"), json!({"kind":"mechanism","author":"t",
+        "run_ids":[format!("{bm}-t0")],"body":"loss analysis"})).await.ok();
     let a = env.get(&format!("/api/v1/theories/{tid}/rule-advice")).await.expect(200);
     assert_eq!(find_cell(&a, &bm)["significant_harm"], true);
     // declare a scope that excludes the harmed benchmark
@@ -576,10 +570,8 @@ async fn invalidation_causes_are_validated_persisted_and_reported_per_cell() {
                 if let Some(v) = value { body["cause"] = json!(v); }
                 let response = env.post(url, body.clone()).await;
                 assert_error(&response, 400);
-                if shape() == Shape::Framework {
-                    assert_eq!(response.body["code"], code);
-                    assert_eq!(env.tool_ok("invalidate_runs", body.clone()).await, response.body);
-                }
+                assert_eq!(response.body["code"], code);
+                assert_eq!(env.tool_ok("invalidate_runs", body.clone()).await, response.body);
             }
             let runs = env.get(&format!("/api/v1/runs?fields=all&benchmark_id={bm}")).await.expect(200);
             let refused = find(&runs["runs"], "run_id", &id).unwrap();
@@ -664,7 +656,7 @@ async fn unpowered_loss_and_needs_runs_cell_do_not_imply_v2_rejection() {
     assert_eq!(find_cell(&advice, &sparse)["verdict"], "NEEDS_RUNS");
     assert_eq!(advice["pooled"]["k"], 1);
     assert_eq!(advice["pooled"]["verdict"], "REJECT");
-    assert_eq!(advice["implied_status"], if shape() == Shape::Legacy { "rejected" } else { "testing" });
+    assert_eq!(advice["implied_status"], "testing");
 }
 
 #[tokio::test]
@@ -687,10 +679,6 @@ async fn validity_gates_and_mechanisms_control_cell_eligibility() {
         }
     }
     let a = env.get(&advice).await.expect(200);
-    if shape() == Shape::Legacy {
-        assert_eq!(a["implied_status"], "rejected");
-        return;
-    }
     assert_eq!(a["pooled"]["k"], 0);
     assert!(a["cells"].as_array().unwrap().iter().all(|c| c["verdict"] == "ungated"));
     let change = json!({"theory_id":tid,"name":name,"status":"rejected","status_log":{"author":"t",
@@ -758,10 +746,6 @@ async fn ungated_cell_reports_pre_gate_counts_and_the_gate_that_counts_it() {
     let url = format!("/api/v1/theories/{tid}/rule-advice");
     let advice = env.get(&url).await.expect(200);
     let cell = find_cell(&advice, &bm);
-    if shape() == Shape::Legacy {
-        assert!(cell.get("ungated_reason").is_none());
-        return;
-    }
     assert_eq!(cell["verdict"], "ungated", "{advice}");
     assert_eq!((cell["n_control"].as_u64(), cell["n_treatment"].as_u64()), (Some(0), Some(0)));
     assert_eq!((cell["n_control_ungated"].as_u64(), cell["n_treatment_ungated"].as_u64()), (Some(2), Some(2)), "{cell}");
@@ -796,12 +780,10 @@ async fn cutoff_preserves_the_full_historical_control_baseline() {
             "model":"gemini-test","theory_id":(arm != "CONTROL").then_some(&tid),
             "outcomes":pass_outcomes(2,10)})).await.expect(201);
     }
-    if shape() == Shape::Framework {
-        for wave in ["prior", "launch"] {
-            env.post("/api/v1/gates", json!({"gate_id":format!("{bm}-{wave}"),"benchmark_id":bm,
-                "wave":wave,"kind":"smoke","passed":true,"reason":"fixture","run_ids":[],
-                "evidence_path":"test"})).await.expect(201);
-        }
+    for wave in ["prior", "launch"] {
+        env.post("/api/v1/gates", json!({"gate_id":format!("{bm}-{wave}"),"benchmark_id":bm,
+            "wave":wave,"kind":"smoke","passed":true,"reason":"fixture","run_ids":[],
+            "evidence_path":"test"})).await.expect(201);
     }
     let url = format!("/api/v1/theories/{tid}/rule-advice");
     let db = env.fixture_db();
@@ -811,23 +793,17 @@ async fn cutoff_preserves_the_full_historical_control_baseline() {
     let advice = env.get(&url).await.expect(200);
     let cell = find_cell(&advice, &bm);
     assert_eq!(cell["n_treatment"], 1);
-    if shape() == Shape::Framework {
-        assert_eq!(cell["n_control"], 1);
-        assert_eq!(cell["interleaved"], true);
-    } else {
-        assert_eq!(cell["n_control"], 2);
-    }
+    assert_eq!(cell["n_control"], 1);
+    assert_eq!(cell["interleaved"], true);
     if let Some(db) = db {
         db.execute("UPDATE runs SET created_at = '2026-12-07T23:59:59Z' WHERE run_id = ?", &[treatment.as_str().into()]).unwrap();
         let advice = env.get(&url).await.expect(200);
         let cell = find_cell(&advice, &bm);
         assert_eq!(cell["n_treatment"], 1);
         assert_eq!(cell["n_control"], 2);
-        if shape() == Shape::Framework {
-            assert_eq!(cell["interleaved"], "legacy-reused");
-            assert!(advice["flags"].as_array().unwrap().contains(&json!(format!("{bm}/gemini: reused-control"))));
-            assert_eq!(advice["no_interleaved_control"], json!([]));
-        }
+        assert_eq!(cell["interleaved"], "legacy-reused");
+        assert!(advice["flags"].as_array().unwrap().contains(&json!(format!("{bm}/gemini: reused-control"))));
+        assert_eq!(advice["no_interleaved_control"], json!([]));
     }
 }
 
@@ -846,11 +822,6 @@ async fn different_wave_requires_an_explicit_launch_pair_on_v2() {
     env.post("/api/v1/runs", post(&excluded, None)).await.expect(201);
     let url = format!("/api/v1/theories/{tid}/rule-advice");
     let a = env.get(&url).await.expect(200);
-    if shape() == Shape::Legacy {
-        assert_eq!(a["cells"][0]["n_treatment"], 1);
-        assert!(a.get("no_interleaved_control").is_none());
-        return;
-    }
     assert_eq!(a["cells"], json!([]));
     assert_eq!(a["pooled"]["k"], 0);
     let note = &a["no_interleaved_control"][0];
@@ -884,15 +855,9 @@ async fn instrument_and_subset_split_cells_before_scope_and_pooling() {
                 let run = env.post("/api/v1/runs", json!({"benchmark_id":bm,"run_id":format!("{bm}-{index}-{arm}-{i}"),
                     "wave":"trial","arm":arm,"theory_id":(arm != "CONTROL").then_some(&tid),"model":"gemini-test","tags":tags,
                     "outcomes":pass_outcomes(if arm == "CONTROL" {2+i%2} else {8+i%2}, 10)})).await.expect(201);
-                if shape() == Shape::Framework { assert_eq!(run["tags"], tags); }
+                assert_eq!(run["tags"], tags);
             }
         }
-    }
-    if shape() == Shape::Legacy {
-        let a = env.get(&advice).await.expect(200);
-        assert_eq!(a["cells"].as_array().unwrap().len(), 1);
-        assert_eq!(a["cells"][0]["n_treatment"], 12);
-        return;
     }
     for index in 0..3 {
         env.tool_ok("record_gate", json!({"gate_id":format!("{bm}-{index}"),"benchmark_id":bm,"wave":"trial",
@@ -940,11 +905,6 @@ async fn run_stage_round_trips_and_smoke_obeys_theory_preregistration() {
         assert_eq!(saved["tags"],tags);
     }
     let a = env.get(&advice).await.expect(200);
-    if shape() == Shape::Legacy {
-        assert_eq!(a["cells"][0]["n_treatment"],2);
-        assert_eq!(a["cells"][0]["n_control"],2);
-        return;
-    }
     for stage in [json!("other"),json!(null),json!(123)] {
         let refusal = env.post("/api/v1/runs",run("bad",&tid,json!({"stage":stage}))).await.expect(200);
         assert_eq!(refusal["ok"],false);
@@ -966,10 +926,6 @@ async fn run_stage_round_trips_and_smoke_obeys_theory_preregistration() {
 async fn status_guard_reports_loss_of_the_last_backing_cell() {
     let env = Env::start().await;
     let path = "/api/v1/health/status-guard";
-    if shape() == Shape::Legacy {
-        env.get(path).await.expect(404);
-        return;
-    }
     let bm = uniq("guard");
     mk_bench(&env, &bm, json!({})).await;
     let name = uniq("theory");
@@ -997,10 +953,6 @@ async fn owner_on_creation_and_reassignment() {
     let name = uniq("owner");
     let path = "/api/v1/theories";
     let missing = env.post(path, json!({"name":name})).await;
-    if shape() == Shape::Legacy {
-        missing.expect(201);
-        return;
-    }
     assert_eq!(missing.expect(200), json!({"ok":false,"applied":false,"code":"owner_required",
         "reason":"owner_question_id is required","details":{"field":"owner_question_id"}}));
     let new = env.post(path, json!({"name":name,"owner_question_id":"Q1"})).await.expect(201);
@@ -1026,11 +978,6 @@ async fn run_question_is_checked_on_both_transports_and_only_accounts_for_ok_run
     body["tags"] = json!({"question":"Q99999999"});
     let unknown = env.tool("record_run", body.clone()).await;
     assert!(!unknown.is_error);
-    if shape() == Shape::Legacy {
-        missing.expect(201);
-        assert!(unknown.structured["run_id"].is_string());
-        return;
-    }
     for (result, code) in [(missing.expect(200), "question_required"), (unknown.structured, "unknown_question")] {
         assert_eq!(result["ok"], false);
         assert_eq!(result["applied"], false);
