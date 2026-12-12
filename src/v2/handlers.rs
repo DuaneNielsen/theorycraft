@@ -529,8 +529,51 @@ sync_handler!(write ConfigureQuestion, "configure_question", "Question owner onl
     |s, c, i| s.configure_question(&i.question_id, i.req, c));
 sync_handler!(ListTheories, "list_theories", "List all theories with coverage and log counts.", OK, ListTheoriesIn,
     |s, i| s.list_theories_by_owner(i.status.as_deref(), i.owner.as_deref()));
-async_handler!(write SubmitTheory, "submit_theory", "Submit a theory against a question (its first link); anyone may. The caller is recorded as its submitter. An existing theory_id is refused with already_exists, a missing question with unknown_question.", CREATED, SubmitTheoryReq,
-    |s, c, i| s.submit_theory_as(i, c));
+/// Submits a new testing-only theory against a question. A runner token (allow-owned) may submit a theory only
+/// against a question its minter owns (else `RUNNER_TOKEN_FORBIDDEN`, 403); overwrite=true and any status other than
+/// "testing" are refused. JWT and local callers are unchanged.
+pub struct SubmitTheory(pub Shared);
+impl Handler for SubmitTheory {
+    type Input = SubmitTheoryReq;
+    type Output = Value;
+    const NAME: &'static str = "submit_theory";
+    const DESCRIPTION: &'static str = "Submit a new theory (status 'testing', overwrite=false) against a question (its first link). The caller is recorded as its submitter. A runner token may submit only against a question its minter owns (else RUNNER_TOKEN_FORBIDDEN). An existing theory_id is refused with already_exists, a missing question with unknown_question, and overwrite=true or any status other than 'testing' is refused.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
+    const REQUIRES_AUTH: bool = true;
+    fn rest_status(&self, out: &Value) -> StatusCode {
+        if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::CREATED }
+    }
+    async fn call(&self, ctx: &RequestContext, input: SubmitTheoryReq) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let p = ctx.principal();
+        let caller = p.authenticated.then(|| p.subject.clone());
+        let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+        let named = signed_in_name(ctx);
+        remember_caller(&svc, named);
+        if let Some(minter) = &token_minter {
+            let qid = crate::db::normalize_id_case(input.question_id.trim(), "Q");
+            let owner = svc.db.question_owner(&qid).map_err(AppError::internal)?.flatten();
+            if owner.as_deref() != Some(minter.as_str()) {
+                return Err(runner_submit_theory_refusal(minter, &qid));
+            }
+        }
+        lift(svc.submit_theory_as(input, caller.as_deref()).await)
+    }
+}
+
+/// The `RUNNER_TOKEN_FORBIDDEN` refusal for a runner token's `submit_theory` on a question its minter does not own.
+fn runner_submit_theory_refusal(minter: &str, question_id: &str) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
+        format!(
+            "submit_theory is refused for an API token on question {question_id}: a runner token submits theories \
+             only against a question its minter ({minter}) owns; call submit_theory signed in as the user instead."
+        ),
+    )
+    .with_details(json!({"tool": "submit_theory", "question_id": question_id, "minter": minter}))
+    .with_http_status(StatusCode::FORBIDDEN)
+}
 async_handler!(write CreateTheory, "create_theory", "Create or update a theory; status changes are checked by the status rule.", CREATED, CreateTheoryReq,
     |s, c, i| s.create_theory_as(i, c));
 sync_handler!(write SetTheoryBenchmarks, "set_theory_benchmarks", "Deprecated no-op: a theory's benchmarks are its questions' benchmark_ids. Returns the derived relevance; link benchmarks on the question instead.", OK, TheoryOf<SetTheoryBenchmarksReq>,
@@ -744,8 +787,8 @@ pub const RUNNER_WRITES: &[&str] =
 /// The writes a runner token may make on its minter's own work only (allow-owned):
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the
 /// target (`RecordGate` / `RescoreRun`: the benchmark or a question linking it; `AttachTheoryLog`: the theory's
-/// submitter or an owner of a question owning/linking it).
-pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run", "attach_theory_log"];
+/// submitter or an owner of a question owning/linking it; `SubmitTheory`: the target question).
+pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run", "attach_theory_log", "submit_theory"];
 
 /// The framework's token management writes (`auth.api_tokens`); the framework itself refuses them for a token caller.
 pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];

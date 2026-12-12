@@ -60,7 +60,6 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
     ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
     ("POST", "/api/v1/theories", "create_theory"),
-    ("POST", "/api/v1/theories/submit", "submit_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
 ];
 
@@ -79,7 +78,6 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("create_question", json!({"question_id": "Q9", "title": "By token"})),
         ("set_question_links", json!({"question_id": "Q1", "benchmark_ids": ["bm"]})),
         ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
-        ("submit_theory", json!({"theory_id": "TH-9", "name": "By token", "question_id": "Q1"})),
         ("set_theory_benchmarks", json!({"theory_id": "TH-1", "benchmark_ids": ["bm"]})),
     ]
 }
@@ -476,6 +474,45 @@ async fn a_runner_token_records_gates_only_on_its_minters_work() {
         assert!(st == 200 || st == 403, "{th}: {st} {b}");
         assert_runner_refusal("attach_theory_log", &error_of(&b));
     }
+
+    // submit_theory follows the same allow-owned rule (new testing-only theories on minter's own question).
+    let created = applied_rest(
+        "submit_theory (owned question, REST)",
+        rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-NEW", "name": "Stacked arm", "question_id": "Q1", "status": "testing"})), &h).await,
+    );
+    assert_eq!((created["theory_id"].as_str(), created["status"].as_str()), (Some("TH-NEW"), Some("testing")), "{created}");
+    let (st, b) = mcp_call(&w.s, "submit_theory", json!({"theory_id": "TH-NEW-MCP", "name": "Stacked MCP", "question_id": "Q1"}), &w.token).await;
+    applied("submit_theory (owned question, MCP)", st, &b);
+
+    // Refusal 1: existing theory_id -> already_exists (REST + MCP).
+    let (st, b) = rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-1", "name": "Dup", "question_id": "Q1"})), &h).await;
+    assert_eq!((st, b["ok"].clone(), b["code"].clone()), (200, json!(false), json!("already_exists")), "{b}");
+    let (st, b) = mcp_call(&w.s, "submit_theory", json!({"theory_id": "TH-1", "name": "Dup", "question_id": "Q1"}), &w.token).await;
+    assert_eq!((st, b["result"]["structuredContent"]["ok"].clone(), b["result"]["structuredContent"]["code"].clone()), (200, json!(false), json!("already_exists")), "{b}");
+
+    // Refusal 2: status other than 'testing' -> refused (REST + MCP).
+    for bad_status in ["accepted", "rejected", "retired"] {
+        let (st, b) = rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-BAD-ST", "name": "Bad status", "question_id": "Q1", "status": bad_status})), &h).await;
+        assert_eq!((st, b["ok"].clone()), (200, json!(false)), "{bad_status}: {b}");
+        let (st, b) = mcp_call(&w.s, "submit_theory", json!({"theory_id": "TH-BAD-ST", "name": "Bad status", "question_id": "Q1", "status": bad_status}), &w.token).await;
+        assert_eq!((st, b["result"]["structuredContent"]["ok"].clone()), (200, json!(false)), "{bad_status}: {b}");
+    }
+
+    // Refusal 3: someone else's question (or unknown question) -> 403 RUNNER_TOKEN_FORBIDDEN (REST + MCP).
+    for qid in ["Q-BOB", "Q-UNKNOWN"] {
+        let (st, b) = rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-OTHER-Q", "name": "Other Q", "question_id": qid})), &h).await;
+        assert_eq!(st, 403, "{qid}: {b}");
+        assert_runner_refusal("submit_theory", &b["error"]);
+        let (st, b) = mcp_call(&w.s, "submit_theory", json!({"theory_id": "TH-OTHER-Q", "name": "Other Q", "question_id": qid}), &w.token).await;
+        assert!(st == 200 || st == 403, "{qid}: {st} {b}");
+        assert_runner_refusal("submit_theory", &error_of(&b));
+    }
+
+    // Refusal 4: overwrite=true -> refused (REST + MCP).
+    let (st, b) = rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-NEW", "name": "Overwrite", "question_id": "Q1", "overwrite": true})), &h).await;
+    assert_eq!((st, b["ok"].clone()), (200, json!(false)), "{b}");
+    let (st, b) = mcp_call(&w.s, "submit_theory", json!({"theory_id": "TH-NEW", "name": "Overwrite", "question_id": "Q1", "overwrite": true}), &w.token).await;
+    assert_eq!((st, b["result"]["structuredContent"]["ok"].clone()), (200, json!(false)), "{b}");
     w.s.stop().await;
 }
 

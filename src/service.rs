@@ -2590,6 +2590,18 @@ impl LedgerService {
     /// `create_theory` but never updates: an existing id is refused with already_exists, a missing question with
     /// unknown_question. Authenticated, the caller is recorded as its submitter.
     pub async fn submit_theory_as(&self, req: SubmitTheoryReq, caller: Option<&str>) -> LedgerResult<Value> {
+        if req.overwrite == Some(true) {
+            return Err(LedgerError::BadRequest(
+                "submit_theory does not allow overwrite=true; a theory can only be created once".into(),
+            ));
+        }
+        if let Some(st) = req.status.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            && !st.eq_ignore_ascii_case("testing")
+        {
+            return Err(LedgerError::BadRequest(format!(
+                "submit_theory only accepts status 'testing', not '{st}'"
+            )));
+        }
         let qid = crate::db::normalize_id_case(req.question_id.trim(), "Q");
         if qid.is_empty() {
             return Err(LedgerError::BadRequest("question_id is required".into()));
