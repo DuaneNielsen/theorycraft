@@ -573,6 +573,12 @@ pub struct SubmitTheoryReq {
     pub reference_url: String,
     #[serde(default)]
     pub reference_citation: String,
+    /// Only "testing" (or omitted) is allowed on submit_theory; any other status is refused.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Overwriting an existing theory is never allowed on submit_theory; overwrite=true is refused.
+    #[serde(default)]
+    pub overwrite: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
