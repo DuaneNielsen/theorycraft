@@ -73,6 +73,7 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("register_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
         ("set_official_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
         ("set_delta_min", json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative"})),
+        ("set_inference_engine", json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"})),
         ("certify_run", json!({"run_id": "t1", "note": "by token"})),
         ("invalidate_runs", json!({"run_ids": ["t1"], "reason": "token", "cause": "infra_failure"})),
         ("create_question", json!({"question_id": "Q9", "title": "By token"})),
