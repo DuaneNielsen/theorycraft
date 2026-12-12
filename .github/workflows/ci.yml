@@ -1,0 +1,151 @@
+name: CI
+
+# The same jobs as wild-west's projects/oss-submodules/ci/theorycraft.gitlab-ci.yml. The job names are the required
+# status checks on main: renaming one means updating branch protection in the same change.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cargo-test:
+    name: cargo-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: rustup override set stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cargo-test
+      - name: cargo test
+        run: cargo test --locked
+
+  # The server in-process: the wire suite, ledger_integration and the v2_* suites. emcp-testkit needs one process per
+  # test, so these run under nextest.
+  nextest-sqlite:
+    name: nextest-sqlite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: rustup override set stable
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nextest
+      - name: nextest on SQLite
+        run: >-
+          cargo nextest run --locked --no-fail-fast
+          --test wire --test ledger_integration --test v2_protocol --test v2_auth --test v2_mcp_read_tools
+          --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code
+
+  # The same suites on PostgreSQL 16 (docs/postgres.md). The pg profile's fixture uses this service, not podman, because
+  # THEORYCRAFT_TEST_PG_URL is set.
+  nextest-pg:
+    name: nextest-pg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      THEORYCRAFT_TEST_PG_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: rustup override set stable
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nextest
+      - name: Raise max_connections to 500 (as the podman fixture does)
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c 'ALTER SYSTEM SET max_connections = 500'
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 60); do
+            docker exec ${{ job.services.postgres.id }} pg_isready -U postgres -h 127.0.0.1 && break
+            sleep 1
+          done
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -h 127.0.0.1 -Atc 'SHOW max_connections; SHOW lc_collate'
+      - name: Ledger suites on PostgreSQL
+        run: >-
+          cargo nextest run --locked --profile pg --lib --bins
+          --test ledger_integration --test concurrent_writers --test multi_user_leaderboard --test multi_user_migration
+          --test multi_user_ownership --test multi_user_submission --test model_scope --test runs_paging
+          --test multi_user_names --test run_code_required --test backfill_run_code
+      - name: Server suites on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo nextest run --locked --profile pg
+          --test wire --test v2_protocol --test v2_auth --test v2_mcp_read_tools --test v2_pooled_lift
+          --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code
+
+  node:
+    name: node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Viewer and scorer tests
+        run: node --test 'tests/*.cjs'
+
+  python:
+    name: python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Runner client tests
+        run: python -m unittest -v tests/test_ledger_client.py

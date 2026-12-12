@@ -8,6 +8,10 @@ shared or live database: the container is private to the run and removed with it
 The database cluster is initialised with the C locale so text sorts by byte, as SQLite's BINARY collation does (the
 ledger's ORDER BY on ids and ISO-8601 timestamps relies on it; see docs/postgres.md).
 THEORYCRAFT_PG_IMAGE and THEORYCRAFT_PG_LOCALE override the image and the locale.
+
+THEORYCRAFT_TEST_PG_URL, when set, is the admin URL of a PostgreSQL server that already runs for this run alone (a CI
+service container, initialised with the C locale): the script then starts no container and only hands that URL to the
+tests. Never point it at a shared or live database: the suites create and drop databases and schemas on it.
 """
 import os
 from pathlib import Path
@@ -34,7 +38,21 @@ def nextest_pid():
     return pid
 
 
+def hand_over(url, directory):
+    """Write the admin URL to a 0600 file and point the tests at it through NEXTEST_ENV."""
+    config = directory / "url"
+    config.write_text(url)
+    config.chmod(0o600)
+    with open(os.environ["NEXTEST_ENV"], "a") as out:
+        out.write(f"EMCP_TEST_PG_FILE={config}\n")
+        out.write("THEORYCRAFT_TEST_BACKEND=postgres\n")
+
+
 def postgres_setup():
+    external = os.environ.get("THEORYCRAFT_TEST_PG_URL")
+    if external:
+        hand_over(external, Path(tempfile.mkdtemp(prefix="theorycraft-nextest-pg-")))
+        return
     owner = os.pidfd_open(nextest_pid())
     directory = Path(tempfile.mkdtemp(prefix="theorycraft-nextest-pg-"))
     password = secrets.token_hex(24)
@@ -56,12 +74,7 @@ def postgres_setup():
         else:
             raise RuntimeError("PostgreSQL readiness query timed out")
         addr = subprocess.check_output(["podman", "port", container, "5432/tcp"], text=True).strip()
-        config = directory / "url"
-        config.write_text(f"postgresql://postgres:{password}@{addr}/postgres")
-        config.chmod(0o600)
-        with open(os.environ["NEXTEST_ENV"], "a") as out:
-            out.write(f"EMCP_TEST_PG_FILE={config}\n")
-            out.write("THEORYCRAFT_TEST_BACKEND=postgres\n")
+        hand_over(f"postgresql://postgres:{password}@{addr}/postgres", directory)
         subprocess.Popen([sys.executable, __file__, str(owner), container, str(directory)], pass_fds=(owner,),
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
