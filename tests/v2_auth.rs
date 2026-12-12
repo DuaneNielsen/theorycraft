@@ -72,6 +72,7 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/runs/submit", "submit_run"),
     ("POST", "/api/v1/runs/r1/certify", "certify_run"),
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
+    ("POST", "/api/v1/runs/r1/rescore", "rescore_run"),
     ("POST", "/api/v1/runs/r1/outcomes", "append_run_outcomes"),
     ("PATCH", "/api/v1/runs/r1/complete", "complete_run"),
     ("PATCH", "/api/v1/runs/r1/status", "update_run_status"),
@@ -88,7 +89,7 @@ const WRITES: &[(&str, &str, &str)] = &[
 /// The MCP tools among the writes (the rest are REST-only).
 const WRITE_TOOLS: &[&str] = &[
     "create_benchmark", "set_benchmark_status", "create_benchmark_version", "register_scorer", "set_official_scorer",
-    "set_delta_min", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "append_run_outcomes", "complete_run",
+    "set_delta_min", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run",
     "create_question", "set_question_links", "configure_question", "submit_theory", "set_theory_benchmarks", "attach_theory_log",
 ];
 

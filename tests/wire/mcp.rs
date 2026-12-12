@@ -58,6 +58,8 @@ async fn tools_list_names_and_schemas() {
     want.push("compare_benchmarks");
     // delta_min over MCP for a signed-in owner
     want.push("set_delta_min");
+    // in-place run rescoring with preserved history
+    want.push("rescore_run");
     want.sort();
     assert_eq!(names, want);
     for t in tools {

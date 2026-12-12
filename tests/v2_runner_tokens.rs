@@ -445,6 +445,23 @@ async fn a_runner_token_records_gates_only_on_its_minters_work() {
         assert_eq!(st, 403, "{name}: {b}");
         assert_runner_refusal(name, &b["error"]);
     }
+
+    // rescore_run follows the same allow-owned rule as record_gate on REST and MCP.
+    applied_rest("record_run (bm-linked)", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c-linked", "benchmark_id": "bm-linked",
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "wave": "w1", "outcomes": outcomes(), "code_ref": code()})), &h).await);
+    applied_rest("record_run (bm-bob)", rest.call("POST", "/api/v1/runs", Some(&json!({"tags": {"question": "Q1"}, "run_id": "c-bob", "benchmark_id": "bm-bob",
+        "arm": "CONTROL", "model": "gemini-x", "status": "ok", "wave": "w1", "outcomes": outcomes(), "code_ref": code()})), &[("authorization", bob_pat.as_str())]).await);
+    let rescore_body = json!({"outcomes": outcomes(), "scorer_revision": "pool-v4", "reason": "pool grew"});
+    applied_rest("rescore_run (owned bm, REST)", rest.call("POST", "/api/v1/runs/c1/rescore", Some(&rescore_body), &h).await);
+    applied_rest("rescore_run (question-linked, REST)", rest.call("POST", "/api/v1/runs/c-linked/rescore", Some(&rescore_body), &h).await);
+    let (st, b) = mcp_call(&w.s, "rescore_run", json!({"run_id": "c1", "outcomes": outcomes(), "scorer_revision": "pool-v5", "reason": "mcp rescore"}), &w.token).await;
+    applied("rescore_run (owned bm, MCP)", st, &b);
+    let (st, b) = rest.call("POST", "/api/v1/runs/c-bob/rescore", Some(&rescore_body), &h).await;
+    assert_eq!(st, 403, "rescore_run on bob's bm: {b}");
+    assert_runner_refusal("rescore_run", &b["error"]);
+    let (st, b) = mcp_call(&w.s, "rescore_run", json!({"run_id": "c-bob", "outcomes": outcomes(), "scorer_revision": "pool-v4", "reason": "nope"}), &w.token).await;
+    assert!(st == 200 || st == 403, "{st} {b}");
+    assert_runner_refusal("rescore_run", &error_of(&b));
     w.s.stop().await;
 }
 

@@ -258,5 +258,33 @@ class ListRunsTest(unittest.TestCase):
         self.assertTrue(all("fields=all" in p for _, p, _ in self.stub.seen))
 
 
+class RescoreRunTest(unittest.TestCase):
+    """POST /api/v1/runs/{run_id}/rescore sends outcomes, scorer_revision, reason and opt-in flags."""
+
+    def setUp(self) -> None:
+        self.stub = Stub()
+        self.addCleanup(self.stub.close)
+
+    def test_rescore_run_sends_payload_and_flags(self) -> None:
+        c = elc.LedgerClient(self.stub.url, token="tok")
+        outcomes = [{"item_id": "th-1", "status": "passed"}, {"item_id": "th-2", "status": "failed"}]
+        out = c.rescore_run(
+            "run/1@pool-v3",
+            outcomes,
+            scorer_revision="pool-v4",
+            reason="pool grew",
+            restore_valid=True,
+            align_benchmark_rev=True,
+        )
+        self.assertEqual(out["echo"]["outcomes"], outcomes)
+        self.assertEqual(out["echo"]["scorer_revision"], "pool-v4")
+        self.assertEqual(out["echo"]["reason"], "pool grew")
+        self.assertEqual(out["echo"]["restore_valid"], True)
+        self.assertEqual(out["echo"]["align_benchmark_rev"], True)
+        method, path, _ = self.stub.seen[-1]
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, "/api/v1/runs/run%2F1%40pool-v3/rescore")
+
+
 if __name__ == "__main__":
     unittest.main()

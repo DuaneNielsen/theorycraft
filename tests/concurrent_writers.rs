@@ -72,6 +72,7 @@ fn run(id: &str) -> RunRecord {
         completed_at: None,
         submitted_by: None,
         submitted_by_name: None,
+        scorer_revision: None,
     }
 }
 
