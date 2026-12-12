@@ -135,6 +135,10 @@ cargo nextest run --profile pg --test wire --test v2_protocol --test v2_auth --t
 pre-question-owned-benchmarks ledger file with retired rows, opens it with today's code, runs `emcp-ledger-v2 db copy` into a private
 database in the container and checks every table's rows and checksum, `theory_benchmarks_retired` included.
 
+In CI (`.github/workflows/ci.yml`) PostgreSQL runs as a `postgres:16` service container instead of podman: the job sets
+`THEORYCRAFT_TEST_PG_URL` to its admin URL and the fixture hands that URL to the tests without starting a container. The
+service is initialised with the C locale and `max_connections=500`, as the podman container is.
+
 `tests/support/backend.rs` picks the backend. Tests that build or upgrade a pre-journal SQLite ledger file stay on SQLite on
 both runs (`pre_cause_database_migrates_and_reads_invalid_as_unspecified`, `retired_theory_benchmarks_table_is_kept_unread`,
 `the_retired_table_migration_leaves_an_existing_sqlite_table_alone`,
