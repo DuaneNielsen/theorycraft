@@ -189,6 +189,43 @@ async fn delta_min_relative_mode_note_and_resolution() {
     assert_eq!(find(&l["benchmarks"], "benchmark_id", &b2).unwrap()["delta_min_mode"], "relative");
 }
 
+/// set_delta_min over MCP is the PATCH .../delta-min handler: the same answers, refusals and stored setting.
+#[tokio::test]
+async fn delta_min_over_mcp_answers_as_rest() {
+    let env = Env::start().await;
+    let bm = uniq("bm");
+    mk_bench(&env, &bm, json!({})).await;
+    let url = format!("/api/v1/benchmarks/{bm}/delta-min");
+    let bench = |l: Value| find(&l["benchmarks"], "benchmark_id", &bm).unwrap().clone();
+    let body = json!({"delta_min": 0.2, "mode": "relative", "note": "restated on the new version"});
+    let mut args = body.clone();
+    args["benchmark_id"] = json!(bm);
+    let over_mcp = env.tool_ok("set_delta_min", args).await;
+    let stored_mcp = bench(env.get("/api/v1/benchmarks").await.expect(200));
+    let over_rest = env.patch(&url, body).await.expect(200);
+    assert_eq!(over_mcp, over_rest);
+    assert_eq!((over_mcp["delta_min"].clone(), over_mcp["mode"].clone()), (json!(0.2), json!("relative")), "{over_mcp}");
+    let stored_rest = bench(env.get("/api/v1/benchmarks").await.expect(200));
+    for k in ["delta_min", "delta_min_mode", "delta_min_note"] {
+        assert_eq!(stored_mcp[k], stored_rest[k], "{k}");
+    }
+    // the same refusals, as data on both surfaces
+    for (bad, needle) in [(json!({"delta_min": -1}), "delta_min must be a finite number >= 0"), (json!({"delta_min": 0.1, "mode": "percent"}), "mode must be"),
+        (json!({"delta_min": 50.0, "mode": "relative"}), "fraction")] {
+        let rest = env.patch(&url, bad.clone()).await;
+        assert_error_contains(&rest, 400, needle);
+        let mut a = bad;
+        a["benchmark_id"] = json!(bm);
+        let r = env.tool("set_delta_min", a).await;
+        assert_tool_error(&r, needle);
+        assert_eq!(r.structured, rest.body, "MCP and REST refuse alike");
+    }
+    // null clears it
+    let r = env.tool_ok("set_delta_min", json!({"benchmark_id": bm, "delta_min": null})).await;
+    assert!(r["delta_min"].is_null(), "{r}");
+    assert!(bench(env.get("/api/v1/benchmarks").await.expect(200))["delta_min"].is_null());
+}
+
 // ---------------------------------------------------------------- rule advice
 
 #[tokio::test]

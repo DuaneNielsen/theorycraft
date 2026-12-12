@@ -370,7 +370,7 @@ sync_handler!(write SetInferenceEngine, "set_inference_engine", "Choose the engi
     |s, c, i| s.set_inference_engine_as(&i.benchmark_id, i.req, c));
 sync_handler!(write SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class.", OK, Bench<SetMeasurementClassReq>,
     |s, c, i| s.set_measurement_class_as(&i.benchmark_id, i.req, c));
-sync_handler!(write SetBenchmarkDeltaMin, "set_benchmark_delta_min", "Pre-register a benchmark's minimum practically significant effect (null clears it).", OK, Bench<SetDeltaMinReq>,
+sync_handler!(write SetBenchmarkDeltaMin, "set_delta_min", "Pre-register a benchmark's minimum practically significant effect: delta_min (null clears it), mode absolute (default, in the official scorer's unit) or relative (a fraction of each cell's CONTROL median, 0 < x < 10), and an optional note. Benchmark owner only (not_owner).", OK, Bench<SetDeltaMinReq>,
     |s, c, i| s.set_benchmark_delta_min_as(&i.benchmark_id, i.req, c));
 
 // ---- runs ----
@@ -532,10 +532,12 @@ impl Handler for OpenApi {
 /// Every mutating call is a `write` (`REQUIRES_AUTH`): with auth on (`auth.mode: optional`) an anonymous caller gets
 /// 401 and the protected-resource challenge on its REST route and MCP tool; reads, whoami, tools/list, SSE and the
 /// static UI stay open. With auth off the flag is a no-op.
+/// set_delta_min (PATCH .../delta-min) is a tool too: a signed-in MCP client re-stating delta_min after a benchmark
+/// version change has no other way to reach it; one handler, the same owner check, on both.
 /// REST-only by decision: the writes create_theory (submit_theory is the tool), update_run_status, set_run_evidence,
-/// set_measurement_class, set_control_type, set_benchmark_delta_min and set_inference_engine (benchmark settings corrected
+/// set_measurement_class, set_control_type and set_inference_engine (benchmark settings corrected
 /// from the viewer or a REST call, not part of an agent's research loop; create_benchmark already takes
-/// measurement_class, control_type and delta_min), and try_scorer (a scorer-author dev aid that runs a plugin
+/// measurement_class and control_type), and try_scorer (a scorer-author dev aid that runs a plugin
 /// subprocess on caller-supplied input; score_runs already previews a scorer over MCP). The events SSE stream stays a
 /// hand route.
 pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'static str>) {
@@ -553,7 +555,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(RegisterScorer(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/scorers")
         .both(ScoreRuns(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/score")
         .both(SetOfficialScorer(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/official-scorer")
-        .rest(SetBenchmarkDeltaMin(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/delta-min")
+        .both(SetBenchmarkDeltaMin(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/delta-min")
         .rest(SetMeasurementClass(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/class")
         .rest(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
         .rest(SetControlType(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/control-type")

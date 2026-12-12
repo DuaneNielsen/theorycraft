@@ -63,7 +63,7 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
-    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_benchmark_delta_min"),
+    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_delta_min"),
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
     ("PATCH", "/api/v1/benchmarks/bm/inference-engine", "set_inference_engine"),
     ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
@@ -88,7 +88,7 @@ const WRITES: &[(&str, &str, &str)] = &[
 /// The MCP tools among the writes (the rest are REST-only).
 const WRITE_TOOLS: &[&str] = &[
     "create_benchmark", "set_benchmark_status", "create_benchmark_version", "register_scorer", "set_official_scorer",
-    "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "append_run_outcomes", "complete_run",
+    "set_delta_min", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "append_run_outcomes", "complete_run",
     "create_question", "set_question_links", "configure_question", "submit_theory", "set_theory_benchmarks", "attach_theory_log",
 ];
 

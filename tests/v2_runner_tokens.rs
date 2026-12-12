@@ -50,7 +50,7 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
-    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_benchmark_delta_min"),
+    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_delta_min"),
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
     ("PATCH", "/api/v1/benchmarks/bm/inference-engine", "set_inference_engine"),
     ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
@@ -74,6 +74,7 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("create_benchmark_version", json!({"benchmark_id": "bm", "version": "v2", "reason": "token"})),
         ("register_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
         ("set_official_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
+        ("set_delta_min", json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative"})),
         ("certify_run", json!({"run_id": "t1", "note": "by token"})),
         ("invalidate_runs", json!({"run_ids": ["t1"], "reason": "token", "cause": "infra_failure"})),
         ("create_question", json!({"question_id": "Q9", "title": "By token"})),
@@ -532,4 +533,44 @@ async fn reads_name_owners_and_submitters_from_the_writers_token_claims() {
     let row = ranked["rankings"].as_array().unwrap().iter().find(|r| r["theory_id"] == "TH-1").unwrap_or_else(|| panic!("{ranked}"));
     assert_eq!(row["submitters"], json!([{"id": "user_alice", "name": "Alice Example"}]), "{row}");
     s.stop().await;
+}
+
+/// set_delta_min is a tool with the REST route's owner check: a signed-in non-owner is refused
+/// not_owner on both surfaces, the owner applies it over MCP, and the two surfaces answer alike.
+#[tokio::test]
+async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let (alice, bob) = (issuer.token("alice"), issuer.token("bob"));
+    let rest = w.s.rest();
+    let anon: [(&str, &str); 0] = [];
+    let body = json!({"delta_min": 0.2, "mode": "relative", "note": "20% over the control median"});
+    let mut args = body.clone();
+    args["benchmark_id"] = json!("bm");
+
+    // bob is signed in but does not own bm: the ledger's not_owner refusal, as data, on MCP and REST alike.
+    let (st, b) = mcp_call(&w.s, "set_delta_min", args.clone(), &bob).await;
+    assert_eq!(st, 200, "{b}");
+    let refused = b["result"]["structuredContent"].clone();
+    assert_eq!((refused["ok"].clone(), refused["code"].as_str()), (json!(false), Some("not_owner")), "{b}");
+    let (st, r) = rest.call("PATCH", "/api/v1/benchmarks/bm/delta-min", Some(&body), &[("authorization", bearer(&bob).as_str())]).await;
+    assert_eq!((st, r), (200, refused));
+    let (_, bm) = rest.call("GET", "/api/v1/benchmarks/bm", None, &anon).await;
+    assert!(bm["delta_min"].is_null(), "bob's call applied nothing: {bm}");
+
+    // alice owns it: applied over MCP, and the REST route answers the same body.
+    let (st, b) = mcp_call(&w.s, "set_delta_min", args, &alice).await;
+    let over_mcp = applied("set_delta_min", st, &b);
+    assert_eq!(over_mcp, json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "20% over the control median"}));
+    let (_, bm) = rest.call("GET", "/api/v1/benchmarks/bm", None, &anon).await;
+    assert_eq!((bm["delta_min"].clone(), bm["delta_min_mode"].clone()), (json!(0.2), json!("relative")), "{bm}");
+    let (st, r) = rest.call("PATCH", "/api/v1/benchmarks/bm/delta-min", Some(&body), &[("authorization", w.alice.as_str())]).await;
+    assert_eq!((st, r), (200, over_mcp));
+
+    // the validation refusals come from the same service function
+    let (st, b) = mcp_call(&w.s, "set_delta_min", json!({"benchmark_id": "bm", "delta_min": 50.0, "mode": "relative"}), &alice).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["result"]["structuredContent"]["code"], "DELTA_MIN_RELATIVE_RANGE", "{b}");
+    w.s.stop().await;
 }
