@@ -673,10 +673,11 @@ impl Handler for OpenApi {
 /// Every mutating call is a `write` (`REQUIRES_AUTH`): with auth on (`auth.mode: optional`) an anonymous caller gets
 /// 401 and the protected-resource challenge on its REST route and MCP tool; reads, whoami, tools/list, SSE and the
 /// static UI stay open. With auth off the flag is a no-op.
-/// set_delta_min (PATCH .../delta-min) is a tool too: a signed-in MCP client re-stating delta_min after a benchmark
-/// version change has no other way to reach it; one handler, the same owner check, on both.
+/// set_delta_min (PATCH .../delta-min) and set_inference_engine (PATCH .../inference-engine) are tools too: a
+/// signed-in owner MCP client needs them without pulling a raw token for REST; one handler, the same owner check,
+/// on both (never open to runner tokens).
 /// REST-only by decision: the writes create_theory (submit_theory is the tool), update_run_status, set_run_evidence,
-/// set_measurement_class, set_control_type and set_inference_engine (benchmark settings corrected
+/// set_measurement_class and set_control_type (benchmark settings corrected
 /// from the viewer or a REST call, not part of an agent's research loop; create_benchmark already takes
 /// measurement_class and control_type), and try_scorer (a scorer-author dev aid that runs a plugin
 /// subprocess on caller-supplied input; score_runs already previews a scorer over MCP). The events SSE stream stays a
@@ -698,7 +699,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(SetOfficialScorer(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/official-scorer")
         .both(SetBenchmarkDeltaMin(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/delta-min")
         .rest(SetMeasurementClass(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/class")
-        .rest(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
+        .both(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
         .rest(SetControlType(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/control-type")
         .both(GetControlsSummary(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/controls")
         .both(CompareBenchmarks(s()), Method::GET, "/api/v1/benchmarks/compare")

@@ -60,6 +60,8 @@ async fn tools_list_names_and_schemas() {
     want.push("set_delta_min");
     // in-place run rescoring with preserved history
     want.push("rescore_run");
+    // inference engine over MCP for a signed-in owner
+    want.push("set_inference_engine");
     want.sort();
     assert_eq!(names, want);
     for t in tools {
