@@ -539,8 +539,59 @@ async_handler!(CheckTheoryConfidence, "check_theory_confidence", "Check which of
     |s, i| s.check_theory_confidence(&i.theory_id, i.model.as_deref(), i.question_id.as_deref()));
 async_handler!(TheoryRuleAdvice, "theory_rule_advice", "Advice only: per (benchmark, model-family) cell verdicts, pooled Hedges-g, and the status the research status rule implies. Cells report attainable_ceiling, headroom and saturated. Saturated cells are excluded from the pool and REJECT/INCONCLUSIVE counts. Rejection requires two powered REJECT cells, a pooled REJECT with two powered contributors, or significant harm in two powered cells. Significant harm requires a mechanism log citing a cell run. Stage exclusions precede cell formation and appear under excluded_stage. Post-cutoff treatments without an interleaved control appear under no_interleaved_control. Historical reuse is flagged reused-control. Cells with invalid runs carry excluded_invalid; a cell whose treatment runs are all invalid is listed as VOIDED. A cell without a covering passed gate has verdict ungated, counts 0/0, and carries n_control_ungated and n_treatment_ungated (its runs before gating), ungated_reason (which gate is missing) and needed_gates (the record_gate scopes that would cover it).", OK, TheoryIdIn,
     |s, i| s.rule_advice(&i.theory_id));
-sync_handler!(write AttachTheoryLog, "attach_theory_log", "Attach a timestamped experiment log, autopsy, or decision to a theory.", CREATED, TheoryOf<AttachTheoryLogReq>,
-    |s, c, i| s.attach_theory_log_as(&i.theory_id, i.req, c));
+/// Attaches a theory log. A runner token (allow-owned) may attach one only on a theory its minter submitted or that
+/// belongs to / is linked by a question its minter owns (else `RUNNER_TOKEN_FORBIDDEN`, 403). JWT and local callers
+/// are unchanged.
+pub struct AttachTheoryLog(pub Shared);
+impl Handler for AttachTheoryLog {
+    type Input = TheoryOf<AttachTheoryLogReq>;
+    type Output = Value;
+    const NAME: &'static str = "attach_theory_log";
+    const DESCRIPTION: &'static str = "Attach a timestamped experiment log, autopsy, or decision to a theory. A runner token may attach a log only on a theory its minter submitted or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN).";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
+    const REQUIRES_AUTH: bool = true;
+    fn rest_status(&self, out: &Value) -> StatusCode {
+        if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::CREATED }
+    }
+    async fn call(&self, ctx: &RequestContext, input: TheoryOf<AttachTheoryLogReq>) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let p = ctx.principal();
+        let caller = p.authenticated.then(|| p.subject.clone());
+        let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+        let named = signed_in_name(ctx);
+        let r = tokio::task::spawn_blocking(move || -> Result<LedgerResult<Value>, AppError> {
+            remember_caller(&svc, named);
+            if let Some(minter) = &token_minter {
+                let owned = svc
+                    .db
+                    .owns_theory_or_linking_question(minter, input.theory_id.trim())
+                    .map_err(AppError::internal)?;
+                if !owned {
+                    return Err(runner_theory_log_refusal(minter, &input.theory_id));
+                }
+            }
+            Ok(svc.attach_theory_log_as(&input.theory_id, input.req, caller.as_deref()))
+        })
+        .await
+        .map_err(AppError::internal)??;
+        lift(r)
+    }
+}
+
+/// The `RUNNER_TOKEN_FORBIDDEN` refusal for a runner token's `attach_theory_log` on work its minter does not own.
+fn runner_theory_log_refusal(minter: &str, theory_id: &str) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
+        format!(
+            "attach_theory_log is refused for an API token on theory {theory_id}: a runner token attaches logs only \
+             on a theory its minter ({minter}) submitted or that a question its minter owns links; call \
+             attach_theory_log signed in as the user instead."
+        ),
+    )
+    .with_details(json!({"tool": "attach_theory_log", "theory_id": theory_id, "minter": minter}))
+    .with_http_status(StatusCode::FORBIDDEN)
+}
 async_handler!(GetTheoryResults, "get_theory_results", "Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model).", OK, TheoryModelIn,
     |s, i| s.get_theory_results(&i.theory_id, i.model.as_deref(), i.question_id.as_deref()));
 
@@ -692,8 +743,9 @@ pub const RUNNER_WRITES: &[&str] =
 
 /// The writes a runner token may make on its minter's own work only (allow-owned):
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the
-/// target (`RecordGate` / `RescoreRun`: the benchmark, or a question linking it).
-pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run"];
+/// target (`RecordGate` / `RescoreRun`: the benchmark or a question linking it; `AttachTheoryLog`: the theory's
+/// submitter or an owner of a question owning/linking it).
+pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run", "attach_theory_log"];
 
 /// The framework's token management writes (`auth.api_tokens`); the framework itself refuses them for a token caller.
 pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];

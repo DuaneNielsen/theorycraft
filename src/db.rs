@@ -1625,6 +1625,23 @@ impl LedgerDb {
         Ok(!hits.is_empty())
     }
 
+    /// Whether `subject` submitted the theory, owns its `owner_question_id`, or owns any question that links it
+    /// (a runner token's `attach_theory_log` scope). Unowned (legacy) rows grant nothing.
+    pub fn owns_theory_or_linking_question(&self, subject: &str, theory_id: &str) -> LedgerResult<bool> {
+        let hits: Vec<String> = self.all(
+            "SELECT theory_id FROM theories WHERE theory_id = ? AND submitted_by = ?
+             UNION
+             SELECT t.theory_id FROM theories t JOIN questions q ON q.question_id = t.owner_question_id
+             WHERE t.theory_id = ? AND q.owner = ?
+             UNION
+             SELECT qt.theory_id FROM question_theories qt JOIN questions q ON q.question_id = qt.question_id
+             WHERE qt.theory_id = ? AND q.owner = ?",
+            args![theory_id, subject, theory_id, subject, theory_id, subject],
+            |r| r.get(0),
+        )?;
+        Ok(!hits.is_empty())
+    }
+
     pub fn question_owner(&self, question_id: &str) -> LedgerResult<Option<Option<String>>> {
         self.one("SELECT owner FROM questions WHERE question_id = ?", args![question_id], |r| r.get(0))
     }

@@ -62,7 +62,6 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/theories", "create_theory"),
     ("POST", "/api/v1/theories/submit", "submit_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
-    ("POST", "/api/v1/theories/TH-1/logs", "attach_theory_log"),
 ];
 
 /// The refused writes that are MCP tools, with arguments that would apply for the benchmark's owner.
@@ -82,7 +81,6 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
         ("submit_theory", json!({"theory_id": "TH-9", "name": "By token", "question_id": "Q1"})),
         ("set_theory_benchmarks", json!({"theory_id": "TH-1", "benchmark_ids": ["bm"]})),
-        ("attach_theory_log", json!({"theory_id": "TH-1", "kind": "decision", "body": "by token"})),
     ]
 }
 
@@ -462,6 +460,22 @@ async fn a_runner_token_records_gates_only_on_its_minters_work() {
     let (st, b) = mcp_call(&w.s, "rescore_run", json!({"run_id": "c-bob", "outcomes": outcomes(), "scorer_revision": "pool-v4", "reason": "nope"}), &w.token).await;
     assert!(st == 200 || st == 403, "{st} {b}");
     assert_runner_refusal("rescore_run", &error_of(&b));
+
+    // attach_theory_log follows the same allow-owned rule on REST and MCP.
+    applied_rest("create_question (bob)", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q-BOB", "title": "Bob Q"})), &hb).await);
+    applied_rest("submit_theory (bob)", rest.call("POST", "/api/v1/theories/submit", Some(&json!({"theory_id": "TH-BOB", "name": "Bob theory", "question_id": "Q-BOB"})), &hb).await);
+    let log_body = json!({"kind": "note", "body": "wave write-up from runner"});
+    applied_rest("attach_theory_log (owned theory, REST)", rest.call("POST", "/api/v1/theories/TH-1/logs", Some(&log_body), &h).await);
+    let (st, b) = mcp_call(&w.s, "attach_theory_log", json!({"theory_id": "TH-1", "kind": "note", "body": "mcp write-up"}), &w.token).await;
+    applied("attach_theory_log (owned theory, MCP)", st, &b);
+    for th in ["TH-BOB", "TH-UNKNOWN"] {
+        let (st, b) = rest.call("POST", &format!("/api/v1/theories/{th}/logs"), Some(&log_body), &h).await;
+        assert_eq!(st, 403, "attach_theory_log on {th}: {b}");
+        assert_runner_refusal("attach_theory_log", &b["error"]);
+        let (st, b) = mcp_call(&w.s, "attach_theory_log", json!({"theory_id": th, "kind": "note", "body": "nope"}), &w.token).await;
+        assert!(st == 200 || st == 403, "{th}: {st} {b}");
+        assert_runner_refusal("attach_theory_log", &error_of(&b));
+    }
     w.s.stop().await;
 }
 
