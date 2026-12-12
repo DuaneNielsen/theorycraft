@@ -70,6 +70,65 @@ const run = (code) => vm.runInContext(code, ctx);
   run('state.lbCertifiedOnly = true');
   await ctx.renderQuestionsView();
   assert.ok(calls.includes('/api/v1/questions/Q1/pooled-lift?certified_only=true'), calls.join('\n'));
+
+  // A question whose sole benchmark uses a data_dependent official scorer (e.g. theories_extracted) renders its
+  // benchmark chip with normalized CONTROL progress (not 18500%), shows Opus 5.5 runs, and shows the server's lift.
+  const q4Ctx = vm.createContext({
+    URL,
+    URLSearchParams,
+    location: { href: 'https://theorycraft.test/' },
+    document: { addEventListener() {}, getElementById: (id) => (q4Els[id] ||= { id, innerHTML: '', textContent: '', value: '', querySelector: () => null, classList: { add() {}, remove() {}, toggle() {} } }), querySelectorAll: () => [] },
+    fetch: async (url, opts) => {
+      const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+      if (String(url).includes('/pooled-lift')) {
+        return json({
+          question_id: 'Q4',
+          scorer_id: 'theories_extracted',
+          benchmark_order: [{ benchmark_id: 'theory-yield-q4', control_median_hardest: 0.0977 }],
+          lead: 'TH-111',
+          theories: [
+            {
+              theory_id: 'TH-111', rank: 1,
+              pooled: { k: 1, delta: 0.65, se: 0.2, ci90: [0.32, 0.98], tau2: 0, i2_pct: 0, verdict: 'SIGNIFICANT_GAIN' },
+              has_powered_study: true, sort_score: 0.65, treatment_min: 0.1278, treatment_max: 0.2102, treatment_mid: 0.169,
+              studies: [{ benchmark_id: 'theory-yield-q4', model: 'claude-sonnet-5-5', delta: 0.65, variance: 0.04, n: 3, weight_pct: 100 }],
+            },
+            { theory_id: 'TH-117', rank: 2, pooled: null, has_powered_study: false, sort_score: -999, treatment_min: null, treatment_max: null, treatment_mid: -1, studies: [] },
+          ],
+        });
+      }
+      if (String(url).endsWith('/api/v1/benchmarks/theory-yield-q4/score')) {
+        const body = JSON.parse(opts.body);
+        if (body.model === 'claude-sonnet-5-5') {
+          return json({ control_n: 3, control_values: [180, 185, 195], control_median: 185, rankings: [
+            { theory_id: 'TH-111', treatment_values: [242, 350, 398], treatment_median: 350, n_treatment: 3, verdict: 'SIGNIFICANT_GAIN' },
+          ] });
+        }
+        if (body.model === 'claude-opus-5-5') {
+          return json({ control_n: 0, control_values: [], control_median: null, rankings: [
+            { theory_id: 'TH-117', treatment_values: [1064, 1122, 1227], treatment_median: 1122, n_treatment: 3, verdict: 'NEEDS_RUNS' },
+          ] });
+        }
+        return json({ control_n: 0, control_values: [], rankings: [] });
+      }
+      return json({});
+    },
+  });
+  const q4Els = {};
+  vm.runInContext(fs.readFileSync('ui/app.js', 'utf8'), q4Ctx);
+  q4Ctx.__state = {
+    benchmarks: [{ benchmark_id: 'theory-yield-q4', version: 'pool-v3', status: 'active', type: 'literature_discovery', official_scorer: 'theories_extracted', scorers: [{ scorer_id: 'theories_extracted' }] }],
+    theories: [{ theory_id: 'TH-111', name: 'Snowball', status: 'testing' }, { theory_id: 'TH-117', name: 'Opus', status: 'testing' }],
+    questions: [{ question_id: 'Q4', title: 'Lit Discovery', status: 'open', question: 'Lit?', benchmark_ids: ['theory-yield-q4'], theory_ids: ['TH-111', 'TH-117'] }],
+  };
+  vm.runInContext('state.benchmarks = __state.benchmarks; state.theories = __state.theories; state.questions = __state.questions; state.lbCertifiedOnly = false', q4Ctx);
+  await q4Ctx.renderQuestionsView();
+  const q4Html = q4Els['questions-list'].innerHTML;
+  assert.match(q4Html, /CONTROL 10%/, 'chip tooltip uses normalized control progress, not 18500%');
+  assert.ok(!/18500%/.test(q4Html), 'raw count is never multiplied by 100 as a percentage');
+  assert.match(q4Html, /<strong>\+0\.65<\/strong>/, 'TH-111 pooled lift renders');
+  assert.match(q4Html, /Opus 5\.5/, 'claude-opus-5-5 runs render in drill-down');
+  assert.match(q4Html, /1\.1k|1122/, 'TH-117 raw median renders');
   console.log('pooled_lift_view: ok');
 })().catch((e) => {
   console.error(e);
