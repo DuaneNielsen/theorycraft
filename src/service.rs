@@ -3486,6 +3486,7 @@ impl LedgerService {
             completed_at,
             submitted_by: None,
             submitted_by_name: None,
+            scorer_revision: None,
         };
         let count = match sub {
             None => self.db.allocate_and_upsert_run_with_outcomes(&mut rec, &req.outcomes, req.overwrite)?,
@@ -3852,13 +3853,154 @@ impl LedgerService {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Best-effort official score for a single run: returns the cached score if present, otherwise scores it through
+    /// the benchmark's official scorer plugin (populating `run_scores`). Returns `None` if no official scorer plugin
+    /// is available for the benchmark.
+    async fn official_score_for_run(&self, b: &BenchmarkRecord, run: &RunRecord) -> Option<(f64, String)> {
+        if let Ok(Some(entry)) = self.db.cached_official_score_entry(&run.run_id) {
+            return Some(entry);
+        }
+        let scorer = self
+            .db
+            .list_scorers(&b.benchmark_id)
+            .ok()?
+            .into_iter()
+            .find(|s| s.scorer_id == b.official_scorer)?;
+        let outcomes = self.db.query_outcomes(&run.run_id, None, None, None).ok()?;
+        let ok_runs = self
+            .db
+            .load_runs_with_outcomes(&b.benchmark_id, &run.benchmark_rev, &run.model, "ok")
+            .ok()
+            .unwrap_or_default();
+        let ctrl_runs: Vec<crate::models::RunWithOutcomes> = ok_runs.into_iter().filter(|r| r.run.arm == "CONTROL").collect();
+        let priors = compute_priors(&ctrl_runs);
+        let target = crate::models::RunWithOutcomes { run: run.clone(), outcomes };
+        let map = self
+            .scorers
+            .score_runs_batch(&self.db, b, &scorer, &priors, &ctrl_runs, &[target])
+            .await
+            .ok()?;
+        let cs = map.get(&run.run_id)?;
+        let details = serde_json::to_string(&cs.details).unwrap_or_else(|_| "{}".into());
+        Some((cs.value, details))
+    }
+
+    /// Record a rescore in place on an existing run row: snapshots the prior score, status, benchmark revision and
+    /// outcome count into `run_rescores`, replaces `outcomes[]`, updates `runs.scorer_revision`, invalidates cached
+    /// scores, and recomputes the official score. Auth: benchmark owner or owner of a question linking the benchmark
+    /// (else `not_owner`); auth-off local callers pass.
+    pub async fn rescore_run_as(
+        &self,
+        run_id: &str,
+        req: crate::models::RescoreRunReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let run_id = run_id.trim();
+        let scorer_revision = req.scorer_revision.trim();
+        let reason = req.reason.trim();
+        if scorer_revision.is_empty() {
+            return Err(LedgerError::BadRequest("scorer_revision is required".into()));
+        }
+        if reason.is_empty() {
+            return Err(LedgerError::BadRequest("reason is required".into()));
+        }
+        if req.outcomes.is_empty() {
+            return Err(LedgerError::BadRequest("outcomes must not be empty".into()));
+        }
+
+        let run = self
+            .db
+            .get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
+        if let Some(who) = caller
+            && !self.db.owns_benchmark_or_linking_question(who, &run.benchmark_id)?
+        {
+            let owner = self.db.benchmark_owner(&run.benchmark_id)?.flatten();
+            return Ok(refused(
+                "not_owner",
+                format!(
+                    "only the owner of {} ({}) or an owner of a question linking it may rescore runs on it",
+                    run.benchmark_id,
+                    owner.as_deref().unwrap_or("nobody")
+                ),
+                json!({"benchmark_id": run.benchmark_id, "owner": owner, "caller": who}),
+            ));
+        }
+
+        let b = self.db.get_benchmark(&run.benchmark_id)?;
+        let previous_score = match &b {
+            Some(bench) => self.official_score_for_run(bench, &run).await,
+            None => self.db.cached_official_score_entry(&run.run_id)?,
+        };
+
+        let rescore_id = format!("rescore-{}", Uuid::new_v4().simple());
+        let by = caller.unwrap_or(LOCAL_USER);
+        let record = self.db.rescore_run(
+            &rescore_id,
+            &run.run_id,
+            &req.outcomes,
+            scorer_revision,
+            reason,
+            Some(by),
+            previous_score,
+            req.restore_valid,
+            req.align_benchmark_rev,
+        )?;
+
+        let updated_run = self
+            .db
+            .get_run(&run.run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {}", run.run_id)))?;
+        let new_score = match &b {
+            Some(bench) => self.official_score_for_run(bench, &updated_run).await.map(|(v, _)| v),
+            None => None,
+        };
+        let history_count = self.db.list_run_rescores(&run.run_id)?.len();
+
+        self.emit(
+            "run.rescored",
+            &run.benchmark_id,
+            json!({
+                "run_id": run.run_id,
+                "rescore_id": record.rescore_id,
+                "scorer_revision": record.scorer_revision,
+                "previous_score": record.previous_score,
+                "new_score": new_score,
+                "status": record.new_status,
+                "benchmark_rev": record.new_benchmark_rev,
+            }),
+        );
+
+        Ok(json!({
+            "ok": true,
+            "applied": true,
+            "run_id": record.run_id,
+            "rescore_id": record.rescore_id,
+            "scorer_revision": record.scorer_revision,
+            "reason": record.reason,
+            "rescored_by": record.rescored_by,
+            "rescored_at": record.rescored_at,
+            "previous_scorer_revision": record.previous_scorer_revision,
+            "previous_score": record.previous_score,
+            "new_score": new_score,
+            "previous_outcome_count": record.previous_outcome_count,
+            "new_outcome_count": record.new_outcome_count,
+            "previous_status": record.previous_status,
+            "status": record.new_status,
+            "previous_benchmark_rev": record.previous_benchmark_rev,
+            "benchmark_rev": record.new_benchmark_rev,
+            "history_count": history_count,
+        }))
+    }
+
     pub fn get_run(&self, run_id: &str) -> LedgerResult<Value> {
         let run = self.db.get_run(run_id)?
             .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
-        // The same object as the run's fields=all list row, score included.
+        // The same object as the run's fields=all list row, score included, plus rescore history.
         let mut out = serde_json::to_value(run)?;
         out["score"] = json!(self.db.cached_official_score(run_id)?);
         out["code_ref"] = self.run_code_ref(run_id)?;
+        out["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(run_id)?)?;
         Ok(out)
     }
 
@@ -3904,11 +4046,15 @@ impl LedgerService {
             .map_err(|e| LedgerError::BadRequest(format!("list_runs: {e}")))?;
         let window = PageWindow::new(q.limit, q.offset);
         let (rows, total) = self.db.list_runs_page(q, window.limit, window.offset, order == PageOrder::Desc)?;
+        let want_history = fields.contains(&"rescore_history");
         let runs = rows.into_iter().map(|(run, score)| {
             let run_id = run.run_id.clone();
             let mut row = serde_json::to_value(run)?;
             row["score"] = json!(score);
             row["code_ref"] = self.run_code_ref(&run_id)?;
+            if want_history {
+                row["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(&run_id)?)?;
+            }
             Ok(row)
         }).collect::<LedgerResult<Vec<_>>>()?;
         Ok(window.finish::<RunList>(runs, total, fields))
@@ -3928,8 +4074,8 @@ pub const RUN_FIELDS_COMPACT: &[&str] = &[
 pub const RUN_FIELDS_ALL: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "wave", "status", "failure_reason",
     "failure_category", "cause", "analysis_ref", "timed_out", "tokens", "agent_time_s", "paired_control_run_id",
-    "evidence_path", "tags", "created_at", "completed_at", "submitted_by", "submitted_by_name", "score",
-    "code_ref",
+    "evidence_path", "tags", "created_at", "completed_at", "submitted_by", "submitted_by_name", "scorer_revision",
+    "score", "code_ref", "rescore_history",
 ];
 
 pub struct RunList;

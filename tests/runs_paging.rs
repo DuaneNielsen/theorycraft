@@ -159,6 +159,7 @@ fn every_run_record_field_is_selectable() {
     let mut have = keys(&serde_json::to_value(rec).unwrap());
     have.insert("score".into());
     have.insert("code_ref".into());
+    have.insert("rescore_history".into());
     let all: BTreeSet<String> = RUN_FIELDS_ALL.iter().map(|f| f.to_string()).collect();
     assert_eq!(have, all);
     assert!(RUN_FIELDS_COMPACT.iter().all(|f| RUN_FIELDS_ALL.contains(f)));

@@ -575,6 +575,27 @@ class LedgerClient:
                 body[key] = val
         return self._req("POST", "/api/v1/runs/invalidate", body)
 
+    def rescore_run(
+        self,
+        run_id: str,
+        outcomes: list[dict[str, Any]],
+        *,
+        scorer_revision: str,
+        reason: str,
+        restore_valid: bool = False,
+        align_benchmark_rev: bool = False,
+    ) -> dict[str, Any] | None:
+        """Record a rescore in place on an existing run row, preserving prior score/status/rev in rescore_history."""
+        enc_id = urllib.parse.quote(run_id, safe="")
+        body: dict[str, Any] = {
+            "outcomes": outcomes,
+            "scorer_revision": scorer_revision,
+            "reason": reason,
+            "restore_valid": restore_valid,
+            "align_benchmark_rev": align_benchmark_rev,
+        }
+        return self._req("POST", f"/api/v1/runs/{enc_id}/rescore", body)
+
     def set_evidence_path(self, run_id: str, evidence_path: str) -> dict[str, Any] | None:
         """Record where the run's raw evidence was archived (see archive_run.py)."""
         enc_id = urllib.parse.quote(run_id, safe="")

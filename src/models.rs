@@ -206,6 +206,32 @@ pub struct RunRecord {
     /// The submitter's display name (recorded from their token claims when they last wrote), else the user id.
     #[serde(default)]
     pub submitted_by_name: Option<String>,
+    /// Scorer or answer-key revision of the run's current outcomes (null before the first in-place rescore).
+    #[serde(default)]
+    pub scorer_revision: Option<String>,
+}
+
+/// One append-only history entry recorded before a run's outcomes are replaced by `rescore_run`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunRescoreRecord {
+    pub rescore_id: String,
+    pub run_id: String,
+    pub seq: i64,
+    pub scorer_revision: String,
+    pub reason: String,
+    pub rescored_by: Option<String>,
+    pub rescored_at: String,
+    pub previous_scorer_revision: Option<String>,
+    pub previous_score: Option<f64>,
+    pub previous_score_details: Option<Value>,
+    pub previous_outcome_count: usize,
+    pub previous_status: String,
+    pub previous_benchmark_rev: String,
+    pub previous_failure_reason: Option<String>,
+    pub previous_cause: Option<String>,
+    pub new_outcome_count: usize,
+    pub new_status: String,
+    pub new_benchmark_rev: String,
 }
 
 /// A user as the viewer shows one: the id and a readable name (the recorded display name, else the id).
@@ -929,4 +955,24 @@ pub struct UpdateRunStatusReq {
     pub cause: Option<String>,
     /// Reference to the analysis supporting an instrument defect.
     pub analysis_ref: Option<String>,
+}
+
+/// Record a rescore in place on an existing run row: replaces outcomes[], records the prior score/status/rev in
+/// `run_rescores` history, updates `scorer_revision`, invalidates cached scores, and recomputes the official score.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct RescoreRunReq {
+    /// Replacement per-item outcomes produced by the updated scorer or answer key.
+    pub outcomes: Vec<OutcomeRecord>,
+    /// Scorer or answer-key revision that produced these outcomes (e.g. "pool-v4" or a commit SHA).
+    pub scorer_revision: String,
+    /// Plain-language note explaining why the run was rescored.
+    pub reason: String,
+    /// When true on an invalid run, restores status to "ok" and clears failure_reason/cause/analysis_ref on the active
+    /// row (their prior values remain in rescore_history). Defaults to false so invalid runs stay invalid.
+    #[serde(default)]
+    pub restore_valid: bool,
+    /// When true, aligns benchmark_rev to the benchmark's current_version (recording previous_benchmark_rev in
+    /// rescore_history) so a run from a retired version counts again without bumping the benchmark version.
+    #[serde(default)]
+    pub align_benchmark_rev: bool,
 }

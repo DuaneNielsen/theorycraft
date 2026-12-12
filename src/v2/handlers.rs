@@ -451,6 +451,53 @@ impl Handler for ListRuns {
 }
 sync_handler!(write InvalidateRuns, "invalidate_runs", "Mark bad experiment runs invalid by id or wave, with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref.", OK, InvalidateRunsReq,
     |s, i| s.invalidate_runs(i));
+
+/// Records a rescore in place on an existing run row. A runner token (allow-owned) may rescore only runs on work its
+/// minter owns: the run's benchmark, or a question that links it (else `RUNNER_TOKEN_FORBIDDEN`, 403). A signed-in user
+/// is checked against the same ownership rule (`not_owner`).
+pub struct RescoreRun(pub Shared);
+impl Handler for RescoreRun {
+    type Input = RunOf<RescoreRunReq>;
+    type Output = Value;
+    const NAME: &'static str = "rescore_run";
+    const DESCRIPTION: &'static str = "Record a rescore in place on the same run row instead of duplicating it: snapshots the prior score, status, benchmark_rev and outcome count into rescore_history, replaces outcomes[], updates scorer_revision, invalidates cached scores, and recomputes the official score. Opt-in restore_valid restores an invalid run to ok; opt-in align_benchmark_rev aligns an older benchmark_rev to current_version. Allowed for the benchmark owner, an owner of a question linking it, or a runner token minted by either (else RUNNER_TOKEN_FORBIDDEN).";
+    const SESSION: SessionUse = SessionUse::None;
+    const REQUIRES_AUTH: bool = true;
+    async fn call(&self, ctx: &RequestContext, input: RunOf<RescoreRunReq>) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let p = ctx.principal();
+        let caller = p.authenticated.then(|| p.subject.clone());
+        let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+        let named = signed_in_name(ctx);
+        remember_caller(&svc, named);
+        if let Some(minter) = &token_minter {
+            if let Some(run) = svc.db.get_run(input.run_id.trim()).map_err(AppError::internal)? {
+                let owned = svc
+                    .db
+                    .owns_benchmark_or_linking_question(minter, &run.benchmark_id)
+                    .map_err(AppError::internal)?;
+                if !owned {
+                    return Err(runner_rescore_refusal(minter, &run.benchmark_id));
+                }
+            }
+        }
+        lift(svc.rescore_run_as(&input.run_id, input.req, caller.as_deref()).await)
+    }
+}
+
+/// The `RUNNER_TOKEN_FORBIDDEN` refusal for a runner token's `rescore_run` on work its minter does not own.
+fn runner_rescore_refusal(minter: &str, benchmark_id: &str) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
+        format!(
+            "rescore_run is refused for an API token on benchmark {benchmark_id}: a runner token rescores runs only on \
+             a benchmark its minter ({minter}) owns or that a question its minter owns links; call rescore_run signed \
+             in as the user instead."
+        ),
+    )
+    .with_details(json!({"tool": "rescore_run", "benchmark_id": benchmark_id, "minter": minter}))
+    .with_http_status(StatusCode::FORBIDDEN)
+}
 sync_handler!(write AppendRunOutcomes, "append_run_outcomes", "Stream/append chunked per-test outcomes to a run for 600+ test suites.", OK, RunOf<AppendOutcomesReq>,
     |s, i| s.append_run_outcomes(&i.run_id, &i.req.outcomes));
 sync_handler!(QueryRunOutcomes, "query_run_outcomes", "Query individual test/instance outcomes for a run filtered by status, split, or category.", OK, QueryOutcomesIn,
@@ -573,6 +620,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(SubmitRun(s()), Method::POST, "/api/v1/runs/submit")
         .both(CertifyRun(s()), Method::POST, "/api/v1/runs/{run_id}/certify")
         .both(InvalidateRuns(s()), Method::POST, "/api/v1/runs/invalidate")
+        .both(RescoreRun(s()), Method::POST, "/api/v1/runs/{run_id}/rescore")
         .both(QueryRunOutcomes(s()), Method::GET, "/api/v1/runs/{run_id}/outcomes")
         .both(AppendRunOutcomes(s()), Method::POST, "/api/v1/runs/{run_id}/outcomes")
         .both(CompleteRun(s()), Method::PATCH, "/api/v1/runs/{run_id}/complete")
@@ -644,8 +692,8 @@ pub const RUNNER_WRITES: &[&str] =
 
 /// The writes a runner token may make on its minter's own work only (allow-owned):
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the
-/// target (`RecordGate`: the gate's benchmark, or a question linking it).
-pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate"];
+/// target (`RecordGate` / `RescoreRun`: the benchmark, or a question linking it).
+pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run"];
 
 /// The framework's token management writes (`auth.api_tokens`); the framework itself refuses them for a token caller.
 pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];

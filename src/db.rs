@@ -49,7 +49,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// `ledger_migrations`, so a ledger that already recorded a key never runs that backfill again. Step 5 gives every
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
-pub static MIGRATIONS: [Migration; 7] = [
+pub static MIGRATIONS: [Migration; 8] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -57,7 +57,43 @@ pub static MIGRATIONS: [Migration; 7] = [
     Migration::new(5, "theory_benchmarks_retired", retired_theory_benchmarks),
     Migration::new(6, "users", users_table),
     Migration::new(7, "code_paths", code_paths),
+    Migration::new(8, "run_rescores", run_rescores_table),
 ];
+
+/// Migration 8: in-place run rescoring. A run gains `scorer_revision`, and `run_rescores` keeps an append-only history
+/// of every prior score, status, benchmark revision and outcome count before outcomes are replaced in place.
+/// Expand-only: existing rows keep NULL `scorer_revision` and no history.
+fn run_rescores_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("runs", "scorer_revision", "TEXT")?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS run_rescores (
+        rescore_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        scorer_revision TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        rescored_by TEXT,
+        rescored_at TEXT NOT NULL,
+        previous_scorer_revision TEXT,
+        previous_score REAL,
+        previous_score_details_json TEXT,
+        previous_outcome_count INTEGER NOT NULL,
+        previous_status TEXT NOT NULL,
+        previous_benchmark_rev TEXT NOT NULL,
+        previous_failure_reason TEXT,
+        previous_cause TEXT,
+        new_outcome_count INTEGER NOT NULL,
+        new_status TEXT NOT NULL,
+        new_benchmark_rev TEXT NOT NULL
+    )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_rescores_run ON run_rescores(run_id, seq)",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 7: every code reference is {repo, commit, path?} (docs/submitting-runs.md), so code may live anywhere in
 /// any repo. A run gains `code_path`; a benchmark, which named only its repo (`github_repo`), gains `code_commit` and
@@ -1298,7 +1334,7 @@ impl LedgerDb {
             "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
                     failure_reason, failure_category, tokens, agent_time_s, paired_control_run_id, tags_json, created_at,
                     completed_at, evidence_path, cause, analysis_ref, timed_out, runs.submitted_by,
-                    users.display_name AS submitted_by_name
+                    users.display_name AS submitted_by_name, runs.scorer_revision
              FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
              WHERE wave IS NOT NULL ORDER BY created_at ASC, run_id ASC",
             &[],
@@ -2148,7 +2184,7 @@ impl LedgerDb {
             "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
                     failure_reason, failure_category, tokens, agent_time_s,
                     paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
-             runs.submitted_by, users.display_name AS submitted_by_name
+             runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision
              FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by WHERE run_id = ?",
             args![run_id],
             map_run_row,
@@ -2170,7 +2206,7 @@ impl LedgerDb {
             "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
                     failure_reason, failure_category, tokens, agent_time_s,
                     paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
-             runs.submitted_by, users.display_name AS submitted_by_name
+             runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision
              FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
              WHERE (CAST(? AS TEXT) IS NULL OR benchmark_id = ?)
                AND (CAST(? AS TEXT) IS NULL OR benchmark_rev = ?)
@@ -2215,7 +2251,7 @@ impl LedgerDb {
             "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
                     failure_reason, failure_category, tokens, agent_time_s,
                     paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
-             runs.submitted_by, users.display_name AS submitted_by_name,
+             runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision,
              (SELECT rs.value FROM run_scores rs JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
                WHERE rs.run_id = runs.run_id AND rs.scorer_id = b.official_scorer
                ORDER BY rs.computed_at DESC LIMIT 1) AS score
@@ -2240,15 +2276,207 @@ impl LedgerDb {
 
     /// The official scorer's last cached score of one run (null until scored): the `score` a run list row carries.
     pub fn cached_official_score(&self, run_id: &str) -> LedgerResult<Option<f64>> {
-        Ok(self
-            .one(
-                "SELECT rs.value FROM run_scores rs JOIN runs ON runs.run_id = rs.run_id
-                 JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
-                 WHERE rs.run_id = ? AND rs.scorer_id = b.official_scorer
-                 ORDER BY rs.computed_at DESC LIMIT 1",
+        Ok(self.cached_official_score_entry(run_id)?.map(|(v, _)| v))
+    }
+
+    /// The official scorer's last cached `(value, details_json)` for one run, or None if not cached.
+    pub fn cached_official_score_entry(&self, run_id: &str) -> LedgerResult<Option<(f64, String)>> {
+        Ok(self.one(
+            "SELECT rs.value, rs.details_json FROM run_scores rs JOIN runs ON runs.run_id = rs.run_id
+             JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
+             WHERE rs.run_id = ? AND rs.scorer_id = b.official_scorer
+             ORDER BY rs.computed_at DESC LIMIT 1",
+            args![run_id],
+            |r| Ok((r.get::<f64>(0)?, r.get::<String>(1)?)),
+        )?)
+    }
+
+    /// Replace a run's outcomes in place, snapshot its prior score/status/rev into `run_rescores`, update
+    /// `scorer_revision` (and optionally restore `invalid -> ok` or align `benchmark_rev` to `current_version`),
+    /// and invalidate affected `run_scores` cache rows.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rescore_run(
+        &self,
+        rescore_id: &str,
+        run_id: &str,
+        outcomes: &[OutcomeRecord],
+        scorer_revision: &str,
+        reason: &str,
+        rescored_by: Option<&str>,
+        previous_score: Option<(f64, String)>,
+        restore_valid: bool,
+        align_benchmark_rev: bool,
+    ) -> LedgerResult<crate::models::RunRescoreRecord> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let row: Option<(String, String, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>)> = opt(
+                tx,
+                "SELECT benchmark_id, benchmark_rev, model, arm, status, failure_reason, cause, analysis_ref, scorer_revision
+                 FROM runs WHERE run_id = ?",
                 args![run_id],
-                |r| r.get::<f64>(0),
-            )?)
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                    ))
+                },
+            )?;
+            let Some((bench_id, prev_rev, model, arm, prev_status, prev_failure_reason, prev_cause, prev_analysis_ref, prev_scorer_rev)) = row else {
+                return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")).into());
+            };
+            let current_version: String = opt(
+                tx,
+                "SELECT current_version FROM benchmarks WHERE benchmark_id = ?",
+                args![&bench_id],
+                |r| r.get(0),
+            )?
+            .unwrap_or_else(|| prev_rev.clone());
+            let prev_outcome_count = count_outcomes(tx, run_id)? as usize;
+            let restoring = restore_valid && prev_status == "invalid";
+            let new_status = if restoring { "ok".to_string() } else { prev_status.clone() };
+            let new_rev = if align_benchmark_rev { current_version } else { prev_rev.clone() };
+            let new_failure_reason = if restoring { None } else { prev_failure_reason.clone() };
+            let new_cause = if restoring { None } else { prev_cause.clone() };
+            let new_analysis_ref = if restoring { None } else { prev_analysis_ref };
+            let (prev_score_val, prev_details_json) = match &previous_score {
+                Some((v, d)) => (Some(*v), Some(d.as_str())),
+                None => (None, None),
+            };
+            let prev_details_val = prev_details_json
+                .and_then(|s| serde_json::from_str::<Json>(s).ok());
+            let seq: i64 = tx
+                .query_one(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM run_rescores WHERE run_id = ?",
+                    args![run_id],
+                )?
+                .get(0)?;
+
+            tx.execute(
+                "INSERT INTO run_rescores (
+                    rescore_id, run_id, seq, scorer_revision, reason, rescored_by, rescored_at,
+                    previous_scorer_revision, previous_score, previous_score_details_json,
+                    previous_outcome_count, previous_status, previous_benchmark_rev,
+                    previous_failure_reason, previous_cause,
+                    new_outcome_count, new_status, new_benchmark_rev
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                args![
+                    rescore_id,
+                    run_id,
+                    seq,
+                    scorer_revision,
+                    reason,
+                    rescored_by,
+                    &now,
+                    prev_scorer_rev.as_deref(),
+                    prev_score_val,
+                    prev_details_json,
+                    prev_outcome_count as i64,
+                    &prev_status,
+                    &prev_rev,
+                    prev_failure_reason.as_deref(),
+                    prev_cause.as_deref(),
+                    outcomes.len() as i64,
+                    &new_status,
+                    &new_rev,
+                ],
+            )?;
+
+            tx.execute("DELETE FROM outcomes WHERE run_id = ?", args![run_id])?;
+            for o in outcomes {
+                write_outcome(tx, run_id, o)?;
+            }
+            let new_outcome_count = count_outcomes(tx, run_id)? as usize;
+
+            tx.execute(
+                "UPDATE runs
+                 SET scorer_revision = ?, benchmark_rev = ?, status = ?,
+                     failure_reason = ?, cause = ?, analysis_ref = ?
+                 WHERE run_id = ?",
+                args![
+                    scorer_revision,
+                    &new_rev,
+                    &new_status,
+                    new_failure_reason.as_deref(),
+                    new_cause.as_deref(),
+                    new_analysis_ref.as_deref(),
+                    run_id,
+                ],
+            )?;
+
+            tx.execute("DELETE FROM run_scores WHERE run_id = ?", args![run_id])?;
+            if arm == "CONTROL" {
+                invalidate_cell_scores(tx, &bench_id, &prev_rev, &model)?;
+                if new_rev != prev_rev {
+                    invalidate_cell_scores(tx, &bench_id, &new_rev, &model)?;
+                }
+            }
+
+            Ok(crate::models::RunRescoreRecord {
+                rescore_id: rescore_id.to_string(),
+                run_id: run_id.to_string(),
+                seq,
+                scorer_revision: scorer_revision.to_string(),
+                reason: reason.to_string(),
+                rescored_by: rescored_by.map(str::to_string),
+                rescored_at: now.clone(),
+                previous_scorer_revision: prev_scorer_rev,
+                previous_score: prev_score_val,
+                previous_score_details: prev_details_val,
+                previous_outcome_count: prev_outcome_count,
+                previous_status: prev_status,
+                previous_benchmark_rev: prev_rev,
+                previous_failure_reason: prev_failure_reason,
+                previous_cause: prev_cause,
+                new_outcome_count,
+                new_status,
+                new_benchmark_rev: new_rev,
+            })
+        })
+    }
+
+    pub fn list_run_rescores(&self, run_id: &str) -> LedgerResult<Vec<crate::models::RunRescoreRecord>> {
+        self.all(
+            "SELECT rescore_id, run_id, seq, scorer_revision, reason, rescored_by, rescored_at,
+                    previous_scorer_revision, previous_score, previous_score_details_json,
+                    previous_outcome_count, previous_status, previous_benchmark_rev,
+                    previous_failure_reason, previous_cause,
+                    new_outcome_count, new_status, new_benchmark_rev
+             FROM run_rescores WHERE run_id = ? ORDER BY seq ASC",
+            args![run_id],
+            |r| {
+                let details_str: Option<String> = r.get(9)?;
+                let previous_score_details = details_str
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Json>(s).ok());
+                Ok(crate::models::RunRescoreRecord {
+                    rescore_id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    seq: r.get(2)?,
+                    scorer_revision: r.get(3)?,
+                    reason: r.get(4)?,
+                    rescored_by: r.get(5)?,
+                    rescored_at: r.get(6)?,
+                    previous_scorer_revision: r.get(7)?,
+                    previous_score: r.get(8)?,
+                    previous_score_details,
+                    previous_outcome_count: r.get::<i64>(10)? as usize,
+                    previous_status: r.get(11)?,
+                    previous_benchmark_rev: r.get(12)?,
+                    previous_failure_reason: r.get(13)?,
+                    previous_cause: r.get(14)?,
+                    new_outcome_count: r.get::<i64>(15)? as usize,
+                    new_status: r.get(16)?,
+                    new_benchmark_rev: r.get(17)?,
+                })
+            },
+        )
     }
 
     pub fn count_ok_runs(&self, benchmark_id: &str, benchmark_rev: &str) -> LedgerResult<usize> {
@@ -2410,6 +2638,7 @@ fn map_run_row(r: &Row) -> DbResult<RunRecord> {
         timed_out: flag(r, "timed_out")?,
         submitted_by_name: r.get::<Option<String>>("submitted_by_name")?.or_else(|| submitted_by.clone()),
         submitted_by,
+        scorer_revision: r.get("scorer_revision")?,
     })
 }
 
@@ -2493,7 +2722,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
