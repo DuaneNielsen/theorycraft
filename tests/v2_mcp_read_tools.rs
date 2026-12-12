@@ -14,9 +14,8 @@ mod backend;
 const READ_TOOLS: [&str; 8] =
     ["question_answer", "health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model"];
 /// Writes that stay REST-only by decision (see the doc comment of `v2::handlers::register`).
-const REST_ONLY_WRITES: [&str; 7] = [
+const REST_ONLY_WRITES: [&str; 6] = [
     "create_theory", "update_run_status", "set_run_evidence", "try_scorer", "set_measurement_class", "set_control_type",
-    "set_inference_engine",
 ];
 
 fn root() -> PathBuf {
