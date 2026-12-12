@@ -255,6 +255,67 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
 }
 
 impl LedgerService {
+    /// Normalize a benchmark ranking's raw scores onto `[0, 1]` progress using the scorer's fixed or per-run
+    /// (`data_dependent`) bounds, so bounded non-`log_gap_score` benchmarks (such as `theories_extracted`) can be
+    /// pooled with the same logit-of-progress formula when a question has no `log_gap_score` benchmarks.
+    fn normalize_ranking_progress(&self, scorer: &crate::models::ScorerRecord, ranking: &crate::models::BenchmarkRanking) -> Option<Value> {
+        let mut val = serde_json::to_value(ranking).ok()?;
+        if scorer.floor_kind == "fixed" {
+            let bounds = (scorer.floor?, scorer.ceiling?);
+            let norm_vec = |xs: &[f64]| -> Vec<f64> {
+                xs.iter().copied().map(|v| crate::scorers::progress_of(v, bounds)).collect()
+            };
+            let ctrl = norm_vec(&ranking.control_values);
+            val["control_values"] = json!(ctrl);
+            val["control_median"] = json!(median(&ctrl));
+            if let Some(arr) = val["rankings"].as_array_mut() {
+                for (row_val, row) in arr.iter_mut().zip(&ranking.rankings) {
+                    let tv = norm_vec(&row.treatment_values);
+                    row_val["treatment_values"] = json!(tv);
+                    row_val["treatment_median"] = json!(median(&tv));
+                }
+            }
+            return Some(val);
+        }
+        if scorer.floor_kind == "data_dependent" {
+            let path = self.scorers.resolve_plugin_path(scorer).ok()?;
+            let sha = crate::scorers::ScorerEngine::hash_file(&path).ok()?;
+            let run_ids: Vec<String> = ranking.points.iter().map(|p| p.run_id.clone()).collect();
+            let cached = self.db.get_cached_scores(&scorer.scorer_id, &sha, &run_ids).ok()?;
+            let mut ctrl = Vec::new();
+            let mut by_theory: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+            for pt in &ranking.points {
+                if pt.status != "ok" {
+                    continue;
+                }
+                let Some(cs) = cached.get(&pt.run_id) else { continue };
+                let Some(bounds) = crate::scorers::score_bounds(scorer, cs) else { continue };
+                let p = crate::scorers::progress_of(cs.value, bounds);
+                if !p.is_finite() {
+                    continue;
+                }
+                if pt.arm == "CONTROL" {
+                    ctrl.push(p);
+                } else if let Some(tid) = &pt.theory_id {
+                    by_theory.entry(tid.clone()).or_default().push(p);
+                }
+            }
+            val["control_n"] = json!(ctrl.len());
+            val["control_values"] = json!(ctrl);
+            val["control_median"] = json!(median(&ctrl));
+            if let Some(arr) = val["rankings"].as_array_mut() {
+                for row_val in arr.iter_mut() {
+                    let tid = row_val["theory_id"].as_str().unwrap_or_default();
+                    let tv = by_theory.remove(tid).unwrap_or_default();
+                    row_val["treatment_values"] = json!(tv);
+                    row_val["treatment_median"] = json!(median(&tv));
+                }
+            }
+            return Some(val);
+        }
+        None
+    }
+
     /// The pooled logit lift of every theory of one question, in lead order (module doc). `certified_only` narrows the runs and
     /// controls to the certified ones, as the viewer's certified-only toggle does.
     pub async fn question_pooled_lift(&self, question_id: &str, certified_only: bool) -> LedgerResult<Value> {
@@ -263,27 +324,68 @@ impl LedgerService {
             return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
         }
         let theory_ids = self.db.list_question_theories(&qid)?;
+        let q_benchmarks = self.db.list_question_benchmarks(&qid)?;
         let mut benches = Vec::new();
-        for bid in self.db.list_question_benchmarks(&qid)? {
-            let Some(b) = self.db.get_benchmark(&bid)? else { continue };
-            let is_log_gap = self.db.get_scorer(&bid, LIFT_SCORER)?.is_some();
+        for bid in &q_benchmarks {
+            let Some(b) = self.db.get_benchmark(bid)? else { continue };
+            let is_log_gap = self.db.get_scorer(bid, LIFT_SCORER)?.is_some();
             let active = b.status == "active";
-            // Only an active log-gap benchmark yields studies; leaving the others out does not change the order of the rest.
+            // Prefer active log-gap benchmarks (keeps mixed questions consistent and unchanged).
             if !(is_log_gap && active) {
                 continue;
             }
             let mut rankings = Vec::new();
-            for model in self.models_with_data(std::slice::from_ref(&bid))? {
-                let r = self.rank_benchmark_filtered(&bid, Some(LIFT_SCORER), &model, None, certified_only).await.ok();
+            for model in self.models_with_data(std::slice::from_ref(bid))? {
+                let r = self.rank_benchmark_filtered(bid, Some(LIFT_SCORER), &model, None, certified_only).await.ok();
                 rankings.push((model, r.and_then(|r| serde_json::to_value(&r).ok())));
             }
-            benches.push(BenchInput { benchmark_id: bid, is_log_gap, active, rankings });
+            benches.push(BenchInput { benchmark_id: bid.clone(), is_log_gap, active, rankings });
         }
+
+        let mut used_fallback_scorers: Vec<String> = Vec::new();
+        if benches.is_empty() {
+            // No active log_gap_score benchmarks on this question: fall back to active benchmarks whose official
+            // scorer defines a bounded or data_dependent progress scale (e.g. theories_extracted).
+            for bid in &q_benchmarks {
+                let Some(b) = self.db.get_benchmark(bid)? else { continue };
+                if b.status != "active" {
+                    continue;
+                }
+                let Some(scorer) = self.db.get_scorer(bid, &b.official_scorer)? else { continue };
+                if !matches!(scorer.floor_kind.as_str(), "fixed" | "data_dependent") {
+                    continue;
+                }
+                let mut rankings = Vec::new();
+                for model in self.models_with_data(std::slice::from_ref(bid))? {
+                    let r = self
+                        .rank_benchmark_filtered(bid, Some(&scorer.scorer_id), &model, None, certified_only)
+                        .await
+                        .ok();
+                    let norm = r.and_then(|r| self.normalize_ranking_progress(&scorer, &r));
+                    rankings.push((model, norm));
+                }
+                if !used_fallback_scorers.contains(&scorer.scorer_id) {
+                    used_fallback_scorers.push(scorer.scorer_id.clone());
+                }
+                benches.push(BenchInput { benchmark_id: bid.clone(), is_log_gap: true, active: true, rankings });
+            }
+        }
+
         let mut out = pool_question(&benches, &theory_ids);
         out["question_id"] = json!(qid);
         out["certified_only"] = json!(certified_only);
-        out["scorer_id"] = json!(LIFT_SCORER);
-        out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+        if used_fallback_scorers.is_empty() {
+            out["scorer_id"] = json!(LIFT_SCORER);
+            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+        } else {
+            let sid = if used_fallback_scorers.len() == 1 {
+                used_fallback_scorers[0].as_str()
+            } else {
+                "official_progress"
+            };
+            out["scorer_id"] = json!(sid);
+            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active benchmarks normalized to [0, 1] progress via each official scorer's floor/ceiling bounds; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+        }
         Ok(out)
     }
 }

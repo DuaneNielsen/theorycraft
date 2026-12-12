@@ -122,3 +122,88 @@ async fn question_answer_and_the_questions_view_agree_on_the_lead_and_its_lift()
     assert_eq!(st, 404);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn question_without_log_gap_score_pools_data_dependent_official_scorer() {
+    let s = start().await;
+    let rest = s.rest();
+    // A question whose sole active benchmark uses theories_extracted (data_dependent, floor=0, ceiling=pool_size),
+    // with no log_gap_score registered (the Q4 theory-yield-q4 shape).
+    let b = json!({
+        "benchmark_id": "theory-yield-q4-test",
+        "type": "literature_discovery",
+        "version": "pool-v3",
+        "official_scorer": "theories_extracted",
+        "official_scorer_direction": "higher",
+        "official_scorer_unit": "theories",
+        "measurement_class": "continuous"
+    });
+    let (st, body) = rest.post("/api/v1/benchmarks", &b, None).await;
+    assert_eq!(st, 201, "{body}");
+    let q = json!({
+        "question_id": "QY",
+        "title": "Yield",
+        "question": "Which method extracts more theories?",
+        "benchmark_ids": ["theory-yield-q4-test"]
+    });
+    assert_eq!(rest.post("/api/v1/questions", &q, None).await.0, 201);
+    for id in ["TH-Y1", "TH-Y2"] {
+        assert_eq!(
+            rest.post("/api/v1/theories/submit", &json!({"theory_id": id, "name": id, "question_id": "QY"}), None).await.0,
+            201
+        );
+    }
+    let (st, body) = rest.call("PUT", "/api/v1/questions/QY/links", Some(&json!({"theory_ids": ["TH-Y1", "TH-Y2"]})), &[]).await;
+    assert_eq!(st, 200, "{body}");
+
+    // Pool of 100 theories: CONTROL yields ~10%, TH-Y1 yields ~35% (3 runs), TH-Y2 yields ~12% (1 run).
+    let post_run = |id: &str, theory: Option<&str>, passed: usize| {
+        let outcomes: Vec<Value> = (0..100)
+            .map(|i| json!({"item_id": format!("T-{i:03}"), "status": if i < passed { "passed" } else { "failed" }}))
+            .collect();
+        json!({
+            "run_id": id,
+            "benchmark_id": "theory-yield-q4-test",
+            "arm": theory.unwrap_or("CONTROL"),
+            "theory_id": theory,
+            "model": "claude-sonnet-5-5",
+            "wave": "w1",
+            "status": "ok",
+            "tags": {"question": "QY"},
+            "outcomes": outcomes
+        })
+    };
+    for (id, p) in [("c1", 9), ("c2", 10), ("c3", 11)] {
+        assert_eq!(rest.post("/api/v1/runs", &post_run(id, None, p), None).await.0, 201);
+    }
+    for (id, p) in [("t1", 32), ("t2", 35), ("t3", 38)] {
+        assert_eq!(rest.post("/api/v1/runs", &post_run(id, Some("TH-Y1"), p), None).await.0, 201);
+    }
+    assert_eq!(rest.post("/api/v1/runs", &post_run("t4", Some("TH-Y2"), 12), None).await.0, 201);
+
+    let (st, view) = rest.get("/api/v1/questions/QY/pooled-lift", None).await;
+    assert_eq!(st, 200, "{view}");
+    assert_eq!(view["scorer_id"], "theories_extracted", "{view}");
+    assert_eq!(view["lead"], "TH-Y1", "{view}");
+    let bo = view["benchmark_order"].as_array().unwrap();
+    assert_eq!(bo.len(), 1, "{view}");
+    assert_eq!(bo[0]["benchmark_id"], "theory-yield-q4-test", "{view}");
+    let ctrl_med = bo[0]["control_median_hardest"].as_f64().unwrap();
+    assert!((ctrl_med - 0.10).abs() < 1e-6, "control progress should be 10/100=0.10: {view}");
+
+    let theories = view["theories"].as_array().unwrap();
+    let y1 = theories.iter().find(|t| t["theory_id"] == "TH-Y1").unwrap();
+    assert_eq!(y1["rank"], 1, "{y1}");
+    assert_eq!(y1["pooled"]["verdict"], "SIGNIFICANT_GAIN", "{y1}");
+    assert!(y1["pooled"]["delta"].as_f64().unwrap() > 1.0, "{y1}");
+    assert!((y1["treatment_min"].as_f64().unwrap() - 0.32).abs() < 1e-6, "{y1}");
+    assert!((y1["treatment_max"].as_f64().unwrap() - 0.38).abs() < 1e-6, "{y1}");
+    let y2 = theories.iter().find(|t| t["theory_id"] == "TH-Y2").unwrap();
+    assert_eq!(y2["pooled"]["verdict"], "NEEDS_RUNS", "{y2}");
+
+    // question_answer agrees on lead and lift.
+    let qa = tool(&s, "question_answer", json!({"question_id": "QY"})).await;
+    assert_eq!(qa["answers"][0]["lead"]["theory_id"], "TH-Y1", "{qa}");
+    assert_eq!(qa["answers"][0]["lead"]["lift"], y1["pooled"], "{qa}");
+    s.stop().await;
+}

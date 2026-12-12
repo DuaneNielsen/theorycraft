@@ -5,6 +5,7 @@ const MODELS = [
   { id: 'gemini-4-neon-medium', short: 'Neon' },
   { id: 'gpt-6-luna', short: 'Luna' },
   { id: 'claude-sonnet-5-5', short: 'Sonnet 5.5' },
+  { id: 'claude-opus-5-5', short: 'Opus 5.5' },
   // LLM-free deterministic baselines (CONTROL with no model behind it)
   { id: 'no-llm-openalex-v1', short: 'No LLM (OpenAlex kw)', deterministic: true },
   // Stage 1 mechanisms applied to Sonnet 5.5's fixed CONTROL answers (CONTROL = those answers as-is)
@@ -1310,19 +1311,35 @@ async function renderQuestionsView() {
         const qLift = liftByQ[q.question_id];
         const liftTheory = (tid) => (qLift && (qLift.theories || []).find((t) => t.theory_id === tid)) || null;
 
-        // Compute each benchmark's difficulty = lowest CONTROL progress (0% = hardest, 100% = easiest)
+        // Compute each benchmark's difficulty = lowest CONTROL progress (0% = hardest, 100% = easiest).
+        // Prefer the server's normalized 0..1 control_median_hardest when pooled-lift includes the benchmark
+        // (covers both log_gap_score and bounded/data_dependent official scorers like theories_extracted).
+        const liftBenchById = {};
+        for (const bo of (qLift && qLift.benchmark_order) || []) {
+          liftBenchById[bo.benchmark_id] = bo;
+        }
         const benchCtrlMed = {};
+        const benchCtrlIsProgress = {};
         for (const bid of rawQBenches) {
+          const lbo = liftBenchById[bid];
+          if (lbo && Number.isFinite(lbo.control_median_hardest)) {
+            benchCtrlMed[bid] = lbo.control_median_hardest;
+            benchCtrlIsProgress[bid] = true;
+            continue;
+          }
           let hardest = Infinity;
+          let isProg = false;
           for (const m of MODELS) {
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
             if (!ranking || !ranking.control_n) continue;
+            if (entry.isLogGap) isProg = true;
             const cVals = (ranking.control_values || []).filter((v) => Number.isFinite(v));
             const cMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(cVals);
             if (Number.isFinite(cMed) && cMed < hardest) hardest = cMed;
           }
           benchCtrlMed[bid] = hardest;
+          benchCtrlIsProgress[bid] = isProg;
         }
         // Sort benchmarks hardest (closest to 0% control progress) -> easiest (closest to 100%)
         const qBenches = [...rawQBenches].sort((a, b) => {
@@ -1342,7 +1359,9 @@ async function renderQuestionsView() {
         const benchChips = activeQBenches
           .map((bid) => {
             const d = benchCtrlMed[bid];
-            const pctHint = Number.isFinite(d) ? ` · CONTROL ${(d * 100).toFixed(0)}%` : '';
+            const pctHint = Number.isFinite(d)
+              ? (benchCtrlIsProgress[bid] ? ` · CONTROL ${(d * 100).toFixed(0)}%` : ` · CONTROL ${fmtCompactNum(d)}`)
+              : '';
             return `<button type="button" class="mini-chip" style="cursor:pointer;" data-open-benchmark-view="${esc(bid)}" title="Open Benchmark View for ${esc(bid)}${pctHint}">${esc(bid)} ↗</button>`;
           })
           .join('');
@@ -1352,6 +1371,7 @@ async function renderQuestionsView() {
         const ctrlModelsSet = new Set();
         const ctrlDetailObjs = [];
         for (const bid of qBenches) {
+          const lbo = liftBenchById[bid];
           for (const m of MODELS) {
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
@@ -1361,6 +1381,8 @@ async function renderQuestionsView() {
             const cMed = ranking.control_median !== null && ranking.control_median !== undefined ? ranking.control_median : medianOf(cVals);
             if (entry.isLogGap && activeQSet.has(bid)) {
               for (const v of cVals) ctrlNormVals.push(v);
+            } else if (!entry.isLogGap && activeQSet.has(bid) && lbo && Number.isFinite(lbo.control_median_hardest)) {
+              ctrlNormVals.push(lbo.control_median_hardest);
             }
             const minPct = cVals.length ? (Math.min(...cVals) * 100).toFixed(0) : '—';
             const maxPct = cVals.length ? (Math.max(...cVals) * 100).toFixed(0) : '—';
