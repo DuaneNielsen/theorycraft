@@ -114,6 +114,23 @@ pub struct QuestionAnswerIn {
     pub question_id: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct TokenUsageIn {
+    /// Filter by question ID (e.g. Q1, Q2, Q3, Q4).
+    pub question: Option<String>,
+    /// Filter by benchmark ID.
+    pub benchmark: Option<String>,
+    /// Filter by exact model ID.
+    pub model: Option<String>,
+    /// Filter by capacity pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other).
+    pub pool: Option<String>,
+    /// Inclusive start UTC date (YYYY-MM-DD).
+    pub since: Option<String>,
+    /// Inclusive end UTC date (YYYY-MM-DD).
+    pub until: Option<String>,
+    /// Include invalidated runs (default false).
+    pub include_invalid: Option<bool>,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct CompareBenchmarksIn {
     /// One model's runs only. Omitted: every model, each benchmark taking its hardest model.
     pub model: Option<String>,
@@ -521,6 +538,16 @@ async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the an
     |s, i| s.question_answer(i.question_id.as_deref()));
 async_handler!(QuestionPooledLift, "question_pooled_lift", "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift.", OK, QuestionPooledLiftIn,
     |s, i| s.question_pooled_lift(&i.question_id, i.certified_only == Some(true)));
+async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters.", OK, TokenUsageIn,
+    |s, i| s.token_usage(&crate::token_usage::TokenUsageQuery {
+        question: i.question,
+        benchmark: i.benchmark,
+        model: i.model,
+        pool: i.pool,
+        since: i.since,
+        until: i.until,
+        include_invalid: i.include_invalid,
+    }));
 sync_handler!(write CreateQuestion, "create_question", "Create a research question. The caller owns it; an existing question_id is refused with already_owned.", CREATED, CreateQuestionReq,
     |s, c, i| s.create_question_as(i, c));
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
@@ -738,6 +765,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(AttachTheoryLog(s()), Method::POST, "/api/v1/theories/{theory_id}/logs")
         .both(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
         .both(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
+        .both(GetTokenUsage(s()), Method::GET, "/api/v1/token-usage")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);
     let mut routes = b.routes;
