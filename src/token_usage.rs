@@ -152,6 +152,8 @@ impl LedgerService {
         let mut avail_pools = BTreeSet::new();
 
         let mut summary = BucketAcc::default();
+        let mut invalid_tokens: i64 = 0;
+        let mut invalid_runs: usize = 0;
         let mut by_question: BTreeMap<String, BucketAcc> = BTreeMap::new();
         let mut by_theory: BTreeMap<String, (BucketAcc, BTreeSet<String>)> = BTreeMap::new();
         let mut by_benchmark: BTreeMap<String, BucketAcc> = BTreeMap::new();
@@ -161,9 +163,6 @@ impl LedgerService {
         let mut by_wave: BTreeMap<String, (BucketAcc, String, String)> = BTreeMap::new();
 
         for r in &all_runs {
-            if !include_invalid && r.status == "invalid" {
-                continue;
-            }
             let pool = model_pool(&r.model);
             let run_question = r
                 .tags
@@ -178,42 +177,31 @@ impl LedgerService {
                 })
                 .unwrap_or("untagged");
 
+            let day = day_of(&r.created_at);
+            let matches_filters = q_filter.is_none_or(|qf| run_question.eq_ignore_ascii_case(qf))
+                && b_filter.is_none_or(|bf| r.benchmark_id == bf)
+                && m_filter.is_none_or(|mf| r.model == mf)
+                && p_filter.is_none_or(|pf| pool.eq_ignore_ascii_case(pf))
+                && since_filter.is_none_or(|sf| day.as_str() >= sf)
+                && until_filter.is_none_or(|uf| day.as_str() <= uf);
+
+            if r.status == "invalid" {
+                if matches_filters {
+                    invalid_tokens += r.tokens.max(0);
+                    invalid_runs += 1;
+                }
+                if !include_invalid {
+                    continue;
+                }
+            }
+
             avail_questions.insert(run_question.to_string());
             avail_benchmarks.insert(r.benchmark_id.clone());
             avail_models.insert(r.model.clone());
             avail_pools.insert(pool.to_string());
 
-            let day = day_of(&r.created_at);
-
-            if let Some(qf) = q_filter {
-                if !run_question.eq_ignore_ascii_case(qf) {
-                    continue;
-                }
-            }
-            if let Some(bf) = b_filter {
-                if r.benchmark_id != bf {
-                    continue;
-                }
-            }
-            if let Some(mf) = m_filter {
-                if r.model != mf {
-                    continue;
-                }
-            }
-            if let Some(pf) = p_filter {
-                if !pool.eq_ignore_ascii_case(pf) {
-                    continue;
-                }
-            }
-            if let Some(sf) = since_filter {
-                if day.as_str() < sf {
-                    continue;
-                }
-            }
-            if let Some(uf) = until_filter {
-                if day.as_str() > uf {
-                    continue;
-                }
+            if !matches_filters {
+                continue;
             }
 
             let is_control = r.theory_id.is_none() || r.arm.eq_ignore_ascii_case("CONTROL");
@@ -282,7 +270,12 @@ impl LedgerService {
                 if let Some(m) = best {
                     let n_ok = m["n_ok"].as_u64();
                     let sd = m["sd"].as_f64().map(round2);
-                    let cv = m["cv_pct"].as_f64().map(round1);
+                    let scorer = bench_meta.get(bid).map(|(_, sc)| *sc).unwrap_or("");
+                    let cv = if scorer == "jeffreys_net_bits" {
+                        None
+                    } else {
+                        m["cv_pct"].as_f64().filter(|v| v.is_finite() && *v <= 500.0).map(round1)
+                    };
                     let band = m["variance_band"].as_str().map(str::to_string);
                     bench_noise.insert(bid.clone(), (n_ok, sd, cv, band));
                 }
@@ -468,6 +461,8 @@ impl LedgerService {
                 "inconclusive_tokens": summary.inconclusive_tokens,
                 "control_tokens": summary.control_tokens,
                 "decided_share_pct": summary.decided_share_pct(),
+                "invalid_tokens": invalid_tokens,
+                "invalid_runs": invalid_runs,
             },
             "by_question": question_rows,
             "by_theory": theory_rows,

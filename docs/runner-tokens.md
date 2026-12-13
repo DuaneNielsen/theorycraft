@@ -30,12 +30,15 @@ minter's work**:
   `update_run_status`;
 - `record_gate` on a benchmark the minter owns, or one linked by a question the minter owns
   (allow-owned). On any other benchmark, an unknown one included, it is refused
-  with the same 403 `RUNNER_TOKEN_FORBIDDEN` (`details`: `{"tool": "record_gate", "benchmark_id", "minter"}`).
+  with the same 403 `RUNNER_TOKEN_FORBIDDEN` (`details`: `{"tool": "record_gate", "benchmark_id", "minter"}`);
+- `rescore_run` (`POST /api/v1/runs/{run_id}/rescore`) on runs owned by the minter or on benchmarks/questions the minter owns;
+- `attach_theory_log` (`POST /api/v1/theories/{theory_id}/logs`) on theories owned by the minter or linked to a question the minter owns;
+- `submit_theory` (`POST /api/v1/theories/submit`) to register a **new** `testing`-only theory (`overwrite=false`) on a question the minter owns.
 
 Every other write is refused with HTTP 403 and the app error code `RUNNER_TOKEN_FORBIDDEN`. The message names the
 refused tool and `details` is `{"tool": "<tool>"}`; on MCP the tool result has `isError` and carries the same code,
-message and details. This includes `certify_run`, `invalidate_runs` and every
-question, benchmark, scorer and theory create or edit. Minting and revoking tokens are also refused: they need the user's own sign-in.
+message and details. This includes `certify_run`, `invalidate_runs`, `set_question_links` (linking benchmarks to a question is evaluation scope and stays owner-JWT-only; note `PUT /api/v1/theories/{id}/benchmarks` is a deprecated no-op), `set_inference_engine`, and every
+benchmark, scorer, question, or theory-status edit. Minting and revoking tokens are also refused: they need the user's own sign-in.
 The minter may own benchmarks, but the token still cannot certify. Certification and invalidation stay with
 the signed-in user. The ledger's authorizer (`src/v2/handlers.rs`, `runner_token_policy`) enforces this before the
 handler runs, on the REST route and on the MCP tool alike; the `record_gate` handler checks the minter's ownership. A JWT caller is unaffected.

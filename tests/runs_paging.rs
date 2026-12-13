@@ -160,6 +160,10 @@ fn every_run_record_field_is_selectable() {
     have.insert("score".into());
     have.insert("code_ref".into());
     have.insert("rescore_history".into());
+    have.insert("certification".into());
+    have.insert("certified_by".into());
+    have.insert("certified_at".into());
+    have.insert("certification_note".into());
     let all: BTreeSet<String> = RUN_FIELDS_ALL.iter().map(|f| f.to_string()).collect();
     assert_eq!(have, all);
     assert!(RUN_FIELDS_COMPACT.iter().all(|f| RUN_FIELDS_ALL.contains(f)));

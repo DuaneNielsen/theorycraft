@@ -296,6 +296,8 @@ async fn token_usage_views_filters_and_efficiency() {
     assert_eq!(st, 200, "{body}");
     assert_eq!(body["summary"]["total_tokens"], 13000);
     assert_eq!(body["summary"]["total_runs"], 4);
+    assert_eq!(body["summary"]["invalid_tokens"], 99999);
+    assert_eq!(body["summary"]["invalid_runs"], 1);
     assert_eq!(body["summary"]["control_tokens"], 3000);
     assert_eq!(body["summary"]["inconclusive_tokens"], 10000);
     assert_eq!(body["by_question"][0]["question_id"], "Q1");
