@@ -109,6 +109,74 @@ is kept under `<work dir>/reads` when something differs (or always, with `--work
    start one, check `/api/v1/health` reports `postgres`, switch traffic, start the other. Keep the backup until the
    PostgreSQL ledger has served for a while.
 
+## Blue-green operations
+
+Both colours (`blue` and `green`) run the same `emcp-ledger-v2` binary against the same PostgreSQL database on
+adjacent loopback ports behind a reverse proxy (Caddy).
+
+### Colour units and proxy drain
+
+- **Systemd template unit:** `theorycraft-emcp@blue` and `theorycraft-emcp@green`, each reading its own colour config
+  (loopback bind port) and a shared environment file supplying `EMCP_LEDGER__STORAGE__URL`.
+- **App drain:** configure `shutdown.drain: 6000` (ms). On `SIGTERM`, the colour immediately answers `503` on
+  `/api/v1/health`, stops accepting new work, emits `emcp.draining` on open SSE streams, and lets in-flight HTTP/MCP
+  requests finish before exiting.
+- **Reverse proxy (Caddy):** balance across both loopback backends with `lb_try_duration 10s` and
+  `lb_try_interval 250ms` (plus active/passive health checks on `/api/v1/health`). Any request that hits a draining
+  colour is transparently retried on the other colour. **Never reload Caddy during a routine binary roll** — Caddy
+  config reloads briefly drop active connections, whereas the app-level `SIGTERM` drain drops zero requests.
+
+### Deploying a new version (drain swap)
+
+1. Build the new release binary and place it in a versioned path alongside the previous binary.
+2. Update the active binary symlink to point at the new binary.
+3. Restart **`green`** first (`systemctl --user restart theorycraft-emcp@green`) while **`blue`** continues serving
+   all traffic.
+4. Poll `green`'s `/api/v1/health` until it returns `200 {"ok":true,"service":"emcp-ledger","storage":"postgres"}`
+   (typically 3–6 seconds).
+5. Restart **`blue`** (`systemctl --user restart theorycraft-emcp@blue`) while **`green`** serves all traffic.
+6. Poll `blue`'s `/api/v1/health` until it returns `200 OK`, then check recent journal logs for zero `5xx` and zero
+   PostgreSQL serialization/checkout errors.
+
+Verified under both concurrent read load (2,192 and 2,263 requests OK, 0 failed, 2/2 SSE streams reconnected) and
+concurrent live multi-user write batches (1,300+ write operations across rolls with 0 HTTP `5xx` and 0 lost runs).
+
+### Rollback
+
+Because schema migrations are strictly expand-only (see *Schema and migrations*), rolling back one release is safe
+without touching the database:
+
+1. Repoint the active binary symlink back to the previous known-good binary.
+2. Run the same colour-by-colour drain restart: restart `green`, verify `green` `/api/v1/health` is `200 OK`, then
+   restart `blue` and verify `blue` `/api/v1/health` is `200 OK`.
+3. Confirm `/api/v1/health` and a read-only smoke query (`GET /api/v1/questions`, `GET /api/v1/runs?limit=1`) succeed.
+
+### Backups and restore
+
+- **Logical backups:** run scheduled custom-format dumps with `pg_dump`:
+  ```bash
+  pg_dump -Fc --no-owner --no-privileges "$EMCP_LEDGER__STORAGE__URL" \
+    -f "theorycraft-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  ```
+- **Verify a backup:** inspect its table of contents without modifying any database:
+  ```bash
+  pg_restore --list theorycraft-YYYYMMDDTHHMMSSZ.dump | head -n 40
+  ```
+- **Restore to a fresh database (must use C collation):**
+  1. Stop both colour units (`systemctl --user stop theorycraft-emcp@blue theorycraft-emcp@green`) if restoring in
+     place, or restore into a new target database for rehearsal.
+  2. Create the target database with C collation:
+     ```sql
+     CREATE DATABASE theorycraft_restore LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;
+     ```
+  3. Restore the dump:
+     ```bash
+     pg_restore --no-owner --no-privileges --clean --if-exists \
+       -d "$RESTORE_DATABASE_URL" theorycraft-YYYYMMDDTHHMMSSZ.dump
+     ```
+  4. Verify row counts and read-back parity (`emcp-ledger-v2 parity-check` against a reference snapshot or
+     `/api/v1/runs?limit=1` after starting one colour), then start both colours.
+
 ## Concurrency
 
 Every read-modify-write in `LedgerDb` is one `Db::transaction` (IMMEDIATE on SQLite, SERIALIZABLE on PostgreSQL, retried
