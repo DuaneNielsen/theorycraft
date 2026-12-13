@@ -171,6 +171,8 @@ struct SharedInner {
     multi_user: OnceLock<bool>,
     /// The route index (routes.rs), generated once all handlers are registered.
     openapi: OnceLock<serde_json::Value>,
+    /// Compact JSON route index (~3-4 KB) served at `GET /api/v1`.
+    route_index: OnceLock<serde_json::Value>,
 }
 
 impl Shared {
@@ -190,6 +192,15 @@ impl Shared {
 
     pub(crate) fn set_openapi(&self, doc: serde_json::Value) {
         let _ = self.0.openapi.set(doc);
+    }
+
+    /// Compact route index for `GET /api/v1` (set by `handlers::register`).
+    pub fn route_index(&self) -> serde_json::Value {
+        self.0.route_index.get().cloned().unwrap_or(serde_json::Value::Null)
+    }
+
+    pub(crate) fn set_route_index(&self, doc: serde_json::Value) {
+        let _ = self.0.route_index.set(doc);
     }
 }
 
@@ -331,9 +342,24 @@ pub fn build_app_with(shared: Shared) -> App {
                 tracing::info!("multi-user: auth is on; writes need a bearer token");
             }
             let ui_dir = std::path::PathBuf::from(&ctx.app_config::<LedgerConfig>().ui_dir);
+            let idx_v1 = flags.clone();
+            let idx_v1_slash = flags.clone();
+            let oapi_alias = flags.clone();
             Router::new()
                 .route("/api/v1/events", get(events_sse))
                 .with_state(ctx)
+                .route("/api/v1", get(move || {
+                    let body = idx_v1.route_index();
+                    async move { emcp::axum::Json(body) }
+                }))
+                .route("/api/v1/", get(move || {
+                    let body = idx_v1_slash.route_index();
+                    async move { emcp::axum::Json(body) }
+                }))
+                .route("/openapi.json", get(move || {
+                    let body = oapi_alias.openapi();
+                    async move { emcp::axum::Json(body) }
+                }))
                 .merge(crate::ui::ui_router(ui_dir))
         })
         .build()

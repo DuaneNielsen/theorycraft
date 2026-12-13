@@ -771,6 +771,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
     let mut routes = b.routes;
     routes.extend(super::routes::hand_routes());
     sh.set_openapi(super::routes::openapi(&routes));
+    sh.set_route_index(super::routes::route_index(&routes));
     (b.b, b.writes)
 }
 

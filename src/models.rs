@@ -378,7 +378,7 @@ pub struct BenchmarkRanking {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct CreateBenchmarkReq {
     pub benchmark_id: String,
-    #[serde(rename = "type", default = "default_bench_type")]
+    #[serde(rename = "type", alias = "bench_type", default = "default_bench_type")]
     pub bench_type: String,
     #[serde(default = "default_version")]
     pub version: String,
@@ -608,6 +608,9 @@ pub struct SubmitRunReq {
     /// Run tags; tags.question defaults to the theory's question.
     #[serde(default = "default_tags")]
     pub tags: Value,
+    /// Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`.
+    #[serde(default)]
+    pub question: Option<String>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeRecord>,
 }
@@ -755,6 +758,7 @@ pub struct QuestionRecord {
 pub struct CreateQuestionReq {
     #[serde(default)]
     pub question_id: String,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub question: String,
@@ -870,6 +874,9 @@ pub struct RecordRunReq {
     pub evidence_path: Option<String>,
     #[serde(default = "default_tags")]
     pub tags: Value,
+    /// Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`.
+    #[serde(default)]
+    pub question: Option<String>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeRecord>,
     /// The exact code the run ran {repo, commit, path?, host?}, as submit_run's: push it first, then cite the commit. Required
