@@ -351,5 +351,13 @@ async fn ux_discovery_index_and_input_aliases() {
     let init = s.mcp(None).await.rpc("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}})).await;
     let instr = init["result"]["instructions"].as_str().unwrap_or("");
     assert!(instr.contains("Golden Path") && instr.contains("record_gate"), "missing MCP instructions: {init}");
+
+    // top_theories supports benchmark_id filter and hints available_models when a benchmark_id is mistakenly passed as model.
+    let (st_top_b, top_b) = rest.get("/api/v1/leaderboard/top?benchmark_id=bm-ux", None).await;
+    assert_eq!(st_top_b, 200, "{top_b}");
+    let (st_top_m, top_m) = rest.get("/api/v1/leaderboard/top?model=bm-ux", None).await;
+    assert_eq!(st_top_m, 200, "{top_m}");
+    assert!(top_m["available_models"].as_array().is_some_and(|a| !a.is_empty()), "expected available_models hint: {top_m}");
+    assert!(top_m["model_hint"].as_str().is_some_and(|h| h.contains("benchmark_id='bm-ux'")), "expected benchmark_id hint: {top_m}");
     s.stop().await;
 }

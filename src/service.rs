@@ -2089,24 +2089,31 @@ impl LedgerService {
         only_significant: Option<bool>,
         question_id: Option<&str>,
     ) -> LedgerResult<Value> {
-        self.top_theories_filtered(model, limit, only_significant, question_id, false).await
+        self.top_theories_filtered(model, limit, only_significant, question_id, None, false).await
     }
 
-    /// `top_theories`, optionally ranked on certified runs only (`certified_only`: the runs and controls the benchmark's
-    /// owner certified). With no model it answers for every model with runs on the active (question-linked) benchmarks,
-    /// one `{model, by_benchmark}` each under `by_model`; it never picks a default model. Each benchmark lists,
-    /// beside `top`, the theories it left out under `excluded`, each with its reason.
+    /// `top_theories`, optionally narrowed to `benchmark_id` and/or ranked on certified runs only (`certified_only`: the
+    /// runs and controls the benchmark's owner certified). With no model it answers for every model with runs on the
+    /// active (question-linked) benchmarks, one `{model, by_benchmark}` each under `by_model`; it never picks a default
+    /// model. Each benchmark lists, beside `top`, the theories it left out under `excluded`, each with its reason.
     pub async fn top_theories_filtered(
         &self,
         model: Option<&str>,
         limit: Option<usize>,
         only_significant: Option<bool>,
         question_id: Option<&str>,
+        benchmark_id: Option<&str>,
         certified_only: bool,
     ) -> LedgerResult<Value> {
         let limit = limit.unwrap_or(5);
         let only_sig = only_significant.unwrap_or(true);
         let mut active = self.db.list_benchmarks(Some("active"), None)?;
+        if let Some(bid) = benchmark_id.map(str::trim).filter(|b| !b.is_empty()) {
+            self.db
+                .get_benchmark(bid)?
+                .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {bid}")))?;
+            active.retain(|b| b.benchmark_id == bid);
+        }
         // One question's leaderboard: its linked benchmarks, its theories.
         let question = match question_id.map(str::trim).filter(|q| !q.is_empty()) {
             Some(q) => {
@@ -2180,7 +2187,34 @@ impl LedgerService {
             by_model.push(json!({"model": m, "by_benchmark": by_benchmark}));
         }
         let mut out = match model {
-            Some(_) => by_model.pop().expect("one model"),
+            Some(m) => {
+                let mut single = by_model.pop().expect("one model");
+                let empty = single["by_benchmark"]
+                    .as_array()
+                    .is_some_and(|arr| {
+                        arr.iter().all(|b| {
+                            b["top"].as_array().is_none_or(|t| t.is_empty())
+                                && b["excluded"].as_array().is_none_or(|e| e.is_empty())
+                        })
+                    });
+                if empty {
+                    let active_ids: Vec<String> = active.iter().map(|b| b.benchmark_id.clone()).collect();
+                    let avail = self.models_with_data(&active_ids)?;
+                    if !avail.is_empty() && !avail.iter().any(|x| x == m) {
+                        let extra = if active_ids.iter().any(|b| b == m) {
+                            format!(" Did you mean benchmark_id='{m}' instead of model='{m}'?")
+                        } else {
+                            String::new()
+                        };
+                        single["available_models"] = json!(avail);
+                        single["model_hint"] = json!(format!(
+                            "No runs found for model='{m}'. Available models: {}. Omit model to query all models.{extra}",
+                            avail.join(", ")
+                        ));
+                    }
+                }
+                single
+            }
             None => json!({"model": null, "models": models, "by_model": by_model}),
         };
         if let Some((q, _)) = question {
