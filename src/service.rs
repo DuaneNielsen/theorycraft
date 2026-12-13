@@ -2315,9 +2315,13 @@ impl LedgerService {
     /// refused with already_owned (`overwrite` included) and every linked benchmark must exist. None (auth off)
     /// creates or overwrites as before multi-user.
     pub fn create_question_as(&self, req: crate::models::CreateQuestionReq, caller: Option<&str>) -> LedgerResult<Value> {
-        if req.title.trim().is_empty() {
-            return Err(LedgerError::BadRequest("title is required".into()));
-        }
+        let resolved_title = if !req.title.trim().is_empty() {
+            req.title.trim().to_string()
+        } else if !req.question.trim().is_empty() {
+            req.question.trim().to_string()
+        } else {
+            return Err(LedgerError::BadRequest("title is required (or provide question)".into()));
+        };
         if caller.is_some() {
             let unknown = self.db.missing_benchmarks(&req.benchmark_ids)?;
             if !unknown.is_empty() {
@@ -2326,7 +2330,7 @@ impl LedgerService {
         }
         let mut rec = crate::models::QuestionRecord {
             question_id: req.question_id.trim().to_string(),
-            title: req.title.trim().to_string(),
+            title: resolved_title,
             question: req.question,
             status: req.status,
             created_at: now_iso8601(),
@@ -3469,7 +3473,15 @@ impl LedgerService {
 
     /// record_run's body. With a submission (submit_run) the run's provenance is written in the same transaction, an
     /// existing run id answers None (already_exists) and tags.question is not required (a supplied one is checked).
-    fn write_run(&self, req: RecordRunReq, sub: Option<&RunProvenance>) -> LedgerResult<Option<Value>> {
+    fn write_run(&self, mut req: RecordRunReq, sub: Option<&RunProvenance>) -> LedgerResult<Option<Value>> {
+        if let Some(q) = req.question.take().filter(|s| !s.trim().is_empty()) {
+            if !req.tags.is_object() {
+                req.tags = json!({});
+            }
+            if let Some(obj) = req.tags.as_object_mut() {
+                obj.entry("question".to_string()).or_insert_with(|| json!(q.trim()));
+            }
+        }
         if self.enforce_validity && req.tags.get("stage").is_some_and(|stage|
             !matches!(stage.as_str(), Some("screener" | "pilot" | "smoke" | "scored"))) {
             return Err(LedgerError::BadRequest("tags.stage must be screener, pilot, smoke or scored".into()));
@@ -3654,6 +3666,7 @@ impl LedgerService {
             paired_control_run_id: None,
             evidence_path: None,
             tags,
+            question: None,
             outcomes: req.outcomes,
             code_ref: None,
         };

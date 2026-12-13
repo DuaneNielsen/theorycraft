@@ -157,6 +157,7 @@ async fn record_yield_run(
         paired_control_run_id: None,
         evidence_path: None,
         tags: json!({"question": "Q4", "stage": "scored"}),
+        question: None,
         outcomes: pool_outcomes(passed, total),
         overwrite: false,
         code_ref: None,

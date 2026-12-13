@@ -316,3 +316,34 @@ async fn token_usage_views_filters_and_efficiency() {
     assert_eq!(mcp["summary"]["total_tokens"], 6000);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn ux_discovery_index_and_input_aliases() {
+    let s = start().await;
+    let rest = s.rest();
+
+    // Compact route index at GET /api/v1 and OpenAPI alias at GET /openapi.json.
+    let (st_idx, idx) = rest.get("/api/v1", None).await;
+    assert_eq!(st_idx, 200, "{idx}");
+    assert_eq!(idx["openapi"], "/api/v1/openapi");
+    assert!(idx["routes"].as_array().unwrap().len() >= 40, "{idx}");
+
+    let (st_alias, alias_doc) = rest.get("/openapi.json", None).await;
+    assert_eq!(st_alias, 200, "{alias_doc}");
+    assert_eq!(alias_doc["openapi"], "3.1.0");
+
+    // create_question accepts `question` without `title`; create_benchmark accepts `bench_type` alias;
+    // record_run accepts top-level `question` shorthand for `tags.question`.
+    let (st_q, q) = rest.post("/api/v1/questions", &json!({"question_id": "Q-UX", "question": "Does ergonomics help?"}), None).await;
+    assert_eq!(st_q, 201, "{q}");
+    assert_eq!(q["title"], "Does ergonomics help?");
+
+    let (st_b, b) = rest.post("/api/v1/benchmarks", &json!({"benchmark_id": "bm-ux", "bench_type": "eval", "official_scorer": "overall_pass_rate"}), None).await;
+    assert_eq!(st_b, 201, "{b}");
+    assert_eq!(b["benchmark_id"], "bm-ux");
+
+    let (st_r, r) = rest.post("/api/v1/runs", &json!({"run_id": "ux-run-1", "benchmark_id": "bm-ux", "arm": "CONTROL", "question": "Q-UX", "outcomes": [{"item_id": "i1", "status": "passed"}]}), None).await;
+    assert_eq!(st_r, 201, "{r}");
+    assert_eq!(r["tags"]["question"], "Q-UX");
+    s.stop().await;
+}

@@ -125,6 +125,53 @@ pub fn openapi(routes: &[RouteInfo]) -> Value {
     })
 }
 
+/// Compact JSON route index (~3-4 KB) served at `GET /api/v1` so callers can discover every
+/// route, method, operationId, and required fields in one response without truncating the full
+/// OpenAPI document.
+pub fn route_index(routes: &[RouteInfo]) -> Value {
+    let entries: Vec<Value> = routes
+        .iter()
+        .map(|r| {
+            let params = path_params(&r.path);
+            let required: Vec<String> = r
+                .input
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|k| !params.iter().any(|p| p == k))
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut row = json!({
+                "method": r.method,
+                "path": r.path,
+                "op": r.name,
+            });
+            if !required.is_empty() {
+                row["required"] = json!(required);
+            }
+            if r.write {
+                row["auth"] = json!("bearer");
+            }
+            row
+        })
+        .collect();
+    json!({
+        "service": "theorycraft",
+        "version": env!("CARGO_PKG_VERSION"),
+        "openapi": "/api/v1/openapi",
+        "openapi_alias": "/openapi.json",
+        "mcp": "/mcp",
+        "skills": "/api/v1/skills",
+        "whoami": "/api/v1/whoami",
+        "hint": "Call GET /api/v1/openapi (or /openapi.json) for full JSON schemas and GET /api/v1/skills for workflow guides.",
+        "routes": entries,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
