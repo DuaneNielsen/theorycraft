@@ -13,5 +13,6 @@ pub mod scorers;
 pub mod service;
 pub mod skills;
 pub mod stats;
+pub mod token_usage;
 pub mod ui;
 pub mod v2;

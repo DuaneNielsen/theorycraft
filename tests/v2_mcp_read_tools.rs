@@ -270,3 +270,47 @@ async fn question_answer_without_runs_has_no_lead_and_says_needs_runs() {
     assert_eq!(a["caveats"][0]["code"], "needs_runs", "{a}");
     s.stop().await;
 }
+
+/// GET /api/v1/token-usage and MCP get_token_usage compute all 5 breakdowns, control noise, and filters.
+#[tokio::test]
+async fn token_usage_views_filters_and_efficiency() {
+    let s = start().await;
+    let rest = s.rest();
+    assert_eq!(rest.post("/api/v1/benchmarks", &json!({"benchmark_id": "bm-a", "type": "eval", "version": "v1", "official_scorer": "overall_pass_rate"}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/benchmarks", &json!({"benchmark_id": "bm-b", "type": "eval", "version": "v1", "official_scorer": "overall_pass_rate"}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q1", "title": "Question One", "benchmark_ids": ["bm-a", "bm-b"]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q2", "title": "Question Two", "benchmark_ids": ["bm-b"]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/theories", &json!({"theory_id": "TH-DEC", "name": "Theory One", "owner_question_id": "Q1", "status": "testing"}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/theories", &json!({"theory_id": "TH-INC", "name": "Inconclusive Theory", "owner_question_id": "Q2", "status": "testing"}), None).await.0, 201);
+
+    assert_eq!(rest.post("/api/v1/runs", &json!({"run_id": "ctrl-1", "benchmark_id": "bm-a", "arm": "CONTROL", "model": "gemini-4-hydrogen-medium", "wave": "w1", "status": "ok", "tokens": 1000, "agent_time_s": 10.0, "tags": {"question": "Q1"}, "outcomes": [{"item_id": "i1", "status": "passed"}, {"item_id": "i2", "status": "failed"}]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/runs", &json!({"run_id": "ctrl-2", "benchmark_id": "bm-a", "arm": "CONTROL", "model": "gemini-4-hydrogen-medium", "wave": "w1", "status": "ok", "tokens": 2000, "agent_time_s": 20.0, "tags": {"question": "Q1"}, "outcomes": [{"item_id": "i1", "status": "passed"}, {"item_id": "i2", "status": "passed"}]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/runs", &json!({"run_id": "dec-1", "benchmark_id": "bm-a", "arm": "TH-DEC", "theory_id": "TH-DEC", "model": "claude-sonnet-5-5", "wave": "w1", "status": "ok", "tokens": 4000, "agent_time_s": 30.0, "tags": {"question": "Q1"}, "outcomes": [{"item_id": "i1", "status": "passed"}, {"item_id": "i2", "status": "passed"}]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/runs", &json!({"run_id": "inc-1", "benchmark_id": "bm-b", "arm": "TH-INC", "theory_id": "TH-INC", "model": "gpt-6-codex", "wave": "w2", "status": "ok", "tokens": 6000, "agent_time_s": 40.0, "tags": {"question": "Q2"}, "outcomes": [{"item_id": "i1", "status": "failed"}]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/runs", &json!({"run_id": "bad-1", "benchmark_id": "bm-b", "arm": "TH-INC", "theory_id": "TH-INC", "model": "gpt-6-codex", "wave": "w2", "status": "ok", "tokens": 99999, "agent_time_s": 1.0, "tags": {"question": "Q2"}, "outcomes": [{"item_id": "i1", "status": "failed"}]}), None).await.0, 201);
+    let (ist, ibody) = rest.post("/api/v1/runs/invalidate", &json!({"run_ids": ["bad-1"], "reason": "instrument defect", "cause": "instrument_defect", "analysis_ref": "docs/defect.md"}), None).await;
+    assert_eq!(ist, 200, "{ibody}");
+    assert_eq!(ibody["count"], 1, "{ibody}");
+
+    let (st, body) = rest.get("/api/v1/token-usage", None).await;
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(body["summary"]["total_tokens"], 13000);
+    assert_eq!(body["summary"]["total_runs"], 4);
+    assert_eq!(body["summary"]["control_tokens"], 3000);
+    assert_eq!(body["summary"]["inconclusive_tokens"], 10000);
+    assert_eq!(body["by_question"][0]["question_id"], "Q1");
+    assert_eq!(body["by_theory"][0]["theory_id"], "TH-INC");
+    let bm_a = body["by_benchmark"].as_array().unwrap().iter().find(|b| b["benchmark_id"] == "bm-a").unwrap();
+    assert_eq!(bm_a["control_n"], 2);
+    assert!(bm_a["control_sd"].as_f64().unwrap() > 0.0);
+    assert_eq!(body["by_pool"][0]["pool"], "Codex");
+    assert_eq!(body["over_time"]["by_wave"].as_array().unwrap().len(), 2);
+
+    let (st2, filtered) = rest.get("/api/v1/token-usage?question=Q1&pool=Sonnet", None).await;
+    assert_eq!(st2, 200, "{filtered}");
+    assert_eq!(filtered["summary"]["total_tokens"], 4000);
+
+    let mcp = tool(&s, "get_token_usage", json!({"question": "Q2"})).await;
+    assert_eq!(mcp["summary"]["total_tokens"], 6000);
+    s.stop().await;
+}

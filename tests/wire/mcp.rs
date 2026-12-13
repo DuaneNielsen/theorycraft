@@ -62,6 +62,8 @@ async fn tools_list_names_and_schemas() {
     want.push("rescore_run");
     // inference engine over MCP for a signed-in owner
     want.push("set_inference_engine");
+    // read-only token usage analytics
+    want.push("get_token_usage");
     want.sort();
     assert_eq!(names, want);
     for t in tools {

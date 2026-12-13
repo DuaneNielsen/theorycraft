@@ -26,6 +26,7 @@
         <button class="nav-tab" data-tab="theories" role="tab" aria-selected="false">Theories</button>
         <button class="nav-tab" data-tab="scorers" role="tab" aria-selected="false">Scorers</button>
         <button class="nav-tab" data-tab="runs" role="tab" aria-selected="false">Runs</button>
+        <button class="nav-tab" data-tab="tokens" role="tab" aria-selected="false">Token Usage</button>
       </nav>
     </div>
 
@@ -249,6 +250,45 @@
           <aside id="run-outcomes-pane" class="detail-pane hidden" aria-label="Run outcomes"></aside>
         </div>
       </div>
+    </section>
+
+    <!-- View 7: Token Usage -->
+    <section id="view-tokens" class="view-section" aria-label="Token Usage">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <label class="select-chip">
+            <span>Question</span>
+            <select id="tu-question"><option value="">All</option></select>
+          </label>
+          <label class="select-chip">
+            <span>Benchmark</span>
+            <select id="tu-benchmark"><option value="">All</option></select>
+          </label>
+          <label class="select-chip">
+            <span>Pool</span>
+            <select id="tu-pool"><option value="">All</option></select>
+          </label>
+          <label class="select-chip">
+            <span>Model</span>
+            <select id="tu-model"><option value="">All</option></select>
+          </label>
+          <label class="select-chip">
+            <span>Since</span>
+            <input type="date" id="tu-since" style="background:transparent;color:inherit;border:none;font:inherit;">
+          </label>
+          <label class="select-chip">
+            <span>Until</span>
+            <input type="date" id="tu-until" style="background:transparent;color:inherit;border:none;font:inherit;">
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="tu-include-invalid">
+            <span>Include invalid</span>
+          </label>
+          <button type="button" id="tu-reset" class="btn-secondary">Reset</button>
+        </div>
+        <div class="toolbar-meta" id="tu-summary-meta"></div>
+      </div>
+      <div id="token-usage-content" class="cards-stack"></div>
     </section>
   </main>
 

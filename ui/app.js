@@ -936,7 +936,7 @@ function currentHref() {
 //   ?tab=runs&model=M[&benchmark=B][&arm=A][&status=S][&run=R]
 // model is the global MODEL selector. A theory card opened on another tab (not Benchmark View, where theory= is the
 // filter) is kept as theory= too. Parameters that are not ours survive.
-const TABS = ['questions', 'leaderboard', 'benchmark', 'benchmarks', 'theories', 'scorers', 'runs'];
+const TABS = ['questions', 'leaderboard', 'benchmark', 'benchmarks', 'theories', 'scorers', 'runs', 'tokens'];
 const ROUTE_KEYS = ['tab', 'model', 'question', 'search', 'benchmark', 'theory', 'scorer', 'x', 'y', 'arm', 'status', 'run'];
 const DEFAULT_MODEL = MODELS[0].id;
 
@@ -3440,7 +3440,224 @@ async function renderActiveView() {
     await renderTheoriesView();
   } else if (state.activeTab === 'runs') {
     await renderRunsLedgerView();
+  } else if (state.activeTab === 'tokens') {
+    await renderTokenUsageView();
   }
+}
+
+function fmtTok(n) {
+  const v = Number(n || 0);
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+let tuTimeMode = 'day';
+let tuBound = false;
+
+function bindTokenUsageFilters() {
+  if (tuBound) return;
+  tuBound = true;
+  ['tu-question', 'tu-benchmark', 'tu-pool', 'tu-model', 'tu-since', 'tu-until', 'tu-include-invalid'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => renderTokenUsageView());
+  });
+  const reset = document.getElementById('tu-reset');
+  if (reset) {
+    reset.addEventListener('click', () => {
+      ['tu-question', 'tu-benchmark', 'tu-pool', 'tu-model', 'tu-since', 'tu-until'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      const inv = document.getElementById('tu-include-invalid');
+      if (inv) inv.checked = false;
+      renderTokenUsageView();
+    });
+  }
+}
+
+function populateSelectOptions(id, values, current) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const opts = ['<option value="">All</option>']
+    .concat((values || []).map((v) => `<option value="${esc(v)}"${v === current ? ' selected' : ''}>${esc(v)}</option>`));
+  el.innerHTML = opts.join('');
+}
+
+async function renderTokenUsageView() {
+  bindTokenUsageFilters();
+  const root = document.getElementById('token-usage-content');
+  const meta = document.getElementById('tu-summary-meta');
+  if (!root) return;
+
+  const qVal = document.getElementById('tu-question')?.value || '';
+  const bVal = document.getElementById('tu-benchmark')?.value || '';
+  const pVal = document.getElementById('tu-pool')?.value || '';
+  const mVal = document.getElementById('tu-model')?.value || '';
+  const sinceVal = document.getElementById('tu-since')?.value || '';
+  const untilVal = document.getElementById('tu-until')?.value || '';
+  const incInv = Boolean(document.getElementById('tu-include-invalid')?.checked);
+
+  const params = new URLSearchParams();
+  if (qVal) params.set('question', qVal);
+  if (bVal) params.set('benchmark', bVal);
+  if (pVal) params.set('pool', pVal);
+  if (mVal) params.set('model', mVal);
+  if (sinceVal) params.set('since', sinceVal);
+  if (untilVal) params.set('until', untilVal);
+  if (incInv) params.set('include_invalid', 'true');
+
+  root.innerHTML = '<div class="card"><div class="muted">Loading token usage…</div></div>';
+  const qs = params.toString();
+  const data = await api(`/api/v1/token-usage${qs ? '?' + qs : ''}`);
+
+  populateSelectOptions('tu-question', data.available?.questions, qVal);
+  populateSelectOptions('tu-benchmark', data.available?.benchmarks, bVal);
+  populateSelectOptions('tu-pool', data.available?.pools, pVal);
+  populateSelectOptions('tu-model', data.available?.models, mVal);
+
+  const s = data.summary || {};
+  const decidedPct = s.decided_share_pct != null ? `${s.decided_share_pct.toFixed(1)}%` : '—';
+  if (meta) {
+    meta.textContent = `${fmtTok(s.total_tokens)} tokens across ${s.total_runs || 0} runs (${s.runs_with_tokens || 0} with token counts)`;
+  }
+
+  const barHtml = (val, maxVal, color = '#4f8cff') => {
+    const pct = maxVal > 0 ? Math.max(2, Math.min(100, (100 * val) / maxVal)) : 0;
+    return `<div style="background:rgba(255,255,255,0.08);height:8px;border-radius:4px;overflow:hidden;min-width:90px;"><div style="width:${pct.toFixed(1)}%;height:100%;background:${color};"></div></div>`;
+  };
+
+  const summaryCard = `
+    <div class="card">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;">
+        <div class="detail-box"><div class="muted" style="font-size:12px;">Total Tokens</div><div style="font-size:22px;font-weight:700;">${fmtTok(s.total_tokens)}</div><div class="muted" style="font-size:11px;">${(s.total_tokens || 0).toLocaleString()} exact</div></div>
+        <div class="detail-box"><div class="muted" style="font-size:12px;">Runs (with tokens)</div><div style="font-size:22px;font-weight:700;">${s.total_runs || 0} <span class="muted" style="font-size:13px;">(${s.runs_with_tokens || 0})</span></div><div class="muted" style="font-size:11px;">${Math.round((s.total_agent_time_s || 0) / 60)} min agent time</div></div>
+        <div class="detail-box"><div class="muted" style="font-size:12px;">Avg Tokens / Run</div><div style="font-size:22px;font-weight:700;">${s.tokens_per_run != null ? fmtTok(s.tokens_per_run) : '—'}</div><div class="muted" style="font-size:11px;">denominator: runs with tokens &gt; 0</div></div>
+        <div class="detail-box"><div class="muted" style="font-size:12px;">Decided Theory Share</div><div style="font-size:22px;font-weight:700;">${decidedPct}</div><div class="muted" style="font-size:11px;">Decided ${fmtTok(s.decided_tokens)} · Inconclusive ${fmtTok(s.inconclusive_tokens)} · Ctrl ${fmtTok(s.control_tokens)}</div></div>
+      </div>
+    </div>`;
+
+  // 1. Per Question
+  const qRows = (data.by_question || []).map((r) => `
+    <tr>
+      <td><strong>${esc(r.question_id)}</strong><div class="muted" style="font-size:11px;">${esc(r.title)}</div></td>
+      <td class="num">${fmtTok(r.total_tokens)}</td>
+      <td class="num">${r.total_runs}</td>
+      <td class="num">${r.tokens_per_run != null ? fmtTok(r.tokens_per_run) : '—'}</td>
+      <td class="num">${fmtTok(r.decided_tokens)} / ${fmtTok(r.inconclusive_tokens)}</td>
+      <td class="num">${r.decided_share_pct != null ? r.decided_share_pct.toFixed(1) + '%' : '—'}</td>
+      <td class="num">${fmtTok(r.control_tokens)}</td>
+    </tr>`).join('');
+
+  const questionCard = `
+    <div class="card">
+      <h3>1. Totals per Question</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Question</th><th class="num">Total Tokens</th><th class="num">Runs</th><th class="num">Tokens / Run</th><th class="num">Decided / Inconclusive</th><th class="num">Decided %</th><th class="num">Control Tokens</th></tr></thead>
+        <tbody>${qRows || '<tr><td colspan="7" class="muted">No runs match filters.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+
+  // 4. Per Model Pool & Model
+  const maxPool = Math.max(1, ...(data.by_pool || []).map((r) => r.total_tokens || 0));
+  const poolRows = (data.by_pool || []).map((r) => `
+    <tr>
+      <td><strong>${esc(r.pool)}</strong><div class="muted" style="font-size:11px;">${esc((r.models || []).join(', '))}</div></td>
+      <td class="num">${fmtTok(r.total_tokens)}</td>
+      <td class="num">${r.share_pct != null ? r.share_pct.toFixed(1) + '%' : '—'}</td>
+      <td>${barHtml(r.total_tokens, maxPool)}</td>
+      <td class="num">${r.total_runs}</td>
+      <td class="num">${r.tokens_per_run != null ? fmtTok(r.tokens_per_run) : '—'}</td>
+      <td class="num">${r.decided_share_pct != null ? r.decided_share_pct.toFixed(1) + '%' : '—'}</td>
+    </tr>`).join('');
+
+  const poolCard = `
+    <div class="card">
+      <h3>2. Per Capacity Pool (Model Family)</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Pool</th><th class="num">Total Tokens</th><th class="num">Share</th><th>Volume</th><th class="num">Runs</th><th class="num">Tokens / Run</th><th class="num">Decided %</th></tr></thead>
+        <tbody>${poolRows || '<tr><td colspan="7" class="muted">No runs match filters.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+
+  // 3. Per Benchmark (with control noise)
+  const bRows = (data.by_benchmark || []).map((r) => {
+    const noise = r.control_n != null
+      ? `N=${r.control_n}${r.control_sd != null ? ` · SD=${r.control_sd}` : ''}${r.control_cv_pct != null ? ` · CV=${r.control_cv_pct}%` : ''}${r.variance_band ? ` (${r.variance_band})` : ''}`
+      : '—';
+    return `
+      <tr>
+        <td><strong>${esc(r.benchmark_id)}</strong><div class="muted" style="font-size:11px;">${esc(r.official_scorer || '')} · ${esc(r.status || '')}</div></td>
+        <td class="num">${fmtTok(r.total_tokens)}</td>
+        <td class="num">${r.total_runs}</td>
+        <td class="num">${r.tokens_per_run != null ? fmtTok(r.tokens_per_run) : '—'}</td>
+        <td class="num">${r.decided_share_pct != null ? r.decided_share_pct.toFixed(1) + '%' : '—'}</td>
+        <td>${esc(noise)}</td>
+      </tr>`;
+  }).join('');
+
+  const benchCard = `
+    <div class="card">
+      <h3>3. Per Benchmark (with Control Noise)</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Benchmark</th><th class="num">Total Tokens</th><th class="num">Runs</th><th class="num">Tokens / Run</th><th class="num">Decided %</th><th>Control Noise</th></tr></thead>
+        <tbody>${bRows || '<tr><td colspan="6" class="muted">No runs match filters.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+
+  // 2. Per Theory (ranked by tokens)
+  const tRows = (data.by_theory || []).map((r) => `
+    <tr>
+      <td><strong>${esc(r.theory_id)}</strong> <span class="muted">${esc(r.name || '')}</span></td>
+      <td>${esc(r.question_id || '—')}</td>
+      <td><span class="verdict-pill ${r.status === 'accepted' ? 'verdict-gain' : r.status === 'rejected' ? 'verdict-harm' : 'verdict-noise'}">${esc(r.status)}</span></td>
+      <td class="num">${fmtTok(r.total_tokens)}</td>
+      <td class="num">${r.total_runs}</td>
+      <td class="num">${r.tokens_per_run != null ? fmtTok(r.tokens_per_run) : '—'}</td>
+      <td class="num">${r.benchmarks_count}</td>
+    </tr>`).join('');
+
+  const theoryCard = `
+    <div class="card">
+      <h3>4. Per Theory (Ranked by Tokens)</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Theory</th><th>Question</th><th>Status</th><th class="num">Total Tokens</th><th class="num">Runs</th><th class="num">Tokens / Run</th><th class="num">Benchmarks</th></tr></thead>
+        <tbody>${tRows || '<tr><td colspan="7" class="muted">No theory runs match filters.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+
+  // 5. Over Time (Day / Wave toggle)
+  const timeList = tuTimeMode === 'wave' ? (data.over_time?.by_wave || []) : (data.over_time?.by_day || []);
+  const maxTime = Math.max(1, ...timeList.map((r) => r.total_tokens || 0));
+  const timeRows = timeList.map((r) => `
+    <tr>
+      <td><strong>${esc(tuTimeMode === 'wave' ? r.wave : r.date)}</strong>${tuTimeMode === 'wave' ? `<div class="muted" style="font-size:11px;">${esc(r.first_date)} → ${esc(r.last_date)}</div>` : ''}</td>
+      <td class="num">${fmtTok(r.total_tokens)}</td>
+      <td>${barHtml(r.total_tokens, maxTime, '#38bdf8')}</td>
+      <td class="num">${r.total_runs}</td>
+      <td class="num">${r.tokens_per_run != null ? fmtTok(r.tokens_per_run) : '—'}</td>
+      <td class="num">${fmtTok(r.decided_tokens)} / ${fmtTok(r.inconclusive_tokens)} / ${fmtTok(r.control_tokens)}</td>
+    </tr>`).join('');
+
+  const timeCard = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 style="margin:0;">5. Over Time (${tuTimeMode === 'wave' ? 'By Wave' : 'By Day'})</h3>
+        <div class="toolbar-group">
+          <button type="button" class="btn-secondary" id="tu-mode-day" ${tuTimeMode === 'day' ? 'disabled' : ''}>By Day</button>
+          <button type="button" class="btn-secondary" id="tu-mode-wave" ${tuTimeMode === 'wave' ? 'disabled' : ''}>By Wave</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>${tuTimeMode === 'wave' ? 'Wave' : 'UTC Date'}</th><th class="num">Total Tokens</th><th>Volume</th><th class="num">Runs</th><th class="num">Tokens / Run</th><th class="num">Decided / Inconc / Ctrl</th></tr></thead>
+        <tbody>${timeRows || '<tr><td colspan="6" class="muted">No runs match filters.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+
+  root.innerHTML = summaryCard + questionCard + poolCard + benchCard + theoryCard + timeCard;
+  document.getElementById('tu-mode-day')?.addEventListener('click', () => { tuTimeMode = 'day'; renderTokenUsageView(); });
+  document.getElementById('tu-mode-wave')?.addEventListener('click', () => { tuTimeMode = 'wave'; renderTokenUsageView(); });
 }
 
 // --- Event Delegation & Init ---
