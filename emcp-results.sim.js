@@ -530,7 +530,12 @@ AgentSim.define({
   harness: 'claude-code',
   harnessOptions: { version: '2.1.331', protocol: '2025-11-25', optIns: [], auth: 'claude.ai' },
   // The ledger is a remote HTTP server: Claude Code channels are stdio-only, so a server push never reaches the agent.
-  mcp: { transports: { stdio: false }, implements: ['LIVE-EVENTS'], auth: { issuer: SIM_ISS, server: SIM_SERVER } },
+  mcp: {
+    transports: { stdio: false },
+    implements: ['LIVE-EVENTS'],
+    auth: { issuer: SIM_ISS, server: SIM_SERVER },
+    instructions: 'Theorycraft SOP: list_questions (create_question if none fits) -> submit_theory -> list_benchmarks (select or create_benchmark) -> set_question_links -> record_run CONTROL baseline -> record_run theories on same wave -> record_gate (kind=smoke, passed=true, model_family=first dash token of model) -> theory_rule_advice / question_answer. Use rescore_run for in-place answer-key updates; use set_benchmark_status(quarantined) + create_benchmark_version for broken benchmarks.',
+  },
 
   intent: {
     summary: 'High-resolution SQLite experiment ledger (per-test and per-eval-file outcomes) with an HTTP REST API for automated runner ingestion and an MCP server for research queries: top-5 winners, CI90 coverage, per-model control variance, versioned quarantine/fix/rerun workflows, per-test regression & 0/N-flip diffs, and pluggable scorers including Jeffreys surprisal bits.',
