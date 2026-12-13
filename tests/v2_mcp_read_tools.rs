@@ -345,5 +345,11 @@ async fn ux_discovery_index_and_input_aliases() {
     let (st_r, r) = rest.post("/api/v1/runs", &json!({"run_id": "ux-run-1", "benchmark_id": "bm-ux", "arm": "CONTROL", "question": "Q-UX", "outcomes": [{"item_id": "i1", "status": "passed"}]}), None).await;
     assert_eq!(st_r, 201, "{r}");
     assert_eq!(r["tags"]["question"], "Q-UX");
+    assert!(r["gate_hint"].as_str().is_some_and(|h| h.contains("record_gate")), "expected gate_hint on ungated benchmark: {r}");
+
+    // MCP initialize emits server-level instructions (materialized as instructions.md by agy).
+    let init = s.mcp(None).await.rpc("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}})).await;
+    let instr = init["result"]["instructions"].as_str().unwrap_or("");
+    assert!(instr.contains("Golden Path") && instr.contains("record_gate"), "missing MCP instructions: {init}");
     s.stop().await;
 }

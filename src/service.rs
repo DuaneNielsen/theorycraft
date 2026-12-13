@@ -3577,7 +3577,7 @@ impl LedgerService {
         );
         let event_emitted: Option<&str> = Some(event_name);
 
-        Ok(Some(json!({
+        let mut resp = json!({
             "run_id": rec.run_id,
             "benchmark_id": rec.benchmark_id,
             "benchmark_rev": rec.benchmark_rev,
@@ -3587,7 +3587,20 @@ impl LedgerService {
             "timed_out": rec.timed_out,
             "outcome_count": count,
             "event_emitted": event_emitted,
-        })))
+        });
+        if rec.status == "ok" {
+            let has_passing_gate = self
+                .db
+                .list_gates()?
+                .iter()
+                .any(|g| g.benchmark_id == rec.benchmark_id && g.passed);
+            if !has_passing_gate {
+                resp["gate_hint"] = json!(
+                    "No passing smoke gate exists for this benchmark yet; call record_gate (kind='smoke', passed=true) so runs count in theory_rule_advice and top_theories."
+                );
+            }
+        }
+        Ok(Some(resp))
     }
 
     /// Anyone submits a run with the exact code it ran (multi-user). A theory run's arm is its theory; `control: true`

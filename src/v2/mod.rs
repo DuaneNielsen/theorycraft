@@ -322,7 +322,10 @@ pub fn build_app() -> App {
 /// (`Shared::svc`), as the in-process tests do.
 pub fn build_app_with(shared: Shared) -> App {
     // The MCP tool list is the ledger's own tools: no built-in webhook tools.
-    let mut b = AppBuilder::new(identity()).without_webhooks().config_schema::<LedgerConfig>()
+    let mut b = AppBuilder::new(identity())
+        .instructions(include_str!("instructions.md"))
+        .without_webhooks()
+        .config_schema::<LedgerConfig>()
         .database_migrations("ledger", &crate::db::MIGRATIONS);
     let (registered, writes) = handlers::register(b, &shared);
     // Runner tokens (auth.api_tokens): an API-token caller may read, submit runs and gate its minter's work (handlers.rs).
