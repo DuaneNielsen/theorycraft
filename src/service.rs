@@ -850,11 +850,41 @@ impl LedgerService {
             gate.model_family.get_or_insert(group.family.clone());
             gate.instrument.get_or_insert(group.instrument.clone());
             gate.task_subset.get_or_insert(group.task_subset.clone());
-            if run.benchmark_id != gate.benchmark_id || gate.wave.as_ref().is_some_and(|w| run.wave.as_ref() != Some(w))
-                || gate.instrument.as_ref() != Some(&group.instrument) || gate.task_subset.as_ref() != Some(&group.task_subset)
-                || gate.benchmark_rev.as_ref() != Some(&run.benchmark_rev) || gate.model_family.as_ref() != Some(&group.family)
-                || (run.arm != "CONTROL" && gate.theory_id.as_ref().is_some_and(|t| run.theory_id.as_ref() != Some(t))) {
-                return Err(LedgerError::BadRequest(format!("gate scope does not cover cited run {id}")));
+            let mut mismatches: Vec<String> = Vec::new();
+            if run.benchmark_id != gate.benchmark_id {
+                mismatches.push(format!("benchmark_id: gate='{}' vs run='{}'", gate.benchmark_id, run.benchmark_id));
+            }
+            if let Some(w) = &gate.wave
+                && run.wave.as_ref() != Some(w)
+            {
+                mismatches.push(format!("wave: gate='{w}' vs run={:?}", run.wave));
+            }
+            if gate.instrument.as_ref() != Some(&group.instrument) {
+                mismatches.push(format!("instrument: gate={:?} vs run='{}'", gate.instrument, group.instrument));
+            }
+            if gate.task_subset.as_ref() != Some(&group.task_subset) {
+                mismatches.push(format!("task_subset: gate={:?} vs run='{}'", gate.task_subset, group.task_subset));
+            }
+            if gate.benchmark_rev.as_ref() != Some(&run.benchmark_rev) {
+                mismatches.push(format!("benchmark_rev: gate={:?} vs run='{}'", gate.benchmark_rev, run.benchmark_rev));
+            }
+            if gate.model_family.as_ref() != Some(&group.family) {
+                mismatches.push(format!(
+                    "model_family: gate={:?} vs run='{}' (first dash-separated token of model '{}')",
+                    gate.model_family, group.family, run.model
+                ));
+            }
+            if run.arm != "CONTROL"
+                && let Some(t) = &gate.theory_id
+                && run.theory_id.as_ref() != Some(t)
+            {
+                mismatches.push(format!("theory_id: gate='{t}' vs run={:?}", run.theory_id));
+            }
+            if !mismatches.is_empty() {
+                return Err(LedgerError::BadRequest(format!(
+                    "gate scope does not cover cited run {id} ({})",
+                    mismatches.join("; ")
+                )));
             }
         }
         if gate.model_family.is_none() && (gate.instrument.as_deref().unwrap_or("unversioned") != "unversioned"
@@ -4013,6 +4043,11 @@ impl LedgerService {
         out["score"] = json!(self.db.cached_official_score(run_id)?);
         out["code_ref"] = self.run_code_ref(run_id)?;
         out["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(run_id)?)?;
+        let cert = self.db.run_certification(run_id)?;
+        out["certification"] = json!(if cert.is_some() { "certified" } else { "uncertified" });
+        out["certified_by"] = json!(cert.as_ref().map(|(by, _, _)| by));
+        out["certified_at"] = json!(cert.as_ref().and_then(|(_, at, _)| at.as_deref()));
+        out["certification_note"] = json!(cert.as_ref().and_then(|(_, _, note)| note.as_deref()));
         Ok(out)
     }
 
@@ -4059,6 +4094,9 @@ impl LedgerService {
         let window = PageWindow::new(q.limit, q.offset);
         let (rows, total) = self.db.list_runs_page(q, window.limit, window.offset, order == PageOrder::Desc)?;
         let want_history = fields.contains(&"rescore_history");
+        let want_cert = fields.iter().any(|f| {
+            matches!(*f, "certification" | "certified_by" | "certified_at" | "certification_note")
+        });
         let runs = rows.into_iter().map(|(run, score)| {
             let run_id = run.run_id.clone();
             let mut row = serde_json::to_value(run)?;
@@ -4066,6 +4104,13 @@ impl LedgerService {
             row["code_ref"] = self.run_code_ref(&run_id)?;
             if want_history {
                 row["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(&run_id)?)?;
+            }
+            if want_cert {
+                let cert = self.db.run_certification(&run_id)?;
+                row["certification"] = json!(if cert.is_some() { "certified" } else { "uncertified" });
+                row["certified_by"] = json!(cert.as_ref().map(|(by, _, _)| by));
+                row["certified_at"] = json!(cert.as_ref().and_then(|(_, at, _)| at.as_deref()));
+                row["certification_note"] = json!(cert.as_ref().and_then(|(_, _, note)| note.as_deref()));
             }
             Ok(row)
         }).collect::<LedgerResult<Vec<_>>>()?;
@@ -4087,7 +4132,7 @@ pub const RUN_FIELDS_ALL: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "wave", "status", "failure_reason",
     "failure_category", "cause", "analysis_ref", "timed_out", "tokens", "agent_time_s", "paired_control_run_id",
     "evidence_path", "tags", "created_at", "completed_at", "submitted_by", "submitted_by_name", "scorer_revision",
-    "score", "code_ref", "rescore_history",
+    "score", "code_ref", "rescore_history", "certification", "certified_by", "certified_at", "certification_note",
 ];
 
 pub struct RunList;

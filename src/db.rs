@@ -1962,6 +1962,16 @@ impl LedgerDb {
         })
     }
 
+    /// Certification metadata for one run: `(certified_by, certified_at, certification_note)` when certified.
+    pub fn run_certification(&self, run_id: &str) -> LedgerResult<Option<(String, Option<String>, Option<String>)>> {
+        let row = self.all(
+            "SELECT certified_by, certified_at, certification_note FROM runs WHERE run_id = ?",
+            args![run_id],
+            |r| Ok((r.get::<Option<String>>(0)?, r.get::<Option<String>>(1)?, r.get::<Option<String>>(2)?)),
+        )?.into_iter().next();
+        Ok(row.and_then(|(by, at, note)| by.map(|b| (b, at, note))))
+    }
+
     /// Each run's certification on one benchmark: run_id -> (certified, reproduced_by). A certification belongs to the
     /// benchmark, so it is the same in every question that includes it.
     pub fn run_certifications(&self, benchmark_id: &str) -> LedgerResult<HashMap<String, (bool, Option<String>)>> {
