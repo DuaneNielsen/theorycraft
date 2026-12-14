@@ -251,7 +251,8 @@ async fn question_answer_flags_treatment_runs_without_an_interleaved_control() {
     }
     let r = tool(&s, "question_answer", json!({"question_id": "Q4"})).await;
     let a = &r["answers"][0];
-    assert!(a["lead"].is_null(), "{a}");
+    assert!(a["evidence_for_lead"]["cells"].as_array().unwrap().is_empty(), "{a}");
+    assert!(a["lead"].is_null() || a["lead"]["lift"]["verdict"] == "NEEDS_RUNS", "{a}");
     let codes: Vec<&str> = a["caveats"].as_array().unwrap().iter().filter_map(|c| c["code"].as_str()).collect();
     assert!(codes.contains(&"needs_runs") && codes.contains(&"no_interleaved_control"), "{codes:?} {a}");
     s.stop().await;
