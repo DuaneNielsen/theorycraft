@@ -40,4 +40,9 @@ const splitSvg = ctx.renderControlAlignedSplitViolinSvg([0.2, 0.22, 0.25], [0.4,
 assert.match(splitSvg, /<polygon points="/, 'split violin renders KDE polygons');
 assert.doesNotMatch(splitSvg, /NaN/, 'split violin must not contain NaN');
 
+// Median cost multiple: same-model is exact median token ratio; cross-model applies relative $/token pricing.
+assert.equal(ctx.medianCostMultiple([200, 300, 400], 'claude-sonnet-5-5', [100, 150, 200], 'claude-sonnet-5-5'), 2);
+assert.equal(ctx.medianCostMultiple([100, 100], 'claude-opus-5-5', [100, 100], 'claude-sonnet-5-5'), 5);
+assert.equal(ctx.medianCostMultiple([0], 'no-llm-openalex-v1', [100, 200], 'claude-sonnet-5-5'), 0);
+
 console.log('violin_helpers: ok');
