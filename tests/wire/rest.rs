@@ -38,7 +38,9 @@ async fn benchmarks_create_list_filter_and_validation() {
     assert!(b["delta_min"].is_null());
     assert_eq!(b["ok_runs"], 0);
     assert_eq!(b["versions"].as_array().unwrap().len(), 1);
-    assert_eq!(b["scorers"][0]["scorer_id"], "overall_pass_rate");
+    let scorer_ids: Vec<&str> = b["scorers"].as_array().unwrap().iter().filter_map(|s| s["scorer_id"].as_str()).collect();
+    assert!(scorer_ids.contains(&"overall_pass_rate"), "{b}");
+    assert!(scorer_ids.contains(&"log_gap_score"), "{b}");
 
     // filters
     let by_type = env.get("/api/v1/benchmarks?type=continuous_opt").await.expect(200);
