@@ -146,6 +146,8 @@ pub struct TopIn {
     pub model: Option<String>,
     /// Narrow to one question: its linked benchmarks and its theories.
     pub question_id: Option<String>,
+    /// Narrow to one benchmark by benchmark_id.
+    pub benchmark_id: Option<String>,
     pub limit: Option<usize>,
     pub only_significant: Option<bool>,
     /// Rank on certified runs only (the runs and controls each benchmark's owner certified).
@@ -528,8 +530,8 @@ sync_handler!(write SetRunEvidence, "set_run_evidence", "Record where the run's 
 
 // ---- leaderboard, questions, theories ----
 
-async_handler!(TopTheories, "top_theories", "Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1).", OK, TopIn,
-    |s, i| s.top_theories_filtered(i.model.as_deref(), i.limit, i.only_significant, i.question_id.as_deref(), i.certified_only == Some(true)));
+async_handler!(TopTheories, "top_theories", "Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question and benchmark_id narrows to one benchmark. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1).", OK, TopIn,
+    |s, i| s.top_theories_filtered(i.model.as_deref(), i.limit, i.only_significant, i.question_id.as_deref(), i.benchmark_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(QuestionLeaderboard, "question_leaderboard", "A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model).", OK, QuestionLeaderboardIn,
     |s, i| s.question_leaderboard(&i.question_id, &i.benchmark_id, i.certified_only == Some(true)));
 sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories.", OK, StatusIn,
