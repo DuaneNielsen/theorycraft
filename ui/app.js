@@ -2947,16 +2947,10 @@ async function openTheoryFlyover(theoryId) {
       return `<span class="mini-chip" style="border-color:rgba(192,132,252,0.55);background:rgba(168,85,247,0.18);color:#e9d5ff;" title="Non-baseline model (${esc(mid)}) vs ${esc(baselineModel)}">${esc(shortM(mid))}</span>`;
     };
 
-    // Collect code URL from theory or runs
-    let codeUrl = th.code_url || null;
-    if (!codeUrl) {
-      for (const r of runs) {
-        if (r.tags && r.tags.code_url) {
-          codeUrl = r.tags.code_url;
-          break;
-        }
-      }
-    }
+    // Collect code URL from theory or newest run's code_ref (same source as Questions view)
+    const codeRef = latestCodeRefs(runs).byTheory[theoryId] || null;
+    const codeUrl = httpUrl(th.code_url) || httpUrl(codeRef && codeRef.url) || '';
+    const codeTip = codeRef ? `${codeRef.repo || ''}@${codeRef.commit || ''}${codeRef.path ? ` ${codeRef.path}` : ''}` : codeUrl;
 
     // Identify unique (benchmark_id, model) pairs that actually have runs for this theory
     const pairKeySet = new Set();
@@ -3096,7 +3090,7 @@ async function openTheoryFlyover(theoryId) {
           </div>
           ${th.reference_url || codeUrl ? `<div class="theory-drawer-links">
             ${th.reference_url ? `<a href="${esc(th.reference_url)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#7dd3fc;border-color:rgba(56,189,248,0.45);text-decoration:none;">Paper ↗</a>` : ''}
-            ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.45);text-decoration:none;">Code ↗</a>` : ''}
+            ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.45);text-decoration:none;" title="${esc(codeTip)}">Code ↗</a>` : ''}
           </div>` : ''}
         </div>
         <button class="icon-btn" type="button" data-close-theory-detail aria-label="Close">✕</button>
@@ -3404,19 +3398,16 @@ async function renderTheoriesView() {
   wrap.innerHTML = `<div class="empty-state">Loading theories and supporting benchmarks across all models…</div>`;
 
   try {
-    // Lightweight run scan to find every (benchmark_id, model) pair with non-CONTROL runs + code links
-    const runsRes = await fetchAllRuns({}, 'benchmark_id,model,theory_id,arm,status,tags');
+    // Lightweight run scan to find every (benchmark_id, model) pair with non-CONTROL runs + code_ref links
+    const runsRes = await fetchAllRuns({}, 'benchmark_id,model,theory_id,arm,status,created_at,code_ref');
     const benchById = {};
     for (const b of state.benchmarks) benchById[b.benchmark_id] = b;
 
+    const runCode = latestCodeRefs(runsRes.runs || []);
     const activePairKeys = new Set();
     const activePairs = [];
-    const codeByTheory = {};
     const modelsByTheory = {};
     for (const r of runsRes.runs || []) {
-      if (r.theory_id && r.tags && r.tags.code_url && !codeByTheory[r.theory_id]) {
-        codeByTheory[r.theory_id] = r.tags.code_url;
-      }
       if (r.theory_id && r.model) {
         if (!modelsByTheory[r.theory_id]) modelsByTheory[r.theory_id] = new Set();
         modelsByTheory[r.theory_id].add(r.model);
@@ -3473,7 +3464,9 @@ async function renderTheoriesView() {
         const ownerQ = t.owner_question_id ? questionById[t.owner_question_id] : null;
         const baselineModel = (ownerQ && ownerQ.baseline && ownerQ.baseline.model) || null;
         const thModels = [...(modelsByTheory[t.theory_id] || [])];
-        const codeUrl = t.code_url || codeByTheory[t.theory_id] || null;
+        const codeRef = runCode.byTheory[t.theory_id] || null;
+        const codeUrl = httpUrl(t.code_url) || httpUrl(codeRef && codeRef.url) || '';
+        const codeTip = codeRef ? `${codeRef.repo || ''}@${codeRef.commit || ''}${codeRef.path ? ` ${codeRef.path}` : ''}` : codeUrl;
 
         const ranPillsHtml = supports
           .map(({ bench, model, ranking, row }) => {
@@ -3575,7 +3568,7 @@ async function renderTheoriesView() {
                 ${t.owner_question_id ? `<button type="button" class="mini-chip" style="cursor:pointer;color:var(--accent);border-color:rgba(56,189,248,0.4);" data-open-question="${esc(t.owner_question_id)}">${esc(t.owner_question_id)}</button>` : ''}
                 ${modelBadgesHtml}
                 ${t.reference_url ? `<a href="${esc(t.reference_url)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#7dd3fc;border-color:rgba(56,189,248,0.4);text-decoration:none;" onclick="event.stopPropagation()" title="${esc(t.reference_citation || t.reference_url)}">Paper ↗</a>` : ''}
-                ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);text-decoration:none;" onclick="event.stopPropagation()">Code ↗</a>` : ''}
+                ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);text-decoration:none;" onclick="event.stopPropagation()" title="${esc(codeTip)}">Code ↗</a>` : ''}
                 ${t.log_count ? `<span class="mini-chip">${t.log_count} log${t.log_count === 1 ? '' : 's'}</span>` : ''}
               </div>
               <p class="theory-card-hyp">${esc(t.hypothesis || 'No hypothesis recorded.')}</p>
@@ -4041,7 +4034,13 @@ async function renderTokenUsageView() {
 
   root.innerHTML = '<div class="card"><div class="muted">Loading token usage…</div></div>';
   const qs = params.toString();
-  const data = await api(`/api/v1/token-usage${qs ? '?' + qs : ''}`);
+  let data;
+  try {
+    data = await apiGet(`/api/v1/token-usage${qs ? '?' + qs : ''}`);
+  } catch (err) {
+    root.innerHTML = `<div class="error-banner">Failed to load token usage: ${esc(err.message || String(err))}</div>`;
+    return;
+  }
 
   populateSelectOptions('tu-question', data.available?.questions, qVal);
   populateSelectOptions('tu-benchmark', data.available?.benchmarks, bVal);
