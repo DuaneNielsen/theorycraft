@@ -1528,6 +1528,16 @@ impl LedgerDb {
                     tool_mediated,
                 ],
             )?;
+            if let Some(qid) = t.owner_question_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                && tx.query_optional("SELECT 1 FROM questions WHERE question_id = ?", args![qid])?.is_some()
+            {
+                tx.insert_ignore(
+                    "question_theories",
+                    &["question_id", "theory_id"],
+                    args![qid, &id],
+                    &["question_id", "theory_id"],
+                )?;
+            }
             Ok(id)
         })?;
         theory.theory_id = id;
@@ -1535,30 +1545,42 @@ impl LedgerDb {
     }
 
     pub fn upsert_theory(&self, theory: &TheoryRecord) -> LedgerResult<()> {
-        self.db.execute(
-            "INSERT INTO theories (theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(theory_id) DO UPDATE SET
-                owner_question_id = COALESCE(excluded.owner_question_id, theories.owner_question_id),
-                name = excluded.name,
-                hypothesis = CASE WHEN excluded.hypothesis != '' THEN excluded.hypothesis ELSE theories.hypothesis END,
-                status = excluded.status,
-                tool_mediated = excluded.tool_mediated,
-                reference_url = CASE WHEN excluded.reference_url != '' THEN excluded.reference_url ELSE theories.reference_url END,
-                reference_citation = CASE WHEN excluded.reference_citation != '' THEN excluded.reference_citation ELSE theories.reference_citation END",
-            args![
-                &theory.theory_id,
-                &theory.name,
-                &theory.hypothesis,
-                &theory.status,
-                &theory.reference_url,
-                &theory.reference_citation,
-                &theory.created_at,
-                theory.tool_mediated,
-                theory.owner_question_id.as_deref(),
-            ],
-        )?;
-        Ok(())
+        self.tx(|tx| {
+            tx.execute(
+                "INSERT INTO theories (theory_id, name, hypothesis, status, reference_url, reference_citation, created_at, tool_mediated, owner_question_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(theory_id) DO UPDATE SET
+                    owner_question_id = COALESCE(excluded.owner_question_id, theories.owner_question_id),
+                    name = excluded.name,
+                    hypothesis = CASE WHEN excluded.hypothesis != '' THEN excluded.hypothesis ELSE theories.hypothesis END,
+                    status = excluded.status,
+                    tool_mediated = excluded.tool_mediated,
+                    reference_url = CASE WHEN excluded.reference_url != '' THEN excluded.reference_url ELSE theories.reference_url END,
+                    reference_citation = CASE WHEN excluded.reference_citation != '' THEN excluded.reference_citation ELSE theories.reference_citation END",
+                args![
+                    &theory.theory_id,
+                    &theory.name,
+                    &theory.hypothesis,
+                    &theory.status,
+                    &theory.reference_url,
+                    &theory.reference_citation,
+                    &theory.created_at,
+                    theory.tool_mediated,
+                    theory.owner_question_id.as_deref(),
+                ],
+            )?;
+            if let Some(qid) = theory.owner_question_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                && tx.query_optional("SELECT 1 FROM questions WHERE question_id = ?", args![qid])?.is_some()
+            {
+                tx.insert_ignore(
+                    "question_theories",
+                    &["question_id", "theory_id"],
+                    args![qid, &theory.theory_id],
+                    &["question_id", "theory_id"],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Who submitted a theory (None for an unknown theory or one with no submitter on record).
@@ -1905,14 +1927,6 @@ impl LedgerDb {
     pub fn list_question_benchmarks(&self, question_id: &str) -> LedgerResult<Vec<String>> {
         self.all(
             "SELECT benchmark_id FROM question_benchmarks WHERE question_id = ? ORDER BY benchmark_id ASC",
-            args![question_id],
-            |r| r.get(0),
-        )
-    }
-
-    pub fn list_question_theories(&self, question_id: &str) -> LedgerResult<Vec<String>> {
-        self.all(
-            "SELECT theory_id FROM question_theories WHERE question_id = ? ORDER BY theory_id ASC",
             args![question_id],
             |r| r.get(0),
         )

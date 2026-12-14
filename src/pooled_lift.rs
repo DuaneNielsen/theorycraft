@@ -500,7 +500,7 @@ impl LedgerService {
         if !self.db.list_questions(None)?.iter().any(|q| q.question_id == qid) {
             return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
         }
-        let theory_ids = self.db.list_question_theories(&qid)?;
+        let theory_ids = self.db.theories_of_question(&qid)?;
         let q_benchmarks = self.db.list_question_benchmarks(&qid)?;
         let baseline_model = self.db.question_config(&qid)?.0.map(|b| b.model);
         let mut benches = Vec::new();
