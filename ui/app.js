@@ -1817,11 +1817,22 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
           const kb = Number.isFinite(b.ctrlMed) ? b.ctrlMed : b.spanMin;
           return ka - kb || a.bid.localeCompare(b.bid);
         });
-        const ladderMaster = bestTheory
-          ? { label: bestTheory.tid, min: bestTheory.min, max: bestTheory.max, ctrl: ctrlAvg01, col: bestTheory.col }
-          : (ctrlNormVals.length > 0
-              ? { label: 'CONTROL', min: Math.min(...ctrlNormVals), max: Math.max(...ctrlNormVals), ctrl: ctrlAvg01, col: '#94a3b8' }
-              : null);
+        const corrPerBench = new Map((((qLift && qLift.benchmark_correlations && qLift.benchmark_correlations.per_benchmark) || [])).map((b) => [b.benchmark_id, b]));
+        const alignedLadderRows = ladderRows.filter((r) => {
+          const c = corrPerBench.get(r.bid);
+          return !c || c.status !== 'inverted';
+        });
+        const masterRows = alignedLadderRows.length > 0 ? alignedLadderRows : ladderRows;
+        const masterCtrlVals = masterRows.map((r) => r.ctrlMed).filter((v) => Number.isFinite(v));
+        const ladderMaster = masterRows.length > 0
+          ? {
+              label: bestTheory ? bestTheory.tid : 'CONTROL',
+              min: Math.min(...masterRows.map((r) => r.spanMin)),
+              max: Math.max(...masterRows.map((r) => r.spanMax)),
+              ctrl: masterCtrlVals.length > 0 ? medianOf(masterCtrlVals) : ctrlAvg01,
+              col: bestTheory ? bestTheory.col : '#94a3b8',
+            }
+          : null;
 
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
