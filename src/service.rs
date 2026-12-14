@@ -2352,7 +2352,7 @@ impl LedgerService {
         let mut out = Vec::with_capacity(qs.len());
         for q in qs {
             let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
-            let theory_ids = self.db.list_question_theories(&q.question_id)?;
+            let theory_ids = self.db.theories_of_question(&q.question_id)?;
             let owner = self.db.question_owner(&q.question_id)?.flatten();
             out.push(json!({
                 "question_id": q.question_id,
@@ -2412,7 +2412,7 @@ impl LedgerService {
             self.db.set_question_theories(&rec.question_id, &req.theory_ids)?;
         }
         let benchmark_ids = self.db.list_question_benchmarks(&rec.question_id)?;
-        let theory_ids = self.db.list_question_theories(&rec.question_id)?;
+        let theory_ids = self.db.theories_of_question(&rec.question_id)?;
         self.emit(
             "ledger.updated",
             "",
@@ -2554,7 +2554,7 @@ impl LedgerService {
         Ok(json!({
             "question_id": question_id,
             "benchmark_ids": self.db.list_question_benchmarks(question_id)?,
-            "theory_ids": self.db.list_question_theories(question_id)?,
+            "theory_ids": self.db.theories_of_question(question_id)?,
         }))
     }
 
