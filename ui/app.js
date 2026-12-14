@@ -1632,9 +1632,63 @@ async function renderQuestionsView() {
 
         // A one-card link always opens its card, whatever this browser folded before.
         const isCollapsed = !state.qFocus && state.collapsedQuestions.has(q.question_id);
+function questionBenchmarkCorrelationsHtml(corr) {
+  const pairs = (corr && corr.pairs) || [];
+  const perBench = (corr && corr.per_benchmark) || [];
+  if (pairs.length === 0) return '';
+  const fmtR = (v) => (v === null || v === undefined ? 'n/a' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}`);
+  const statusStyle = (st) => {
+    if (st === 'inverted') return 'background:rgba(239,68,68,0.16);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);';
+    if (st === 'aligned') return 'background:rgba(34,197,94,0.14);color:#86efac;border:1px solid rgba(34,197,94,0.35);';
+    return 'background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);';
+  };
+  const chips = perBench
+    .map((b) => {
+      const tag = b.status === 'inverted' ? ' (inverted)' : '';
+      return `<span class="mini-chip" style="${statusStyle(b.status)}" title="${esc(b.benchmark_id)}: mean Spearman ρ=${fmtR(b.mean_spearman)} across ${b.pair_count} benchmark pair(s) (${b.aligned_count} aligned, ${b.weak_count} weak, ${b.inverted_count} inverted)">${esc(b.benchmark_id)} ρ=${fmtR(b.mean_spearman)}${tag}</span>`;
+    })
+    .join('');
+  const rows = pairs
+    .map((p) => {
+      const relStyle = statusStyle(p.relation === 'weak' || p.relation === 'flat' ? 'mixed' : p.relation);
+      return `<tr>
+        <td class="mono">${esc(p.benchmark_a)}</td>
+        <td class="mono">${esc(p.benchmark_b)}</td>
+        <td class="num">n=${p.shared_n}</td>
+        <td class="num mono">${fmtR(p.spearman)}</td>
+        <td class="num mono">${fmtR(p.pearson)}</td>
+        <td><span class="mini-chip" style="${relStyle}">${esc(p.relation)}</span></td>
+      </tr>`;
+    })
+    .join('');
+  return `<details class="detail-section" style="margin:6px 0 12px;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(15,23,42,0.35);">
+    <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+      <span class="muted" style="text-transform:uppercase;letter-spacing:0.04em;font-weight:650;">Benchmark Alignment</span>
+      ${chips}
+      <span class="muted" style="margin-left:auto;font-size:11px;">${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3})</span>
+    </summary>
+    <div class="table-scroll" style="margin-top:8px;">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Benchmark A</th>
+            <th>Benchmark B</th>
+            <th class="num-col">Shared Pairs</th>
+            <th class="num-col">Spearman ρ</th>
+            <th class="num-col">Pearson r</th>
+            <th>Alignment</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </details>`;
+}
+
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
           ${questionBenchmarksHtml(benchChips)}
+          ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations)}
           <div class="table-scroll">
             <table class="data-table">
               <thead>

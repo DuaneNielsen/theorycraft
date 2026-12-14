@@ -247,10 +247,187 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
             })
         })
         .collect();
+    let bench_ids: Vec<String> = order.iter().map(|(_, b)| b.benchmark_id.clone()).collect();
+    let mut by_tm: std::collections::BTreeMap<(String, String), std::collections::BTreeMap<String, f64>> =
+        std::collections::BTreeMap::new();
+    for r in &rows {
+        for s in &r.studies {
+            if s.n >= 2 && s.delta.is_finite() {
+                by_tm
+                    .entry((r.tid.clone(), s.model.clone()))
+                    .or_default()
+                    .insert(s.benchmark_id.clone(), s.delta);
+            }
+        }
+    }
+    let benchmark_correlations = compute_benchmark_correlations(&bench_ids, &by_tm);
+
     json!({
         "benchmark_order": order.iter().map(|(d, b)| json!({"benchmark_id": b.benchmark_id, "control_median_hardest": d.is_finite().then_some(*d)})).collect::<Vec<_>>(),
         "lead": lead,
         "theories": theories,
+        "benchmark_correlations": benchmark_correlations,
+    })
+}
+
+fn pearson_corr(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    let n = xs.len();
+    if n < 3 || ys.len() != n {
+        return None;
+    }
+    let mx = xs.iter().sum::<f64>() / n as f64;
+    let my = ys.iter().sum::<f64>() / n as f64;
+    let vx: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
+    let vy: f64 = ys.iter().map(|y| (y - my).powi(2)).sum();
+    if vx <= 1e-12 || vy <= 1e-12 {
+        return None;
+    }
+    let cov: f64 = xs.iter().zip(ys).map(|(x, y)| (x - mx) * (y - my)).sum();
+    let r = (cov / (vx * vy).sqrt()).clamp(-1.0, 1.0);
+    r.is_finite().then_some(r)
+}
+
+fn average_ranks(vs: &[f64]) -> Vec<f64> {
+    let mut idx: Vec<usize> = (0..vs.len()).collect();
+    idx.sort_by(|&a, &b| vs[a].partial_cmp(&vs[b]).unwrap_or(Ordering::Equal));
+    let mut out = vec![0.0; vs.len()];
+    let mut i = 0;
+    while i < idx.len() {
+        let mut j = i;
+        while j + 1 < idx.len() && (vs[idx[j + 1]] - vs[idx[i]]).abs() <= 1e-12 {
+            j += 1;
+        }
+        let avg = (i + j) as f64 / 2.0 + 1.0;
+        for &k in &idx[i..=j] {
+            out[k] = avg;
+        }
+        i = j + 1;
+    }
+    out
+}
+
+fn spearman_corr(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    if xs.len() < 3 || ys.len() != xs.len() {
+        return None;
+    }
+    pearson_corr(&average_ranks(xs), &average_ranks(ys))
+}
+
+fn compute_benchmark_correlations(
+    bench_ids: &[String],
+    by_tm: &std::collections::BTreeMap<(String, String), std::collections::BTreeMap<String, f64>>,
+) -> Value {
+    const MIN_SHARED: usize = 3;
+    struct PairRow {
+        a: String,
+        b: String,
+        shared_n: usize,
+        spearman: Option<f64>,
+        pearson: Option<f64>,
+        relation: &'static str,
+    }
+    let mut pairs: Vec<PairRow> = Vec::new();
+    for i in 0..bench_ids.len() {
+        for j in (i + 1)..bench_ids.len() {
+            let (b1, b2) = (&bench_ids[i], &bench_ids[j]);
+            let (mut xs, mut ys) = (Vec::new(), Vec::new());
+            for bmap in by_tm.values() {
+                if let (Some(&v1), Some(&v2)) = (bmap.get(b1), bmap.get(b2)) {
+                    xs.push(v1);
+                    ys.push(v2);
+                }
+            }
+            if xs.len() < MIN_SHARED {
+                continue;
+            }
+            let sp = spearman_corr(&xs, &ys);
+            let pr = pearson_corr(&xs, &ys);
+            let relation = match sp {
+                Some(s) if s >= 0.4 => "aligned",
+                Some(s) if s <= -0.4 => "inverted",
+                Some(_) => "weak",
+                None => "flat",
+            };
+            pairs.push(PairRow {
+                a: b1.clone(),
+                b: b2.clone(),
+                shared_n: xs.len(),
+                spearman: sp,
+                pearson: pr,
+                relation,
+            });
+        }
+    }
+    pairs.sort_by(|x, y| {
+        y.shared_n
+            .cmp(&x.shared_n)
+            .then_with(|| {
+                y.spearman
+                    .map(f64::abs)
+                    .unwrap_or(-1.0)
+                    .partial_cmp(&x.spearman.map(f64::abs).unwrap_or(-1.0))
+                    .unwrap_or(Ordering::Equal)
+            })
+            .then_with(|| x.a.cmp(&y.a))
+            .then_with(|| x.b.cmp(&y.b))
+    });
+
+    let mut per_bench: Vec<Value> = Vec::new();
+    for bid in bench_ids {
+        let mut sps: Vec<f64> = Vec::new();
+        let (mut aligned, mut weak, mut inverted) = (0usize, 0usize, 0usize);
+        for p in &pairs {
+            if &p.a != bid && &p.b != bid {
+                continue;
+            }
+            if let Some(s) = p.spearman {
+                sps.push(s);
+            }
+            match p.relation {
+                "aligned" => aligned += 1,
+                "inverted" => inverted += 1,
+                _ => weak += 1,
+            }
+        }
+        let pair_count = aligned + weak + inverted;
+        if pair_count == 0 {
+            continue;
+        }
+        let mean_sp = (!sps.is_empty()).then(|| ((sps.iter().sum::<f64>() / sps.len() as f64) * 100.0).round() / 100.0);
+        let status = match mean_sp {
+            Some(m) if m <= -0.25 || (inverted > aligned && inverted >= 2) => "inverted",
+            Some(m) if m >= 0.4 => "aligned",
+            _ => "mixed",
+        };
+        per_bench.push(json!({
+            "benchmark_id": bid,
+            "pair_count": pair_count,
+            "mean_spearman": mean_sp,
+            "aligned_count": aligned,
+            "weak_count": weak,
+            "inverted_count": inverted,
+            "status": status,
+        }));
+    }
+
+    let pairs_json: Vec<Value> = pairs
+        .into_iter()
+        .map(|p| {
+            json!({
+                "benchmark_a": p.a,
+                "benchmark_b": p.b,
+                "shared_n": p.shared_n,
+                "spearman": p.spearman.map(|v| (v * 100.0).round() / 100.0),
+                "pearson": p.pearson.map(|v| (v * 100.0).round() / 100.0),
+                "relation": p.relation,
+            })
+        })
+        .collect();
+
+    json!({
+        "min_shared_n": MIN_SHARED,
+        "pairs": pairs_json,
+        "per_benchmark": per_bench,
     })
 }
 
@@ -387,5 +564,40 @@ impl LedgerService {
             out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active benchmarks normalized to [0, 1] progress via each official scorer's floor/ceiling bounds; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn benchmark_correlations_flag_aligned_and_inverted_pairs() {
+        let bench_ids = vec!["bm-a".to_string(), "bm-b".to_string(), "bm-inv".to_string()];
+        let mut by_tm = std::collections::BTreeMap::new();
+        for (tid, a, b, inv) in [
+            ("TH-1", -0.5, -0.4, 0.6),
+            ("TH-2", 0.0, 0.1, 0.1),
+            ("TH-3", 0.5, 0.6, -0.4),
+            ("TH-4", 1.2, 1.1, -1.0),
+        ] {
+            let mut m = std::collections::BTreeMap::new();
+            m.insert("bm-a".to_string(), a);
+            m.insert("bm-b".to_string(), b);
+            m.insert("bm-inv".to_string(), inv);
+            by_tm.insert((tid.to_string(), "m1".to_string()), m);
+        }
+        let c = compute_benchmark_correlations(&bench_ids, &by_tm);
+        let pairs = c["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 3);
+        let ab = pairs.iter().find(|p| p["benchmark_a"] == "bm-a" && p["benchmark_b"] == "bm-b").unwrap();
+        assert_eq!(ab["relation"], "aligned");
+        assert_eq!(ab["spearman"], 1.0);
+        let a_inv = pairs.iter().find(|p| p["benchmark_a"] == "bm-a" && p["benchmark_b"] == "bm-inv").unwrap();
+        assert_eq!(a_inv["relation"], "inverted");
+        assert_eq!(a_inv["spearman"], -1.0);
+        let per = c["per_benchmark"].as_array().unwrap();
+        let inv_row = per.iter().find(|x| x["benchmark_id"] == "bm-inv").unwrap();
+        assert_eq!(inv_row["status"], "inverted");
     }
 }
