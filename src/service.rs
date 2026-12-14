@@ -2737,6 +2737,7 @@ impl LedgerService {
             )
             .await?;
         let theory_id = out["theory_id"].as_str().unwrap_or_default().to_string();
+        self.db.add_question_theory(&qid, &theory_id)?;
         if let Some(who) = caller {
             self.db.set_theory_submitted_by(&theory_id, who)?;
         }

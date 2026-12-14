@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 11] = [
+pub static MIGRATIONS: [Migration; 12] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -62,7 +62,34 @@ pub static MIGRATIONS: [Migration; 11] = [
     Migration::new(9, "backfill_log_gap_score", backfill_log_gap_score),
     Migration::new(10, "backfill_log_gap_score_all", backfill_log_gap_score),
     Migration::new(11, "backfill_question_baseline_model", backfill_question_baseline_model),
+    Migration::new(12, "backfill_owner_question_links", backfill_owner_question_links),
 ];
+
+/// Migration 12: ensure every theory with a valid `owner_question_id` has its corresponding
+/// `(owner_question_id, theory_id)` link in `question_theories` (fixes theories created via
+/// `submit_theory` prior to adding `add_question_theory` in `submit_theory_as`).
+fn backfill_owner_question_links(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    let pairs = tx.query(
+        "SELECT t.owner_question_id, t.theory_id
+         FROM theories t
+         JOIN questions q ON q.question_id = t.owner_question_id
+         WHERE t.owner_question_id IS NOT NULL AND t.owner_question_id != ''",
+        &[],
+    )?;
+    let mut linked = 0;
+    for row in pairs {
+        let qid: String = row.get("owner_question_id")?;
+        let tid: String = row.get("theory_id")?;
+        linked += tx.insert_ignore(
+            "question_theories",
+            &["question_id", "theory_id"],
+            args![qid, tid],
+            &["question_id", "theory_id"],
+        )?;
+    }
+    tracing::info!(linked, "backfilled question_theories from theories.owner_question_id");
+    Ok(())
+}
 
 /// Migration 11: one-time backfill setting `questions.baseline_model` (and `baseline_arm = 'CONTROL'`)
 /// for any existing question that has not yet declared a baseline model, picking the model with the most
@@ -1840,6 +1867,23 @@ impl LedgerDb {
         })
     }
 
+    pub fn add_question_theory(&self, question_id: &str, theory_id: &str) -> LedgerResult<()> {
+        let q = question_id.trim();
+        let t = theory_id.trim();
+        if q.is_empty() || t.is_empty() {
+            return Ok(());
+        }
+        self.tx(|tx| {
+            tx.insert_ignore(
+                "question_theories",
+                &["question_id", "theory_id"],
+                args![q, t],
+                &["question_id", "theory_id"],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn set_question_theories(&self, question_id: &str, ids: &[String]) -> LedgerResult<()> {
         self.tx(|tx| {
             tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
@@ -2827,7 +2871,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
