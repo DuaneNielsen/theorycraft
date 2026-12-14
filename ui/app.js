@@ -34,6 +34,7 @@ const state = {
   bmFilter: { q: '', status: '', class: '', scorer: '', band: '', ctrl: '' },
 
   // View 1B: Dedicated Single-Benchmark View
+  bvCategory: '',
   bvBenchmarkId: '',
   bvTheoryFilter: '', // optional theory_id filter (e.g. 'TH-052'); '' = all theories
   bvXAxis: 'tokens', // 'tokens' | 'agent_time_s'
@@ -434,25 +435,81 @@ async function loadMetadata() {
   populateFilterSelects();
 }
 
-function populateFilterSelects() {
-  // Single-Benchmark View Select
-  const bvSel = document.getElementById('bv-benchmark-select');
-  if (bvSel) {
-    const prevBv = state.bvBenchmarkId || bvSel.value;
-    bvSel.innerHTML = state.benchmarks
-      .map((b) => `<option value="${esc(b.benchmark_id)}">${esc(b.benchmark_id)} (${esc(b.version)} · ${esc(b.status)})</option>`)
-      .join('');
-    const prevKnown = Boolean(prevBv) && state.benchmarks.some((b) => b.benchmark_id === prevBv);
-    if (prevKnown) {
-      bvSel.value = prevBv;
-    } else if (state.benchmarks.some((b) => b.benchmark_id === 'frontier-spec-ab')) {
-      bvSel.value = 'frontier-spec-ab';
-    } else if (state.benchmarks.length > 0) {
-      bvSel.value = state.benchmarks[0].benchmark_id;
-    }
-    // A benchmark a link named that the ledger does not have stays named, so the view can say "no such benchmark".
-    if (!(state.bvBenchmarkId && !prevKnown)) state.bvBenchmarkId = bvSel.value;
+function formatCategoryLabel(cat) {
+  if (!cat) return 'Uncategorized';
+  const labels = {
+    continuous_opt: 'Continuous Opt',
+    literature_discovery: 'Literature Discovery',
+    oracle_conformance: 'Oracle Conformance',
+    spec_fidelity: 'Spec Fidelity',
+  };
+  if (labels[cat]) return labels[cat];
+  return String(cat).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function populateLocalModelSelects() {
+  const sels = document.querySelectorAll?.('.local-model-select') || [];
+  const optsHtml = MODELS.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join('');
+  for (const sel of sels) {
+    sel.innerHTML = optsHtml;
   }
+  ensureModelOption(state.model);
+}
+
+function populateBvBenchmarkSelect(preserveCurrent = true) {
+  const catSel = document.getElementById('bv-category-select');
+  const bvSel = document.getElementById('bv-benchmark-select');
+  if (!bvSel) return;
+
+  const allBenches = state.benchmarks || [];
+  const cats = [...new Set(allBenches.map((b) => b.type || 'uncategorized'))].sort();
+  if (catSel) {
+    const counts = {};
+    for (const b of allBenches) {
+      const c = b.type || 'uncategorized';
+      counts[c] = (counts[c] || 0) + 1;
+    }
+    catSel.innerHTML =
+      `<option value="">All Categories (${allBenches.length})</option>` +
+      cats.map((c) => `<option value="${esc(c)}">${esc(formatCategoryLabel(c))} (${counts[c]})</option>`).join('');
+    if (state.bvCategory && !cats.includes(state.bvCategory)) state.bvCategory = '';
+    catSel.value = state.bvCategory;
+  }
+
+  const filtered = state.bvCategory
+    ? allBenches.filter((b) => (b.type || 'uncategorized') === state.bvCategory)
+    : allBenches;
+  const sorted = [...filtered].sort((a, b) => {
+    const aAct = a.status === 'active' ? 0 : 1;
+    const bAct = b.status === 'active' ? 0 : 1;
+    if (aAct !== bAct) return aAct - bAct;
+    return a.benchmark_id.localeCompare(b.benchmark_id);
+  });
+
+  const prevBv = preserveCurrent ? (state.bvBenchmarkId || bvSel.value) : '';
+  bvSel.innerHTML = sorted
+    .map((b) => {
+      const tag = b.status && b.status !== 'active' ? ` [${b.status}]` : '';
+      return `<option value="${esc(b.benchmark_id)}">${esc(b.benchmark_id)} (${esc(b.version)})${esc(tag)}</option>`;
+    })
+    .join('');
+
+  const prevInFiltered = Boolean(prevBv) && sorted.some((b) => b.benchmark_id === prevBv);
+  const prevKnownAnywhere = Boolean(prevBv) && allBenches.some((b) => b.benchmark_id === prevBv);
+  if (prevInFiltered) {
+    bvSel.value = prevBv;
+  } else if (sorted.some((b) => b.benchmark_id === 'frontier-spec-ab')) {
+    bvSel.value = 'frontier-spec-ab';
+  } else if (sorted.length > 0) {
+    bvSel.value = sorted[0].benchmark_id;
+  }
+  // A benchmark a link named that the ledger does not have stays named, so the view can say "no such benchmark".
+  if (!(state.bvBenchmarkId && !prevKnownAnywhere)) state.bvBenchmarkId = bvSel.value;
+}
+
+function populateFilterSelects() {
+  populateLocalModelSelects();
+  populateBvBenchmarkSelect(true);
 
   // Runs Benchmark Select
   const runsBenchSel = document.getElementById('runs-benchmark-select');
@@ -1039,16 +1096,24 @@ function noSuchHtml(kind, id, hint = '') {
   return `<div class="empty-state">No such ${esc(kind)}: <code>${esc(id)}</code>.${hint ? ' ' + esc(hint) : ''}</div>`;
 }
 
-// The global MODEL selector shows a linked model even when it is not one of the listed options.
+// Keep every local model selector (and optional global stub in tests) synced to the active model.
 function ensureModelOption(model) {
-  const sel = document.getElementById('global-model-select');
-  if (!sel || !model) return;
-  const opts = sel.options ? [...sel.options] : [];
-  if (sel.options && !opts.some((o) => o.value === model)) {
-    const known = MODELS.some((m) => m.id === model);
-    sel.insertAdjacentHTML?.('beforeend', `<option value="${esc(model)}">${esc(model)}${known ? '' : ' (not in the model list)'}</option>`);
+  if (!model) return;
+  const targets = [];
+  const globalSel = document.getElementById('global-model-select');
+  if (globalSel) targets.push(globalSel);
+  for (const id of ['lb-model-select', 'bv-model-select', 'runs-model-select']) {
+    const el = document.getElementById(id);
+    if (el) targets.push(el);
   }
-  sel.value = model;
+  const known = MODELS.some((m) => m.id === model);
+  for (const sel of targets) {
+    const opts = sel.options ? [...sel.options] : [];
+    if (sel.options && !opts.some((o) => o.value === model)) {
+      sel.insertAdjacentHTML?.('beforeend', `<option value="${esc(model)}">${esc(model)}${known ? '' : ' (not in the model list)'}</option>`);
+    }
+    sel.value = model;
+  }
 }
 
 function setSelectValue(id, value) {
@@ -1510,7 +1575,17 @@ async function renderQuestionsView() {
                 const wPct = study && Number.isFinite(study.weight_pct) ? `${study.weight_pct.toFixed(0)}%` : '—';
                 const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
                 const ctrlVals = baseCtrlValsFor(bid, modelId);
-                const st = splitViolinConfidenceStyle(row.verdict, row.p_value);
+                // Cross-model study (e.g. Opus compared against Sonnet question CONTROL): derive verdict/confidence from pooled-lift study CI90.
+                let effVerdict = row.verdict;
+                let effP = row.p_value;
+                if ((!ranking || !ranking.control_n) && study && Number.isFinite(study.delta) && Number.isFinite(study.variance) && study.variance > 0) {
+                  const se = Math.sqrt(study.variance);
+                  const lo = study.delta - 1.6449 * se;
+                  const hi = study.delta + 1.6449 * se;
+                  effVerdict = lo > 0 ? 'SIGNIFICANT_GAIN' : hi < 0 ? 'SIGNIFICANT_HARM' : 'NOISE';
+                  effP = effVerdict === 'NOISE' ? 0.4 : 0.01;
+                }
+                const st = splitViolinConfidenceStyle(effVerdict, effP);
                 const minPct = vals.length ? (Math.min(...vals) * 100).toFixed(0) : '—';
                 const maxPct = vals.length ? (Math.max(...vals) * 100).toFixed(0) : '—';
                 const pctRange = minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
@@ -1525,7 +1600,7 @@ async function renderQuestionsView() {
                   </td>
                   <td class="num ${lCls}">${logitDelta !== null ? `${fmtSigned(logitDelta, 2)} logit` : '—'}</td>
                   <td class="num muted">${wPct}</td>
-                  <td>${verdictPillHtml(row.verdict, true)}</td>
+                  <td>${verdictPillHtml(effVerdict, true)}</td>
                   <td class="num">n=${row.n_treatment}${row.n_failed ? ` <span class="ctrl-failed">(+${row.n_failed})</span>` : ''}</td>
                 </tr>`;
               })
@@ -2136,7 +2211,13 @@ async function renderBenchmarkSingleView() {
     return;
   }
   state.bvBenchmarkId = bench.benchmark_id;
-  document.getElementById('bv-benchmark-select').value = bench.benchmark_id;
+  const benchCat = bench.type || 'uncategorized';
+  if (state.bvCategory && state.bvCategory !== benchCat) {
+    state.bvCategory = benchCat;
+    populateBvBenchmarkSelect(true);
+  }
+  const bvSelEl = document.getElementById('bv-benchmark-select');
+  if (bvSelEl) bvSelEl.value = bench.benchmark_id;
 
   const chosenScorer = state.scorerOverrides[bench.benchmark_id] || bench.official_scorer;
   const bvLink = document.getElementById('bv-scorer-link');
@@ -2308,7 +2389,45 @@ async function renderBenchmarksView() {
       return a.benchmark_id.localeCompare(b.benchmark_id);
     });
 
-    const rowsHtml = sortedBenchmarks
+// Compact empirical KDE violin + individual run dots on a shared [lo, hi] scale for Benchmarks & Controls.
+function renderControlDistributionViolinSvg(vals, lo, hi, color, failedN = 0, W = 190, H = 30) {
+  const clean = (vals || []).filter((v) => Number.isFinite(v));
+  if (clean.length === 0) return '<span class="muted">—</span>';
+  const span = hi > lo ? hi - lo : Math.max(Math.abs(lo) * 0.1, 1);
+  const padX = 8;
+  const innerW = W - 2 * padX;
+  const xOf = (v) => padX + Math.max(0, Math.min(1, (v - lo) / span)) * innerW;
+  const norm01 = clean.map((v) => Math.max(0, Math.min(1, (v - lo) / span)));
+  const med = medianOf(clean);
+  const medX = xOf(med);
+  const baseY = 6;
+  const maxH = H - baseY - 4;
+  let densityPath = '';
+  if (clean.length >= 2 && hi > lo) {
+    const pts = empiricalKde01(norm01, 48);
+    const maxY = Math.max(...pts.map((p) => p.y), 1e-9);
+    const dParts = [`M ${padX.toFixed(1)} ${baseY}`];
+    for (const p of pts) {
+      const px = padX + p.x * innerW;
+      const py = baseY + (p.y / maxY) * maxH;
+      dParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
+    }
+    dParts.push(`L ${(padX + innerW).toFixed(1)} ${baseY} Z`);
+    densityPath = `<path d="${dParts.join(' ')}" fill="${color}" fill-opacity="0.32" stroke="${color}" stroke-opacity="0.75" stroke-width="1"/>`;
+  }
+  const dots = clean
+    .map((v) => `<circle cx="${xOf(v).toFixed(1)}" cy="${(baseY + 5).toFixed(1)}" r="2.4" fill="${color}" fill-opacity="0.9"/>`)
+    .join('');
+  const tip = `n=${clean.length}${failedN ? ` (+${failedN} failed)` : ''} · median ${fmtCompactNum(med)} · [${fmtCompactNum(Math.min(...clean))} – ${fmtCompactNum(Math.max(...clean))}]`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;overflow:visible;" data-tip="${esc(tip)}">
+    <line x1="${padX}" y1="${baseY}" x2="${W - padX}" y2="${baseY}" stroke="#334155" stroke-width="1"/>
+    ${densityPath}
+    ${dots}
+    <line x1="${medX.toFixed(1)}" y1="2" x2="${medX.toFixed(1)}" y2="${H - 2}" stroke="#f8fafc" stroke-width="1.6"/>
+  </svg>`;
+}
+
+    const cardsHtml = sortedBenchmarks
       .map((b) => {
         const isSel = state.selectedBenchmarkId === b.benchmark_id;
         const withCtrl = [];
@@ -2319,27 +2438,13 @@ async function renderBenchmarksView() {
           if (mc && mc.variance_band !== 'missing' && mc.n_ok > 0) withCtrl.push({ m, c: mc, failedN });
           else without.push(m.short + (failedN > 0 ? ` (+${failedN} failed)` : ''));
         }
-        const sel = `data-select-bench="${esc(b.benchmark_id)}"`;
-        // One x scale for every model's distribution on this benchmark, so the rows can be compared by eye.
         const spreadOf = (x) => ({ lo: x.c.min ?? Math.min(...(x.c.values || [0])), hi: x.c.max ?? Math.max(...(x.c.values || [1])) });
         const sharedLo = withCtrl.length ? Math.min(...withCtrl.map((x) => spreadOf(x).lo)) : 0;
         const sharedHi = withCtrl.length ? Math.max(...withCtrl.map((x) => spreadOf(x).hi)) : 1;
 
         const bandsHere = withCtrl.map((x) => x.c.variance_band || 'low');
-        const fAttrs = `data-bm-head="1" data-bm-status="${esc(b.status || '')}" data-bm-class="${esc(b.measurement_class || '')}" data-bm-scorer="${esc(b.official_scorer || '')}" data-bm-bands="${esc([...new Set(bandsHere)].join(' '))}" data-bm-nctrl="${withCtrl.length}" data-bm-selmodel="${withCtrl.some((x) => x.m.id === state.model) ? 1 : 0}" data-bm-text="${esc([b.benchmark_id, b.description, b.type, b.official_scorer, b.measurement_class].filter(Boolean).join(' ').toLowerCase())}"`;
-        const head = `<tr class="clickable bench-head ${isSel ? 'selected' : ''}" ${sel} ${fAttrs}>
-          <td>
-            <div class="theory-cell">
-              <span class="bench-id" style="font-size:13.5px;">${esc(b.benchmark_id)}</span>
-              <span class="theory-name">${classPillHtml(b.measurement_class)} ${esc(b.type)} · ${scorerLinkHtml(b.official_scorer)}</span>
-              ${b.owner ? `<span class="bench-owner-line">${personHtml(b.owner, b.owner_name, 'owner')}</span>` : ''}
-              ${b.description ? `<span class="muted" style="font-size:11.5px;max-width:440px;white-space:normal;line-height:1.35;margin-top:2px;">${esc(b.description)}</span>` : ''}
-            </div>
-          </td>
-          <td class="num">${esc(b.version)}</td>
-          <td><span class="status-pill ${statusClass(b.status)}">${esc(b.status)}</span></td>
-          <td colspan="2" class="muted" style="font-size:12px;">${withCtrl.length} / ${MODELS.length} models have controls${withCtrl.reduce((k, x) => k + (x.c.n_uncertified || 0), 0) > 0 ? ` · ${uncertifiedBadgeHtml(withCtrl.reduce((k, x) => k + (x.c.n_uncertified || 0), 0))}` : ''}${withCtrl.length > 1 ? ` · one shared scale [${fmtCompactNum(sharedLo)} – ${fmtCompactNum(sharedHi)}]` : ''}${b.delta_min !== null && b.delta_min !== undefined ? ` · delta_min ${esc(String(b.delta_min))}` : ''}</td>
-        </tr>`;
+        const uncertTotal = withCtrl.reduce((k, x) => k + (x.c.n_uncertified || 0), 0);
+        const fAttrs = `data-bm-card="1" data-select-bench="${esc(b.benchmark_id)}" data-bm-status="${esc(b.status || '')}" data-bm-class="${esc(b.measurement_class || '')}" data-bm-scorer="${esc(b.official_scorer || '')}" data-bm-bands="${esc([...new Set(bandsHere)].join(' '))}" data-bm-nctrl="${withCtrl.length}" data-bm-text="${esc([b.benchmark_id, b.description, b.type, b.official_scorer, b.measurement_class].filter(Boolean).join(' ').toLowerCase())}"`;
 
         const subRows = withCtrl.map(({ m, c, failedN }) => {
           const band = c.variance_band || 'low';
@@ -2351,54 +2456,79 @@ async function renderBenchmarksView() {
           const barCol = band === 'high' ? '#f87171' : band === 'moderate' ? '#f59e0b' : '#22c55e';
           const p = c.control_profile || {};
           if (b.control_type === 'deterministic' || m.deterministic) {
-            // One fixed reference program: a single score, no spread to draw.
-            return `<tr class="clickable bench-ctrl-row ${isSel ? 'selected' : ''}" ${sel}>
-              <td class="bench-ctrl-model"><span class="mono">${esc(m.short)}</span> ${m.id === state.model ? '<span class="muted" style="font-size:10.5px;">(selected model)</span>' : ''}</td>
-              <td class="num">${c.n_ok} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
-              <td><span class="tier-pill tier-standard" title="deterministic control: one fixed reference program">deterministic</span></td>
-              <td><div style="display:flex;align-items:center;gap:10px;"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="#60a5fa"/></svg><span class="mono" style="font-size:15px;">${fmtCompactNum(med)}</span></div></td>
-              <td class="muted" style="font-size:12px;">single control score${c.median_tokens || c.median_agent_time_s ? ' · ' + runCostHtml(c) : ''}${b.delta_min !== null && b.delta_min !== undefined ? ` · delta_min ${esc(String(b.delta_min))}` : ''}</td>
+            return `<tr>
+              <td style="width:170px;"><span class="mono">${esc(m.short)}</span></td>
+              <td class="num" style="width:90px;">${c.n_ok} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
+              <td style="width:120px;"><span class="tier-pill tier-standard" title="deterministic control: one fixed reference program">deterministic</span></td>
+              <td style="width:290px;"><div style="display:flex;align-items:center;gap:10px;"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="#60a5fa"/></svg><span class="mono" style="font-size:14px;">${fmtCompactNum(med)}</span></div></td>
+              <td class="muted" style="font-size:12px;">single control score${c.median_tokens || c.median_agent_time_s ? ' · ' + runCostHtml(c) : ''}</td>
             </tr>`;
           }
           const crash = p.crash_tail_rate !== null && p.crash_tail_rate !== undefined ? `crash tail ${Math.round(p.crash_tail_rate * 100)}%` : '';
-          return `<tr class="clickable bench-ctrl-row ${isSel ? 'selected' : ''}" ${sel}>
-            <td class="bench-ctrl-model"><span class="mono">${esc(m.short)}</span> ${m.id === state.model ? '<span class="muted" style="font-size:10.5px;">(selected model)</span>' : ''}</td>
-            <td class="num">${c.n_ok}${failedN > 0 ? ` <span class="ctrl-failed">(+${failedN})</span>` : ''} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
-            <td>${cvBadgeHtml(band, cvLabel)}</td>
-            <td>
+          return `<tr>
+            <td style="width:170px;"><span class="mono">${esc(m.short)}</span></td>
+            <td class="num" style="width:90px;">${c.n_ok}${failedN > 0 ? ` <span class="ctrl-failed">(+${failedN})</span>` : ''} ${uncertifiedBadgeHtml(c.n_uncertified)}</td>
+            <td style="width:120px;">${cvBadgeHtml(band, cvLabel)}</td>
+            <td style="width:290px;">
               <div style="display:flex;align-items:center;gap:10px;">
-                ${renderScaledHistogramSvg(vals, sharedLo, sharedHi, null, barCol, failedN)}
-                <span class="muted" style="font-size:11.5px;">[${fmtCompactNum(minV)} – ${fmtCompactNum(maxV)}]</span>
+                ${renderControlDistributionViolinSvg(vals, sharedLo, sharedHi, barCol, failedN)}
+                <span class="muted mono" style="font-size:11px;white-space:nowrap;">[${fmtCompactNum(minV)} – ${fmtCompactNum(maxV)}]</span>
               </div>
             </td>
             <td style="font-size:12px;">
               <span class="mono">median ${fmtCompactNum(med)}</span>${c.progress ? ` <span class="muted" title="of the way from the scorer's floor to its ceiling">(${(c.progress.control_median * 100).toFixed(0)}% up)</span>` : ''}
               ${crash ? ` · <span class="muted">${crash}${p.multimodal_hint ? ' ⚠ multimodal' : ''}</span>` : ''}
               ${p.n_req ? ` · ${tierPillHtml(p.n_req)}` : ''}
-              ${runCostHtml(c) ? `<div>${runCostHtml(c)}</div>` : ''}
+              ${runCostHtml(c) ? `<div style="margin-top:2px;">${runCostHtml(c)}</div>` : ''}
             </td>
           </tr>`;
         }).join('');
 
-        const none = without.length
-          ? `<tr class="bench-ctrl-row bench-ctrl-none" ${sel}><td colspan="5" class="muted" style="font-size:11.5px;padding-left:28px;">no controls: ${esc(without.join(', '))}</td></tr>`
+        const descLong = b.description && b.description.length > 170;
+        const descHtml = b.description
+          ? `<div class="bm-card-desc-wrap">
+              <p class="bm-card-desc">${esc(b.description)}</p>
+              ${descLong ? `<button type="button" class="bm-desc-toggle" data-toggle-bm-desc>more</button>` : ''}
+            </div>`
           : '';
-        return head + subRows + none;
+
+        const tableHtml = withCtrl.length
+          ? `<div class="table-scroll"><table class="bm-ctrl-table">
+              <thead><tr><th>Model</th><th class="num">N ok</th><th>Spread</th><th>Control Distribution (shared scale)</th><th>Median · Crash Tail · N_req</th></tr></thead>
+              <tbody>${subRows}</tbody>
+            </table></div>`
+          : `<div class="bm-ctrl-foot">No control runs recorded yet.</div>`;
+
+        const footHtml = withCtrl.length && without.length
+          ? `<div class="bm-ctrl-foot">no controls: ${esc(without.join(', '))}</div>`
+          : '';
+
+        return `<article class="bm-ctrl-card ${isSel ? 'selected' : ''}" ${fAttrs}>
+          <div class="bm-ctrl-head">
+            <div class="bm-ctrl-head-left">
+              <span class="bench-id" style="font-size:14px;">${esc(b.benchmark_id)}</span>
+              <span class="mini-chip mono">${esc(b.version)}</span>
+              <span class="status-pill ${statusClass(b.status)}">${esc(b.status)}</span>
+              ${classPillHtml(b.measurement_class)}
+              <span class="mini-chip muted">${esc(formatCategoryLabel(b.type))}</span>
+              <span style="font-size:12px;">${scorerLinkHtml(b.official_scorer)}</span>
+              ${b.owner ? personHtml(b.owner, b.owner_name, 'owner') : ''}
+            </div>
+            <div class="bm-ctrl-head-right">
+              <span>${withCtrl.length} / ${MODELS.length} models</span>
+              ${uncertTotal > 0 ? uncertifiedBadgeHtml(uncertTotal) : ''}
+              ${b.delta_min !== null && b.delta_min !== undefined ? `<span>delta_min ${esc(String(b.delta_min))}</span>` : ''}
+              <button type="button" class="ghost-btn" style="font-size:11.5px;padding:3px 9px;" data-open-benchmark-view="${esc(b.benchmark_id)}">Open View ↗</button>
+            </div>
+          </div>
+          ${descHtml}
+          ${tableHtml}
+          ${footHtml}
+        </article>`;
       })
       .join('');
 
-    wrap.innerHTML = `<table class="data-table">
-      <thead>
-        <tr>
-          <th>Benchmark / model</th>
-          <th>Rev / N ok</th>
-          <th>Status / spread</th>
-          <th>Control distribution</th>
-          <th>Median · crash tail · N_req</th>
-        </tr>
-      </thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>`;
+    wrap.innerHTML = cardsHtml;
 
     syncBenchmarkFilterOptions();
     applyBenchmarkFilters();
@@ -2450,14 +2580,11 @@ function applyBenchmarkFilters() {
   if (!wrap) return;
   let shown = 0;
   let total = 0;
-  let visible = true;
-  for (const tr of wrap.querySelectorAll('tbody > tr')) {
-    if (tr.dataset.bmHead) {
-      total += 1;
-      visible = benchmarkMatchesFilter(tr.dataset, state.bmFilter);
-      if (visible) shown += 1;
-    }
-    tr.classList.toggle('hidden', !visible);
+  for (const card of wrap.querySelectorAll('[data-bm-card]')) {
+    total += 1;
+    const visible = benchmarkMatchesFilter(card.dataset, state.bmFilter);
+    if (visible) shown += 1;
+    card.classList.toggle('hidden', !visible);
   }
   const count = document.getElementById('bm-f-count');
   if (count) count.textContent = `${shown} of ${total} benchmarks`;
@@ -2727,7 +2854,7 @@ function closeAllDetailFlyovers() {
   state.selectedBenchmarkId = null;
   document.getElementById('benchmarks-split')?.classList.remove('with-detail');
   document.getElementById('benchmark-detail-pane')?.classList.add('hidden');
-  document.querySelectorAll('#controls-matrix-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
+  document.querySelectorAll('#controls-matrix-wrap .selected').forEach((r) => r.classList.remove('selected'));
 
   state.selectedTheoryId = null;
   document.getElementById('theory-detail-pane')?.classList.add('hidden');
@@ -2800,59 +2927,140 @@ async function openTheoryFlyover(theoryId) {
   try {
     const path = `/api/v1/theories/${encodeURIComponent(theoryId)}`;
     const [data, advice] = await Promise.all([
-      apiGet(`${path}/results?model=${encodeURIComponent(state.model)}`),
+      apiGet(`${path}/results`),
       apiGet(`${path}/rule-advice`),
     ]);
     const th = data.theory || thMeta || { theory_id: theoryId, name: theoryId, hypothesis: '', status: 'testing' };
-    const relevantBenches = (thMeta && thMeta.relevant_benchmarks) || [];
+    const relevantBenches = (thMeta && thMeta.relevant_benchmarks) || data.question_benchmarks || [];
     const logs = data.logs || [];
     const runs = data.runs || [];
+    const allModels = [...new Set((data.models && data.models.length ? data.models : runs.map((r) => r.model)).filter(Boolean))];
+    const ownerQ = (state.questions || []).find((q) => q.question_id === th.owner_question_id) || null;
+    const baselineModel = (ownerQ && ownerQ.baseline && ownerQ.baseline.model) || null;
+    const shortM = (mid) => (MODELS.find((m) => m.id === mid) || {}).short || mid;
+    const drawerModelChip = (mid) => {
+      if (!baselineModel || mid === baselineModel) {
+        return `<span class="mini-chip">${esc(shortM(mid))}</span>`;
+      }
+      return `<span class="mini-chip" style="border-color:rgba(192,132,252,0.55);background:rgba(168,85,247,0.18);color:#e9d5ff;" title="Non-baseline model (${esc(mid)}) vs ${esc(baselineModel)}">${esc(shortM(mid))}</span>`;
+    };
 
-    // Fetch live ranking for each relevant benchmark so the flyover shows current distribution divergence
-    const benchSummaries = await Promise.all(
-      relevantBenches.map(async (bid) => {
+    // Collect code URL from theory or runs
+    let codeUrl = th.code_url || null;
+    if (!codeUrl) {
+      for (const r of runs) {
+        if (r.tags && r.tags.code_url) {
+          codeUrl = r.tags.code_url;
+          break;
+        }
+      }
+    }
+
+    // Identify unique (benchmark_id, model) pairs that actually have runs for this theory
+    const pairKeySet = new Set();
+    const ranPairs = [];
+    for (const r of runs) {
+      if (!r.benchmark_id || !r.model) continue;
+      const k = `${r.benchmark_id}::${r.model}`;
+      if (!pairKeySet.has(k)) {
+        pairKeySet.add(k);
+        ranPairs.push({ bid: r.benchmark_id, model: r.model });
+      }
+    }
+
+    // Fetch rankings (prefer log_gap_score for split violins) for each ran (benchmark, model) + baseline CONTROL when cross-model
+    const baselineCtrlCache = {};
+    const neededBaselineBids = new Set();
+    for (const { bid, model } of ranPairs) {
+      if (baselineModel && model !== baselineModel) neededBaselineBids.add(bid);
+    }
+    await Promise.all(
+      [...neededBaselineBids].map(async (bid) => {
         const b = state.benchmarks.find((x) => x.benchmark_id === bid);
-        if (!b) return { bid, bench: null, row: null, ranking: null };
+        if (!b) return;
+        const hasLogGap = (b.scorers || []).some((s) => s.scorer_id === 'log_gap_score');
+        const sid = hasLogGap ? 'log_gap_score' : b.official_scorer;
         try {
-          const ranking = await fetchBenchmarkRanking(b.benchmark_id, b.official_scorer, state.model);
-          const row = (ranking.rankings || []).find((r) => r.theory_id === theoryId) || null;
-          return { bid, bench: b, row, ranking };
+          const br = await fetchBenchmarkRanking(b.benchmark_id, sid, baselineModel);
+          baselineCtrlCache[bid] = (br && br.control_values || []).filter((v) => Number.isFinite(v));
         } catch {
-          return { bid, bench: b, row: null, ranking: null };
+          baselineCtrlCache[bid] = [];
         }
       })
     );
 
-    const benchItemsHtml =
-      benchSummaries.length > 0
-        ? benchSummaries
-            .map(({ bid, bench, row, ranking }) => {
-              if (!row) {
-                return `<div class="detail-item">
-                  <div class="detail-item-head">
-                    <span class="mono"><strong>${esc(bid)}</strong>${bench ? ` <span class="muted">(${esc(bench.status)})</span>` : ''}</span>
-                    <span class="mini-chip muted">queued · 0 runs on ${esc(state.model)}</span>
-                  </div>
-                </div>`;
-              }
-              const ctrlVals = (ranking && ranking.control_values) || [];
-              const armVals = row.treatment_values || [];
-              const dist = compareDistributions(ctrlVals, armVals, ranking ? ranking.direction : 'higher');
-              const pStr = dist.pValue !== null ? `p=${dist.pValue < 0.001 ? '<0.001' : dist.pValue.toFixed(2)}` : 'p=?';
-              const dStr = dist.cliffsDelta !== null ? `Cliff's δ=${fmtSigned(dist.cliffsDelta, 2)}` : "Cliff's δ=?";
-              const rangeStr = armVals.length > 1 ? `min ${fmtCompactNum(Math.min(...armVals))} · max ${fmtCompactNum(Math.max(...armVals))}` : (armVals.length === 1 ? `median ${fmtCompactNum(armVals[0])}` : '—');
-              return `<div class="detail-item">
-                <div class="detail-item-head">
-                  <span class="mono"><strong>${esc(bid)}</strong></span>
-                  <div style="display:flex;gap:6px;align-items:center;">
-                    ${verdictPillHtml(row.verdict, true)}
-                  </div>
-                </div>
-                <div class="detail-item-body num">n=${row.n_treatment} · ${rangeStr}${dist.pValue !== null ? ` · ${pStr} · ${dStr}` : ''}</div>
-              </div>`;
-            })
-            .join('')
-        : `<div class="detail-box muted">No benchmarks on this theory's questions yet. Link them on the question via <code>PUT /api/v1/questions/{id}/links</code>.</div>`;
+    const activeResults = await Promise.all(
+      ranPairs.map(async ({ bid, model }) => {
+        const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+        if (!b) return { bid, model, bench: null, row: null, ranking: null, isLogGap: false };
+        const hasLogGap = (b.scorers || []).some((s) => s.scorer_id === 'log_gap_score');
+        const sid = hasLogGap ? 'log_gap_score' : b.official_scorer;
+        try {
+          const ranking = await fetchBenchmarkRanking(b.benchmark_id, sid, model);
+          const row = (ranking.rankings || []).find((r) => r.theory_id === theoryId) || null;
+          return { bid, model, bench: b, row, ranking, isLogGap: hasLogGap };
+        } catch {
+          return { bid, model, bench: b, row: null, ranking: null, isLogGap: hasLogGap };
+        }
+      })
+    );
+
+    const ranBidSet = new Set(ranPairs.map((p) => p.bid));
+    const activeRan = activeResults.filter((x) => x.row && (!x.bench || x.bench.status === 'active'));
+    const inactiveRan = activeResults.filter((x) => x.row && x.bench && x.bench.status !== 'active');
+    const unrunActiveBids = relevantBenches.filter((bid) => {
+      if (ranBidSet.has(bid)) return false;
+      const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+      return !b || b.status === 'active';
+    });
+    const excludedBids = relevantBenches.filter((bid) => {
+      const b = state.benchmarks.find((x) => x.benchmark_id === bid);
+      return b && b.status !== 'active';
+    });
+
+    const renderResultCard = ({ bid, model, bench, row, ranking, isLogGap }) => {
+      const ownCtrl = (ranking && ranking.control_values || []).filter((v) => Number.isFinite(v));
+      const ctrlVals = (baselineModel && model !== baselineModel && baselineCtrlCache[bid]?.length)
+        ? baselineCtrlCache[bid]
+        : ownCtrl;
+      const armVals = (row.treatment_values || []).filter((v) => Number.isFinite(v));
+      const dist = compareDistributions(ctrlVals, armVals, ranking ? ranking.direction : 'higher');
+      const pStr = dist.pValue !== null ? `p=${dist.pValue < 0.001 ? '<0.001' : dist.pValue.toFixed(2)}` : 'p=?';
+      const dStr = dist.cliffsDelta !== null ? `Cliff's δ=${fmtSigned(dist.cliffsDelta, 2)}` : "Cliff's δ=?";
+      const st = splitViolinConfidenceStyle(row.verdict, dist.pValue);
+      const violinHtml = isLogGap && ctrlVals.length && armVals.length
+        ? `<div style="margin-top:4px;">${renderControlAlignedSplitViolinSvg(ctrlVals, armVals, st.color, st.opacity, 360, 38)}</div>`
+        : '';
+      const rangeStr = isLogGap && armVals.length
+        ? `${(Math.min(...armVals) * 100).toFixed(0)}–${(Math.max(...armVals) * 100).toFixed(0)}%`
+        : (armVals.length > 1 ? `[${fmtCompactNum(Math.min(...armVals))} – ${fmtCompactNum(Math.max(...armVals))}]` : (armVals.length === 1 ? fmtCompactNum(armVals[0]) : '—'));
+      return `<div class="theory-violin-item">
+        <div class="detail-item-head">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="diff-link-btn" style="font-size:12px;" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(model)}" data-open-benchmark-theory="${esc(theoryId)}">${esc(bid)} ↗</button>
+            ${drawerModelChip(model)}
+            ${bench && bench.status !== 'active' ? `<span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span>` : ''}
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${verdictPillHtml(row.verdict, true)}
+          </div>
+        </div>
+        ${violinHtml}
+        <div class="detail-item-body num" style="font-size:11.5px;">n=${row.n_treatment} · ${rangeStr}${dist.pValue !== null ? ` · ${pStr} · ${dStr}` : ''}</div>
+      </div>`;
+    };
+
+    const resultsHtml = [...activeRan, ...inactiveRan].length > 0
+      ? [...activeRan, ...inactiveRan].map(renderResultCard).join('')
+      : `<div class="detail-box muted">No scored benchmark runs recorded yet across any model.</div>`;
+
+    const chipStrips = [];
+    if (unrunActiveBids.length > 0) {
+      chipStrips.push(`<div class="theory-chip-strip"><span>Not yet run (${unrunActiveBids.length}):</span> ${unrunActiveBids.map((bid) => `<button type="button" class="diff-link-btn" style="padding:1px 6px;font-size:11px;" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-theory="${esc(theoryId)}">${esc(bid)}</button>`).join(' ')}</div>`);
+    }
+    if (excludedBids.length > 0) {
+      chipStrips.push(`<div class="theory-chip-strip" style="opacity:0.75;"><span>Quarantined / saturated (${excludedBids.length}):</span> ${excludedBids.map((bid) => `<span class="mini-chip muted">${esc(bid)}</span>`).join(' ')}</div>`);
+    }
 
     const logsHtml = logs
       .map((l) => {
@@ -2873,36 +3081,58 @@ async function openTheoryFlyover(theoryId) {
     pane.innerHTML = `
       <div class="detail-header">
         <div>
-          <h3>${esc(th.theory_id)}</h3>
-          <div style="margin-top:4px;font-weight:650;font-size:15px;">${esc(th.name)}</div>
-          <div>Owner question: ${esc(th.owner_question_id || "Unassigned")}</div>
-          <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h3 style="margin:0;">${esc(th.theory_id)}</h3>
             <span class="status-pill ${statusClass(th.status)}">${esc(th.status)}</span>
-            <span class="mini-chip">${relevantBenches.length} mapped benchmark${relevantBenches.length === 1 ? '' : 's'}</span>
-            <span class="mini-chip">${runs.length} run${runs.length === 1 ? '' : 's'} (${esc(state.model)})</span>
-            ${copyLinkButtonHtml(entityLink({ tab: 'theories', model: state.model, theory: th.theory_id }), 'theory')}
+            ${th.owner_question_id ? `<button type="button" class="mini-chip" style="cursor:pointer;color:var(--accent);border-color:rgba(56,189,248,0.4);" data-open-question="${esc(th.owner_question_id)}">${esc(th.owner_question_id)} ↗</button>` : '<span class="mini-chip muted">Unassigned</span>'}
           </div>
+          <div style="margin-top:6px;font-weight:650;font-size:15.5px;line-height:1.3;">${esc(th.name)}</div>
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${allModels.map(drawerModelChip).join('')}
+            <span class="mini-chip">${runs.length} run${runs.length === 1 ? '' : 's'}</span>
+            ${copyLinkButtonHtml(entityLink({ tab: 'theories', theory: th.theory_id }), 'theory')}
+          </div>
+          ${th.reference_url || codeUrl ? `<div class="theory-drawer-links">
+            ${th.reference_url ? `<a href="${esc(th.reference_url)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#7dd3fc;border-color:rgba(56,189,248,0.45);text-decoration:none;">Paper ↗</a>` : ''}
+            ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.45);text-decoration:none;">Code ↗</a>` : ''}
+          </div>` : ''}
         </div>
         <button class="icon-btn" type="button" data-close-theory-detail aria-label="Close">✕</button>
       </div>
 
       <div class="detail-section">
-        <h4>Theory Explanation &amp; Hypothesis</h4>
+        <h4>Hypothesis &amp; Mechanism</h4>
         <div class="detail-box" style="line-height:1.55;">${esc(th.hypothesis || 'No detailed explanation recorded yet.')}</div>
+        ${th.reference_citation ? `<div class="muted" style="font-size:12px;margin-top:8px;line-height:1.45;"><strong>Citation:</strong> ${esc(th.reference_citation)}</div>` : ''}
       </div>
 
       <div class="detail-section">
-        <h4>Rule advice</h4>
-        <div class="detail-list">${renderAdviceCells(advice)}</div>
+        <h4>Benchmark Results (${[...activeRan, ...inactiveRan].length})</h4>
+        <div class="detail-list">${resultsHtml}</div>
+        ${chipStrips.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">${chipStrips.join('')}</div>` : ''}
       </div>
+
+      <div class="detail-section">
+        <h4>Experiment Logs &amp; Autopsies (${logs.length})</h4>
+        <div class="detail-list">${logsHtml || '<div class="detail-box muted">No logs attached yet.</div>'}</div>
+      </div>
+
+      <details class="detail-section">
+        <summary>Rule advice</summary>
+        <div class="detail-list" style="margin-top:8px;">${renderAdviceCells(advice)}</div>
+      </details>
+
       ${runs.length ? `<details class="detail-section">
-        <summary>Runs on ${esc(state.model)} (${runs.length})</summary>
-        <table class="data-table"><thead><tr><th>Run ID</th><th>Question</th><th>Submitted by</th></tr></thead>
-        <tbody>${runs.map((r) => `<tr><td class="mono">${esc(r.run_id)}</td><td>${esc(r.tags?.question ?? 'untagged')}</td><td>${personHtml(r.submitted_by, r.submitted_by_name) || '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>
+        <summary>All Runs (${runs.length})</summary>
+        <div class="table-scroll" style="margin-top:8px;">
+          <table class="data-table"><thead><tr><th>Run ID</th><th>Benchmark</th><th>Model</th><th>Status</th></tr></thead>
+          <tbody>${runs.map((r) => `<tr><td class="mono" style="font-size:11.5px;">${esc(r.run_id)}</td><td class="mono">${esc(r.benchmark_id)}</td><td>${drawerModelChip(r.model)}</td><td><span class="status-pill ${statusClass(r.status)}">${esc(r.status)}</span></td></tr>`).join('')}</tbody></table>
+        </div>
       </details>` : ''}
+
       <details class="detail-section">
         <summary>Change status</summary>
-        <form class="detail-list">
+        <form class="detail-list" style="margin-top:8px;">
           <label>Status <select name="status">${['testing', 'accepted', 'rejected', 'inconclusive', 'retired']
             .filter((status) => status !== th.status).map((status) => `<option>${status}</option>`).join('')}</select></label>
           <label>Author <input name="author" required></label>
@@ -2913,24 +3143,6 @@ async function openTheoryFlyover(theoryId) {
           <output role="alert"></output>
         </form>
       </details>
-
-      ${th.reference_url || th.reference_citation ? `<div class="detail-section">
-        <h4>Reference Paper</h4>
-        <div class="detail-box" style="display:flex;flex-direction:column;gap:6px;">
-          ${th.reference_citation ? `<div>${esc(th.reference_citation)}</div>` : ''}
-          ${th.reference_url ? `<a href="${esc(th.reference_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-family:var(--font-mono);font-size:12px;word-break:break-all;">${esc(th.reference_url)} ↗</a>` : ''}
-        </div>
-      </div>` : ''}
-
-      <div class="detail-section">
-        <h4>Mapped Relevant Benchmarks (${relevantBenches.length})</h4>
-        <div class="detail-list">${benchItemsHtml}</div>
-      </div>
-
-      <div class="detail-section">
-        <h4>Experiment Logs &amp; Autopsies (${logs.length})</h4>
-        <div class="detail-list">${logsHtml || '<div class="detail-box muted">No logs attached yet.</div>'}</div>
-      </div>
     `;
     const form = pane.querySelector('form');
     form.addEventListener('submit', async (event) => {
@@ -3187,29 +3399,54 @@ async function renderScorersView() {
 
 async function renderTheoriesView() {
   const wrap = document.getElementById('theories-matrix-wrap');
-  wrap.innerHTML = `<div class="empty-state">Loading theories and supporting benchmarks for <code>${esc(state.model)}</code>…</div>`;
+  wrap.innerHTML = `<div class="empty-state">Loading theories and supporting benchmarks across all models…</div>`;
 
   try {
-    // Score across all non-quarantined benchmarks so every relevant supporting benchmark appears
-    const candidateBenchmarks = state.benchmarks.filter((b) => b.status !== 'quarantined');
+    // Lightweight run scan to find every (benchmark_id, model) pair with non-CONTROL runs + code links
+    const runsRes = await fetchAllRuns({}, 'benchmark_id,model,theory_id,arm,status,tags');
+    const benchById = {};
+    for (const b of state.benchmarks) benchById[b.benchmark_id] = b;
+
+    const activePairKeys = new Set();
+    const activePairs = [];
+    const codeByTheory = {};
+    const modelsByTheory = {};
+    for (const r of runsRes.runs || []) {
+      if (r.theory_id && r.tags && r.tags.code_url && !codeByTheory[r.theory_id]) {
+        codeByTheory[r.theory_id] = r.tags.code_url;
+      }
+      if (r.theory_id && r.model) {
+        if (!modelsByTheory[r.theory_id]) modelsByTheory[r.theory_id] = new Set();
+        modelsByTheory[r.theory_id].add(r.model);
+      }
+      if (!r.theory_id || !r.benchmark_id || !r.model) continue;
+      const b = benchById[r.benchmark_id];
+      if (!b || b.status === 'quarantined') continue;
+      const pk = `${b.benchmark_id}::${r.model}`;
+      if (!activePairKeys.has(pk)) {
+        activePairKeys.add(pk);
+        activePairs.push({ bench: b, model: r.model });
+      }
+    }
+
     const benchRankings = await Promise.all(
-      candidateBenchmarks.map(async (b) => {
+      activePairs.map(async ({ bench, model }) => {
         try {
-          const r = await fetchBenchmarkRanking(b.benchmark_id, b.official_scorer, state.model);
-          return { bench: b, ranking: r };
+          const r = await fetchBenchmarkRanking(bench.benchmark_id, bench.official_scorer, model);
+          return { bench, model, ranking: r };
         } catch {
-          return { bench: b, ranking: null };
+          return { bench, model, ranking: null };
         }
       })
     );
 
-    // Group ONLY relevant (actually run) benchmarks by theory_id
+    // Group ONLY relevant (actually run) (benchmark x model) results by theory_id
     const supportByTheory = {};
-    for (const { bench, ranking } of benchRankings) {
+    for (const { bench, model, ranking } of benchRankings) {
       if (!ranking || !ranking.rankings) continue;
       for (const row of ranking.rankings) {
         if (!supportByTheory[row.theory_id]) supportByTheory[row.theory_id] = [];
-        supportByTheory[row.theory_id].push({ bench, ranking, row });
+        supportByTheory[row.theory_id].push({ bench, model, ranking, row });
       }
     }
 
@@ -3219,18 +3456,25 @@ async function renderTheoriesView() {
     }
 
     const verdictRank = { SIGNIFICANT_GAIN: 0, SIGNIFICANT_HARM: 1, NOISE: 2, NEEDS_RUNS: 3 };
+    const shortM = (mid) => (MODELS.find((m) => m.id === mid) || {}).short || mid;
+    const questionById = {};
+    for (const q of state.questions || []) questionById[q.question_id] = q;
 
     const cardsHtml = state.theories
       .map((t) => {
         const supports = (supportByTheory[t.theory_id] || []).sort(
-          (a, b) => (verdictRank[a.row.verdict] ?? 9) - (verdictRank[b.row.verdict] ?? 9)
+          (a, b) => (verdictRank[a.row.verdict] ?? 9) - (verdictRank[b.row.verdict] ?? 9) || a.bench.benchmark_id.localeCompare(b.bench.benchmark_id)
         );
         const supportBenchIds = new Set(supports.map((s) => s.bench.benchmark_id));
         const mappedUnrun = (t.relevant_benchmarks || []).filter((bid) => !supportBenchIds.has(bid));
         const isOpen = expandedTheories.has(t.theory_id);
+        const ownerQ = t.owner_question_id ? questionById[t.owner_question_id] : null;
+        const baselineModel = (ownerQ && ownerQ.baseline && ownerQ.baseline.model) || null;
+        const thModels = [...(modelsByTheory[t.theory_id] || [])];
+        const codeUrl = t.code_url || codeByTheory[t.theory_id] || null;
 
         const ranPillsHtml = supports
-          .map(({ bench, ranking, row }) => {
+          .map(({ bench, model, ranking, row }) => {
             const ctrlVals = (ranking && ranking.control_values) || [];
             const armVals = row.treatment_values || [];
             const dist = compareDistributions(ctrlVals, armVals, ranking ? ranking.direction : 'higher');
@@ -3238,26 +3482,23 @@ async function renderTheoriesView() {
               dist.pValue !== null
                 ? `<span class="support-pill-delta">p=${dist.pValue.toFixed(2)} · δ=${fmtSigned(dist.cliffsDelta, 2)}</span>`
                 : `<span class="support-pill-delta">n=${row.n_treatment}</span>`;
+            const mTag = `<span class="muted" style="font-size:10.5px;">${esc(shortM(model))}</span>`;
             return `<span class="support-pill">
               <span class="support-pill-bench">${esc(bench.benchmark_id)}</span>
+              ${mTag}
               ${verdictPillHtml(row.verdict, true)}
               ${statPart}
             </span>`;
           })
           .join('');
 
-        const unrunPillsHtml = mappedUnrun
-          .map(
-            (bid) => `<span class="support-pill" style="opacity:0.75;border-style:dashed;">
-              <span class="support-pill-bench">${esc(bid)}</span>
-              <span class="mini-chip muted">mapped · 0 runs</span>
-            </span>`
-          )
-          .join('');
+        const unrunSummaryHtml = mappedUnrun.length > 0
+          ? `<span class="theory-unrun-pill" title="Mapped but not yet run: ${esc(mappedUnrun.join(', '))}">+${mappedUnrun.length} unrun</span>`
+          : '';
 
         const pillsHtml =
-          ranPillsHtml || unrunPillsHtml
-            ? `${ranPillsHtml}${unrunPillsHtml}`
+          ranPillsHtml || unrunSummaryHtml
+            ? `${ranPillsHtml}${unrunSummaryHtml}`
             : `<span class="mini-chip muted">No benchmarks mapped yet</span>`;
 
         const benchTableHtml =
@@ -3267,6 +3508,7 @@ async function renderTheoriesView() {
                   <thead>
                     <tr>
                       <th>Benchmark</th>
+                      <th>Model</th>
                       <th>Status</th>
                       <th>Scorer</th>
                       <th>Verdict</th>
@@ -3279,7 +3521,7 @@ async function renderTheoriesView() {
                   </thead>
                   <tbody>
                     ${supports
-                      .map(({ bench, row }) => {
+                      .map(({ bench, model, row }) => {
                         const deltaCls =
                           row.delta_signed > 0 ? 'pos' : row.delta_signed < 0 ? 'neg' : 'muted';
                         const ciText = row.ci90
@@ -3289,8 +3531,13 @@ async function renderTheoriesView() {
                           row.token_ratio !== null && row.token_ratio !== undefined
                             ? `${Number(row.token_ratio).toFixed(2)}×`
                             : '—';
+                        const isNonBase = baselineModel && model !== baselineModel;
+                        const mChip = isNonBase
+                          ? `<span class="mini-chip" style="border-color:rgba(192,132,252,0.55);background:rgba(168,85,247,0.18);color:#e9d5ff;">${esc(shortM(model))}</span>`
+                          : `<span class="mini-chip">${esc(shortM(model))}</span>`;
                         return `<tr>
-                          <td class="mono"><strong>${esc(bench.benchmark_id)}</strong> <span class="muted">(${esc(bench.version)})</span></td>
+                          <td class="mono"><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bench.benchmark_id)}" data-open-benchmark-model="${esc(model)}" data-open-benchmark-theory="${esc(t.theory_id)}">${esc(bench.benchmark_id)} ↗</button> <span class="muted">(${esc(bench.version)})</span></td>
+                          <td>${mChip}</td>
                           <td><span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span></td>
                           <td class="mono muted">${esc(bench.official_scorer)}</td>
                           <td>${verdictPillHtml(row.verdict, true)}</td>
@@ -3305,7 +3552,16 @@ async function renderTheoriesView() {
                   </tbody>
                 </table>
               </div>`
-            : `<div class="detail-box muted" style="margin-bottom:12px;">No runs recorded yet for <code>${esc(t.theory_id)}</code> on <code>${esc(state.model)}</code>.</div>`;
+            : `<div class="detail-box muted" style="margin-bottom:12px;">No scored runs recorded yet for <code>${esc(t.theory_id)}</code>.</div>`;
+
+        const modelBadgesHtml = thModels
+          .map((mid) => {
+            const isNonBase = baselineModel && mid !== baselineModel;
+            return isNonBase
+              ? `<span class="mini-chip" style="font-size:10.5px;border-color:rgba(192,132,252,0.55);background:rgba(168,85,247,0.18);color:#e9d5ff;">${esc(shortM(mid))}</span>`
+              : `<span class="mini-chip" style="font-size:10.5px;">${esc(shortM(mid))}</span>`;
+          })
+          .join('');
 
         return `<article class="theory-card ${isOpen ? 'expanded' : ''}" data-theory-card="${esc(t.theory_id)}">
           <div class="theory-card-head" data-toggle-theory="${esc(t.theory_id)}">
@@ -3314,7 +3570,10 @@ async function renderTheoriesView() {
                 <span class="theory-id">${esc(t.theory_id)}</span>
                 <span style="font-weight:650;font-size:14.5px;">${esc(t.name)}</span>
                 <span class="status-pill ${statusClass(t.status)}">${esc(t.status)}</span>
+                ${t.owner_question_id ? `<button type="button" class="mini-chip" style="cursor:pointer;color:var(--accent);border-color:rgba(56,189,248,0.4);" data-open-question="${esc(t.owner_question_id)}">${esc(t.owner_question_id)}</button>` : ''}
+                ${modelBadgesHtml}
                 ${t.reference_url ? `<a href="${esc(t.reference_url)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#7dd3fc;border-color:rgba(56,189,248,0.4);text-decoration:none;" onclick="event.stopPropagation()" title="${esc(t.reference_citation || t.reference_url)}">Paper ↗</a>` : ''}
+                ${codeUrl ? `<a href="${esc(codeUrl)}" target="_blank" rel="noopener noreferrer" class="mini-chip" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);text-decoration:none;" onclick="event.stopPropagation()">Code ↗</a>` : ''}
                 ${t.log_count ? `<span class="mini-chip">${t.log_count} log${t.log_count === 1 ? '' : 's'}</span>` : ''}
               </div>
               <p class="theory-card-hyp">${esc(t.hypothesis || 'No hypothesis recorded.')}</p>
@@ -3327,7 +3586,7 @@ async function renderTheoriesView() {
           </div>
           <div class="theory-card-body ${isOpen ? '' : 'hidden'}" data-theory-body="${esc(t.theory_id)}">
             <div class="detail-section">
-              <h4>Relevant Benchmarks (${supports.length})</h4>
+              <h4>Scored Benchmark Results (${supports.length})</h4>
               ${benchTableHtml}
             </div>
             <div class="detail-section" data-theory-logs="${esc(t.theory_id)}">
@@ -3352,12 +3611,12 @@ async function renderTheoriesView() {
 async function loadTheoryLogsIntoAccordion(theoryId) {
   const sec = document.querySelector(`[data-theory-logs="${CSS.escape(theoryId)}"]`);
   if (!sec) return;
-  const cacheKey = `${theoryId}::${state.model}`;
+  const cacheKey = `${theoryId}::all`;
   try {
     const data =
       theoryDetailsCache[cacheKey] ||
       (theoryDetailsCache[cacheKey] = await apiGet(
-        `/api/v1/theories/${encodeURIComponent(theoryId)}/results?model=${encodeURIComponent(state.model)}`
+        `/api/v1/theories/${encodeURIComponent(theoryId)}/results`
       ));
     const logs = data.logs || [];
     const logsHtml = logs
@@ -3976,11 +4235,14 @@ function bindEvents() {
     btn.addEventListener('click', () => switchSubtab(btn.dataset.subtab));
   });
 
-  // Global model selector
-  document.getElementById('global-model-select').addEventListener('change', (e) => {
-    state.model = e.target.value;
-    syncUrl(true);
-    renderActiveView();
+  // Local model selectors (Leaderboard, Benchmark View, Runs)
+  document.querySelectorAll('.local-model-select').forEach((sel) => {
+    sel.addEventListener('change', (e) => {
+      state.model = e.target.value;
+      ensureModelOption(state.model);
+      syncUrl(true);
+      renderActiveView();
+    });
   });
 
   // Benchmarks & Controls filters
@@ -4119,8 +4381,7 @@ function bindEvents() {
       state.bvTheoryFilter = bvTrigger.dataset.openBenchmarkTheory || '';
       if (bvTrigger.dataset.openBenchmarkModel) {
         state.model = bvTrigger.dataset.openBenchmarkModel;
-        const globalSel = document.getElementById('global-model-select');
-        if (globalSel) globalSel.value = state.model;
+        ensureModelOption(state.model);
       }
       await switchTab('benchmark');
       return;
@@ -4166,6 +4427,13 @@ function bindEvents() {
   });
 
   // View 1B: Single-Benchmark View controls & interactions
+  document.getElementById('bv-category-select')?.addEventListener('change', (e) => {
+    state.bvCategory = e.target.value;
+    populateBvBenchmarkSelect(false);
+    state.bvTheoryFilter = '';
+    syncUrl(true);
+    renderBenchmarkSingleView();
+  });
   document.getElementById('bv-benchmark-select')?.addEventListener('change', (e) => {
     state.bvBenchmarkId = e.target.value;
     state.bvTheoryFilter = '';
@@ -4221,14 +4489,33 @@ function bindEvents() {
     }
   });
 
-  // View 2 benchmark row click & close flyover detail
-  document.getElementById('controls-matrix-wrap').addEventListener('click', (e) => {
-    const tr = e.target.closest('tr[data-select-bench]');
-    if (!tr) return;
-    state.selectedBenchmarkId = tr.dataset.selectBench;
+  // View 2 benchmark card click, description toggle, open-view, & close flyover detail
+  document.getElementById('controls-matrix-wrap').addEventListener('click', async (e) => {
+    const descBtn = e.target.closest('[data-toggle-bm-desc]');
+    if (descBtn) {
+      e.stopPropagation();
+      const desc = descBtn.previousElementSibling;
+      if (desc) {
+        const exp = desc.classList.toggle('expanded');
+        descBtn.textContent = exp ? 'less' : 'more';
+      }
+      return;
+    }
+    const bvTrigger = e.target.closest('[data-open-benchmark-view]');
+    if (bvTrigger) {
+      e.stopPropagation();
+      state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      state.bvTheoryFilter = '';
+      await switchTab('benchmark');
+      return;
+    }
+    if (e.target.closest('[data-open-scorer]') || e.target.closest('a')) return;
+    const card = e.target.closest('[data-select-bench]');
+    if (!card) return;
+    state.selectedBenchmarkId = card.dataset.selectBench;
     syncUrl(true);
-    document.querySelectorAll('#controls-matrix-wrap tr.selected').forEach((r) => r.classList.remove('selected'));
-    tr.classList.add('selected');
+    document.querySelectorAll('#controls-matrix-wrap .selected').forEach((r) => r.classList.remove('selected'));
+    card.classList.add('selected');
     renderBenchmarkDetailPane(state.selectedBenchmarkId);
     syncFlyoverBackdrop();
   });
@@ -4239,8 +4526,26 @@ function bindEvents() {
     }
   });
 
-  // View 3 theory accordion toggle + Details flyover
+  // View 3 theory accordion toggle + Details flyover + quick navigation
   document.getElementById('theories-matrix-wrap').addEventListener('click', async (e) => {
+    const openQ = e.target.closest('[data-open-question]');
+    if (openQ) {
+      e.stopPropagation();
+      await openQuestion(openQ.dataset.openQuestion);
+      return;
+    }
+    const bvTrigger = e.target.closest('[data-open-benchmark-view]');
+    if (bvTrigger) {
+      e.stopPropagation();
+      state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      state.bvTheoryFilter = bvTrigger.dataset.openBenchmarkTheory || '';
+      if (bvTrigger.dataset.openBenchmarkModel) {
+        state.model = bvTrigger.dataset.openBenchmarkModel;
+        ensureModelOption(state.model);
+      }
+      await switchTab('benchmark');
+      return;
+    }
     const flyBtn = e.target.closest('[data-open-theory-flyover]');
     if (flyBtn) {
       e.stopPropagation();
@@ -4309,10 +4614,28 @@ function bindEvents() {
     }
   });
 
-  // Global Theory Detail Flyover close
+  // Global Theory Detail Flyover interactions & close
   document.getElementById('theory-detail-pane').addEventListener('click', async (e) => {
     if (e.target.closest('[data-close-theory-detail]')) {
       dismissFlyovers();
+      return;
+    }
+    const openQ = e.target.closest('[data-open-question]');
+    if (openQ) {
+      dismissFlyovers();
+      await openQuestion(openQ.dataset.openQuestion);
+      return;
+    }
+    const bvTrigger = e.target.closest('[data-open-benchmark-view]');
+    if (bvTrigger) {
+      state.bvBenchmarkId = bvTrigger.dataset.openBenchmarkView;
+      state.bvTheoryFilter = bvTrigger.dataset.openBenchmarkTheory || '';
+      if (bvTrigger.dataset.openBenchmarkModel) {
+        state.model = bvTrigger.dataset.openBenchmarkModel;
+        ensureModelOption(state.model);
+      }
+      dismissFlyovers();
+      await switchTab('benchmark');
       return;
     }
   });

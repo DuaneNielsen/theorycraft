@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=42">
 </head>
 <body>
   <header class="topbar">
@@ -31,16 +31,6 @@
     </div>
 
     <div class="topbar-right">
-      <label class="model-picker">
-        <span class="picker-label">Model</span>
-        <select id="global-model-select" aria-label="Select model">
-          <option value="gemini-4-hydrogen-medium">gemini-4-hydrogen-medium</option>
-          <option value="gemini-4-neon-medium">gemini-4-neon-medium</option>
-          <option value="gpt-6-luna">gpt-6-luna</option>
-          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
-        </select>
-      </label>
-
       <button id="help-btn" class="help-btn" type="button" title="Open Metrics &amp; Charts Quick Reference">
         <span>?</span>
         <span>Help</span>
@@ -61,6 +51,10 @@
     <section id="view-leaderboard" class="view-section" aria-label="Leaderboard">
       <div class="toolbar">
         <div class="toolbar-group">
+          <label class="select-chip">
+            <span>Model</span>
+            <select id="lb-model-select" class="local-model-select" aria-label="Select model for leaderboard"></select>
+          </label>
           <label class="toggle-chip">
             <input type="checkbox" id="lb-sig-only" checked>
             <span>Significant Gains Only</span>
@@ -112,8 +106,16 @@
       <div class="toolbar">
         <div class="toolbar-group">
           <label class="select-chip">
+            <span>Category</span>
+            <select id="bv-category-select" aria-label="Select benchmark category"></select>
+          </label>
+          <label class="select-chip">
             <span>Benchmark</span>
-            <select id="bv-benchmark-select"></select>
+            <select id="bv-benchmark-select" aria-label="Select benchmark"></select>
+          </label>
+          <label class="select-chip">
+            <span>Model</span>
+            <select id="bv-model-select" class="local-model-select" aria-label="Select model for benchmark view"></select>
           </label>
           <label class="select-chip">
             <span>Scorer</span>
@@ -158,19 +160,19 @@
               <span class="cv-badge cv-missing">missing</span>
             </div>
           </div>
-          <div class="toolbar" id="bm-filters" aria-label="Filter benchmarks">
-            <label class="toolbar-group"><span>Search</span><input type="search" id="bm-f-q" placeholder="id, description, scorer…" autocomplete="off"></label>
-            <label class="toolbar-group"><span>Status</span><select id="bm-f-status"><option value="">all</option></select></label>
-            <label class="toolbar-group"><span>Class</span><select id="bm-f-class"><option value="">all</option></select></label>
-            <label class="toolbar-group"><span>Scorer</span><select id="bm-f-scorer"><option value="">all</option></select></label>
-            <label class="toolbar-group"><span>Control variance</span><select id="bm-f-band"><option value="">any</option><option value="low">low</option><option value="moderate">moderate</option><option value="high">high</option></select></label>
-            <label class="toolbar-group"><span>Controls</span><select id="bm-f-ctrl"><option value="">any</option><option value="has">has controls</option><option value="none">no controls</option><option value="model">selected model has</option></select></label>
-            <button type="button" class="ghost-btn" id="bm-f-clear">Clear</button>
+          <div class="toolbar bm-filter-bar" id="bm-filters" aria-label="Filter benchmarks">
+            <div class="toolbar-group">
+              <input type="search" id="bm-f-q" class="search-input" placeholder="Search id, description, scorer…" autocomplete="off" aria-label="Search benchmarks">
+              <label class="select-chip"><span>Status</span><select id="bm-f-status"><option value="">all</option></select></label>
+              <label class="select-chip"><span>Class</span><select id="bm-f-class"><option value="">all</option></select></label>
+              <label class="select-chip"><span>Scorer</span><select id="bm-f-scorer"><option value="">all</option></select></label>
+              <label class="select-chip"><span>Variance</span><select id="bm-f-band"><option value="">any</option><option value="low">low</option><option value="moderate">moderate</option><option value="high">high</option></select></label>
+              <label class="select-chip"><span>Controls</span><select id="bm-f-ctrl"><option value="">any</option><option value="has">has controls</option><option value="none">no controls</option></select></label>
+              <button type="button" class="ghost-btn" id="bm-f-clear">Clear</button>
+            </div>
             <span class="toolbar-meta" id="bm-f-count"></span>
           </div>
-          <div class="table-card">
-            <div id="controls-matrix-wrap" class="table-scroll"></div>
-          </div>
+          <div id="controls-matrix-wrap" class="cards-stack"></div>
         </div>
         <aside id="benchmark-detail-pane" class="detail-pane hidden" aria-label="Benchmark details"></aside>
       </div>
@@ -214,6 +216,10 @@
       <div id="subview-ledger" class="subview active">
         <div class="toolbar">
           <div class="toolbar-group">
+            <label class="select-chip">
+              <span>Model</span>
+              <select id="runs-model-select" class="local-model-select" aria-label="Select model for runs"></select>
+            </label>
             <label class="select-chip">
               <span>Benchmark</span>
               <select id="runs-benchmark-select"></select>
@@ -378,6 +384,6 @@
     <p class="connect-foot muted">MCP server: <code id="connect-url">…</code></p>
   </dialog>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=42"></script>
 </body>
 </html>
