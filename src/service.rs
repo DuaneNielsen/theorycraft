@@ -1143,6 +1143,34 @@ impl LedgerService {
                 SetDeltaMinReq { delta_min: Some(d), mode: req.delta_min_mode.clone(), note: req.delta_min_note.clone() },
             )?;
         }
+        // Auto-register FantasticML log_gap_score on compatible benchmarks so every newly created benchmark
+        // immediately gets normalized 0..1 progress bars, pooled logit lift, and cross-benchmark alignment.
+        if crate::db::supports_log_gap_score(&bench.official_scorer)
+            && self.db.get_scorer(&bench.benchmark_id, crate::pooled_lift::LIFT_SCORER)?.is_none()
+        {
+            let mut lg = ScorerRecord {
+                benchmark_id: bench.benchmark_id.clone(),
+                scorer_id: crate::pooled_lift::LIFT_SCORER.to_string(),
+                direction: "higher".to_string(),
+                unit: "log_gap_0_1".to_string(),
+                description: crate::db::LOG_GAP_DESCRIPTION.to_string(),
+                plugin_path: None,
+                floor_kind: "fixed".to_string(),
+                floor: Some(0.0),
+                ceiling: Some(1.0),
+            };
+            if let Ok(path) = self.scorers.resolve_plugin_path(&lg) {
+                if let Ok(meta) = self.scorers.describe_plugin(&path).await {
+                    lg.direction = meta.direction;
+                    lg.unit = meta.unit;
+                    lg.description = meta.description;
+                    lg.floor_kind = meta.floor_kind;
+                    lg.floor = meta.floor;
+                    lg.ceiling = meta.ceiling;
+                }
+                self.db.register_scorer(&lg)?;
+            }
+        }
         let mut out = json!({
             "benchmark_id": bench.benchmark_id,
             "type": bench.bench_type,

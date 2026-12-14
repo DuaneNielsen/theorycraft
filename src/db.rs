@@ -49,7 +49,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// `ledger_migrations`, so a ledger that already recorded a key never runs that backfill again. Step 5 gives every
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
-pub static MIGRATIONS: [Migration; 8] = [
+/// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
+pub static MIGRATIONS: [Migration; 9] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -58,7 +59,50 @@ pub static MIGRATIONS: [Migration; 8] = [
     Migration::new(6, "users", users_table),
     Migration::new(7, "code_paths", code_paths),
     Migration::new(8, "run_rescores", run_rescores_table),
+    Migration::new(9, "backfill_log_gap_score", backfill_log_gap_score),
 ];
+
+/// Canonical description for the built-in FantasticML `log_gap_score` scorer.
+pub const LOG_GAP_DESCRIPTION: &str =
+    "FantasticML anchor-free Log-Gap Closure score [0, 1] normalized by empirical CONTROL noise floor f.";
+
+/// Official scorers that `scorers/log_gap_score.mjs` normalizes onto the 0..1 FantasticML scale.
+/// Benchmarks created with one of these official scorers auto-register `log_gap_score` as a secondary scorer.
+pub fn supports_log_gap_score(official_scorer: &str) -> bool {
+    matches!(
+        official_scorer,
+        "jeffreys_net_bits"
+            | "overall_pass_rate"
+            | "hidden_s_test"
+            | "oracle_pass_rate"
+            | "bpb_weighted_eval"
+            | "speedup_eval"
+    )
+}
+
+/// Migration 9: backfill `log_gap_score` onto every existing benchmark whose official scorer is supported by
+/// `scorers/log_gap_score.mjs`, so every compatible benchmark participates in normalized progress bars,
+/// pooled logit lift, and cross-benchmark alignment without manual per-benchmark scorer registration.
+/// Expand-only and idempotent: existing `log_gap_score` rows are left untouched.
+fn backfill_log_gap_score(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    let rows = tx.query("SELECT benchmark_id, official_scorer FROM benchmarks ORDER BY benchmark_id", &[])?;
+    let mut added = 0;
+    for row in rows {
+        let bid: String = row.get("benchmark_id")?;
+        let official: String = row.get("official_scorer")?;
+        if !supports_log_gap_score(&official) {
+            continue;
+        }
+        added += tx.insert_ignore(
+            "scorers",
+            &["benchmark_id", "scorer_id", "direction", "unit", "description", "floor_kind", "floor", "ceiling"],
+            args![bid, "log_gap_score", "higher", "log_gap_0_1", LOG_GAP_DESCRIPTION, "fixed", 0.0_f64, 1.0_f64],
+            &["benchmark_id", "scorer_id"],
+        )?;
+    }
+    tracing::info!(added, "backfilled log_gap_score onto compatible benchmarks");
+    Ok(())
+}
 
 /// Migration 8: in-place run rescoring. A run gains `scorer_revision`, and `run_rescores` keeps an append-only history
 /// of every prior score, status, benchmark revision and outcome count before outcomes are replaced in place.
@@ -2749,10 +2793,62 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
         assert_eq!(keys, ["benchmark_measurement_class", "legacy_run_stage", "theory_owners"]);
+    }
+
+    #[test]
+    fn migration_9_backfills_log_gap_score_on_compatible_benchmarks_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m9.sqlite");
+        // Open and migrate up through step 8 by dropping step 9 from the journal after seeding.
+        let db = LedgerDb::open(&path).unwrap();
+        let make_bench = |id: &str, official: &str| {
+            let b = BenchmarkRecord {
+                benchmark_id: id.into(),
+                bench_type: "spec_fidelity".into(),
+                current_version: "v1".into(),
+                status: "active".into(),
+                status_reason: String::new(),
+                description: String::new(),
+                official_scorer: official.into(),
+                prior_flawed_version: None,
+                created_at: "2026-12-13T00:00:00Z".into(),
+                updated_at: "2026-12-13T00:00:00Z".into(),
+                measurement_class: None,
+            };
+            let s = ScorerRecord {
+                benchmark_id: id.into(),
+                scorer_id: official.into(),
+                direction: "higher".into(),
+                unit: String::new(),
+                description: String::new(),
+                plugin_path: None,
+                floor_kind: "none".into(),
+                floor: None,
+                ceiling: None,
+            };
+            db.upsert_benchmark(&b, &s).unwrap();
+        };
+        make_bench("bitemp-policy", "jeffreys_net_bits");
+        make_bench("theory-yield-q4", "theories_extracted");
+        assert!(db.get_scorer("bitemp-policy", "log_gap_score").unwrap().is_none());
+        drop(db);
+
+        // Simulate an existing pre-step-9 ledger by removing migration 9 from emcp_migrations and reopening.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("DELETE FROM emcp_migrations WHERE version = 9", []).unwrap();
+        drop(conn);
+
+        let db = LedgerDb::open(&path).unwrap();
+        let lg = db.get_scorer("bitemp-policy", "log_gap_score").unwrap().expect("bitemp-policy should get log_gap_score");
+        assert_eq!(lg.unit, "log_gap_0_1");
+        assert_eq!(lg.floor_kind, "fixed");
+        assert_eq!(lg.floor, Some(0.0));
+        assert_eq!(lg.ceiling, Some(1.0));
+        assert!(db.get_scorer("theory-yield-q4", "log_gap_score").unwrap().is_none(), "theories_extracted stays unbackfilled");
     }
 }
