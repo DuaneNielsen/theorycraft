@@ -248,3 +248,36 @@ async fn jeffreys_net_bits_benchmark_auto_registers_log_gap_score_and_pools() {
     assert_eq!(view["theories"][0]["pooled"]["verdict"], "SIGNIFICANT_GAIN", "{view}");
     s.stop().await;
 }
+
+#[tokio::test]
+async fn submit_theory_links_to_question_without_manual_put_links() {
+    let s = start().await;
+    let rest = s.rest();
+    let b = json!({
+        "benchmark_id": "bm-submit-link",
+        "type": "spec_fidelity",
+        "version": "v1",
+        "official_scorer": "jeffreys_net_bits",
+        "official_scorer_direction": "higher",
+        "measurement_class": "binary_battery"
+    });
+    assert_eq!(rest.post("/api/v1/benchmarks", &b, None).await.0, 201);
+    let q = json!({"question_id": "QL", "title": "Submit link", "question": "Does submit_theory auto-link?", "benchmark_ids": ["bm-submit-link"]});
+    assert_eq!(rest.post("/api/v1/questions", &q, None).await.0, 201);
+    // Submit theory WITHOUT calling PUT /api/v1/questions/QL/links.
+    assert_eq!(
+        rest.post("/api/v1/theories/submit", &json!({"theory_id": "TH-S1", "name": "s1", "question_id": "QL"}), None).await.0,
+        201
+    );
+    for (i, p) in [3, 4, 3, 4].into_iter().enumerate() {
+        run(&s, &format!("sc{i}"), "bm-submit-link", "m-1", None, p).await;
+    }
+    for (i, p) in [8, 9, 8, 9].into_iter().enumerate() {
+        run(&s, &format!("st{i}"), "bm-submit-link", "m-1", Some("TH-S1"), p).await;
+    }
+    let (st, view) = rest.get("/api/v1/questions/QL/pooled-lift", None).await;
+    assert_eq!(st, 200, "{view}");
+    assert_eq!(view["lead"], "TH-S1", "submit_theory must link TH-S1 into question_theories: {view}");
+    assert_eq!(view["theories"][0]["pooled"]["verdict"], "SIGNIFICANT_GAIN", "{view}");
+    s.stop().await;
+}
