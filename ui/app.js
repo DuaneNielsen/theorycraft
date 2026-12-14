@@ -1393,10 +1393,10 @@ async function renderQuestionsView() {
               html: `<tr>
               <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(m.id)}">${esc(bid)} ↗</button></td>
               <td>${modelChipHtml(m.id)}</td>
-              <td>
+              <td style="min-width:290px;">
                 <div style="display:flex;align-items:center;gap:8px;">
-                  ${entry.isLogGap && cVals.length ? renderProgressRangeBarSvg(cVals, cMed, '#94a3b8', 150) : ''}
-                  <span class="num muted" style="font-size:11.5px;">${entry.isLogGap ? pctRange : fmtCompactNum(cMed)}</span>
+                  <div style="flex:1;min-width:220px;">${entry.isLogGap && cVals.length ? renderControlAlignedSplitViolinSvg(cVals, [], '#94a3b8', 0, 340, 38) : ''}</div>
+                  <span class="num muted" style="font-size:11px;white-space:nowrap;">${entry.isLogGap ? pctRange : fmtCompactNum(cMed)}</span>
                 </div>
               </td>
               <td class="num muted">0.00 (ref)</td>
@@ -1473,6 +1473,13 @@ async function renderQuestionsView() {
 
             // Split drill-down into: (1) active benchmarks with runs, (2) active not-yet-run, (3) quarantined/saturated
             const activeRunMeta = detailMeta.filter((m) => m.row && activeQSet.has(m.bid));
+            const theoryTrVals = [];
+            const theoryCtrlVals = [];
+            for (const m of activeRunMeta) {
+              if (!m.entry || !m.entry.isLogGap) continue;
+              for (const v of m.vals || []) if (Number.isFinite(v)) theoryTrVals.push(v);
+              for (const v of (m.ranking && m.ranking.control_values) || []) if (Number.isFinite(v)) theoryCtrlVals.push(v);
+            }
             const notRunBids = detailMeta.filter((m) => !m.row && activeQSet.has(m.bid)).map((m) => m.bid);
             const excludedBids = [...new Set(detailMeta.filter((m) => !activeQSet.has(m.bid)).map((m) => m.bid))];
 
@@ -1524,11 +1531,9 @@ async function renderQuestionsView() {
             const aggMid = aggMin !== null && aggMax !== null ? 0.5 * (aggMin + aggMax) : -1;
             // The ledger's lead order (rank 1 leads); a theory it did not list goes last.
             const liftRank = lift && Number.isFinite(lift.rank) ? lift.rank : Infinity;
-            const barCol =
-              pooled && pooled.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
-                : pooled && pooled.verdict === 'SIGNIFICANT_HARM' ? '#f87171'
-                : pooled && pooled.verdict === 'NEEDS_RUNS' ? '#64748b'
-                : '#f59e0b';
+            const barStyle = splitViolinConfidenceStyle(pooled ? pooled.verdict : 'NEEDS_RUNS', pooled && pooled.verdict === 'SIGNIFICANT_GAIN' ? 0.01 : (pooled && pooled.verdict === 'SIGNIFICANT_HARM' ? 0.01 : 0.4));
+            const barCol = barStyle.color;
+            const barOp = barStyle.opacity;
             const aggRangeText =
               aggMin !== null && aggMax !== null
                 ? (Math.round(aggMin * 100) === Math.round(aggMax * 100)
@@ -1569,11 +1574,11 @@ async function renderQuestionsView() {
                 </div>
               </td>
               <td><span class="status-pill ${statusClass(tstatus)}">${esc(tstatus)}</span></td>
-              <td class="num">
+              <td class="num" style="min-width:250px;">
                 ${aggMin !== null
-                  ? `<div style="display:flex;align-items:center;gap:10px;">
-                      ${renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}
-                      <span style="font-size:12px;">${aggRangeText}</span>
+                  ? `<div style="display:flex;align-items:center;gap:8px;">
+                      <div style="flex:1;min-width:185px;">${theoryTrVals.length && theoryCtrlVals.length ? renderControlAlignedSplitViolinSvg(theoryCtrlVals, theoryTrVals, barCol, barOp, 240, 34) : renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}</div>
+                      <span style="font-size:11.5px;white-space:nowrap;">${aggRangeText}</span>
                     </div>`
                   : `<span class="muted">—</span>`}
               </td>
@@ -1603,7 +1608,7 @@ async function renderQuestionsView() {
                 ${detailFooterHtml}
               </td>
             </tr>`;
-            return { tid, min: aggMin, max: aggMax, mid: aggMid, liftRank, col: barCol, html };
+            return { tid, min: aggMin, max: aggMax, mid: aggMid, liftRank, col: barCol, op: barOp, trVals: theoryTrVals, ctrlVals: theoryCtrlVals, html };
           });
 
         theoryRowObjs.sort((a, b) => (a.liftRank === b.liftRank ? 0 : a.liftRank < b.liftRank ? -1 : 1));
@@ -1611,16 +1616,16 @@ async function renderQuestionsView() {
         const rowsHtml = theoryRowObjs.map((o) => o.html).join('');
 
         const bestHeaderHtml = bestTheory
-          ? `<div style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-input);border:1px solid var(--border);" data-tip="Best progress achieved so far on ${esc(q.question_id)} (${esc(bestTheory.tid)}). Solid = min, translucent = min–max spread, dashed = CONTROL.">
+          ? `<div style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-input);border:1px solid var(--border);" data-tip="Leading theory on ${esc(q.question_id)} (${esc(bestTheory.tid)}): top = theory distribution, bottom = CONTROL distribution, aligned on CONTROL median.">
               <span class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;">Best</span>
               <span class="mono" style="font-size:12px;font-weight:700;color:${bestTheory.col};">${esc(bestTheory.tid)}</span>
-              ${renderProgressRangeBarSvg([bestTheory.min, bestTheory.max], ctrlAvg01, bestTheory.col, 130)}
+              <div style="width:170px;">${bestTheory.trVals.length && bestTheory.ctrlVals.length ? renderControlAlignedSplitViolinSvg(bestTheory.ctrlVals, bestTheory.trVals, bestTheory.col, bestTheory.op, 180, 28) : renderProgressRangeBarSvg([bestTheory.min, bestTheory.max], ctrlAvg01, bestTheory.col, 130)}</div>
               <span class="num" style="font-size:12px;font-weight:650;">${Math.round(bestTheory.min * 100) === Math.round(bestTheory.max * 100) ? `${(bestTheory.min * 100).toFixed(0)}%` : `${(bestTheory.min * 100).toFixed(0)}–${(bestTheory.max * 100).toFixed(0)}%`}</span>
             </div>`
           : (ctrlAvg01 !== null
               ? `<div style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--radius-sm);background:var(--bg-input);border:1px solid var(--border);">
                   <span class="muted" style="font-size:11px;text-transform:uppercase;">Control</span>
-                  ${renderProgressRangeBarSvg(ctrlNormVals, ctrlAvg01, '#94a3b8', 130)}
+                  <div style="width:170px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 180, 28)}</div>
                   <span class="num" style="font-size:12px;">${(ctrlAvg01 * 100).toFixed(0)}%</span>
                 </div>`
               : '');
@@ -1857,7 +1862,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                 <tr>
                   <th>Competing Theory / Models</th>
                   <th>Status</th>
-                  <th><span class="th-help" data-help="0% → 100% Saturation Progress bar (FantasticML Log-Gap score). Solid fill = minimum across runs; translucent band = min-to-max spread; dashed line = CONTROL.">Progress (min–max)</span></th>
+                  <th><span class="th-help" data-help="Control-aligned empirical distribution on 0–100% Log-Gap scale: top = theory runs (colored by verdict), bottom = CONTROL runs, aligned on CONTROL median.">Distribution (Top = Theory · Bottom = CONTROL)</span></th>
                   <th><span class="th-help" data-help="DerSimonian-Laird Random-Effects pooled logit lift vs same-model CONTROL across (benchmark × model) studies: w_j = 1 / (v_j + τ²). Reports I² heterogeneity across benchmarks and models.">Meta Lift (Logit · CI90)</span></th>
                   <th>Pooled Verdict</th>
                   <th class="num-col">Studies</th>
@@ -1874,11 +1879,11 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                     </div>
                   </td>
                   <td><span class="mini-chip">CONTROL</span></td>
-                  <td class="num">
+                  <td class="num" style="min-width:250px;">
                     ${ctrlNormVals.length > 0
-                      ? `<div style="display:flex;align-items:center;gap:10px;">
-                          ${renderProgressRangeBarSvg(ctrlNormVals, ctrlAvg01, '#94a3b8', 165)}
-                          <span style="font-size:12px;">${Math.round(Math.min(...ctrlNormVals) * 100) === Math.round(Math.max(...ctrlNormVals) * 100) ? `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}%` : `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}–${(Math.max(...ctrlNormVals) * 100).toFixed(0)}%`}</span>
+                      ? `<div style="display:flex;align-items:center;gap:8px;">
+                          <div style="flex:1;min-width:185px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 240, 34)}</div>
+                          <span style="font-size:11.5px;white-space:nowrap;">${Math.round(Math.min(...ctrlNormVals) * 100) === Math.round(Math.max(...ctrlNormVals) * 100) ? `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}%` : `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}–${(Math.max(...ctrlNormVals) * 100).toFixed(0)}%`}</span>
                         </div>`
                       : '—'}
                   </td>
@@ -1894,7 +1899,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                         <tr>
                           <th>Benchmark</th>
                           <th>Model</th>
-                          <th>Baseline Progress (min–max)</th>
+                          <th>Baseline Distribution (Bottom = CONTROL)</th>
                           <th>Lift</th>
                           <th>Arm</th>
                           <th>Samples</th>
