@@ -1664,12 +1664,12 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
 
   const master = ladder && ladder.master;
   const masterGuideHtml = master && Number.isFinite(master.min) && Number.isFinite(master.max)
-    ? `<span style="position:absolute;top:0;bottom:0;left:${clampPct(master.min).toFixed(2)}%;border-left:1px dotted rgba(74,222,128,0.32);pointer-events:none;"></span>
-       <span style="position:absolute;top:0;bottom:0;left:${clampPct(master.max).toFixed(2)}%;border-left:1px dotted rgba(74,222,128,0.32);pointer-events:none;"></span>`
+    ? `<span style="position:absolute;top:0;bottom:0;left:${clampPct(master.min).toFixed(2)}%;border-left:1px dotted rgba(148,163,184,0.35);pointer-events:none;"></span>
+       <span style="position:absolute;top:0;bottom:0;left:${clampPct(master.max).toFixed(2)}%;border-left:1px dotted rgba(74,222,128,0.35);pointer-events:none;"></span>`
     : '';
 
-  const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;margin-bottom:4px;">
-      <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">0–100% Benchmark Scale</span>
+  const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 165px;align-items:center;gap:12px;margin-bottom:4px;">
+      <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">Benchmark Coverage (0–100%)</span>
       <div style="position:relative;height:14px;font-size:10px;color:var(--text-muted);font-variant-numeric:tabular-nums;">
         <span style="position:absolute;left:0%;transform:translateX(0);">0%</span>
         <span style="position:absolute;left:25%;transform:translateX(-50%);">25%</span>
@@ -1677,25 +1677,26 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
         <span style="position:absolute;left:75%;transform:translateX(-50%);">75%</span>
         <span style="position:absolute;left:100%;transform:translateX(-100%);">100%</span>
       </div>
-      <span class="muted" style="font-size:10.5px;text-align:right;">Span · Alignment</span>
+      <span class="muted" style="font-size:10.5px;text-align:right;">Ctrl → Best · ρ</span>
     </div>`;
 
   const masterRowHtml = master && Number.isFinite(master.min) && Number.isFinite(master.max)
     ? (() => {
         const lo = clampPct(master.min);
         const hi = clampPct(master.max);
-        const ctrl = Number.isFinite(master.ctrl) ? clampPct(master.ctrl) : null;
-        const col = master.col || '#22c55e';
-        return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;padding:6px 0 8px;border-bottom:1px solid rgba(148,163,184,0.2);margin-bottom:4px;" title="Master 0–100% Log-Gap score (${esc(master.label)}): ${fmtPctSpan(master.min, master.max)}${ctrl !== null ? ` · CONTROL ${ctrl.toFixed(0)}%` : ''}">
+        const ctrlTicksHtml = (master.ctrlTicks || [])
+          .map((t) => `<span style="position:absolute;top:-1px;bottom:-1px;left:${clampPct(t.v).toFixed(2)}%;border-left:1.5px solid rgba(248,250,252,0.75);pointer-events:none;" title="${esc(t.bid)} CONTROL ${clampPct(t.v).toFixed(0)}%"></span>`)
+          .join('');
+        return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 165px;align-items:center;gap:12px;padding:6px 0 8px;border-bottom:1px solid rgba(148,163,184,0.22);margin-bottom:4px;" title="Master 0–100% benchmark coverage: controls from ${lo.toFixed(0)}% up to best achieved ${hi.toFixed(0)}% across ${master.count} aligned benchmark(s)">
           <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-            <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);font-weight:700;">Master</span>
-            <span class="mono" style="font-size:11.5px;font-weight:700;color:${col};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(master.label)}</span>
+            <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#e2e8f0;font-weight:700;">Master Scale</span>
+            <span class="muted" style="font-size:10.5px;">${master.count} active</span>
           </div>
-          <div style="position:relative;height:14px;border-radius:4px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);overflow:visible;">
+          <div style="position:relative;height:14px;border-radius:4px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.28);overflow:visible;">
             ${gridLinesHtml}
-            <div style="position:absolute;top:1px;bottom:1px;left:0;width:${lo.toFixed(2)}%;background:${col};opacity:0.85;border-radius:3px 0 0 3px;"></div>
-            <div style="position:absolute;top:1px;bottom:1px;left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, 0.8).toFixed(2)}%;background:${col};opacity:0.32;border:1px solid ${col};border-radius:0 3px 3px 0;box-sizing:border-box;"></div>
-            ${ctrl !== null ? `<span style="position:absolute;top:-2px;bottom:-2px;left:${ctrl.toFixed(2)}%;border-left:1.5px dashed #f8fafc;pointer-events:none;"></span>` : ''}
+            <div style="position:absolute;top:1px;bottom:1px;left:0;width:${lo.toFixed(2)}%;background:#64748b;opacity:0.45;border-radius:3px 0 0 3px;"></div>
+            <div style="position:absolute;top:1px;bottom:1px;left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, 0.8).toFixed(2)}%;background:#22c55e;opacity:0.28;border:1px solid rgba(74,222,128,0.65);border-radius:2px;box-sizing:border-box;"></div>
+            ${ctrlTicksHtml}
           </div>
           <div class="num" style="text-align:right;font-size:11.5px;font-weight:700;color:#e2e8f0;font-variant-numeric:tabular-nums;">${fmtPctSpan(master.min, master.max)}</div>
         </div>`;
@@ -1705,27 +1706,29 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
   const ladderRowsHtml = rowsData
     .map((r) => {
       const c = corrByBench.get(r.bid);
-      const col = c ? statusColor(c.status) : (r.bestMed !== null && r.ctrlMed !== null && r.bestMed > r.ctrlMed ? '#4ade80' : '#94a3b8');
-      const lo = clampPct(r.spanMin);
-      const hi = clampPct(r.spanMax);
+      const col = c ? statusColor(c.status) : '#4ade80';
       const ctrl = Number.isFinite(r.ctrlMed) ? clampPct(r.ctrlMed) : null;
-      const best = Number.isFinite(r.bestMed) ? clampPct(r.bestMed) : null;
+      const best = Number.isFinite(r.bestTheoryMed) ? clampPct(r.bestTheoryMed) : null;
+      const barStart = ctrl !== null ? ctrl : clampPct(r.spanMin);
+      const barEnd = best !== null && best > barStart ? best : barStart;
       const corrBadge = c
         ? `<span class="mini-chip" style="padding:1px 5px;font-size:10.5px;${statusStyle(c.status)}" title="${esc(r.bid)}: mean Spearman ρ=${fmtR(c.mean_spearman)} across ${c.pair_count} pair(s) (${c.aligned_count} aligned, ${c.weak_count} weak, ${c.inverted_count} inverted)">ρ=${fmtR(c.mean_spearman)}</span>`
         : `<span class="muted" style="font-size:10.5px;">—</span>`;
-      const tip = `${r.bid}: ${fmtPctSpan(r.spanMin, r.spanMax)}${ctrl !== null ? ` · CONTROL ${ctrl.toFixed(0)}%` : ''}${best !== null ? ` · ${master ? master.label : 'Best'} ${best.toFixed(0)}%` : ''}${c ? ` · ρ=${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
-      return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
+      const rangeLabel = ctrl !== null
+        ? (best !== null && Math.round(best) > Math.round(ctrl) ? `${Math.round(ctrl)}→${Math.round(best)}%` : `${Math.round(ctrl)}%`)
+        : fmtPctSpan(r.spanMin, r.spanMax);
+      const tip = `${r.bid}: CONTROL ${ctrl !== null ? `${ctrl.toFixed(0)}%` : 'n/a'}${best !== null ? ` · Best theory ${best.toFixed(0)}%` : ''} · headroom ${ctrl !== null ? `${Math.max(0, 100 - ctrl).toFixed(0)}%` : 'n/a'}${c ? ` · ρ=${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
+      return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 165px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
         <button type="button" class="diff-link-btn" style="text-align:left;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-open-benchmark-view="${esc(r.bid)}">${esc(r.bid)} ↗</button>
-        <div style="position:relative;height:12px;border-radius:3px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.12);overflow:visible;">
+        <div style="position:relative;height:12px;overflow:visible;">
           ${gridLinesHtml}
           ${masterGuideHtml}
-          <div style="position:absolute;top:2px;bottom:2px;left:0;width:${lo.toFixed(2)}%;background:${col};opacity:0.16;border-radius:2px 0 0 2px;"></div>
-          <div style="position:absolute;top:1px;bottom:1px;left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, 1.0).toFixed(2)}%;background:${col};opacity:0.78;border-radius:2px;"></div>
-          ${ctrl !== null ? `<span style="position:absolute;top:-2px;bottom:-2px;left:${ctrl.toFixed(2)}%;border-left:1.5px dashed #f8fafc;pointer-events:none;" title="CONTROL ${ctrl.toFixed(0)}%"></span>` : ''}
-          ${best !== null ? `<span style="position:absolute;top:50%;left:${best.toFixed(2)}%;width:7px;height:7px;border-radius:50%;background:#ffffff;border:1.5px solid ${col};transform:translate(-50%,-50%);pointer-events:none;" title="Best ${best.toFixed(0)}%"></span>` : ''}
+          ${ctrl !== null ? `<div style="position:absolute;top:3px;bottom:3px;left:0;width:${ctrl.toFixed(2)}%;background:#64748b;opacity:0.35;border-radius:2px 0 0 2px;"></div>` : ''}
+          ${barEnd > barStart ? `<div style="position:absolute;top:2px;bottom:2px;left:${barStart.toFixed(2)}%;width:${Math.max(barEnd - barStart, 1.0).toFixed(2)}%;background:${col};opacity:0.85;border-radius:0 2px 2px 0;"></div>` : ''}
+          ${ctrl !== null ? `<span style="position:absolute;top:0;bottom:0;left:${ctrl.toFixed(2)}%;border-left:2px solid #f8fafc;pointer-events:none;" title="CONTROL ${ctrl.toFixed(0)}%"></span>` : ''}
         </div>
         <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;font-variant-numeric:tabular-nums;">
-          <span class="num muted" style="font-size:11px;">${fmtPctSpan(r.spanMin, r.spanMax)}</span>
+          <span class="num muted" style="font-size:11px;">${rangeLabel}</span>
           ${corrBadge}
         </div>
       </div>`;
@@ -1748,7 +1751,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
 
   const pairTableHtml = pairs.length > 0
     ? `<details style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);">
-        <summary class="muted" style="cursor:pointer;font-size:11px;">Pairwise correlations · ${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3}) · dashed white = CONTROL, dot = ${esc(master ? master.label : 'Best')}</summary>
+        <summary class="muted" style="cursor:pointer;font-size:11px;">Pairwise correlations · ${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3}) · slate = solved by CONTROL, white tick = CONTROL, colored bar = gain to best theory, open space = remaining headroom</summary>
         <div class="table-scroll" style="margin-top:8px;">
           <table class="data-table">
             <thead>
@@ -1765,7 +1768,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
           </table>
         </div>
       </details>`
-    : `<div class="muted" style="margin-top:6px;font-size:10.5px;">Dashed white = CONTROL · dot = ${esc(master ? master.label : 'Best')}. Pairwise ρ appears once 2+ benchmarks share ≥3 theories.</div>`;
+    : `<div class="muted" style="margin-top:6px;font-size:10.5px;">Slate = solved by CONTROL · white tick = CONTROL · colored bar = gain to best theory · open space = remaining headroom.</div>`;
 
   return `<div class="detail-section" style="margin:6px 0 12px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(15,23,42,0.4);">
     ${rulerRowHtml}
@@ -1775,12 +1778,12 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
   </div>`;
 }
 
-        // Build per-benchmark 0..100% ladder rows aligned under the Master bar (hardest -> easiest).
+        // Build per-benchmark 0..100% coverage rows (purely benchmark-level: CONTROL -> best theory achieved, sorted hardest -> easiest).
         const ladderRows = [];
         for (const bid of activeQBenches) {
           const allVals = [];
           const cValsAll = [];
-          const bestVals = [];
+          let bestTheoryMed = null;
           for (const m of MODELS) {
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
@@ -1795,21 +1798,20 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
               if (!qTheories.includes(r.theory_id)) continue;
               const tv = (r.treatment_values || []).filter((v) => Number.isFinite(v));
               for (const v of tv) allVals.push(v);
-              if (bestTheory && r.theory_id === bestTheory.tid) {
-                for (const v of tv) bestVals.push(v);
+              if (tv.length > 0) {
+                const med = medianOf(tv);
+                if (bestTheoryMed === null || med > bestTheoryMed) bestTheoryMed = med;
               }
             }
           }
           if (allVals.length === 0) continue;
           const ctrlMed = cValsAll.length > 0 ? medianOf(cValsAll) : null;
-          const bestMed = bestVals.length > 0 ? medianOf(bestVals) : null;
-          const spanSource = bestVals.length > 0 ? bestVals : cValsAll.length > 0 ? cValsAll : allVals;
           ladderRows.push({
             bid,
             ctrlMed,
-            bestMed,
-            spanMin: Math.min(...spanSource),
-            spanMax: Math.max(...spanSource),
+            bestTheoryMed,
+            spanMin: ctrlMed !== null ? ctrlMed : Math.min(...allVals),
+            spanMax: bestTheoryMed !== null && (ctrlMed === null || bestTheoryMed > ctrlMed) ? bestTheoryMed : (ctrlMed !== null ? ctrlMed : Math.max(...allVals)),
           });
         }
         ladderRows.sort((a, b) => {
@@ -1823,14 +1825,12 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
           return !c || c.status !== 'inverted';
         });
         const masterRows = alignedLadderRows.length > 0 ? alignedLadderRows : ladderRows;
-        const masterCtrlVals = masterRows.map((r) => r.ctrlMed).filter((v) => Number.isFinite(v));
         const ladderMaster = masterRows.length > 0
           ? {
-              label: bestTheory ? bestTheory.tid : 'CONTROL',
+              count: masterRows.length,
               min: Math.min(...masterRows.map((r) => r.spanMin)),
               max: Math.max(...masterRows.map((r) => r.spanMax)),
-              ctrl: masterCtrlVals.length > 0 ? medianOf(masterCtrlVals) : ctrlAvg01,
-              col: bestTheory ? bestTheory.col : '#94a3b8',
+              ctrlTicks: masterRows.filter((r) => Number.isFinite(r.ctrlMed)).map((r) => ({ bid: r.bid, v: r.ctrlMed })),
             }
           : null;
 
