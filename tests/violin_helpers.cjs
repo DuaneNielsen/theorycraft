@@ -45,4 +45,10 @@ assert.equal(ctx.medianCostMultiple([200, 300, 400], 'claude-sonnet-5-5', [100, 
 assert.equal(ctx.medianCostMultiple([100, 100], 'claude-opus-5-5', [100, 100], 'claude-sonnet-5-5'), 5);
 assert.equal(ctx.medianCostMultiple([0], 'no-llm-openalex-v1', [100, 200], 'claude-sonnet-5-5'), 0);
 
+// Tight controlAlignedSpan eliminates dead space when CONTROL is near 0% (e.g. Q4 at 2%).
+const q4Span = ctx.controlAlignedSpan([0.02]);
+assert.ok(q4Span.maxLeft < 0.1 && q4Span.maxRight > 0.95, `expected tight span for 2% control, got ${JSON.stringify(q4Span)}`);
+const q4Svg = ctx.renderControlAlignedSplitViolinSvg([0.02], [0.17], '#22c55e', 0.7, 380, 38, q4Span);
+assert.doesNotMatch(q4Svg, /NaN/, 'Q4 tight-span split violin must not contain NaN');
+
 console.log('violin_helpers: ok');

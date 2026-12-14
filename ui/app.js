@@ -1341,20 +1341,39 @@ function splitViolinConfidenceStyle(verdict, pVal) {
   return { color: '#f59e0b', opacity: 0.18 + 0.14 * conf };
 }
 
+// Compute tightest shared (maxLeft, maxRight) span around CONTROL median so every row in a group
+// stays CONTROL-aligned on the same vertical line with zero wasted dead space.
+function controlAlignedSpan(ctrlMeds) {
+  const valid = (ctrlMeds || []).filter((v) => Number.isFinite(v)).map((v) => Math.max(0, Math.min(1, v)));
+  if (valid.length === 0) return { maxLeft: 0.5, maxRight: 0.5 };
+  const pad = 0.04;
+  const maxLeft = Math.min(1.04, Math.max(...valid) + pad);
+  const maxRight = Math.min(1.04, Math.max(...valid.map((v) => 1 - v)) + pad);
+  return { maxLeft, maxRight };
+}
+
 // Control-aligned compact split violin: top half = treatment/experiments, bottom half = CONTROL.
-// Every bar is 0..100% slid horizontally so CONTROL median lands on the straight center vertical line.
-function renderControlAlignedSplitViolinSvg(ctrlVals, trVals, trColor, trOpacity, W = 520, height = 44) {
+// Every bar is 0..100% slid horizontally so CONTROL median lands on the shared vertical line.
+function renderControlAlignedSplitViolinSvg(ctrlVals, trVals, trColor, trOpacity, W = 520, height = 44, span = null) {
   const midY = height / 2;
   const maxAmp = height * 0.44;
   const ctrlMed = ctrlVals.length > 0 ? medianOf(ctrlVals) : 0.5;
-  const toX = (v) => W * (0.5 + ((Math.max(0, Math.min(1, v)) - ctrlMed) * 100) / 200);
+  const effSpan = span && Number.isFinite(span.maxLeft) && Number.isFinite(span.maxRight)
+    ? span
+    : controlAlignedSpan([ctrlMed]);
+  const totalSpan = Math.max(0.2, effSpan.maxLeft + effSpan.maxRight);
+  const ctrlFrac = effSpan.maxLeft / totalSpan;
+  const toX = (v) => W * (ctrlFrac + (Math.max(0, Math.min(1, v)) - ctrlMed) / totalSpan);
   const x0 = toX(0);
   const x1 = toX(1);
-  const xCtrl = W * 0.5;
+  const xCtrl = W * ctrlFrac;
 
   let svg = `<svg style="display:block;width:100%;overflow:visible;" viewBox="0 0 ${W} ${height}" height="${height}">`;
-  for (const gx of [W * 0.25, W * 0.75]) {
-    svg += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="2,3" />`;
+  const stepPx = (0.25 / totalSpan) * W;
+  for (const gx of [xCtrl - 2 * stepPx, xCtrl - stepPx, xCtrl + stepPx, xCtrl + 2 * stepPx, xCtrl + 3 * stepPx]) {
+    if (gx > 4 && gx < W - 4) {
+      svg += `<line x1="${gx.toFixed(1)}" y1="0" x2="${gx.toFixed(1)}" y2="${height}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="2,3" />`;
+    }
   }
   svg += `<rect x="${x0.toFixed(1)}" y="3" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height - 6}" rx="4" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.28)" stroke-width="1" />`;
   svg += `<rect x="${x0.toFixed(1)}" y="3.5" width="${Math.max(0, xCtrl - x0).toFixed(1)}" height="${height - 7}" rx="3" fill="rgba(100,116,139,0.14)" />`;
@@ -1654,6 +1673,10 @@ async function renderQuestionsView() {
           return (baselineModel && pickModel(baselineModel)) || pickModel(fallbackMid) || { toks: [], model: baselineModel || fallbackMid };
         };
 
+        // Tight shared CONTROL-aligned span across this question's benchmarks (eliminates left/right dead space).
+        const qBenchCtrlMeds = Object.values(benchCtrlMed).filter((v) => Number.isFinite(v));
+        const qSpan = controlAlignedSpan(qBenchCtrlMeds);
+
         // Collect CONTROL baselines (restricted to baselineModel when declared), sorted hardest -> easiest
         const ctrlNormVals = [];
         const ctrlModelsSet = new Set();
@@ -1684,7 +1707,7 @@ async function renderQuestionsView() {
               <td>${qModelChipHtml(m.id)}</td>
               <td style="min-width:290px;">
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <div style="flex:1;min-width:220px;">${entry.isLogGap && cVals.length ? renderControlAlignedSplitViolinSvg(cVals, [], '#94a3b8', 0, 340, 38) : ''}</div>
+                  <div style="flex:1;min-width:220px;">${entry.isLogGap && cVals.length ? renderControlAlignedSplitViolinSvg(cVals, [], '#94a3b8', 0, 340, 38, qSpan) : ''}</div>
                   <span class="num muted" style="font-size:11px;white-space:nowrap;">${entry.isLogGap ? pctRange : fmtCompactNum(cMed)}</span>
                 </div>
               </td>
@@ -1698,6 +1721,7 @@ async function renderQuestionsView() {
         ctrlDetailObjs.sort((a, b) => a.sortKey - b.sortKey || a.bid.localeCompare(b.bid));
         const ctrlDetailRows = ctrlDetailObjs.map((x) => x.html);
         const ctrlAvg01 = ctrlNormVals.length > 0 ? medianOf(ctrlNormVals) : null;
+        const summarySpan = controlAlignedSpan(ctrlAvg01 !== null ? [ctrlAvg01] : qBenchCtrlMeds);
         const ctrlModels = [...ctrlModelsSet];
 
         const theoryRowObjs = qTheories
@@ -1810,7 +1834,7 @@ async function renderQuestionsView() {
                   <td>${qModelChipHtml(modelId)}</td>
                   <td style="min-width:340px;width:40%;">
                     <div style="display:flex;align-items:center;gap:8px;">
-                      <div style="flex:1;min-width:270px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 380, 38) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
+                      <div style="flex:1;min-width:270px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 380, 38, qSpan) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
                       <span class="num muted" style="font-size:11px;white-space:nowrap;">${entry.isLogGap ? pctRange : fmtCompactNum(med)}</span>
                     </div>
                   </td>
@@ -1892,7 +1916,7 @@ async function renderQuestionsView() {
               <td class="num" style="min-width:340px;width:38%;">
                 ${aggMin !== null
                   ? `<div style="display:flex;align-items:center;gap:8px;">
-                      <div style="flex:1;min-width:270px;">${theoryTrVals.length && theoryCtrlVals.length ? renderControlAlignedSplitViolinSvg(theoryCtrlVals, theoryTrVals, barCol, barOp, 380, 38) : renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}</div>
+                      <div style="flex:1;min-width:270px;">${theoryTrVals.length && theoryCtrlVals.length ? renderControlAlignedSplitViolinSvg(theoryCtrlVals, theoryTrVals, barCol, barOp, 380, 38, summarySpan) : renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}</div>
                       <span style="font-size:11.5px;white-space:nowrap;">${aggRangeText}</span>
                     </div>`
                   : `<span class="muted">—</span>`}
@@ -1966,12 +1990,14 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
     return 'background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);';
   };
 
+  const ladderSpan = controlAlignedSpan(rowsData.map((r) => r.ctrlMed));
+  const ctrlPctPos = ((ladderSpan.maxLeft / Math.max(0.2, ladderSpan.maxLeft + ladderSpan.maxRight)) * 100).toFixed(1);
   const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(260px,1fr) 185px;align-items:center;gap:12px;padding-bottom:6px;border-bottom:1px solid rgba(148,163,184,0.16);margin-bottom:4px;">
       <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">Control-Aligned Variance</span>
-      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);">
-        <span>◄ solved by CONTROL</span>
-        <span style="color:#f8fafc;font-weight:700;letter-spacing:0.04em;">CONTROL (median)</span>
-        <span>headroom ahead ►</span>
+      <div style="position:relative;height:14px;font-size:10px;color:var(--text-muted);">
+        ${Number(ctrlPctPos) > 18 ? '<span style="position:absolute;left:0;">◄ solved by CONTROL</span>' : ''}
+        <span style="position:absolute;left:${ctrlPctPos}%;transform:translateX(-50%);color:#f8fafc;font-weight:700;letter-spacing:0.04em;white-space:nowrap;">CONTROL (median)</span>
+        <span style="position:absolute;right:0;">headroom ahead ►</span>
       </div>
       <span class="muted" style="font-size:10.5px;text-align:right;">Ctrl (IQR) · Align</span>
     </div>`;
@@ -1984,7 +2010,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
       const alignBadge = c
         ? `<span class="mini-chip" style="padding:1px 5px;font-size:10.5px;${statusStyle(c.status)}" title="${esc(r.bid)}: Spearman rank correlation with other benchmarks ρ=${fmtR(c.mean_spearman)} across ${c.pair_count} pair(s) (${c.aligned_count} aligned, ${c.weak_count} weak, ${c.inverted_count} inverted)">align ${fmtR(c.mean_spearman)}</span>`
         : `<span class="muted" style="font-size:10.5px;">—</span>`;
-      const svg = renderControlAlignedSplitViolinSvg(r.ctrlVals, r.trVals, '#38bdf8', 0.45, 520, 44);
+      const svg = renderControlAlignedSplitViolinSvg(r.ctrlVals, r.trVals, '#38bdf8', 0.45, 520, 44, ladderSpan);
       const tip = `${r.bid}: CONTROL median ${ctrlPct}% (IQR ±${iqrHalfPct}%, n=${r.ctrlVals.length}) · ${r.trVals.length} experiment run(s) · ${Math.max(0, 100 - ctrlPct)}% headroom ahead${c ? ` · align ${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
       return `<div style="display:grid;grid-template-columns:185px minmax(260px,1fr) 185px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
         <button type="button" class="diff-link-btn" style="text-align:left;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-open-benchmark-view="${esc(r.bid)}">${esc(r.bid)} ↗</button>
@@ -2097,7 +2123,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                   <td class="num" style="min-width:340px;width:38%;">
                     ${ctrlNormVals.length > 0
                       ? `<div style="display:flex;align-items:center;gap:8px;">
-                          <div style="flex:1;min-width:270px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 380, 38)}</div>
+                          <div style="flex:1;min-width:270px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 380, 38, summarySpan)}</div>
                           <span style="font-size:11.5px;white-space:nowrap;">${Math.round(Math.min(...ctrlNormVals) * 100) === Math.round(Math.max(...ctrlNormVals) * 100) ? `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}%` : `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}–${(Math.max(...ctrlNormVals) * 100).toFixed(0)}%`}</span>
                         </div>`
                       : '—'}
