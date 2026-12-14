@@ -1478,24 +1478,21 @@ async function renderQuestionsView() {
 
             const detailRows = activeRunMeta
               .map((m) => {
-                const { bid, modelId, entry, row, vals, med, ctrlMed, study, logitDelta } = m;
+                const { bid, modelId, entry, ranking, row, vals, med, ctrlMed, study, logitDelta } = m;
                 const wPct = study && Number.isFinite(study.weight_pct) ? `${study.weight_pct.toFixed(0)}%` : '—';
                 const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
-                const col =
-                  row.verdict === 'SIGNIFICANT_GAIN' ? '#22c55e'
-                    : row.verdict === 'SIGNIFICANT_HARM' ? '#f87171'
-                    : row.verdict === 'NOISE' ? '#f59e0b'
-                    : '#64748b';
+                const ctrlVals = (ranking && ranking.control_values || []).filter((v) => Number.isFinite(v));
+                const st = splitViolinConfidenceStyle(row.verdict, row.p_value);
                 const minPct = vals.length ? (Math.min(...vals) * 100).toFixed(0) : '—';
                 const maxPct = vals.length ? (Math.max(...vals) * 100).toFixed(0) : '—';
                 const pctRange = minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
                 return `<tr>
                   <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(modelId)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)} ↗</button></td>
                   <td>${modelChipHtml(modelId)}</td>
-                  <td>
+                  <td style="min-width:290px;">
                     <div style="display:flex;align-items:center;gap:8px;">
-                      ${entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, col, 150) : ''}
-                      <span class="num muted" style="font-size:11.5px;">${entry.isLogGap ? pctRange : fmtCompactNum(med)}</span>
+                      <div style="flex:1;min-width:220px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 340, 38) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
+                      <span class="num muted" style="font-size:11px;white-space:nowrap;">${entry.isLogGap ? pctRange : fmtCompactNum(med)}</span>
                     </div>
                   </td>
                   <td class="num ${lCls}">${logitDelta !== null ? `${fmtSigned(logitDelta, 2)} logit` : '—'}</td>
@@ -1593,7 +1590,7 @@ async function renderQuestionsView() {
                         <tr>
                           <th>Benchmark</th>
                           <th>Model</th>
-                          <th>Progress to Saturation (min–max · dashed = CONTROL)</th>
+                          <th>Control-Aligned Distribution (Top = Theory · Bottom = CONTROL)</th>
                           <th>Logit Lift</th>
                           <th><span class="th-help" data-help="DerSimonian-Laird inverse-variance weight w_j = 1 / (v_j + τ²) — tighter and higher-N (benchmark × model) studies get more weight, capped by heterogeneity τ².">Weight</span></th>
                           <th>Verdict</th>
@@ -1632,6 +1629,110 @@ async function renderQuestionsView() {
 
         // A one-card link always opens its card, whatever this browser folded before.
         const isCollapsed = !state.qFocus && state.collapsedQuestions.has(q.question_id);
+function quantileOf(xs, q) {
+  if (!xs || xs.length === 0) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const pos = q * (s.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+
+// Non-parametric Epanechnikov KDE on [0, 1] (zero Gaussian assumptions).
+function empiricalKde01(values, gridN = 56) {
+  if (!values || values.length === 0) return [];
+  const s = [...values].sort((a, b) => a - b);
+  const iqr = quantileOf(s, 0.75) - quantileOf(s, 0.25);
+  const range = s[s.length - 1] - s[0];
+  const bw = Math.max(0.018, Math.min(0.08, (iqr > 0 ? iqr * 0.75 : range * 0.35) || 0.025));
+  const lo = Math.max(0, s[0] - bw);
+  const hi = Math.min(1, s[s.length - 1] + bw);
+  const pts = [];
+  let maxD = 0;
+  for (let i = 0; i <= gridN; i++) {
+    const x = lo + (hi - lo) * (i / gridN);
+    let d = 0;
+    for (const v of s) {
+      const u = (x - v) / bw;
+      if (Math.abs(u) < 1) d += 0.75 * (1 - u * u);
+    }
+    if (d > maxD) maxD = d;
+    pts.push([x, d]);
+  }
+  return pts.map(([x, d]) => [x, maxD > 0 ? d / maxD : 0]);
+}
+
+function splitViolinConfidenceStyle(verdict, pVal) {
+  const p = pVal !== null && pVal !== undefined && Number.isFinite(pVal) ? pVal : 0.5;
+  const conf = Math.max(0, Math.min(1, -Math.log10(Math.max(p, 1e-4)) / 3));
+  if (verdict === 'SIGNIFICANT_GAIN') return { color: '#22c55e', opacity: 0.35 + 0.45 * conf };
+  if (verdict === 'SIGNIFICANT_HARM') return { color: '#ef4444', opacity: 0.35 + 0.45 * conf };
+  if (verdict === 'NEEDS_RUNS') return { color: '#64748b', opacity: 0.24 };
+  return { color: '#f59e0b', opacity: 0.18 + 0.14 * conf };
+}
+
+// Control-aligned compact split violin: top half = treatment/experiments, bottom half = CONTROL.
+// Every bar is 0..100% slid horizontally so CONTROL median lands on the straight center vertical line.
+function renderControlAlignedSplitViolinSvg(ctrlVals, trVals, trColor, trOpacity, W = 520, height = 44) {
+  const midY = height / 2;
+  const maxAmp = height * 0.44;
+  const ctrlMed = ctrlVals.length > 0 ? medianOf(ctrlVals) : 0.5;
+  const toX = (v) => W * (0.5 + ((Math.max(0, Math.min(1, v)) - ctrlMed) * 100) / 200);
+  const x0 = toX(0);
+  const x1 = toX(1);
+  const xCtrl = W * 0.5;
+
+  let svg = `<svg style="display:block;width:100%;overflow:visible;" viewBox="0 0 ${W} ${height}" height="${height}">`;
+  for (const gx of [W * 0.25, W * 0.75]) {
+    svg += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="2,3" />`;
+  }
+  svg += `<rect x="${x0.toFixed(1)}" y="3" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height - 6}" rx="4" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.28)" stroke-width="1" />`;
+  svg += `<rect x="${x0.toFixed(1)}" y="3.5" width="${Math.max(0, xCtrl - x0).toFixed(1)}" height="${height - 7}" rx="3" fill="rgba(100,116,139,0.14)" />`;
+  svg += `<line x1="${x0.toFixed(1)}" y1="${midY}" x2="${x1.toFixed(1)}" y2="${midY}" stroke="rgba(148,163,184,0.18)" stroke-width="0.75" />`;
+
+  // TOP HALF: Treatment / All-experiments empirical distribution
+  if (trVals && trVals.length > 0) {
+    const pts = empiricalKde01(trVals);
+    if (pts.length > 1) {
+      const topPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY - d * maxAmp).toFixed(1)}`).join(' ');
+      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${topPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="${trColor}" fill-opacity="${trOpacity.toFixed(2)}" stroke="${trColor}" stroke-opacity="${Math.min(1, trOpacity + 0.3).toFixed(2)}" stroke-width="1" />`;
+    }
+    if (trVals.length >= 2) {
+      const q25 = toX(quantileOf(trVals, 0.25));
+      const q75 = toX(quantileOf(trVals, 0.75));
+      const tMed = toX(medianOf(trVals));
+      svg += `<line x1="${q25.toFixed(1)}" y1="${midY - 3.5}" x2="${q75.toFixed(1)}" y2="${midY - 3.5}" stroke="${trColor}" stroke-width="2.2" stroke-linecap="round" />`;
+      svg += `<circle cx="${tMed.toFixed(1)}" cy="${midY - 3.5}" r="2.5" fill="#ffffff" stroke="${trColor}" stroke-width="1.3" />`;
+    }
+    trVals.forEach((v, i) => {
+      const jy = midY - 3.5 - ((i * 5) % 6) * 1.05;
+      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.6" fill="${trColor}" fill-opacity="${Math.min(0.95, trOpacity + 0.25).toFixed(2)}" />`;
+    });
+  }
+
+  // BOTTOM HALF: CONTROL empirical distribution
+  if (ctrlVals && ctrlVals.length > 0) {
+    const pts = empiricalKde01(ctrlVals);
+    if (pts.length > 1) {
+      const botPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY + d * maxAmp).toFixed(1)}`).join(' ');
+      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${botPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="#94a3b8" fill-opacity="0.38" stroke="#cbd5e1" stroke-opacity="0.65" stroke-width="0.9" />`;
+    }
+    if (ctrlVals.length >= 2) {
+      const q25 = toX(quantileOf(ctrlVals, 0.25));
+      const q75 = toX(quantileOf(ctrlVals, 0.75));
+      svg += `<line x1="${q25.toFixed(1)}" y1="${midY + 3.5}" x2="${q75.toFixed(1)}" y2="${midY + 3.5}" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" opacity="0.7" />`;
+    }
+    ctrlVals.forEach((v, i) => {
+      const jy = midY + 3 + ((i * 7) % 6) * 1.05;
+      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.5" fill="#cbd5e1" fill-opacity="0.65" />`;
+    });
+  }
+
+  svg += `<line x1="${xCtrl}" y1="0" x2="${xCtrl}" y2="${height}" stroke="#f8fafc" stroke-width="1.6" stroke-opacity="0.9" />`;
+  svg += `</svg>`;
+  return svg;
+}
+
 function questionBenchmarkCorrelationsHtml(corr, ladder) {
   const pairs = (corr && corr.pairs) || [];
   const perBench = (corr && corr.per_benchmark) || [];
@@ -1640,110 +1741,38 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
   if (rowsData.length === 0 && pairs.length === 0) return '';
 
   const fmtR = (v) => (v === null || v === undefined ? 'n/a' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}`);
-  const fmtPctSpan = (lo, hi) => {
-    const a = Math.round(lo * 100);
-    const b = Math.round(hi * 100);
-    return a === b ? `${a}%` : `${a}–${b}%`;
-  };
-  const clampPct = (v) => Math.max(0, Math.min(100, Number(v) * 100));
   const statusStyle = (st) => {
     if (st === 'inverted') return 'background:rgba(239,68,68,0.16);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);';
     if (st === 'aligned') return 'background:rgba(34,197,94,0.14);color:#86efac;border:1px solid rgba(34,197,94,0.35);';
     return 'background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);';
   };
-  const statusColor = (st) => {
-    if (st === 'inverted') return '#f87171';
-    if (st === 'aligned') return '#4ade80';
-    if (st === 'mixed') return '#fbbf24';
-    return '#60a5fa';
-  };
 
-  const gridLinesHtml = [0, 25, 50, 75, 100]
-    .map((pct) => `<span style="position:absolute;top:0;bottom:0;left:${pct}%;border-left:1px ${pct === 0 || pct === 100 ? 'solid rgba(148,163,184,0.22)' : 'dashed rgba(148,163,184,0.14)'};pointer-events:none;"></span>`)
-    .join('');
-
-  // CONTROL-aligned coordinate space: x in [-100, +100] mapped to [0%, 100%] of the track.
-  // x = 0 (left: 50%) is the single vertical CONTROL line. Every benchmark's [0..100%] bar has width 50% (100 units),
-  // slid horizontally so its CONTROL median lands on x = 0: left = solved by CONTROL, right = remaining headroom ahead.
-  const toX = (deltaPct) => Math.max(0, Math.min(100, 50 + deltaPct / 2));
-  const alignedGridHtml = [
-    { x: 0, style: 'solid rgba(148,163,184,0.16)' },
-    { x: 25, style: 'dashed rgba(148,163,184,0.12)' },
-    { x: 75, style: 'dashed rgba(148,163,184,0.12)' },
-    { x: 100, style: 'solid rgba(148,163,184,0.16)' },
-  ]
-    .map((g) => `<span style="position:absolute;top:0;bottom:0;left:${g.x}%;border-left:1px ${g.style};pointer-events:none;"></span>`)
-    .join('')
-    + `<span style="position:absolute;top:-2px;bottom:-2px;left:50%;border-left:1.5px solid rgba(248,250,252,0.85);pointer-events:none;z-index:2;"></span>`;
-
-  const master = ladder && ladder.master;
-
-  const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(240px,1fr) 170px;align-items:center;gap:12px;margin-bottom:4px;">
-      <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">Control-Aligned Headroom</span>
-      <div style="position:relative;height:15px;font-size:10px;color:var(--text-muted);font-variant-numeric:tabular-nums;">
-        <span style="position:absolute;left:0%;">◄ solved by CONTROL</span>
-        <span style="position:absolute;left:50%;transform:translateX(-50%);color:#f8fafc;font-weight:700;letter-spacing:0.04em;">CONTROL</span>
-        <span style="position:absolute;right:0%;">headroom ahead ►</span>
+  const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(260px,1fr) 185px;align-items:center;gap:12px;padding-bottom:6px;border-bottom:1px solid rgba(148,163,184,0.16);margin-bottom:4px;">
+      <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">Control-Aligned Variance</span>
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);">
+        <span>◄ solved by CONTROL</span>
+        <span style="color:#f8fafc;font-weight:700;letter-spacing:0.04em;">CONTROL (median)</span>
+        <span>headroom ahead ►</span>
       </div>
-      <span class="muted" style="font-size:10.5px;text-align:right;">Ctrl→Best · ρ</span>
+      <span class="muted" style="font-size:10.5px;text-align:right;">Ctrl (IQR) · Align</span>
     </div>`;
-
-  const renderAlignedBar = (ctrl01, best01, col, heightPx, isMaster) => {
-    const c = clampPct(ctrl01);
-    const b = best01 !== null && best01 !== undefined ? clampPct(best01) : c;
-    const gain = Math.max(0, b - c);
-    const leftEdge = toX(-c);
-    const gainEnd = toX(gain);
-    const rightEdge = toX(100 - c);
-    const borderCol = isMaster ? 'rgba(226,232,240,0.45)' : 'rgba(148,163,184,0.32)';
-    const solvedOpacity = isMaster ? 0.55 : 0.38;
-    const gainOpacity = isMaster ? 0.9 : 0.85;
-    return `<div style="position:relative;height:${heightPx}px;overflow:visible;">
-      ${alignedGridHtml}
-      <div style="position:absolute;top:1px;bottom:1px;left:${leftEdge.toFixed(2)}%;width:${(rightEdge - leftEdge).toFixed(2)}%;border-radius:3px;background:rgba(15,23,42,0.55);border:1px solid ${borderCol};box-sizing:border-box;overflow:hidden;">
-        <div style="position:absolute;top:0;bottom:0;left:0;width:${c.toFixed(2)}%;background:#64748b;opacity:${solvedOpacity};"></div>
-        ${gain > 0 ? `<div style="position:absolute;top:0;bottom:0;left:${c.toFixed(2)}%;width:${Math.max(gain, 1.0).toFixed(2)}%;background:${col};opacity:${gainOpacity};"></div>` : ''}
-      </div>
-    </div>`;
-  };
-
-  const masterRowHtml = master && Number.isFinite(master.meanCtrl)
-    ? (() => {
-        const c = clampPct(master.meanCtrl);
-        const b = clampPct(master.meanBest);
-        const ahead = Math.max(0, 100 - b);
-        const label = Math.round(b) > Math.round(c) ? `${Math.round(c)}→${Math.round(b)}%` : `${Math.round(c)}%`;
-        return `<div style="display:grid;grid-template-columns:185px minmax(240px,1fr) 170px;align-items:center;gap:12px;padding:6px 0 8px;border-bottom:1px solid rgba(148,163,184,0.24);margin-bottom:4px;" title="Master equal-weighted mean across ${master.count} aligned benchmark(s): CONTROL ${c.toFixed(0)}% → best ${b.toFixed(0)}% (${ahead.toFixed(0)}% headroom remaining)">
-          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-            <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#f8fafc;font-weight:700;">Master Mean</span>
-            <span class="muted" style="font-size:10.5px;">${master.count} active</span>
-          </div>
-          ${renderAlignedBar(master.meanCtrl, master.meanBest, '#22c55e', 15, true)}
-          <div class="num" style="text-align:right;font-size:11.5px;font-weight:700;color:#e2e8f0;font-variant-numeric:tabular-nums;">${label} <span class="muted" style="font-weight:400;font-size:10.5px;">(${Math.round(ahead)}% left)</span></div>
-        </div>`;
-      })()
-    : '';
 
   const ladderRowsHtml = rowsData
     .map((r) => {
       const c = corrByBench.get(r.bid);
-      const col = c ? statusColor(c.status) : '#4ade80';
-      const ctrl01 = Number.isFinite(r.ctrlMed) ? r.ctrlMed : r.spanMin;
-      const best01 = Number.isFinite(r.bestTheoryMed) && r.bestTheoryMed > ctrl01 ? r.bestTheoryMed : ctrl01;
-      const ctrl = clampPct(ctrl01);
-      const best = clampPct(best01);
-      const ahead = Math.max(0, 100 - best);
-      const corrBadge = c
-        ? `<span class="mini-chip" style="padding:1px 5px;font-size:10.5px;${statusStyle(c.status)}" title="${esc(r.bid)}: mean Spearman ρ=${fmtR(c.mean_spearman)} across ${c.pair_count} pair(s) (${c.aligned_count} aligned, ${c.weak_count} weak, ${c.inverted_count} inverted)">ρ=${fmtR(c.mean_spearman)}</span>`
+      const ctrlPct = Math.round((r.ctrlMed || 0) * 100);
+      const iqrHalfPct = Math.round((r.ctrlIqr || 0) * 50);
+      const alignBadge = c
+        ? `<span class="mini-chip" style="padding:1px 5px;font-size:10.5px;${statusStyle(c.status)}" title="${esc(r.bid)}: Spearman rank correlation with other benchmarks ρ=${fmtR(c.mean_spearman)} across ${c.pair_count} pair(s) (${c.aligned_count} aligned, ${c.weak_count} weak, ${c.inverted_count} inverted)">align ${fmtR(c.mean_spearman)}</span>`
         : `<span class="muted" style="font-size:10.5px;">—</span>`;
-      const rangeLabel = Math.round(best) > Math.round(ctrl) ? `${Math.round(ctrl)}→${Math.round(best)}%` : `${Math.round(ctrl)}%`;
-      const tip = `${r.bid}: CONTROL ${ctrl.toFixed(0)}% → best theory ${best.toFixed(0)}% (${ahead.toFixed(0)}% headroom ahead)${c ? ` · ρ=${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
-      return `<div style="display:grid;grid-template-columns:185px minmax(240px,1fr) 170px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
+      const svg = renderControlAlignedSplitViolinSvg(r.ctrlVals, r.trVals, '#38bdf8', 0.45, 520, 44);
+      const tip = `${r.bid}: CONTROL median ${ctrlPct}% (IQR ±${iqrHalfPct}%, n=${r.ctrlVals.length}) · ${r.trVals.length} experiment run(s) · ${Math.max(0, 100 - ctrlPct)}% headroom ahead${c ? ` · align ${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
+      return `<div style="display:grid;grid-template-columns:185px minmax(260px,1fr) 185px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
         <button type="button" class="diff-link-btn" style="text-align:left;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-open-benchmark-view="${esc(r.bid)}">${esc(r.bid)} ↗</button>
-        ${renderAlignedBar(ctrl01, best01, col, 13, false)}
+        <div>${svg}</div>
         <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;font-variant-numeric:tabular-nums;">
-          <span class="num muted" style="font-size:11px;">${rangeLabel}</span>
-          ${corrBadge}
+          <span class="num muted" style="font-size:11px;">${ctrlPct}% <span style="font-size:10px;">(±${iqrHalfPct}%)</span></span>
+          ${alignBadge}
         </div>
       </div>`;
     })
@@ -1765,7 +1794,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
 
   const pairTableHtml = pairs.length > 0
     ? `<details style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);">
-        <summary class="muted" style="cursor:pointer;font-size:11px;">Pairwise correlations · ${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3}) · each bar is 0–100% slid so CONTROL aligns on center</summary>
+        <summary class="muted" style="cursor:pointer;font-size:11px;">Pairwise benchmark alignment · ${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3}) · top cyan = all experiments, bottom grey = CONTROL</summary>
         <div class="table-scroll" style="margin-top:8px;">
           <table class="data-table">
             <thead>
@@ -1782,71 +1811,41 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
           </table>
         </div>
       </details>`
-    : `<div class="muted" style="margin-top:6px;font-size:10.5px;">Each bar is 0–100% slid horizontally so CONTROL aligns on the center line: left = already solved, colored right = best theory gain, open right = remaining headroom.</div>`;
+    : `<div class="muted" style="margin-top:6px;font-size:10.5px;">Top cyan = all experiment runs (empirical spread) · bottom grey = CONTROL runs · outer box = 0–100% scale slid to CONTROL.</div>`;
 
   return `<div class="detail-section" style="margin:6px 0 12px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(15,23,42,0.4);">
     ${rulerRowHtml}
-    ${masterRowHtml}
     ${ladderRowsHtml}
     ${pairTableHtml}
   </div>`;
 }
 
-        // Build per-benchmark 0..100% coverage rows (purely benchmark-level: CONTROL -> best theory achieved, sorted hardest -> easiest).
+        // Build per-benchmark empirical distribution rows (sorted strictly hardest -> easiest by CONTROL median).
         const ladderRows = [];
         for (const bid of activeQBenches) {
-          const allVals = [];
-          const cValsAll = [];
-          let bestTheoryMed = null;
+          const ctrlVals = [];
+          const trVals = [];
           for (const m of MODELS) {
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
             if (!entry || !entry.isLogGap || !ranking) continue;
             for (const v of ranking.control_values || []) {
-              if (Number.isFinite(v)) {
-                cValsAll.push(v);
-                allVals.push(v);
-              }
+              if (Number.isFinite(v)) ctrlVals.push(v);
             }
             for (const r of ranking.rankings || []) {
               if (!qTheories.includes(r.theory_id)) continue;
-              const tv = (r.treatment_values || []).filter((v) => Number.isFinite(v));
-              for (const v of tv) allVals.push(v);
-              if (tv.length > 0) {
-                const med = medianOf(tv);
-                if (bestTheoryMed === null || med > bestTheoryMed) bestTheoryMed = med;
+              for (const v of r.treatment_values || []) {
+                if (Number.isFinite(v)) trVals.push(v);
               }
             }
           }
-          if (allVals.length === 0) continue;
-          const ctrlMed = cValsAll.length > 0 ? medianOf(cValsAll) : null;
-          ladderRows.push({
-            bid,
-            ctrlMed,
-            bestTheoryMed,
-            spanMin: ctrlMed !== null ? ctrlMed : Math.min(...allVals),
-            spanMax: bestTheoryMed !== null && (ctrlMed === null || bestTheoryMed > ctrlMed) ? bestTheoryMed : (ctrlMed !== null ? ctrlMed : Math.max(...allVals)),
-          });
+          if (ctrlVals.length === 0) continue;
+          const ctrlMed = medianOf(ctrlVals);
+          const ctrlIqr = quantileOf(ctrlVals, 0.75) - quantileOf(ctrlVals, 0.25);
+          ladderRows.push({ bid, ctrlVals, trVals, ctrlMed, ctrlIqr });
         }
-        ladderRows.sort((a, b) => {
-          const ka = Number.isFinite(benchCtrlMed[a.bid]) ? benchCtrlMed[a.bid] : (Number.isFinite(a.ctrlMed) ? a.ctrlMed : a.spanMin);
-          const kb = Number.isFinite(benchCtrlMed[b.bid]) ? benchCtrlMed[b.bid] : (Number.isFinite(b.ctrlMed) ? b.ctrlMed : b.spanMin);
-          return ka - kb || a.bid.localeCompare(b.bid);
-        });
-        const corrPerBench = new Map((((qLift && qLift.benchmark_correlations && qLift.benchmark_correlations.per_benchmark) || [])).map((b) => [b.benchmark_id, b]));
-        const alignedLadderRows = ladderRows.filter((r) => {
-          const c = corrPerBench.get(r.bid);
-          return !c || c.status !== 'inverted';
-        });
-        const masterRows = alignedLadderRows.length > 0 ? alignedLadderRows : ladderRows;
-        const ladderMaster = masterRows.length > 0
-          ? (() => {
-              const ctrls = masterRows.map((r) => (Number.isFinite(r.ctrlMed) ? r.ctrlMed : r.spanMin));
-              const bests = masterRows.map((r, i) => (Number.isFinite(r.bestTheoryMed) && r.bestTheoryMed > ctrls[i] ? r.bestTheoryMed : ctrls[i]));
-              const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-              return { count: masterRows.length, meanCtrl: mean(ctrls), meanBest: mean(bests) };
-            })()
-          : null;
+        ladderRows.sort((a, b) => a.ctrlMed - b.ctrlMed || a.bid.localeCompare(b.bid));
+        const ladderMaster = null;
 
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
