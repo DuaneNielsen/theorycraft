@@ -1152,7 +1152,7 @@ async function openQuestion(qid) {
 
 // The opening of a question card: its header (id, title, status, benchmark count, owner, BEST bar, copy link) and the full question text.
 // The text sits outside the foldable body, so a folded card still shows what the question asks.
-function questionCardHeadHtml(q, { isCollapsed = false, nBenches = 0, bestHeaderHtml = '' } = {}) {
+function questionCardHeadHtml(q, { isCollapsed = false, nBenches = 0, bestHeaderHtml = '', baselineChipHtml = '' } = {}) {
   return `<article class="bench-card${isCollapsed ? ' question-collapsed' : ''}" data-question-card="${esc(q.question_id)}">
           <div class="bench-card-header" data-toggle-question="${esc(q.question_id)}" style="cursor:pointer;" title="${isCollapsed ? 'Click to expand question' : 'Click to fold question'}">
             <div class="bench-title-group">
@@ -1161,6 +1161,7 @@ function questionCardHeadHtml(q, { isCollapsed = false, nBenches = 0, bestHeader
               <span style="font-weight:650;font-size:14.5px;">${esc(q.title)}</span>
               <span class="status-pill ${statusClass(q.status)}">${esc(q.status)}</span>
               <span class="mini-chip">${nBenches} benchmark${nBenches === 1 ? '' : 's'}</span>
+              ${baselineChipHtml}
               ${personHtml(q.owner, q.owner_name, 'owner')}
               <button type="button" class="ghost-btn q-copy-link" data-copy-question-link="${esc(q.question_id)}" title="Copy a link to this question">Copy link</button>
             </div>
@@ -1366,13 +1367,33 @@ async function renderQuestionsView() {
           })
           .join('');
 
-        // Collect all CONTROL baselines across (benchmark, model), sorted hardest -> easiest
+        // Question's declared baseline (control) model: all CONTROL violins & comparisons anchor to this model.
+        const baselineModel = (qLift && qLift.baseline_model) || (q.baseline && q.baseline.model) || null;
+        const baselineChipHtml = baselineModel
+          ? `<span class="mini-chip" style="border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.12);color:#bae6fd;" title="Declared control model for ${esc(q.question_id)} (${esc(baselineModel)}). All theories on this question are compared against this control model.">CONTROL · ${esc(modelShort(baselineModel))}</span>`
+          : '';
+        const qModelChipHtml = (mid) => {
+          if (!baselineModel || mid === baselineModel) return modelChipHtml(mid);
+          return `<span class="mini-chip" style="font-size:10.5px;padding:1px 6px;border-color:rgba(192,132,252,0.55);background:rgba(168,85,247,0.18);color:#e9d5ff;" title="Non-baseline model (${esc(mid)}) — compared against question control model ${esc(baselineModel)}">${esc(modelShort(mid))}</span>`;
+        };
+        const baseCtrlValsFor = (bid, fallbackMid) => {
+          if (baselineModel) {
+            const be = logGapByKey[`${bid}::${baselineModel}`];
+            const bv = (be && be.ranking && be.ranking.control_values || []).filter((v) => Number.isFinite(v));
+            if (bv.length > 0) return bv;
+          }
+          const fe = logGapByKey[`${bid}::${fallbackMid}`];
+          return (fe && fe.ranking && fe.ranking.control_values || []).filter((v) => Number.isFinite(v));
+        };
+
+        // Collect CONTROL baselines (restricted to baselineModel when declared), sorted hardest -> easiest
         const ctrlNormVals = [];
         const ctrlModelsSet = new Set();
         const ctrlDetailObjs = [];
         for (const bid of qBenches) {
           const lbo = liftBenchById[bid];
           for (const m of MODELS) {
+            if (baselineModel && m.id !== baselineModel) continue;
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
             if (!ranking || !ranking.control_n) continue;
@@ -1392,7 +1413,7 @@ async function renderQuestionsView() {
               bid,
               html: `<tr>
               <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(m.id)}">${esc(bid)} ↗</button></td>
-              <td>${modelChipHtml(m.id)}</td>
+              <td>${qModelChipHtml(m.id)}</td>
               <td style="min-width:290px;">
                 <div style="display:flex;align-items:center;gap:8px;">
                   <div style="flex:1;min-width:220px;">${entry.isLogGap && cVals.length ? renderControlAlignedSplitViolinSvg(cVals, [], '#94a3b8', 0, 340, 38) : ''}</div>
@@ -1478,7 +1499,7 @@ async function renderQuestionsView() {
             for (const m of activeRunMeta) {
               if (!m.entry || !m.entry.isLogGap) continue;
               for (const v of m.vals || []) if (Number.isFinite(v)) theoryTrVals.push(v);
-              for (const v of (m.ranking && m.ranking.control_values) || []) if (Number.isFinite(v)) theoryCtrlVals.push(v);
+              for (const v of baseCtrlValsFor(m.bid, m.modelId)) theoryCtrlVals.push(v);
             }
             const notRunBids = detailMeta.filter((m) => !m.row && activeQSet.has(m.bid)).map((m) => m.bid);
             const excludedBids = [...new Set(detailMeta.filter((m) => !activeQSet.has(m.bid)).map((m) => m.bid))];
@@ -1488,14 +1509,14 @@ async function renderQuestionsView() {
                 const { bid, modelId, entry, ranking, row, vals, med, ctrlMed, study, logitDelta } = m;
                 const wPct = study && Number.isFinite(study.weight_pct) ? `${study.weight_pct.toFixed(0)}%` : '—';
                 const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
-                const ctrlVals = (ranking && ranking.control_values || []).filter((v) => Number.isFinite(v));
+                const ctrlVals = baseCtrlValsFor(bid, modelId);
                 const st = splitViolinConfidenceStyle(row.verdict, row.p_value);
                 const minPct = vals.length ? (Math.min(...vals) * 100).toFixed(0) : '—';
                 const maxPct = vals.length ? (Math.max(...vals) * 100).toFixed(0) : '—';
                 const pctRange = minPct === maxPct ? `${minPct}%` : `${minPct}–${maxPct}%`;
                 return `<tr>
                   <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(modelId)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)} ↗</button></td>
-                  <td>${modelChipHtml(modelId)}</td>
+                  <td>${qModelChipHtml(modelId)}</td>
                   <td style="min-width:290px;">
                     <div style="display:flex;align-items:center;gap:8px;">
                       <div style="flex:1;min-width:220px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 340, 38) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
@@ -1588,7 +1609,7 @@ async function renderQuestionsView() {
             </tr>
             <tr class="hidden" data-q-detail="${esc(rowKey)}" style="background:rgba(11,15,23,0.55);">
               <td colspan="6" style="padding:10px 18px 14px;border-left:2px solid rgba(56,189,248,0.35);">
-                ${rowModelsHtml(tid, theoryModels, modelChipHtml)}
+                ${rowModelsHtml(tid, theoryModels, qModelChipHtml)}
                 ${detailRows
                   ? `<table class="data-table" style="font-size:12px;">
                       <thead>
@@ -1825,7 +1846,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
   </div>`;
 }
 
-        // Build per-benchmark empirical distribution rows (sorted strictly hardest -> easiest by CONTROL median).
+        // Build per-benchmark empirical distribution rows (CONTROL restricted to baselineModel when declared).
         const ladderRows = [];
         for (const bid of activeQBenches) {
           const ctrlVals = [];
@@ -1834,8 +1855,10 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
             const entry = logGapByKey[`${bid}::${m.id}`];
             const ranking = entry && entry.ranking;
             if (!entry || !entry.isLogGap || !ranking) continue;
-            for (const v of ranking.control_values || []) {
-              if (Number.isFinite(v)) ctrlVals.push(v);
+            if (!baselineModel || m.id === baselineModel) {
+              for (const v of ranking.control_values || []) {
+                if (Number.isFinite(v)) ctrlVals.push(v);
+              }
             }
             for (const r of ranking.rankings || []) {
               if (!qTheories.includes(r.theory_id)) continue;
@@ -1852,7 +1875,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
         ladderRows.sort((a, b) => a.ctrlMed - b.ctrlMed || a.bid.localeCompare(b.bid));
         const ladderMaster = null;
 
-        return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
+        return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml, baselineChipHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
           ${questionBenchmarksHtml(benchChips)}
           ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations, { master: ladderMaster, rows: ladderRows })}

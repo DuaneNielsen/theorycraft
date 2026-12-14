@@ -502,6 +502,7 @@ impl LedgerService {
         }
         let theory_ids = self.db.list_question_theories(&qid)?;
         let q_benchmarks = self.db.list_question_benchmarks(&qid)?;
+        let baseline_model = self.db.question_config(&qid)?.0.map(|b| b.model);
         let mut benches = Vec::new();
         for bid in &q_benchmarks {
             let Some(b) = self.db.get_benchmark(bid)? else { continue };
@@ -515,6 +516,25 @@ impl LedgerService {
             for model in self.models_with_data(std::slice::from_ref(bid))? {
                 let r = self.rank_benchmark_filtered(bid, Some(LIFT_SCORER), &model, None, certified_only).await.ok();
                 rankings.push((model, r.and_then(|r| serde_json::to_value(&r).ok())));
+            }
+            // When the question declares a baseline_model, every theory run on any model compares against
+            // that question's baseline_model CONTROL (enabling cross-model theories like Opus vs Sonnet).
+            if let Some(ref bm) = baseline_model
+                && let Some((_, Some(base_r))) = rankings.iter().find(|(m, _)| m == bm)
+                && base_r["control_n"].as_u64().unwrap_or(0) > 0
+            {
+                let base_vals = base_r["control_values"].clone();
+                let base_med = base_r["control_median"].clone();
+                let base_n = base_r["control_n"].clone();
+                for (m, r_opt) in &mut rankings {
+                    if m != bm
+                        && let Some(r) = r_opt.as_mut()
+                    {
+                        r["control_values"] = base_vals.clone();
+                        r["control_median"] = base_med.clone();
+                        r["control_n"] = base_n.clone();
+                    }
+                }
             }
             benches.push(BenchInput { benchmark_id: bid.clone(), is_log_gap, active, rankings });
         }
@@ -541,6 +561,23 @@ impl LedgerService {
                     let norm = r.and_then(|r| self.normalize_ranking_progress(&scorer, &r));
                     rankings.push((model, norm));
                 }
+                if let Some(ref bm) = baseline_model
+                    && let Some((_, Some(base_r))) = rankings.iter().find(|(m, _)| m == bm)
+                    && base_r["control_n"].as_u64().unwrap_or(0) > 0
+                {
+                    let base_vals = base_r["control_values"].clone();
+                    let base_med = base_r["control_median"].clone();
+                    let base_n = base_r["control_n"].clone();
+                    for (m, r_opt) in &mut rankings {
+                        if m != bm
+                            && let Some(r) = r_opt.as_mut()
+                        {
+                            r["control_values"] = base_vals.clone();
+                            r["control_median"] = base_med.clone();
+                            r["control_n"] = base_n.clone();
+                        }
+                    }
+                }
                 if !used_fallback_scorers.contains(&scorer.scorer_id) {
                     used_fallback_scorers.push(scorer.scorer_id.clone());
                 }
@@ -551,6 +588,7 @@ impl LedgerService {
         let mut out = pool_question(&benches, &theory_ids);
         out["question_id"] = json!(qid);
         out["certified_only"] = json!(certified_only);
+        out["baseline_model"] = json!(baseline_model);
         if used_fallback_scorers.is_empty() {
             out["scorer_id"] = json!(LIFT_SCORER);
             out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");

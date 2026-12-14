@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 10] = [
+pub static MIGRATIONS: [Migration; 11] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -61,7 +61,38 @@ pub static MIGRATIONS: [Migration; 10] = [
     Migration::new(8, "run_rescores", run_rescores_table),
     Migration::new(9, "backfill_log_gap_score", backfill_log_gap_score),
     Migration::new(10, "backfill_log_gap_score_all", backfill_log_gap_score),
+    Migration::new(11, "backfill_question_baseline_model", backfill_question_baseline_model),
 ];
+
+/// Migration 11: one-time backfill setting `questions.baseline_model` (and `baseline_arm = 'CONTROL'`)
+/// for any existing question that has not yet declared a baseline model, picking the model with the most
+/// `ok` CONTROL runs across that question's linked benchmarks. Never runs dynamically after this migration.
+fn backfill_question_baseline_model(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    let qs = tx.query("SELECT question_id FROM questions WHERE baseline_model IS NULL ORDER BY question_id", &[])?;
+    let mut updated = 0;
+    for q in qs {
+        let qid: String = q.get("question_id")?;
+        let top = tx.query_optional(
+            "SELECT r.model, COUNT(*) AS n
+             FROM runs r
+             JOIN question_benchmarks qb ON qb.benchmark_id = r.benchmark_id
+             WHERE qb.question_id = ? AND r.arm = 'CONTROL' AND r.status = 'ok'
+             GROUP BY r.model
+             ORDER BY n DESC, r.model ASC
+             LIMIT 1",
+            args![qid.clone()],
+        )?;
+        if let Some(row) = top {
+            let model: String = row.get("model")?;
+            updated += tx.execute(
+                "UPDATE questions SET baseline_arm = 'CONTROL', baseline_model = ? WHERE question_id = ? AND baseline_model IS NULL",
+                args![model, qid],
+            )?;
+        }
+    }
+    tracing::info!(updated, "backfilled question baseline_model from highest CONTROL run count");
+    Ok(())
+}
 
 /// Canonical description for the built-in FantasticML `log_gap_score` scorer.
 pub const LOG_GAP_DESCRIPTION: &str =
@@ -2796,7 +2827,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
