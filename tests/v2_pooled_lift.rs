@@ -41,15 +41,15 @@ async fn run(s: &TestServer, id: &str, bench: &str, model: &str, theory: Option<
 }
 
 /// QL on two log_gap_score benchmarks and two models: TH-UP lifts the score, TH-FLAT does not, TH-ONE has a single
-/// run and TH-NONE none; a jeffreys_net_bits benchmark is linked too and pools nothing.
+/// run and TH-NONE none; a recall_gold benchmark (no log_gap_score) is linked too and pools nothing.
 async fn seed(s: &TestServer) {
     let rest = s.rest();
-    for (id, scorer) in [("bm-gap-a", "log_gap_score"), ("bm-gap-b", "log_gap_score"), ("bm-bits", "jeffreys_net_bits")] {
+    for (id, scorer) in [("bm-gap-a", "log_gap_score"), ("bm-gap-b", "log_gap_score"), ("bm-recall", "recall_gold")] {
         let b = json!({"benchmark_id": id, "type": "spec_fidelity", "version": "v1", "official_scorer": scorer, "official_scorer_direction": "higher"});
         let (st, body) = rest.post("/api/v1/benchmarks", &b, None).await;
         assert_eq!(st, 201, "{body}");
     }
-    let q = json!({"question_id": "QL", "title": "Lift", "question": "Which theory lifts progress most?", "benchmark_ids": ["bm-gap-a", "bm-gap-b", "bm-bits"]});
+    let q = json!({"question_id": "QL", "title": "Lift", "question": "Which theory lifts progress most?", "benchmark_ids": ["bm-gap-a", "bm-gap-b", "bm-recall"]});
     assert_eq!(rest.post("/api/v1/questions", &q, None).await.0, 201);
     for id in ["TH-FLAT", "TH-UP", "TH-ONE", "TH-NONE"] {
         assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": id, "name": id.to_lowercase(), "question_id": "QL"}), None).await.0, 201);
@@ -64,7 +64,7 @@ async fn seed(s: &TestServer) {
         ("bm-gap-a", "m-1", [3, 4, 3, 5], [7, 8, 6, 8], [3, 4, 4, 3]),
         ("bm-gap-a", "m-2", [5, 5, 6, 4], [6, 7, 8, 7], [5, 4, 6, 5]),
         ("bm-gap-b", "m-1", [1, 2, 1, 2], [2, 4, 3, 3], [1, 1, 2, 2]),
-        ("bm-bits", "m-1", [3, 3, 4, 4], [9, 9, 9, 9], [1, 1, 1, 1]),
+        ("bm-recall", "m-1", [3, 3, 4, 4], [9, 9, 9, 9], [1, 1, 1, 1]),
     ] {
         for p in ctrl { run(s, &next(), bench, model, None, p).await; }
         for p in up { run(s, &next(), bench, model, Some("TH-UP"), p).await; }
@@ -92,7 +92,7 @@ async fn question_answer_and_the_questions_view_agree_on_the_lead_and_its_lift()
     let up = &theories[0];
     assert_eq!(up["pooled"]["k"], 3, "three (benchmark x model) studies on the active log-gap benchmarks: {up}");
     assert!(up["pooled"]["delta"].as_f64().unwrap() > 0.0, "{up}");
-    assert!(up["studies"].as_array().unwrap().iter().all(|s| s["benchmark_id"] != "bm-bits"), "jeffreys_net_bits pools nothing: {up}");
+    assert!(up["studies"].as_array().unwrap().iter().all(|s| s["benchmark_id"] != "bm-recall"), "recall_gold without log_gap_score pools nothing: {up}");
     let weights: f64 = up["studies"].as_array().unwrap().iter().map(|s| s["weight_pct"].as_f64().unwrap()).sum();
     assert!((weights - 100.0).abs() < 1e-9, "{up}");
     let one = theories.iter().find(|t| t["theory_id"] == "TH-ONE").unwrap();
@@ -205,5 +205,46 @@ async fn question_without_log_gap_score_pools_data_dependent_official_scorer() {
     let qa = tool(&s, "question_answer", json!({"question_id": "QY"})).await;
     assert_eq!(qa["answers"][0]["lead"]["theory_id"], "TH-Y1", "{qa}");
     assert_eq!(qa["answers"][0]["lead"]["lift"], y1["pooled"], "{qa}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn jeffreys_net_bits_benchmark_auto_registers_log_gap_score_and_pools() {
+    let s = start().await;
+    let rest = s.rest();
+    let b = json!({
+        "benchmark_id": "bm-auto-bits",
+        "type": "spec_fidelity",
+        "version": "v1",
+        "official_scorer": "jeffreys_net_bits",
+        "official_scorer_direction": "higher",
+        "measurement_class": "binary_battery"
+    });
+    let (st, body) = rest.post("/api/v1/benchmarks", &b, None).await;
+    assert_eq!(st, 201, "{body}");
+
+    // log_gap_score is auto-registered alongside jeffreys_net_bits.
+    let (st, bm) = rest.get("/api/v1/benchmarks/bm-auto-bits", None).await;
+    assert_eq!(st, 200, "{bm}");
+    let scorer_ids: Vec<&str> = bm["scorers"].as_array().unwrap().iter().filter_map(|x| x["scorer_id"].as_str()).collect();
+    assert!(scorer_ids.contains(&"jeffreys_net_bits"), "{bm}");
+    assert!(scorer_ids.contains(&"log_gap_score"), "log_gap_score should be auto-registered: {bm}");
+
+    // Runs on bm-auto-bits pool into question_pooled_lift using log_gap_score.
+    let q = json!({"question_id": "QL", "title": "Auto", "question": "Does log_gap_score pool?", "benchmark_ids": ["bm-auto-bits"]});
+    assert_eq!(rest.post("/api/v1/questions", &q, None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": "TH-A1", "name": "a1", "question_id": "QL"}), None).await.0, 201);
+    assert_eq!(rest.call("PUT", "/api/v1/questions/QL/links", Some(&json!({"theory_ids": ["TH-A1"]})), &[]).await.0, 200);
+    for (i, p) in [3, 4, 3, 4].into_iter().enumerate() {
+        run(&s, &format!("ac{i}"), "bm-auto-bits", "m-1", None, p).await;
+    }
+    for (i, p) in [8, 9, 8, 9].into_iter().enumerate() {
+        run(&s, &format!("at{i}"), "bm-auto-bits", "m-1", Some("TH-A1"), p).await;
+    }
+    let (st, view) = rest.get("/api/v1/questions/QL/pooled-lift", None).await;
+    assert_eq!(st, 200, "{view}");
+    assert_eq!(view["scorer_id"], "log_gap_score", "{view}");
+    assert_eq!(view["lead"], "TH-A1", "{view}");
+    assert_eq!(view["theories"][0]["pooled"]["verdict"], "SIGNIFICANT_GAIN", "{view}");
     s.stop().await;
 }

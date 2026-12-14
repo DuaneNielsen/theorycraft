@@ -209,7 +209,7 @@ async fn a_metric_must_be_registered_on_the_benchmark_first_by_its_owner() {
     let r = s.configure_question("Q-LIT", req(json!({"benchmark_id": "frontier-spec-ab", "scorer_id": "oracle_pass_rate"})), Some("ana")).unwrap();
     assert_eq!(code(&r), "scorer_not_registered", "{r}");
     assert_eq!(r["details"]["owner"], "duane");
-    assert_eq!(r["details"]["registered"], json!(["hidden_s_test", "jeffreys_net_bits"]));
+    assert_eq!(r["details"]["registered"], json!(["hidden_s_test", "jeffreys_net_bits", "log_gap_score"]));
     assert!(s.db.question_config("Q-LIT").unwrap().1.is_empty(), "the ranking stays as it was");
 }
 

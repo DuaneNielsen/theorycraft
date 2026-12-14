@@ -169,7 +169,7 @@ async fn compare_benchmarks_ranks_hardest_and_most_sensitive_with_not_rankable_r
     assert_eq!(up_a["lift"], study["delta"], "{up_a} vs {study}");
     let nr = &ms["not_rankable"];
     assert_eq!(reasons(nr, "bm-thin"), &json!(["fewer than 2 theories with a lift (1: TH-UP)"]));
-    assert_eq!(reasons(nr, "bm-pass"), &json!(["not scored with log_gap_score (official scorer overall_pass_rate): the logit lift is computed on log_gap_score only"]));
+    assert_eq!(reasons(nr, "bm-pass"), &json!(["fewer than 2 theories with a lift (1: TH-UP)"]));
     assert_eq!(reasons(nr, "bm-quar"), &json!(["status is quarantined: only active benchmarks are compared"]));
     assert_eq!(nr.as_array().unwrap().len(), 5, "bm-thin, bm-pass, bm-speed, bm-one, bm-quar: {nr}");
 
@@ -197,7 +197,7 @@ async fn question_answer_ranks_its_benchmarks_with_compare_benchmarks() {
     let pass = by_id("bm-pass");
     assert_eq!(pass["hardness"]["rank"], 1, "{pass}");
     assert_eq!(pass["sensitivity"]["list"], "not_rankable", "{pass}");
-    assert!(pass["sensitivity"]["reasons"][0].as_str().unwrap().starts_with("not scored with log_gap_score"), "{pass}");
+    assert!(pass["sensitivity"]["reasons"][0].as_str().unwrap().starts_with("fewer than 2 theories with a lift"), "{pass}");
     // the same figures as compare_benchmarks run over every benchmark
     let all = tool(&s, "compare_benchmarks", json!({})).await;
     let row = all["most_sensitive"]["ranked"].as_array().unwrap().iter().find(|r| r["benchmark_id"] == "bm-gap-a").unwrap();

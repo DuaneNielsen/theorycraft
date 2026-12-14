@@ -1632,23 +1632,107 @@ async function renderQuestionsView() {
 
         // A one-card link always opens its card, whatever this browser folded before.
         const isCollapsed = !state.qFocus && state.collapsedQuestions.has(q.question_id);
-function questionBenchmarkCorrelationsHtml(corr) {
+function questionBenchmarkCorrelationsHtml(corr, ladder) {
   const pairs = (corr && corr.pairs) || [];
   const perBench = (corr && corr.per_benchmark) || [];
-  if (pairs.length === 0) return '';
+  const corrByBench = new Map(perBench.map((b) => [b.benchmark_id, b]));
+  const rowsData = (ladder && ladder.rows) || [];
+  if (rowsData.length === 0 && pairs.length === 0) return '';
+
   const fmtR = (v) => (v === null || v === undefined ? 'n/a' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}`);
+  const fmtPctSpan = (lo, hi) => {
+    const a = Math.round(lo * 100);
+    const b = Math.round(hi * 100);
+    return a === b ? `${a}%` : `${a}–${b}%`;
+  };
+  const clampPct = (v) => Math.max(0, Math.min(100, Number(v) * 100));
   const statusStyle = (st) => {
     if (st === 'inverted') return 'background:rgba(239,68,68,0.16);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);';
     if (st === 'aligned') return 'background:rgba(34,197,94,0.14);color:#86efac;border:1px solid rgba(34,197,94,0.35);';
     return 'background:rgba(245,158,11,0.14);color:#fcd34d;border:1px solid rgba(245,158,11,0.35);';
   };
-  const chips = perBench
-    .map((b) => {
-      const tag = b.status === 'inverted' ? ' (inverted)' : '';
-      return `<span class="mini-chip" style="${statusStyle(b.status)}" title="${esc(b.benchmark_id)}: mean Spearman ρ=${fmtR(b.mean_spearman)} across ${b.pair_count} benchmark pair(s) (${b.aligned_count} aligned, ${b.weak_count} weak, ${b.inverted_count} inverted)">${esc(b.benchmark_id)} ρ=${fmtR(b.mean_spearman)}${tag}</span>`;
+  const statusColor = (st) => {
+    if (st === 'inverted') return '#f87171';
+    if (st === 'aligned') return '#4ade80';
+    if (st === 'mixed') return '#fbbf24';
+    return '#60a5fa';
+  };
+
+  const gridLinesHtml = [0, 25, 50, 75, 100]
+    .map((pct) => `<span style="position:absolute;top:0;bottom:0;left:${pct}%;border-left:1px ${pct === 0 || pct === 100 ? 'solid rgba(148,163,184,0.22)' : 'dashed rgba(148,163,184,0.14)'};pointer-events:none;"></span>`)
+    .join('');
+
+  const master = ladder && ladder.master;
+  const masterGuideHtml = master && Number.isFinite(master.min) && Number.isFinite(master.max)
+    ? `<span style="position:absolute;top:0;bottom:0;left:${clampPct(master.min).toFixed(2)}%;border-left:1px dotted rgba(74,222,128,0.32);pointer-events:none;"></span>
+       <span style="position:absolute;top:0;bottom:0;left:${clampPct(master.max).toFixed(2)}%;border-left:1px dotted rgba(74,222,128,0.32);pointer-events:none;"></span>`
+    : '';
+
+  const rulerRowHtml = `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;margin-bottom:4px;">
+      <span class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;font-weight:650;">0–100% Benchmark Scale</span>
+      <div style="position:relative;height:14px;font-size:10px;color:var(--text-muted);font-variant-numeric:tabular-nums;">
+        <span style="position:absolute;left:0%;transform:translateX(0);">0%</span>
+        <span style="position:absolute;left:25%;transform:translateX(-50%);">25%</span>
+        <span style="position:absolute;left:50%;transform:translateX(-50%);">50%</span>
+        <span style="position:absolute;left:75%;transform:translateX(-50%);">75%</span>
+        <span style="position:absolute;left:100%;transform:translateX(-100%);">100%</span>
+      </div>
+      <span class="muted" style="font-size:10.5px;text-align:right;">Span · Alignment</span>
+    </div>`;
+
+  const masterRowHtml = master && Number.isFinite(master.min) && Number.isFinite(master.max)
+    ? (() => {
+        const lo = clampPct(master.min);
+        const hi = clampPct(master.max);
+        const ctrl = Number.isFinite(master.ctrl) ? clampPct(master.ctrl) : null;
+        const col = master.col || '#22c55e';
+        return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;padding:6px 0 8px;border-bottom:1px solid rgba(148,163,184,0.2);margin-bottom:4px;" title="Master 0–100% Log-Gap score (${esc(master.label)}): ${fmtPctSpan(master.min, master.max)}${ctrl !== null ? ` · CONTROL ${ctrl.toFixed(0)}%` : ''}">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);font-weight:700;">Master</span>
+            <span class="mono" style="font-size:11.5px;font-weight:700;color:${col};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(master.label)}</span>
+          </div>
+          <div style="position:relative;height:14px;border-radius:4px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);overflow:visible;">
+            ${gridLinesHtml}
+            <div style="position:absolute;top:1px;bottom:1px;left:0;width:${lo.toFixed(2)}%;background:${col};opacity:0.85;border-radius:3px 0 0 3px;"></div>
+            <div style="position:absolute;top:1px;bottom:1px;left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, 0.8).toFixed(2)}%;background:${col};opacity:0.32;border:1px solid ${col};border-radius:0 3px 3px 0;box-sizing:border-box;"></div>
+            ${ctrl !== null ? `<span style="position:absolute;top:-2px;bottom:-2px;left:${ctrl.toFixed(2)}%;border-left:1.5px dashed #f8fafc;pointer-events:none;"></span>` : ''}
+          </div>
+          <div class="num" style="text-align:right;font-size:11.5px;font-weight:700;color:#e2e8f0;font-variant-numeric:tabular-nums;">${fmtPctSpan(master.min, master.max)}</div>
+        </div>`;
+      })()
+    : '';
+
+  const ladderRowsHtml = rowsData
+    .map((r) => {
+      const c = corrByBench.get(r.bid);
+      const col = c ? statusColor(c.status) : (r.bestMed !== null && r.ctrlMed !== null && r.bestMed > r.ctrlMed ? '#4ade80' : '#94a3b8');
+      const lo = clampPct(r.spanMin);
+      const hi = clampPct(r.spanMax);
+      const ctrl = Number.isFinite(r.ctrlMed) ? clampPct(r.ctrlMed) : null;
+      const best = Number.isFinite(r.bestMed) ? clampPct(r.bestMed) : null;
+      const corrBadge = c
+        ? `<span class="mini-chip" style="padding:1px 5px;font-size:10.5px;${statusStyle(c.status)}" title="${esc(r.bid)}: mean Spearman ρ=${fmtR(c.mean_spearman)} across ${c.pair_count} pair(s) (${c.aligned_count} aligned, ${c.weak_count} weak, ${c.inverted_count} inverted)">ρ=${fmtR(c.mean_spearman)}</span>`
+        : `<span class="muted" style="font-size:10.5px;">—</span>`;
+      const tip = `${r.bid}: ${fmtPctSpan(r.spanMin, r.spanMax)}${ctrl !== null ? ` · CONTROL ${ctrl.toFixed(0)}%` : ''}${best !== null ? ` · ${master ? master.label : 'Best'} ${best.toFixed(0)}%` : ''}${c ? ` · ρ=${fmtR(c.mean_spearman)} (${c.status})` : ''}`;
+      return `<div style="display:grid;grid-template-columns:185px minmax(220px,1fr) 150px;align-items:center;gap:12px;padding:3px 0;" title="${esc(tip)}">
+        <button type="button" class="diff-link-btn" style="text-align:left;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-open-benchmark-view="${esc(r.bid)}">${esc(r.bid)} ↗</button>
+        <div style="position:relative;height:12px;border-radius:3px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.12);overflow:visible;">
+          ${gridLinesHtml}
+          ${masterGuideHtml}
+          <div style="position:absolute;top:2px;bottom:2px;left:0;width:${lo.toFixed(2)}%;background:${col};opacity:0.16;border-radius:2px 0 0 2px;"></div>
+          <div style="position:absolute;top:1px;bottom:1px;left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, 1.0).toFixed(2)}%;background:${col};opacity:0.78;border-radius:2px;"></div>
+          ${ctrl !== null ? `<span style="position:absolute;top:-2px;bottom:-2px;left:${ctrl.toFixed(2)}%;border-left:1.5px dashed #f8fafc;pointer-events:none;" title="CONTROL ${ctrl.toFixed(0)}%"></span>` : ''}
+          ${best !== null ? `<span style="position:absolute;top:50%;left:${best.toFixed(2)}%;width:7px;height:7px;border-radius:50%;background:#ffffff;border:1.5px solid ${col};transform:translate(-50%,-50%);pointer-events:none;" title="Best ${best.toFixed(0)}%"></span>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;font-variant-numeric:tabular-nums;">
+          <span class="num muted" style="font-size:11px;">${fmtPctSpan(r.spanMin, r.spanMax)}</span>
+          ${corrBadge}
+        </div>
+      </div>`;
     })
     .join('');
-  const rows = pairs
+
+  const pairRows = pairs
     .map((p) => {
       const relStyle = statusStyle(p.relation === 'weak' || p.relation === 'flat' ? 'mixed' : p.relation);
       return `<tr>
@@ -1661,34 +1745,88 @@ function questionBenchmarkCorrelationsHtml(corr) {
       </tr>`;
     })
     .join('');
-  return `<details class="detail-section" style="margin:6px 0 12px;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(15,23,42,0.35);">
-    <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
-      <span class="muted" style="text-transform:uppercase;letter-spacing:0.04em;font-weight:650;">Benchmark Alignment</span>
-      ${chips}
-      <span class="muted" style="margin-left:auto;font-size:11px;">${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3})</span>
-    </summary>
-    <div class="table-scroll" style="margin-top:8px;">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Benchmark A</th>
-            <th>Benchmark B</th>
-            <th class="num-col">Shared Pairs</th>
-            <th class="num-col">Spearman ρ</th>
-            <th class="num-col">Pearson r</th>
-            <th>Alignment</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>
-  </details>`;
+
+  const pairTableHtml = pairs.length > 0
+    ? `<details style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);">
+        <summary class="muted" style="cursor:pointer;font-size:11px;">Pairwise correlations · ${pairs.length} pair${pairs.length === 1 ? '' : 's'} (n ≥ ${corr.min_shared_n || 3}) · dashed white = CONTROL, dot = ${esc(master ? master.label : 'Best')}</summary>
+        <div class="table-scroll" style="margin-top:8px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Benchmark A</th>
+                <th>Benchmark B</th>
+                <th class="num-col">Shared Pairs</th>
+                <th class="num-col">Spearman ρ</th>
+                <th class="num-col">Pearson r</th>
+                <th>Alignment</th>
+              </tr>
+            </thead>
+            <tbody>${pairRows}</tbody>
+          </table>
+        </div>
+      </details>`
+    : `<div class="muted" style="margin-top:6px;font-size:10.5px;">Dashed white = CONTROL · dot = ${esc(master ? master.label : 'Best')}. Pairwise ρ appears once 2+ benchmarks share ≥3 theories.</div>`;
+
+  return `<div class="detail-section" style="margin:6px 0 12px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(15,23,42,0.4);">
+    ${rulerRowHtml}
+    ${masterRowHtml}
+    ${ladderRowsHtml}
+    ${pairTableHtml}
+  </div>`;
 }
+
+        // Build per-benchmark 0..100% ladder rows aligned under the Master bar (hardest -> easiest).
+        const ladderRows = [];
+        for (const bid of activeQBenches) {
+          const allVals = [];
+          const cValsAll = [];
+          const bestVals = [];
+          for (const m of MODELS) {
+            const entry = logGapByKey[`${bid}::${m.id}`];
+            const ranking = entry && entry.ranking;
+            if (!entry || !entry.isLogGap || !ranking) continue;
+            for (const v of ranking.control_values || []) {
+              if (Number.isFinite(v)) {
+                cValsAll.push(v);
+                allVals.push(v);
+              }
+            }
+            for (const r of ranking.rankings || []) {
+              if (!qTheories.includes(r.theory_id)) continue;
+              const tv = (r.treatment_values || []).filter((v) => Number.isFinite(v));
+              for (const v of tv) allVals.push(v);
+              if (bestTheory && r.theory_id === bestTheory.tid) {
+                for (const v of tv) bestVals.push(v);
+              }
+            }
+          }
+          if (allVals.length === 0) continue;
+          const ctrlMed = cValsAll.length > 0 ? medianOf(cValsAll) : null;
+          const bestMed = bestVals.length > 0 ? medianOf(bestVals) : null;
+          const spanSource = bestVals.length > 0 ? bestVals : cValsAll.length > 0 ? cValsAll : allVals;
+          ladderRows.push({
+            bid,
+            ctrlMed,
+            bestMed,
+            spanMin: Math.min(...spanSource),
+            spanMax: Math.max(...spanSource),
+          });
+        }
+        ladderRows.sort((a, b) => {
+          const ka = Number.isFinite(a.ctrlMed) ? a.ctrlMed : a.spanMin;
+          const kb = Number.isFinite(b.ctrlMed) ? b.ctrlMed : b.spanMin;
+          return ka - kb || a.bid.localeCompare(b.bid);
+        });
+        const ladderMaster = bestTheory
+          ? { label: bestTheory.tid, min: bestTheory.min, max: bestTheory.max, ctrl: ctrlAvg01, col: bestTheory.col }
+          : (ctrlNormVals.length > 0
+              ? { label: 'CONTROL', min: Math.min(...ctrlNormVals), max: Math.max(...ctrlNormVals), ctrl: ctrlAvg01, col: '#94a3b8' }
+              : null);
 
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
           ${questionBenchmarksHtml(benchChips)}
-          ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations)}
+          ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations, { master: ladderMaster, rows: ladderRows })}
           <div class="table-scroll">
             <table class="data-table">
               <thead>
