@@ -1907,6 +1907,7 @@ async function renderQuestionsView() {
                   <span class="row-chevron" style="display:inline-block;width:12px;margin-top:2px;color:var(--text-muted);font-size:12px;user-select:none;">▸</span>
                   <div style="min-width:0;flex:1;">
                     <div class="q-theory-line">
+                      <span class="theory-id" style="font-size:11.5px;flex-shrink:0;cursor:pointer;" data-open-theory-flyover="${esc(tid)}" title="Open ${esc(tid)} card, hypothesis, paper &amp; logs">${esc(tid)}</span>
                       <span class="q-theory-title" style="cursor:pointer;" data-open-theory-flyover="${esc(tid)}" title="${esc(tid)} · open theory card, hypothesis, paper &amp; logs">${esc(tname)}</span>
                       ${theoryLinksHtml(th, runCode.byTheory[tid])}
                     </div>

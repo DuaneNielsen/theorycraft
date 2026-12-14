@@ -190,7 +190,7 @@ const shownIds = () => cards.filter((c) => !c.classList.contains('hidden')).map(
   const row93 = thtml.slice(thtml.indexOf('data-toggle-q-row="Q4::TH-093"'), thtml.indexOf('data-q-detail="Q4::TH-093"'));
   const detail93 = thtml.slice(thtml.indexOf('data-q-detail="Q4::TH-093"'), thtml.indexOf('data-toggle-q-row="Q4::TH-094"'));
   assert.ok(row93.includes('>Typed Schema + Invariants TOML</span>'), 'the row leads with the method title');
-  assert.ok(!row93.includes('class="theory-id"') && !/>TH-093</.test(row93), 'the row shows no TH-093 alias');
+  assert.ok(row93.includes('class="theory-id"') && />TH-093</.test(row93), 'the row shows the compact TH-093 id');
   assert.ok(row93.includes('title="TH-093 · open theory card'), 'the id is the title tooltip');
   assert.ok(row93.includes('data-open-theory-flyover="TH-093"') && row93.indexOf('data-open-theory-flyover') < row93.indexOf('Paper ↗'), 'the flyover link sits on the title, before the links');
   assert.ok(row93.indexOf('Paper ↗') < row93.indexOf('Code ↗') && row93.includes('title="A paper"') && row93.includes('title="o/n@c0ffee"'), 'Paper then Code');
