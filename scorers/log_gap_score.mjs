@@ -20,9 +20,9 @@ if (process.argv.includes('--describe')) {
     scorer_id: 'log_gap_score',
     direction: 'higher',
     unit: 'log_gap_0_1',
-    description: 'FantasticML anchor-free Log-Gap Closure score [0, 1] normalized by empirical CONTROL noise floor f.',
-    explanation: "Puts any benchmark on one anchor-free 0 to 1 progress scale (FantasticML, arXiv:2612.03329, Eq. 1): s = max(0, ln((g0 + f) / (g + f)) / ln((g0 + f) / f)), clamped to 1. g is the remaining gap to the physical limit (|limit - value|), g0 is that gap at zero skill, and f is a noise floor taken from the run-to-run standard deviation of the CONTROL runs (never below a minimum resolvable step). The raw value depends on the benchmark: a pass rate (zero skill 0, limit 1), net bits for a binary battery (all-fail total to all-pass total), bits per base for DNA (2.0 to 0.0), or inverse speedup 1/max(1, mean speedup) (1 to 0). Because f comes from the controls, a noisier baseline makes the same raw gain count for less.",
-    doc: {"tagline":"Puts any benchmark on one 0 to 1 progress scale, measuring how much of the remaining gap to the limit a run closed, relative to baseline noise.","inputs":[{"field":"outcomes[]","type":"list","meaning":"Read as a pass rate, as net bits, as bits per base or as inverse speedup, depending on the benchmark (next row)."},{"field":"benchmark.type / official_scorer / measurement_class","type":"text","meaning":"Choose the raw measure: a binary battery is measured in bits, a DNA benchmark in bits per base, a speedup benchmark as inverse speedup, anything else as a pass rate."},{"field":"control_runs[]","type":"list of runs","meaning":"The baseline runs. Their run-to-run spread is the noise floor f."}],"steps":[{"title":"Take the raw value x","text":"Pass rate (hidden split only when present), or net bits, or weighted bits per base, or 1 / max(1, mean speedup)."},{"title":"Set zero skill and the limit","text":"Pass rate: 0 and 1. Bits: all-fail total and all-pass total. DNA: 2.0 and 0.0 bits per base. Inverse speedup: 1.0 and 0.0.","formula":"x_s = zero-skill value    x_e = physical limit"},{"title":"Measure the remaining gap","text":"The distance to the limit.","formula":"g(x) = |x_e - x|"},{"title":"Estimate the noise floor f","text":"The standard deviation of the control runs' raw values, but never below a minimum resolvable step (about half a test).","formula":"f = max( SD(controls), min_step )"},{"title":"Apply the log-gap formula","text":"The share of the log-gap closed, so a result inside the baseline noise scores near 0 and reaching the limit scores 1.","formula":"s = ln((g(x_s) + f) / (g(x) + f)) / ln((g(x_s) + f) / f)\nvalue = clamp(s, 0, 1)"}],"outputs":[{"field":"value","type":"number, 0 to 1","meaning":"Progress from zero skill (0) to the limit (1), noise-adjusted."},{"field":"details.mode","type":"text","meaning":"Which raw measure was used: pass_rate, bits, bpb or inv_speedup."},{"field":"details.raw_x","type":"number","meaning":"The run's raw value x."},{"field":"details.zero_skill_xs / limit_xe","type":"number","meaning":"The two ends of the scale for this mode."},{"field":"details.noise_floor_f","type":"number","meaning":"The noise floor taken from the control runs."},{"field":"details.gap_gx","type":"number","meaning":"The run's remaining gap to the limit."}],"edge_cases":["A result worse than zero skill scores 0; one past the limit scores 1.","With no control runs the SD is 0, so f is the minimum step.","A noisier baseline gives a larger f, so the same raw gain counts for less.","This example is a pass-rate benchmark; a binary battery would be measured in bits."],"example":{"cell":"status","attrs":[],"benchmark":{"type":"spec_fidelity","official_scorer":"overall_pass_rate","measurement_class":"continuous"},"items":[{"id":"t1"},{"id":"t2"},{"id":"t3"},{"id":"t4"},{"id":"t5"},{"id":"t6"},{"id":"t7"},{"id":"t8"},{"id":"t9"},{"id":"t10"}],"control":["ppfpfpffpp","pfpppfpfpp","ppfpfpfppf","pfppfpppfp"],"runs":["pppppfpppp","ppfpfpffpp"]}},
+    description: 'Distribution-free Log-Gap / Log-Speedup progress score [0, 1] using benchmark resolution floor (never agent-run SD).',
+    explanation: "Puts every benchmark on one distribution-free 0 to 1 progress scale without Gaussian assumptions. For bounded benchmarks (pass rate 0..1, binary battery net bits all-fail..all-pass, DNA bits per base 2.0..0.0), applies FantasticML Eq. 1: s = clamp(ln((g0 + f) / (g + f)) / ln((g0 + f) / f), 0, 1), where f is the benchmark's evaluator resolution floor (half a test flip, or 0.005 bpb) — never the SD of agent control runs, so timeouts and failure sentinels never inflate scores. For multiplicative speedup benchmarks (speedup_eval), uses log-speedup between a 1x cutoff (<=1x or 0x timeout scores 0) and a ceiling C (default 100,000x): s = clamp(ln(max(1, speedup)) / ln(C), 0, 1).",
+    doc: {"tagline":"Puts every benchmark on one distribution-free 0 to 1 progress scale, with zero Gaussian assumptions and no distortion from timeouts or sentinels.","inputs":[{"field":"outcomes[]","type":"list","meaning":"Read as a pass rate, net bits, bits per base, or multiplicative speedup, depending on the benchmark."},{"field":"benchmark.type / official_scorer / measurement_class","type":"text","meaning":"Choose the raw measure: binary battery -> bits, DNA -> bpb, speedup -> log_speedup, pass/fail -> pass_rate."}],"steps":[{"title":"Take the raw value x","text":"Pass rate (hidden split only when present), net bits, weighted bits per base, or mean speedup."},{"title":"Apply the distribution-free scale","text":"Bounded metrics use FantasticML Eq. 1 with the evaluator resolution floor f (half a test flip or 0.005 bpb). Multiplicative speedups use log-speedup between 1x cutoff (0%) and ceiling C (default 100,000x = 100%).","formula":"bounded: s = ln((g(x_s) + f) / (g(x) + f)) / ln((g(x_s) + f) / f)\nspeedup: s = ln(max(1, x)) / ln(C)\nvalue = clamp(s, 0, 1)"}],"outputs":[{"field":"value","type":"number, 0 to 1","meaning":"Progress from floor (0) to ceiling/limit (1)."},{"field":"details.mode","type":"text","meaning":"Which raw measure was used: pass_rate, bits, bpb or log_speedup."},{"field":"details.raw_x","type":"number","meaning":"The run's raw value x."},{"field":"details.zero_skill_xs / limit_xe","type":"number","meaning":"The floor and ceiling/limit of the scale for this mode."},{"field":"details.noise_floor_f","type":"number","meaning":"The benchmark evaluator's resolution floor (not agent-run SD)."}],"edge_cases":["Timeouts (0x) and out-of-bounds sentinels (e.g. 99 bpb) score 0 and never affect any other run's score.","Scores are model-independent: the same solution always gets the same progress score regardless of which model produced it."],"example":{"cell":"status","attrs":[],"benchmark":{"type":"spec_fidelity","official_scorer":"overall_pass_rate","measurement_class":"continuous"},"items":[{"id":"t1"},{"id":"t2"},{"id":"t3"},{"id":"t4"},{"id":"t5"},{"id":"t6"},{"id":"t7"},{"id":"t8"},{"id":"t9"},{"id":"t10"}],"control":["ppfpfpffpp","pfpppfpfpp","ppfpfpfppf","pfppfpppfp"],"runs":["pppppfpppp","ppfpfpffpp"]}},
     floor_kind: 'fixed', floor: 0, ceiling: 1, // the value is itself a progress score
   }));
   process.exit(0);
@@ -85,11 +85,9 @@ function rawMetricAndMode(run) {
 
   if (officialScorer === 'speedup_eval' || benchType === 'continuous_opt') {
     const items = outcomes.filter((o) => o.numeric_value !== null && o.numeric_value !== undefined && Number(o.numeric_value) > 0);
-    if (items.length === 0) return { val: 1.0, nItems: 1, mode: 'inv_speedup' };
+    if (items.length === 0) return { val: 0.0, nItems: 1, mode: 'log_speedup' };
     const meanSp = items.reduce((a, o) => a + Number(o.numeric_value), 0) / items.length;
-    // Transform unbounded speedup -> finite-limit inverse runtime u = 1 / max(1, speedup) in (0, 1]
-    const u = 1.0 / Math.max(1.0, meanSp);
-    return { val: u, nItems: items.length, mode: 'inv_speedup' };
+    return { val: meanSp, nItems: items.length, mode: 'log_speedup' };
   }
 
   // Pass/fail suite. A suite with a hidden split is scored on that split only, whatever the official scorer
@@ -104,20 +102,16 @@ function rawMetricAndMode(run) {
   return { val: passed / items.length, nItems: items.length, mode: 'pass_rate' };
 }
 
-function sampleSd(xs) {
-  if (xs.length < 2) return 0;
-  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
-  const v = xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1);
-  return Math.sqrt(v);
-}
-
 const ctrlRuns = payload.control_runs || [];
 const ctrlExtracted = ctrlRuns.map(rawMetricAndMode);
 const mode = bitsMode ? 'bits' : (ctrlExtracted[0] && ctrlExtracted[0].mode) || (
   officialScorer === 'bpb_weighted_eval' ? 'bpb'
-    : (officialScorer === 'speedup_eval' || benchType === 'continuous_opt') ? 'inv_speedup'
+    : (officialScorer === 'speedup_eval' || benchType === 'continuous_opt') ? 'log_speedup'
     : 'pass_rate'
 );
+
+const DEFAULT_SPEEDUP_CEILING = 100000.0;
+const speedupCeiling = Number(bench.speedup_ceiling) > 1.0 ? Number(bench.speedup_ceiling) : DEFAULT_SPEEDUP_CEILING;
 
 let xs = 0.0;
 let xe = 1.0;
@@ -127,34 +121,43 @@ if (mode === 'bits') {
 } else if (mode === 'bpb') {
   xs = 2.0; // raw 2-bit/base DNA
   xe = 0.0; // physical entropy limit
-} else if (mode === 'inv_speedup') {
-  xs = 1.0; // 1.0x reference runtime
-  xe = 0.0; // zero runtime limit
+} else if (mode === 'log_speedup') {
+  xs = 1.0; // 1.0x reference cutoff (<= 1x or 0x timeout scores 0)
+  xe = speedupCeiling; // ceiling speedup (default 100,000x = 1.0)
 }
 
 const g = (x) => Math.abs(xe - x);
-const ctrlVals = ctrlExtracted.map((e) => e.val);
-const ctrlSd = sampleSd(ctrlVals);
-const nItems = (ctrlExtracted[0] && ctrlExtracted[0].nItems) || 1;
+const nItems = (ctrlExtracted[0] && ctrlExtracted[0].nItems)
+  || ((payload.runs || [])[0] ? rawMetricAndMode(payload.runs[0]).nItems : 1)
+  || 1;
 
-// Noise floor f: max(run-to-run SD of CONTROL, minimum resolvable step)
-let minFloor = 0.005;
+// Distribution-free evaluator resolution floor f (never agent-run SD, so timeouts/sentinels never inflate scores).
+let f = 0.005;
 if (mode === 'bits') {
-  minFloor = Math.max(0.005, 0.5 * bitsBounds.flip); // half an average item flip
+  f = Math.max(0.005, 0.5 * bitsBounds.flip); // half an average item flip
 } else if (mode === 'pass_rate') {
-  minFloor = Math.max(0.005, 0.5 / Math.max(nItems, 1));
-} else if (mode === 'inv_speedup') {
-  minFloor = 1e-4;
+  f = Math.max(0.005, 0.5 / Math.max(nItems, 1));
+} else if (mode === 'bpb') {
+  f = 0.005;
+} else if (mode === 'log_speedup') {
+  f = 0.0;
 }
-const f = Math.max(ctrlSd, minFloor);
 const gXs = g(xs);
-const denom = Math.log((gXs + f) / f);
+const denom = mode === 'log_speedup' ? Math.log(xe) : Math.log((gXs + f) / f);
 
 const scores = {};
 for (const run of payload.runs || []) {
   const { val } = rawMetricAndMode(run);
-  const gx = g(val);
-  let s = denom > 0 ? Math.log((gXs + f) / (gx + f)) / denom : 0.0;
+  let gx = 0.0;
+  let s = 0.0;
+  if (mode === 'log_speedup') {
+    const sp = Math.max(1.0, val);
+    gx = Math.max(0.0, Math.log(xe) - Math.log(sp));
+    s = denom > 0 ? Math.log(sp) / denom : 0.0;
+  } else {
+    gx = g(val);
+    s = denom > 0 ? Math.log((gXs + f) / (gx + f)) / denom : 0.0;
+  }
   if (!Number.isFinite(s) || s < 0) s = 0.0;
   if (s > 1) s = 1.0;
   scores[run.run_id] = {
