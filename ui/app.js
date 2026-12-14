@@ -1829,8 +1829,8 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
           });
         }
         ladderRows.sort((a, b) => {
-          const ka = Number.isFinite(a.ctrlMed) ? a.ctrlMed : a.spanMin;
-          const kb = Number.isFinite(b.ctrlMed) ? b.ctrlMed : b.spanMin;
+          const ka = Number.isFinite(benchCtrlMed[a.bid]) ? benchCtrlMed[a.bid] : (Number.isFinite(a.ctrlMed) ? a.ctrlMed : a.spanMin);
+          const kb = Number.isFinite(benchCtrlMed[b.bid]) ? benchCtrlMed[b.bid] : (Number.isFinite(b.ctrlMed) ? b.ctrlMed : b.spanMin);
           return ka - kb || a.bid.localeCompare(b.bid);
         });
         const corrPerBench = new Map((((qLift && qLift.benchmark_correlations && qLift.benchmark_correlations.per_benchmark) || [])).map((b) => [b.benchmark_id, b]));
@@ -2255,7 +2255,33 @@ async function renderBenchmarksView() {
     state._lastCtrlMap = ctrlMap;
     state._lastFailedCounts = failedCounts;
 
-    const rowsHtml = state.benchmarks
+    // Sort Benchmarks & Controls hardest -> easiest (active with controls first, then active without, then non-active).
+    const difficultyOf = (b) => {
+      let hardest = Infinity;
+      for (const m of MODELS) {
+        const mc = ctrlMap[`${m.id}::${b.benchmark_id}`];
+        if (!mc || mc.variance_band === 'missing' || !(mc.n_ok > 0)) continue;
+        let prog = null;
+        if (mc.progress && Number.isFinite(mc.progress.control_median)) {
+          prog = mc.progress.control_median;
+        } else if (b.official_scorer === 'speedup_eval' && Number.isFinite(mc.median)) {
+          prog = Math.min(1, Math.max(0, Math.log(Math.max(1, mc.median)) / Math.log(100000)));
+        }
+        if (prog !== null && prog < hardest) hardest = prog;
+      }
+      return hardest;
+    };
+    const sortedBenchmarks = [...state.benchmarks].sort((a, b) => {
+      const aActive = a.status === 'active' ? 0 : 1;
+      const bActive = b.status === 'active' ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      const da = difficultyOf(a);
+      const db = difficultyOf(b);
+      if (da !== db) return da - db;
+      return a.benchmark_id.localeCompare(b.benchmark_id);
+    });
+
+    const rowsHtml = sortedBenchmarks
       .map((b) => {
         const isSel = state.selectedBenchmarkId === b.benchmark_id;
         const withCtrl = [];
