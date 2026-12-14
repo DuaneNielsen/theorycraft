@@ -1299,6 +1299,149 @@ async function loadRunCode() {
 
 // --- View 1A: Research Questions (Normalized Log-Gap 0-100 Progress) ---
 
+function quantileOf(xs, q) {
+  if (!xs || xs.length === 0) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const pos = q * (s.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+
+// Non-parametric Epanechnikov KDE on [0, 1] (zero Gaussian assumptions).
+function empiricalKde01(values, gridN = 56) {
+  if (!values || values.length === 0) return [];
+  const s = [...values].sort((a, b) => a - b);
+  const iqr = quantileOf(s, 0.75) - quantileOf(s, 0.25);
+  const range = s[s.length - 1] - s[0];
+  const bw = Math.max(0.018, Math.min(0.08, (iqr > 0 ? iqr * 0.75 : range * 0.35) || 0.025));
+  const lo = Math.max(0, s[0] - bw);
+  const hi = Math.min(1, s[s.length - 1] + bw);
+  const pts = [];
+  let maxD = 0;
+  for (let i = 0; i <= gridN; i++) {
+    const x = lo + (hi - lo) * (i / gridN);
+    let d = 0;
+    for (const v of s) {
+      const u = (x - v) / bw;
+      if (Math.abs(u) < 1) d += 0.75 * (1 - u * u);
+    }
+    if (d > maxD) maxD = d;
+    pts.push([x, d]);
+  }
+  return pts.map(([x, d]) => [x, maxD > 0 ? d / maxD : 0]);
+}
+
+function splitViolinConfidenceStyle(verdict, pVal) {
+  const p = pVal !== null && pVal !== undefined && Number.isFinite(pVal) ? pVal : 0.5;
+  const conf = Math.max(0, Math.min(1, -Math.log10(Math.max(p, 1e-4)) / 3));
+  if (verdict === 'SIGNIFICANT_GAIN') return { color: '#22c55e', opacity: 0.35 + 0.45 * conf };
+  if (verdict === 'SIGNIFICANT_HARM') return { color: '#ef4444', opacity: 0.35 + 0.45 * conf };
+  if (verdict === 'NEEDS_RUNS') return { color: '#64748b', opacity: 0.24 };
+  return { color: '#f59e0b', opacity: 0.18 + 0.14 * conf };
+}
+
+// Control-aligned compact split violin: top half = treatment/experiments, bottom half = CONTROL.
+// Every bar is 0..100% slid horizontally so CONTROL median lands on the straight center vertical line.
+function renderControlAlignedSplitViolinSvg(ctrlVals, trVals, trColor, trOpacity, W = 520, height = 44) {
+  const midY = height / 2;
+  const maxAmp = height * 0.44;
+  const ctrlMed = ctrlVals.length > 0 ? medianOf(ctrlVals) : 0.5;
+  const toX = (v) => W * (0.5 + ((Math.max(0, Math.min(1, v)) - ctrlMed) * 100) / 200);
+  const x0 = toX(0);
+  const x1 = toX(1);
+  const xCtrl = W * 0.5;
+
+  let svg = `<svg style="display:block;width:100%;overflow:visible;" viewBox="0 0 ${W} ${height}" height="${height}">`;
+  for (const gx of [W * 0.25, W * 0.75]) {
+    svg += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="2,3" />`;
+  }
+  svg += `<rect x="${x0.toFixed(1)}" y="3" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height - 6}" rx="4" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.28)" stroke-width="1" />`;
+  svg += `<rect x="${x0.toFixed(1)}" y="3.5" width="${Math.max(0, xCtrl - x0).toFixed(1)}" height="${height - 7}" rx="3" fill="rgba(100,116,139,0.14)" />`;
+  svg += `<line x1="${x0.toFixed(1)}" y1="${midY}" x2="${x1.toFixed(1)}" y2="${midY}" stroke="rgba(148,163,184,0.18)" stroke-width="0.75" />`;
+
+  // TOP HALF: Treatment / All-experiments empirical distribution
+  if (trVals && trVals.length > 0) {
+    const pts = empiricalKde01(trVals);
+    if (pts.length > 1) {
+      const topPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY - d * maxAmp).toFixed(1)}`).join(' ');
+      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${topPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="${trColor}" fill-opacity="${trOpacity.toFixed(2)}" stroke="${trColor}" stroke-opacity="${Math.min(1, trOpacity + 0.3).toFixed(2)}" stroke-width="1" />`;
+    }
+    if (trVals.length >= 2) {
+      const q25 = toX(quantileOf(trVals, 0.25));
+      const q75 = toX(quantileOf(trVals, 0.75));
+      const tMed = toX(medianOf(trVals));
+      svg += `<line x1="${q25.toFixed(1)}" y1="${midY - 3.5}" x2="${q75.toFixed(1)}" y2="${midY - 3.5}" stroke="${trColor}" stroke-width="2.2" stroke-linecap="round" />`;
+      svg += `<circle cx="${tMed.toFixed(1)}" cy="${midY - 3.5}" r="2.5" fill="#ffffff" stroke="${trColor}" stroke-width="1.3" />`;
+    }
+    trVals.forEach((v, i) => {
+      const jy = midY - 3.5 - ((i * 5) % 6) * 1.05;
+      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.6" fill="${trColor}" fill-opacity="${Math.min(0.95, trOpacity + 0.25).toFixed(2)}" />`;
+    });
+  }
+
+  // BOTTOM HALF: CONTROL empirical distribution
+  if (ctrlVals && ctrlVals.length > 0) {
+    const pts = empiricalKde01(ctrlVals);
+    if (pts.length > 1) {
+      const botPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY + d * maxAmp).toFixed(1)}`).join(' ');
+      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${botPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="#94a3b8" fill-opacity="0.38" stroke="#cbd5e1" stroke-opacity="0.65" stroke-width="0.9" />`;
+    }
+    if (ctrlVals.length >= 2) {
+      const q25 = toX(quantileOf(ctrlVals, 0.25));
+      const q75 = toX(quantileOf(ctrlVals, 0.75));
+      svg += `<line x1="${q25.toFixed(1)}" y1="${midY + 3.5}" x2="${q75.toFixed(1)}" y2="${midY + 3.5}" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" opacity="0.7" />`;
+    }
+    ctrlVals.forEach((v, i) => {
+      const jy = midY + 3 + ((i * 7) % 6) * 1.05;
+      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.5" fill="#cbd5e1" fill-opacity="0.65" />`;
+    });
+  }
+
+  svg += `<line x1="${xCtrl}" y1="0" x2="${xCtrl}" y2="${height}" stroke="#f8fafc" stroke-width="1.6" stroke-opacity="0.9" />`;
+  svg += `</svg>`;
+  return svg;
+}
+
+// Compact empirical KDE violin + individual run dots on a shared [lo, hi] scale for Benchmarks & Controls.
+function renderControlDistributionViolinSvg(vals, lo, hi, color, failedN = 0, W = 190, H = 30) {
+  const clean = (vals || []).filter((v) => Number.isFinite(v));
+  if (clean.length === 0) return '<span class="muted">—</span>';
+  const span = hi > lo ? hi - lo : Math.max(Math.abs(lo) * 0.1, 1);
+  const padX = 8;
+  const innerW = W - 2 * padX;
+  const xOf = (v) => padX + Math.max(0, Math.min(1, (v - lo) / span)) * innerW;
+  const norm01 = clean.map((v) => Math.max(0, Math.min(1, (v - lo) / span)));
+  const med = medianOf(clean);
+  const medX = xOf(med);
+  const baseY = 6;
+  const maxH = H - baseY - 4;
+  let densityPath = '';
+  if (clean.length >= 2 && hi > lo) {
+    const pts = empiricalKde01(norm01, 48);
+    if (pts.length > 1) {
+      const dParts = [`M ${(padX + pts[0][0] * innerW).toFixed(1)} ${baseY}`];
+      for (const [nx, ny] of pts) {
+        const px = padX + nx * innerW;
+        const py = baseY + ny * maxH;
+        dParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
+      }
+      dParts.push(`L ${(padX + pts[pts.length - 1][0] * innerW).toFixed(1)} ${baseY} Z`);
+      densityPath = `<path d="${dParts.join(' ')}" fill="${color}" fill-opacity="0.32" stroke="${color}" stroke-opacity="0.75" stroke-width="1"/>`;
+    }
+  }
+  const dots = clean
+    .map((v) => `<circle cx="${xOf(v).toFixed(1)}" cy="${(baseY + 5).toFixed(1)}" r="2.4" fill="${color}" fill-opacity="0.9"/>`)
+    .join('');
+  const tip = `n=${clean.length}${failedN ? ` (+${failedN} failed)` : ''} · median ${fmtCompactNum(med)} · [${fmtCompactNum(Math.min(...clean))} – ${fmtCompactNum(Math.max(...clean))}]`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;overflow:visible;" data-tip="${esc(tip)}">
+    <line x1="${padX}" y1="${baseY}" x2="${W - padX}" y2="${baseY}" stroke="#334155" stroke-width="1"/>
+    ${densityPath}
+    ${dots}
+    <line x1="${medX.toFixed(1)}" y1="2" x2="${medX.toFixed(1)}" y2="${H - 2}" stroke="#f8fafc" stroke-width="1.6"/>
+  </svg>`;
+}
+
 async function renderQuestionsView() {
   const container = document.getElementById('questions-list');
   const metaEl = document.getElementById('questions-meta');
@@ -1730,109 +1873,6 @@ async function renderQuestionsView() {
 
         // A one-card link always opens its card, whatever this browser folded before.
         const isCollapsed = !state.qFocus && state.collapsedQuestions.has(q.question_id);
-function quantileOf(xs, q) {
-  if (!xs || xs.length === 0) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const pos = q * (s.length - 1);
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
-}
-
-// Non-parametric Epanechnikov KDE on [0, 1] (zero Gaussian assumptions).
-function empiricalKde01(values, gridN = 56) {
-  if (!values || values.length === 0) return [];
-  const s = [...values].sort((a, b) => a - b);
-  const iqr = quantileOf(s, 0.75) - quantileOf(s, 0.25);
-  const range = s[s.length - 1] - s[0];
-  const bw = Math.max(0.018, Math.min(0.08, (iqr > 0 ? iqr * 0.75 : range * 0.35) || 0.025));
-  const lo = Math.max(0, s[0] - bw);
-  const hi = Math.min(1, s[s.length - 1] + bw);
-  const pts = [];
-  let maxD = 0;
-  for (let i = 0; i <= gridN; i++) {
-    const x = lo + (hi - lo) * (i / gridN);
-    let d = 0;
-    for (const v of s) {
-      const u = (x - v) / bw;
-      if (Math.abs(u) < 1) d += 0.75 * (1 - u * u);
-    }
-    if (d > maxD) maxD = d;
-    pts.push([x, d]);
-  }
-  return pts.map(([x, d]) => [x, maxD > 0 ? d / maxD : 0]);
-}
-
-function splitViolinConfidenceStyle(verdict, pVal) {
-  const p = pVal !== null && pVal !== undefined && Number.isFinite(pVal) ? pVal : 0.5;
-  const conf = Math.max(0, Math.min(1, -Math.log10(Math.max(p, 1e-4)) / 3));
-  if (verdict === 'SIGNIFICANT_GAIN') return { color: '#22c55e', opacity: 0.35 + 0.45 * conf };
-  if (verdict === 'SIGNIFICANT_HARM') return { color: '#ef4444', opacity: 0.35 + 0.45 * conf };
-  if (verdict === 'NEEDS_RUNS') return { color: '#64748b', opacity: 0.24 };
-  return { color: '#f59e0b', opacity: 0.18 + 0.14 * conf };
-}
-
-// Control-aligned compact split violin: top half = treatment/experiments, bottom half = CONTROL.
-// Every bar is 0..100% slid horizontally so CONTROL median lands on the straight center vertical line.
-function renderControlAlignedSplitViolinSvg(ctrlVals, trVals, trColor, trOpacity, W = 520, height = 44) {
-  const midY = height / 2;
-  const maxAmp = height * 0.44;
-  const ctrlMed = ctrlVals.length > 0 ? medianOf(ctrlVals) : 0.5;
-  const toX = (v) => W * (0.5 + ((Math.max(0, Math.min(1, v)) - ctrlMed) * 100) / 200);
-  const x0 = toX(0);
-  const x1 = toX(1);
-  const xCtrl = W * 0.5;
-
-  let svg = `<svg style="display:block;width:100%;overflow:visible;" viewBox="0 0 ${W} ${height}" height="${height}">`;
-  for (const gx of [W * 0.25, W * 0.75]) {
-    svg += `<line x1="${gx}" y1="0" x2="${gx}" y2="${height}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="2,3" />`;
-  }
-  svg += `<rect x="${x0.toFixed(1)}" y="3" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height - 6}" rx="4" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.28)" stroke-width="1" />`;
-  svg += `<rect x="${x0.toFixed(1)}" y="3.5" width="${Math.max(0, xCtrl - x0).toFixed(1)}" height="${height - 7}" rx="3" fill="rgba(100,116,139,0.14)" />`;
-  svg += `<line x1="${x0.toFixed(1)}" y1="${midY}" x2="${x1.toFixed(1)}" y2="${midY}" stroke="rgba(148,163,184,0.18)" stroke-width="0.75" />`;
-
-  // TOP HALF: Treatment / All-experiments empirical distribution
-  if (trVals && trVals.length > 0) {
-    const pts = empiricalKde01(trVals);
-    if (pts.length > 1) {
-      const topPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY - d * maxAmp).toFixed(1)}`).join(' ');
-      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${topPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="${trColor}" fill-opacity="${trOpacity.toFixed(2)}" stroke="${trColor}" stroke-opacity="${Math.min(1, trOpacity + 0.3).toFixed(2)}" stroke-width="1" />`;
-    }
-    if (trVals.length >= 2) {
-      const q25 = toX(quantileOf(trVals, 0.25));
-      const q75 = toX(quantileOf(trVals, 0.75));
-      const tMed = toX(medianOf(trVals));
-      svg += `<line x1="${q25.toFixed(1)}" y1="${midY - 3.5}" x2="${q75.toFixed(1)}" y2="${midY - 3.5}" stroke="${trColor}" stroke-width="2.2" stroke-linecap="round" />`;
-      svg += `<circle cx="${tMed.toFixed(1)}" cy="${midY - 3.5}" r="2.5" fill="#ffffff" stroke="${trColor}" stroke-width="1.3" />`;
-    }
-    trVals.forEach((v, i) => {
-      const jy = midY - 3.5 - ((i * 5) % 6) * 1.05;
-      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.6" fill="${trColor}" fill-opacity="${Math.min(0.95, trOpacity + 0.25).toFixed(2)}" />`;
-    });
-  }
-
-  // BOTTOM HALF: CONTROL empirical distribution
-  if (ctrlVals && ctrlVals.length > 0) {
-    const pts = empiricalKde01(ctrlVals);
-    if (pts.length > 1) {
-      const botPts = pts.map(([v, d]) => `${toX(v).toFixed(1)},${(midY + d * maxAmp).toFixed(1)}`).join(' ');
-      svg += `<polygon points="${toX(pts[0][0]).toFixed(1)},${midY} ${botPts} ${toX(pts[pts.length - 1][0]).toFixed(1)},${midY}" fill="#94a3b8" fill-opacity="0.38" stroke="#cbd5e1" stroke-opacity="0.65" stroke-width="0.9" />`;
-    }
-    if (ctrlVals.length >= 2) {
-      const q25 = toX(quantileOf(ctrlVals, 0.25));
-      const q75 = toX(quantileOf(ctrlVals, 0.75));
-      svg += `<line x1="${q25.toFixed(1)}" y1="${midY + 3.5}" x2="${q75.toFixed(1)}" y2="${midY + 3.5}" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" opacity="0.7" />`;
-    }
-    ctrlVals.forEach((v, i) => {
-      const jy = midY + 3 + ((i * 7) % 6) * 1.05;
-      svg += `<circle cx="${toX(v).toFixed(1)}" cy="${jy.toFixed(1)}" r="1.5" fill="#cbd5e1" fill-opacity="0.65" />`;
-    });
-  }
-
-  svg += `<line x1="${xCtrl}" y1="0" x2="${xCtrl}" y2="${height}" stroke="#f8fafc" stroke-width="1.6" stroke-opacity="0.9" />`;
-  svg += `</svg>`;
-  return svg;
-}
 
 function questionBenchmarkCorrelationsHtml(corr, ladder) {
   const pairs = (corr && corr.pairs) || [];
@@ -2388,44 +2428,6 @@ async function renderBenchmarksView() {
       if (da !== db) return da - db;
       return a.benchmark_id.localeCompare(b.benchmark_id);
     });
-
-// Compact empirical KDE violin + individual run dots on a shared [lo, hi] scale for Benchmarks & Controls.
-function renderControlDistributionViolinSvg(vals, lo, hi, color, failedN = 0, W = 190, H = 30) {
-  const clean = (vals || []).filter((v) => Number.isFinite(v));
-  if (clean.length === 0) return '<span class="muted">—</span>';
-  const span = hi > lo ? hi - lo : Math.max(Math.abs(lo) * 0.1, 1);
-  const padX = 8;
-  const innerW = W - 2 * padX;
-  const xOf = (v) => padX + Math.max(0, Math.min(1, (v - lo) / span)) * innerW;
-  const norm01 = clean.map((v) => Math.max(0, Math.min(1, (v - lo) / span)));
-  const med = medianOf(clean);
-  const medX = xOf(med);
-  const baseY = 6;
-  const maxH = H - baseY - 4;
-  let densityPath = '';
-  if (clean.length >= 2 && hi > lo) {
-    const pts = empiricalKde01(norm01, 48);
-    const maxY = Math.max(...pts.map((p) => p.y), 1e-9);
-    const dParts = [`M ${padX.toFixed(1)} ${baseY}`];
-    for (const p of pts) {
-      const px = padX + p.x * innerW;
-      const py = baseY + (p.y / maxY) * maxH;
-      dParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
-    }
-    dParts.push(`L ${(padX + innerW).toFixed(1)} ${baseY} Z`);
-    densityPath = `<path d="${dParts.join(' ')}" fill="${color}" fill-opacity="0.32" stroke="${color}" stroke-opacity="0.75" stroke-width="1"/>`;
-  }
-  const dots = clean
-    .map((v) => `<circle cx="${xOf(v).toFixed(1)}" cy="${(baseY + 5).toFixed(1)}" r="2.4" fill="${color}" fill-opacity="0.9"/>`)
-    .join('');
-  const tip = `n=${clean.length}${failedN ? ` (+${failedN} failed)` : ''} · median ${fmtCompactNum(med)} · [${fmtCompactNum(Math.min(...clean))} – ${fmtCompactNum(Math.max(...clean))}]`;
-  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;overflow:visible;" data-tip="${esc(tip)}">
-    <line x1="${padX}" y1="${baseY}" x2="${W - padX}" y2="${baseY}" stroke="#334155" stroke-width="1"/>
-    ${densityPath}
-    ${dots}
-    <line x1="${medX.toFixed(1)}" y1="2" x2="${medX.toFixed(1)}" y2="${H - 2}" stroke="#f8fafc" stroke-width="1.6"/>
-  </svg>`;
-}
 
     const cardsHtml = sortedBenchmarks
       .map((b) => {
