@@ -60,7 +60,7 @@ vm.runInContext(src, ctx);
   const raw = src.match(/\/api\/v1\/runs\?/g) || [];
   assert.equal(raw.length, 1, 'one raw /api/v1/runs? in app.js (fetchAllRuns)');
   const callers = src.match(/fetchAllRuns\(\{[^)]*\)/g) || [];
-  assert.equal(callers.length, 4, callers.join('\n'));
+  assert.equal(callers.length, 5, callers.join('\n'));
   assert.ok(callers.some((c) => c.includes("'run_id,theory_id,arm,created_at,code_ref'")), 'the Code links ask for code_ref');
   assert.ok(callers.some((c) => c.includes("'benchmark_id,benchmark_rev,model,status'")), 'controls matrix asks for benchmark_rev');
 

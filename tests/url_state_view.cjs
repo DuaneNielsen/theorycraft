@@ -203,7 +203,7 @@ ctx.__sc = scorers;
   assert.match(ctx.copyLinkButtonHtml('https://x.io/?a=1&b=2', 'theory'), /data-copy-link="https:\/\/x\.io\/\?a=1&amp;b=2" title="Copy a link to this theory">Copy link</);
   const appSrc = fs.readFileSync('ui/app.js', 'utf8');
   assert.match(appSrc, /copyLinkButtonHtml\(entityLink\(benchmarkViewRoute\(\)\), 'benchmark view'\)/, 'Benchmark View header has a copy link');
-  assert.match(appSrc, /copyLinkButtonHtml\(entityLink\(\{ tab: 'theories', model: state\.model, theory: th\.theory_id \}\), 'theory'\)/, 'a theory card has a copy link');
+  assert.match(appSrc, /copyLinkButtonHtml\(entityLink\(\{ tab: 'theories', theory: th\.theory_id \}\), 'theory'\)/, 'a theory card has a copy link');
   assert.match(appSrc, /copyLinkButtonHtml\(entityLink\(\{ tab: 'benchmarks', model: state\.model, benchmark: bench\.benchmark_id \}\), 'benchmark'\)/, 'a benchmark detail has a copy link');
 
   // The shell cache was bumped for this change.
