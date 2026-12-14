@@ -685,15 +685,15 @@ table.data-table tbody tr.selected {
 }
 
 .verdict-noise {
-  background: var(--slate-soft);
-  color: #cbd5e1;
-  border: 1px solid var(--slate-border);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.42);
 }
 
 .verdict-needs {
-  background: transparent;
-  color: var(--text-dim);
-  border: 1px dashed var(--border);
+  background: rgba(100, 116, 139, 0.22);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.48);
 }
 
 .cv-low {

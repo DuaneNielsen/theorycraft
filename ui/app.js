@@ -1442,6 +1442,57 @@ function renderControlDistributionViolinSvg(vals, lo, hi, color, failedN = 0, W 
   </svg>`;
 }
 
+// Relative blended $/token price factors for estimating cross-model dollar cost multiples.
+// Within the same model, price factors cancel out so the ratio is the exact median token multiple.
+const MODEL_PRICE_REL = {
+  'claude-sonnet-5-5': 1.0,
+  'claude-opus-5-5': 5.0,
+  'gemini-4-hydrogen-medium': 0.25,
+  'gemini-4-neon-medium': 1.0,
+  'gpt-6-luna': 1.0,
+  'no-llm-openalex-v1': 0.0,
+  'stage1-sonnet-seeds-v1': 0.0,
+};
+
+function modelPriceFactor(modelId) {
+  if (!modelId) return 1.0;
+  if (Object.prototype.hasOwnProperty.call(MODEL_PRICE_REL, modelId)) return MODEL_PRICE_REL[modelId];
+  const m = String(modelId).toLowerCase();
+  if (m.includes('opus')) return 5.0;
+  if (m.includes('hydrogen') || m.includes('flash') || m.includes('haiku')) return 0.25;
+  if (m.includes('no-llm') || m.includes('stage1-')) return 0.0;
+  return 1.0;
+}
+
+function medianCostMultiple(trTokens, trModel, ctrlTokens, ctrlModel) {
+  const cToks = (ctrlTokens || []).filter((v) => Number.isFinite(v) && v > 0);
+  if (cToks.length === 0) return null;
+  const cPrice = modelPriceFactor(ctrlModel);
+  if (cPrice <= 0) return null;
+  const tPrice = modelPriceFactor(trModel);
+  if (tPrice === 0) return 0;
+  const tToks = (trTokens || []).filter((v) => Number.isFinite(v) && v > 0);
+  if (tToks.length === 0) return null;
+  const trMed = medianOf(tToks) * tPrice;
+  const ctrlMed = medianOf(cToks) * cPrice;
+  return ctrlMed > 0 ? trMed / ctrlMed : null;
+}
+
+function formatCostMultipleHtml(mult, isCrossModel = false) {
+  if (mult === null || mult === undefined || !Number.isFinite(mult)) {
+    return '<span class="muted">—</span>';
+  }
+  const label = mult === 0 ? '0×' : mult >= 10 ? `${mult.toFixed(0)}×` : `${mult.toFixed(1)}×`;
+  let color = '#e2e8f0';
+  if (mult < 0.85) color = '#86efac';
+  else if (mult > 2.5) color = '#fca5a5';
+  else if (mult > 1.25) color = '#fcd34d';
+  const tip = isCrossModel
+    ? `Estimated median dollar cost multiple vs question CONTROL (${label}), combining median tokens with relative model $/token pricing.`
+    : `Median cost multiple vs CONTROL (${label}, same model = exact median token ratio).`;
+  return `<span class="num" style="font-weight:650;color:${color};white-space:nowrap;" data-tip="${esc(tip)}">${label}${isCrossModel ? '<span class="muted" style="font-size:10px;font-weight:400;"> est</span>' : ''}</span>`;
+}
+
 async function renderQuestionsView() {
   const container = document.getElementById('questions-list');
   const metaEl = document.getElementById('questions-meta');
@@ -1593,6 +1644,15 @@ async function renderQuestionsView() {
           const fe = logGapByKey[`${bid}::${fallbackMid}`];
           return (fe && fe.ranking && fe.ranking.control_values || []).filter((v) => Number.isFinite(v));
         };
+        const baseCtrlTokensFor = (bid, fallbackMid) => {
+          const pickModel = (mid) => {
+            const e = logGapByKey[`${bid}::${mid}`];
+            const pts = (e && e.ranking && e.ranking.points) || [];
+            const toks = pts.filter((p) => p.arm === 'CONTROL' && p.status === 'ok' && Number.isFinite(p.tokens) && p.tokens > 0).map((p) => p.tokens);
+            return toks.length ? { toks, model: mid } : null;
+          };
+          return (baselineModel && pickModel(baselineModel)) || pickModel(fallbackMid) || { toks: [], model: baselineModel || fallbackMid };
+        };
 
         // Collect CONTROL baselines (restricted to baselineModel when declared), sorted hardest -> easiest
         const ctrlNormVals = [];
@@ -1704,17 +1764,30 @@ async function renderQuestionsView() {
             const activeRunMeta = detailMeta.filter((m) => m.row && activeQSet.has(m.bid));
             const theoryTrVals = [];
             const theoryCtrlVals = [];
+            const theoryCostMults = [];
+            let theoryHasCrossModelCost = false;
             for (const m of activeRunMeta) {
+              const pts = (m.ranking && m.ranking.points) || [];
+              const trToks = pts.filter((p) => p.theory_id === tid && p.status === 'ok' && Number.isFinite(p.tokens) && p.tokens > 0).map((p) => p.tokens);
+              const ctrlInfo = baseCtrlTokensFor(m.bid, m.modelId);
+              const cm = medianCostMultiple(trToks, m.modelId, ctrlInfo.toks, ctrlInfo.model);
+              m.costMult = cm;
+              m.isCrossModelCost = Boolean(ctrlInfo.model && m.modelId && ctrlInfo.model !== m.modelId);
+              if (cm !== null) {
+                theoryCostMults.push(cm);
+                if (m.isCrossModelCost) theoryHasCrossModelCost = true;
+              }
               if (!m.entry || !m.entry.isLogGap) continue;
               for (const v of m.vals || []) if (Number.isFinite(v)) theoryTrVals.push(v);
               for (const v of baseCtrlValsFor(m.bid, m.modelId)) theoryCtrlVals.push(v);
             }
+            const theoryMedianCostMult = theoryCostMults.length > 0 ? medianOf(theoryCostMults) : null;
             const notRunBids = detailMeta.filter((m) => !m.row && activeQSet.has(m.bid)).map((m) => m.bid);
             const excludedBids = [...new Set(detailMeta.filter((m) => !activeQSet.has(m.bid)).map((m) => m.bid))];
 
             const detailRows = activeRunMeta
               .map((m) => {
-                const { bid, modelId, entry, ranking, row, vals, med, ctrlMed, study, logitDelta } = m;
+                const { bid, modelId, entry, ranking, row, vals, med, ctrlMed, study, logitDelta, costMult, isCrossModelCost } = m;
                 const wPct = study && Number.isFinite(study.weight_pct) ? `${study.weight_pct.toFixed(0)}%` : '—';
                 const lCls = logitDelta > 0 ? 'pos' : logitDelta < 0 ? 'neg' : 'muted';
                 const ctrlVals = baseCtrlValsFor(bid, modelId);
@@ -1735,13 +1808,14 @@ async function renderQuestionsView() {
                 return `<tr>
                   <td><button type="button" class="diff-link-btn" data-open-benchmark-view="${esc(bid)}" data-open-benchmark-model="${esc(modelId)}" data-open-benchmark-theory="${esc(tid)}">${esc(bid)} ↗</button></td>
                   <td>${qModelChipHtml(modelId)}</td>
-                  <td style="min-width:290px;">
+                  <td style="min-width:340px;width:40%;">
                     <div style="display:flex;align-items:center;gap:8px;">
-                      <div style="flex:1;min-width:220px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 340, 38) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
+                      <div style="flex:1;min-width:270px;">${entry.isLogGap && ctrlVals.length ? renderControlAlignedSplitViolinSvg(ctrlVals, vals, st.color, st.opacity, 380, 38) : (entry.isLogGap ? renderProgressRangeBarSvg(vals, ctrlMed, st.color, 150) : '')}</div>
                       <span class="num muted" style="font-size:11px;white-space:nowrap;">${entry.isLogGap ? pctRange : fmtCompactNum(med)}</span>
                     </div>
                   </td>
                   <td class="num ${lCls}">${logitDelta !== null ? `${fmtSigned(logitDelta, 2)} logit` : '—'}</td>
+                  <td class="num">${formatCostMultipleHtml(costMult, isCrossModelCost)}</td>
                   <td class="num muted">${wPct}</td>
                   <td>${verdictPillHtml(effVerdict, true)}</td>
                   <td class="num">n=${row.n_treatment}${row.n_failed ? ` <span class="ctrl-failed">(+${row.n_failed})</span>` : ''}</td>
@@ -1797,11 +1871,14 @@ async function renderQuestionsView() {
             if (nGain) tallyParts.push(`<span class="mini-chip" style="color:#86efac;">${nGain}G</span>`);
             if (nHarm) tallyParts.push(`<span class="mini-chip" style="color:#fca5a5;">${nHarm}H</span>`);
             if (nNoise) tallyParts.push(`<span class="mini-chip">${nNoise}N</span>`);
+            if (tstatus && tstatus !== 'testing' && tstatus !== 'inconclusive') {
+              tallyParts.push(`<span class="status-pill ${statusClass(tstatus)}">${esc(tstatus)}</span>`);
+            }
             const tallyHtml = tallyParts.length > 0 ? tallyParts.join(' ') : `<span class="mini-chip muted">0 / ${qBenches.length}</span>`;
 
             const rowKey = `${q.question_id}::${tid}`;
             const html = `<tr class="clickable" data-toggle-q-row="${esc(rowKey)}" title="Click row to expand/collapse per-benchmark results">
-              <td>
+              <td style="max-width:320px;">
                 <div style="display:flex;align-items:flex-start;gap:8px;">
                   <span class="row-chevron" style="display:inline-block;width:12px;margin-top:2px;color:var(--text-muted);font-size:12px;user-select:none;">▸</span>
                   <div style="min-width:0;flex:1;">
@@ -1812,16 +1889,16 @@ async function renderQuestionsView() {
                   </div>
                 </div>
               </td>
-              <td><span class="status-pill ${statusClass(tstatus)}">${esc(tstatus)}</span></td>
-              <td class="num" style="min-width:250px;">
+              <td class="num" style="min-width:340px;width:38%;">
                 ${aggMin !== null
                   ? `<div style="display:flex;align-items:center;gap:8px;">
-                      <div style="flex:1;min-width:185px;">${theoryTrVals.length && theoryCtrlVals.length ? renderControlAlignedSplitViolinSvg(theoryCtrlVals, theoryTrVals, barCol, barOp, 240, 34) : renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}</div>
+                      <div style="flex:1;min-width:270px;">${theoryTrVals.length && theoryCtrlVals.length ? renderControlAlignedSplitViolinSvg(theoryCtrlVals, theoryTrVals, barCol, barOp, 380, 38) : renderProgressRangeBarSvg([aggMin, aggMax], ctrlMed01, barCol, 165)}</div>
                       <span style="font-size:11.5px;white-space:nowrap;">${aggRangeText}</span>
                     </div>`
                   : `<span class="muted">—</span>`}
               </td>
               ${metaCellHtml}
+              <td class="num">${formatCostMultipleHtml(theoryMedianCostMult, theoryHasCrossModelCost)}</td>
               <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${tallyHtml}</div></td>
               <td class="num-col"><span class="ghost-btn row-studies-btn" style="font-size:11.5px;padding:3px 8px;">▸ ${countNorm}</span></td>
             </tr>
@@ -1836,6 +1913,7 @@ async function renderQuestionsView() {
                           <th>Model</th>
                           <th>Control-Aligned Distribution (Top = Theory · Bottom = CONTROL)</th>
                           <th>Logit Lift</th>
+                          <th>Cost</th>
                           <th><span class="th-help" data-help="DerSimonian-Laird inverse-variance weight w_j = 1 / (v_j + τ²) — tighter and higher-N (benchmark × model) studies get more weight, capped by heterogeneity τ².">Weight</span></th>
                           <th>Verdict</th>
                           <th>Samples</th>
@@ -1998,17 +2076,17 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Competing Theory / Models</th>
-                  <th>Status</th>
+                  <th>Competing Theory</th>
                   <th><span class="th-help" data-help="Control-aligned empirical distribution on 0–100% Log-Gap scale: top = theory runs (colored by verdict), bottom = CONTROL runs, aligned on CONTROL median.">Distribution (Top = Theory · Bottom = CONTROL)</span></th>
                   <th><span class="th-help" data-help="DerSimonian-Laird Random-Effects pooled logit lift vs same-model CONTROL across (benchmark × model) studies: w_j = 1 / (v_j + τ²). Reports I² heterogeneity across benchmarks and models.">Meta Lift (Logit · CI90)</span></th>
+                  <th class="num"><span class="th-help" data-help="Median dollar cost multiple vs question CONTROL (e.g. 0.5× = half as expensive, 2.0× = twice as expensive). Within the same model this is the exact median token ratio; across models it applies relative $/token pricing.">Cost</span></th>
                   <th>Pooled Verdict</th>
                   <th class="num-col">Studies</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="${ctrlDetailRows.length > 0 ? 'clickable' : ''}" ${ctrlDetailRows.length > 0 ? `data-toggle-q-row="${esc(ctrlRowKey)}" title="Click row to expand/collapse per-benchmark CONTROL baselines"` : ''} style="background:rgba(148,163,184,0.08);font-weight:600;">
-                  <td>
+                  <td style="max-width:320px;">
                     <div style="display:flex;align-items:flex-start;gap:8px;">
                       <span class="row-chevron" style="display:inline-block;width:12px;margin-top:2px;color:var(--text-muted);font-size:12px;user-select:none;">${ctrlDetailRows.length > 0 ? '▸' : ''}</span>
                       <div>
@@ -2016,16 +2094,16 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                       </div>
                     </div>
                   </td>
-                  <td><span class="mini-chip">CONTROL</span></td>
-                  <td class="num" style="min-width:250px;">
+                  <td class="num" style="min-width:340px;width:38%;">
                     ${ctrlNormVals.length > 0
                       ? `<div style="display:flex;align-items:center;gap:8px;">
-                          <div style="flex:1;min-width:185px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 240, 34)}</div>
+                          <div style="flex:1;min-width:270px;">${renderControlAlignedSplitViolinSvg(ctrlNormVals, [], '#94a3b8', 0, 380, 38)}</div>
                           <span style="font-size:11.5px;white-space:nowrap;">${Math.round(Math.min(...ctrlNormVals) * 100) === Math.round(Math.max(...ctrlNormVals) * 100) ? `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}%` : `${(Math.min(...ctrlNormVals) * 100).toFixed(0)}–${(Math.max(...ctrlNormVals) * 100).toFixed(0)}%`}</span>
                         </div>`
                       : '—'}
                   </td>
                   <td class="num muted">0.00 (ref)</td>
+                  <td class="num muted">1.0×</td>
                   <td class="muted">Reference (${activeQBenches.length} active)</td>
                   <td class="num-col">${ctrlDetailRows.length > 0 ? `<span class="ghost-btn row-studies-btn" style="font-size:11.5px;padding:3px 8px;">▸ ${ctrlDetailRows.length}</span>` : '<span class="muted">—</span>'}</td>
                 </tr>
