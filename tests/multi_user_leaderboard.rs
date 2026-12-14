@@ -265,7 +265,7 @@ async fn top_theories_certified_only_drops_uncertified_runs() {
     };
     assert!(ids(&all).contains(&"TH-300".to_string()), "{all}");
     assert!(all.get("certified_only").is_none(), "the default output is unchanged");
-    let cert = s.top_theories_filtered(Some(HYDROGEN), Some(10), Some(true), None, true).await.unwrap();
+    let cert = s.top_theories_filtered(Some(HYDROGEN), Some(10), Some(true), None, None, true).await.unwrap();
     assert!(!ids(&cert).contains(&"TH-300".to_string()), "{cert}");
     assert!(ids(&cert).contains(&"TH-093".to_string()));
     assert_eq!(cert["certified_only"], true);
