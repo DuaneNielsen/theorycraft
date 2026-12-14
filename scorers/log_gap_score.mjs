@@ -83,6 +83,19 @@ function rawMetricAndMode(run) {
     return { val: den > 0 ? num / den : 2.0, nItems: items.length, mode: 'bpb' };
   }
 
+  if (officialScorer === 'lit_discovery_eval') {
+    const evals = outcomes.filter((o) => typeof o.numeric_value === 'number' && !String(o.category || '').startsWith('component:'));
+    if (evals.length === 0) return { val: 0.0, nItems: 1, mode: 'bounded_ratio' };
+    let num = 0;
+    let den = 0;
+    for (const o of evals) {
+      const w = (typeof o.weight === 'number' && o.weight > 0) ? o.weight : 1.0;
+      num += Number(o.numeric_value) * w;
+      den += w;
+    }
+    return { val: den > 0 ? num / den : 0.0, nItems: evals.length, mode: 'bounded_ratio' };
+  }
+
   if (officialScorer === 'speedup_eval' || benchType === 'continuous_opt') {
     const items = outcomes.filter((o) => o.numeric_value !== null && o.numeric_value !== undefined && Number(o.numeric_value) > 0);
     if (items.length === 0) return { val: 0.0, nItems: 1, mode: 'log_speedup' };
@@ -106,6 +119,7 @@ const ctrlRuns = payload.control_runs || [];
 const ctrlExtracted = ctrlRuns.map(rawMetricAndMode);
 const mode = bitsMode ? 'bits' : (ctrlExtracted[0] && ctrlExtracted[0].mode) || (
   officialScorer === 'bpb_weighted_eval' ? 'bpb'
+    : officialScorer === 'lit_discovery_eval' ? 'bounded_ratio'
     : (officialScorer === 'speedup_eval' || benchType === 'continuous_opt') ? 'log_speedup'
     : 'pass_rate'
 );

@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 9] = [
+pub static MIGRATIONS: [Migration; 10] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -60,13 +60,14 @@ pub static MIGRATIONS: [Migration; 9] = [
     Migration::new(7, "code_paths", code_paths),
     Migration::new(8, "run_rescores", run_rescores_table),
     Migration::new(9, "backfill_log_gap_score", backfill_log_gap_score),
+    Migration::new(10, "backfill_log_gap_score_all", backfill_log_gap_score),
 ];
 
 /// Canonical description for the built-in FantasticML `log_gap_score` scorer.
 pub const LOG_GAP_DESCRIPTION: &str =
-    "FantasticML anchor-free Log-Gap Closure score [0, 1] normalized by empirical CONTROL noise floor f.";
+    "Distribution-free Log-Gap / Log-Speedup progress score [0, 1] using benchmark resolution floor (never agent-run SD).";
 
-/// Official scorers that `scorers/log_gap_score.mjs` normalizes onto the 0..1 FantasticML scale.
+/// Official scorers that `scorers/log_gap_score.mjs` normalizes onto the 0..1 progress scale.
 /// Benchmarks created with one of these official scorers auto-register `log_gap_score` as a secondary scorer.
 pub fn supports_log_gap_score(official_scorer: &str) -> bool {
     matches!(
@@ -77,6 +78,8 @@ pub fn supports_log_gap_score(official_scorer: &str) -> bool {
             | "oracle_pass_rate"
             | "bpb_weighted_eval"
             | "speedup_eval"
+            | "theories_extracted"
+            | "lit_discovery_eval"
     )
 }
 
@@ -2793,7 +2796,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
@@ -2835,12 +2838,13 @@ mod tests {
         };
         make_bench("bitemp-policy", "jeffreys_net_bits");
         make_bench("theory-yield-q4", "theories_extracted");
+        make_bench("custom-unbounded", "custom_unbounded_scorer");
         assert!(db.get_scorer("bitemp-policy", "log_gap_score").unwrap().is_none());
         drop(db);
 
-        // Simulate an existing pre-step-9 ledger by removing migration 9 from emcp_migrations and reopening.
+        // Simulate an existing pre-step-9 ledger by removing migrations 9 and 10 from emcp_migrations and reopening.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM emcp_migrations WHERE version = 9", []).unwrap();
+        conn.execute("DELETE FROM emcp_migrations WHERE version >= 9", []).unwrap();
         drop(conn);
 
         let db = LedgerDb::open(&path).unwrap();
@@ -2849,6 +2853,7 @@ mod tests {
         assert_eq!(lg.floor_kind, "fixed");
         assert_eq!(lg.floor, Some(0.0));
         assert_eq!(lg.ceiling, Some(1.0));
-        assert!(db.get_scorer("theory-yield-q4", "log_gap_score").unwrap().is_none(), "theories_extracted stays unbackfilled");
+        assert!(db.get_scorer("theory-yield-q4", "log_gap_score").unwrap().is_some(), "theory-yield-q4 gets log_gap_score");
+        assert!(db.get_scorer("custom-unbounded", "log_gap_score").unwrap().is_none(), "unknown custom scorer stays unbackfilled");
     }
 }
