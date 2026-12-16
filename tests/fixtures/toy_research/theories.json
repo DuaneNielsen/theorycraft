@@ -1,0 +1,12 @@
+[
+  {
+    "theory_id": "TH-001",
+    "name": "Exact Addition",
+    "hypothesis": "Computing exact integer sum a + b solves all 6 arithmetic tasks (100% pass rate vs 50% CONTROL)."
+  },
+  {
+    "theory_id": "TH-002",
+    "name": "Off-by-One Addition",
+    "hypothesis": "Adding a + b + 1 systematically fails all arithmetic tasks (0% pass rate, negative control)."
+  }
+]

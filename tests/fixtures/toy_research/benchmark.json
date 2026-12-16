@@ -1,0 +1,17 @@
+{
+  "benchmark_id": "toy-add",
+  "benchmark_rev": "v1",
+  "type": "spec_fidelity",
+  "measurement_class": "binary_battery",
+  "official_scorer": "jeffreys_net_bits",
+  "official_scorer_direction": "higher",
+  "description": "Deterministic 1+1=2 arithmetic toy benchmark for fast end-to-end research loop tests.",
+  "tasks": [
+    {"id": "add-1", "a": 1, "b": 1, "expected": 2},
+    {"id": "add-2", "a": 2, "b": 2, "expected": 4},
+    {"id": "add-3", "a": 3, "b": 5, "expected": 8},
+    {"id": "add-4", "a": 10, "b": 20, "expected": 30},
+    {"id": "add-5", "a": 7, "b": 8, "expected": 15},
+    {"id": "add-6", "a": 12, "b": 30, "expected": 42}
+  ]
+}
