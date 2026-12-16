@@ -87,9 +87,9 @@ rusqlite = { version = "=0.41.1", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 axum = "=0.8.9"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "process", "io-util"] }
-emcp-ids = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2ba655cfbafca495884cf34f8425130bb7d149d5" }
+emcp-ids = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2e7cb865b79a24bfff3af5c568f2fec913138be8" }
 # Efficient MCP: the server framework (src/v2 + src/bin/emcp-ledger-v2.rs).
-emcp = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2ba655cfbafca495884cf34f8425130bb7d149d5" }
+emcp = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2e7cb865b79a24bfff3af5c568f2fec913138be8" }
 schemars = "=1.2.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -106,7 +106,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }
 tempfile = "3"
 # The in-process test server and its clients (tests/wire, the v2_* suites, ledger_integration).
-emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2ba655cfbafca495884cf34f8425130bb7d149d5" }
+emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "2e7cb865b79a24bfff3af5c568f2fec913138be8" }
 # tests/v2_auth.rs: the framework's mock issuer (a throwaway ES256 key behind loopback OIDC discovery).
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
 aws-lc-rs = "1"
