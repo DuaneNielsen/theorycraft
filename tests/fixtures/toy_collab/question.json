@@ -1,0 +1,64 @@
+{
+  "question": {
+    "question_id": "Q-SPEC",
+    "title": "What is the best way to write specs for coding agents?",
+    "summary": "Compares specification styles for coding agents against plain prose baselines on deterministic spec-fidelity tasks.",
+    "keywords": ["specs", "coding agents", "gherkin", "invariants", "simulation", "grill-me"],
+    "owner": "duane",
+    "repo_url": "https://git.theorycraft.example/questions/Q-SPEC",
+    "baseline_model": "toy-model"
+  },
+  "benchmark": {
+    "benchmark_id": "toy-spec-add",
+    "benchmark_rev": "v1",
+    "type": "spec_fidelity",
+    "measurement_class": "binary_battery",
+    "official_scorer": "jeffreys_net_bits",
+    "official_scorer_direction": "higher",
+    "description": "Deterministic 1+1=2 toy spec-fidelity benchmark for multi-user collaboration Crucible tests.",
+    "tasks": [
+      {"id": "spec-1", "a": 1, "b": 1, "expected": 2},
+      {"id": "spec-2", "a": 2, "b": 2, "expected": 4},
+      {"id": "spec-3", "a": 3, "b": 5, "expected": 8},
+      {"id": "spec-4", "a": 10, "b": 20, "expected": 30},
+      {"id": "spec-5", "a": 7, "b": 8, "expected": 15},
+      {"id": "spec-6", "a": 12, "b": 30, "expected": 42}
+    ]
+  },
+  "seed_theories": [
+    {
+      "theory_id": "TH-093",
+      "name": "Exhaustive Typed Invariants",
+      "owner": "duane",
+      "hypothesis": "Hand-written Gherkin and typed invariants beat plain prose specs by solving all 6 tasks (100% vs 50% CONTROL)."
+    },
+    {
+      "theory_id": "TH-104",
+      "name": "Interactive Simulation & Elicitation",
+      "owner": "duane",
+      "hypothesis": "Requirements-by-simulation and interactive Q&A beat plain prose specs (5/6 = 83.3% vs 50% CONTROL)."
+    }
+  ],
+  "collab_theories": {
+    "scenario_2": {
+      "theory_id": "TH-305",
+      "name": "Grammar-Fuzzed Invariant Counterexamples",
+      "owner": "ana",
+      "hypothesis": "Grammar-fuzzed counterexample refinement solves all 6 tasks (100% vs 50% CONTROL).",
+      "code_ref": {
+        "repo": "questions/Q-SPEC",
+        "commit": "f7a29e1"
+      }
+    },
+    "scenario_3": {
+      "theory_id": "TH-300",
+      "name": "Chain-of-Verification Spec Pass",
+      "owner": "ana",
+      "hypothesis": "Chain-of-verification spec pass solves all 6 tasks (100% vs 50% CONTROL).",
+      "code_ref": {
+        "repo": "ana/th-300",
+        "commit": "b4d1e5f"
+      }
+    }
+  }
+}
