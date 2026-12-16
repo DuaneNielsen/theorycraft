@@ -1512,6 +1512,137 @@ function formatCostMultipleHtml(mult, isCrossModel = false) {
   return `<span class="num" style="font-weight:650;color:${color};white-space:nowrap;" data-tip="${esc(tip)}">${label}${isCrossModel ? '<span class="muted" style="font-size:10px;font-weight:400;"> est</span>' : ''}</span>`;
 }
 
+async function fetchQuestionPlan(qid) {
+  try {
+    const resp = await fetch(`/api/v1/questions/${encodeURIComponent(qid)}/plan`);
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  }
+}
+
+function questionPlanTrackerHtml(plan) {
+  if (!plan || !Array.isArray(plan.nodes) || plan.nodes.length === 0) return '';
+  const sum = plan.summary || {};
+  const total = sum.total_nodes || plan.nodes.length;
+  const done = sum.done || 0;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  const stepClass = (n) => {
+    if (n.status === 'done') return 'done';
+    if (n.status === 'in_progress') return 'in-progress';
+    if (n.status === 'blocked') return 'blocked';
+    if (n.status === 'failed') return 'failed';
+    if (n.status === 'skipped') return 'skipped';
+    if (n.ready) return 'ready';
+    return 'pending';
+  };
+  const stepGlyph = (n) => {
+    if (n.status === 'done') return '✓';
+    if (n.status === 'in_progress') return '●';
+    if (n.status === 'blocked') return '⏸';
+    if (n.status === 'failed') return '✕';
+    if (n.status === 'skipped') return '–';
+    if (n.ready) return '▶';
+    return '○';
+  };
+
+  const stepperHtml = plan.nodes
+    .map((n) => {
+      const cls = stepClass(n);
+      const shortLabel = n.kind ? n.kind.replace(/_/g, ' ') : n.node_id;
+      const tip = `${n.node_id} (${n.status}${n.ready ? ', ready' : ''}): ${n.title}`;
+      return `<div class="plan-step plan-step-${cls}" data-plan-node="${esc(n.node_id)}" title="${esc(tip)}">
+        <span class="plan-step-glyph">${stepGlyph(n)}</span>
+        <span class="plan-step-label">${esc(shortLabel)}</span>
+      </div>`;
+    })
+    .join('');
+
+  const targetNodes = plan.nodes.filter(
+    (n) => Array.isArray(n.run_targets) && n.run_targets.length > 0 && n.status !== 'done' && n.status !== 'skipped'
+  );
+  const targetsHtml = targetNodes.length > 0
+    ? `<div class="plan-targets">
+        ${targetNodes
+          .map((n) =>
+            n.run_targets
+              .map((t) => {
+                const obs = t.observed || { ok: 0, running: 0, failed: 0, remaining: t.target_n || 0 };
+                const tN = Math.max(1, Number(t.target_n) || 1);
+                const fillPct = Math.min(100, Math.round((Number(obs.ok || 0) / tN) * 100));
+                const smoke = (t.gates && t.gates.smoke) || 'not_required';
+                const canary = (t.gates && t.gates.canary) || 'not_required';
+                const gateChips = [];
+                if (smoke !== 'not_required') {
+                  gateChips.push(`<span class="plan-gate-pill plan-gate-${esc(smoke)}">smoke: ${esc(smoke)}</span>`);
+                }
+                if (canary !== 'not_required') {
+                  gateChips.push(`<span class="plan-gate-pill plan-gate-${esc(canary)}">canary: ${esc(canary)}</span>`);
+                }
+                const extra = [];
+                if (obs.running > 0) extra.push(`${obs.running} running`);
+                if (obs.failed > 0) extra.push(`${obs.failed} failed`);
+                return `<div class="plan-target-row" data-plan-target="${esc(t.target_id || '')}">
+                  <div class="plan-target-meta">
+                    <span class="mono">${esc(n.node_id)}</span>
+                    <strong>${esc(t.arm)}</strong>
+                    <span class="muted">@ ${esc(t.benchmark_id)}</span>
+                    ${gateChips.join(' ')}
+                  </div>
+                  <div class="plan-target-bar-wrap">
+                    <div class="plan-target-bar"><div class="plan-target-fill${obs.remaining === 0 ? ' complete' : ''}" style="width:${fillPct}%;"></div></div>
+                    <span class="plan-target-count num">${obs.ok}/${t.target_n}${extra.length ? ` (${esc(extra.join(', '))})` : ''}</span>
+                  </div>
+                </div>`;
+              })
+              .join('')
+          )
+          .join('')}
+      </div>`
+    : '';
+
+  const openDecisions = (plan.decisions || []).filter((d) => d.status === 'open');
+  const decisionsHtml = openDecisions.length > 0
+    ? `<div class="plan-decisions">
+        ${openDecisions
+          .map((d) => {
+            const opts = Array.isArray(d.options) ? d.options : [];
+            const btns = opts
+              .map((o) => {
+                const isRec = d.recommended && d.recommended === o.key;
+                return `<button type="button" class="plan-decision-btn${isRec ? ' recommended' : ''}" data-plan-answer-q="${esc(plan.question_id)}" data-plan-answer-id="${esc(d.decision_id)}" data-plan-answer-key="${esc(o.key)}" title="${esc(o.text || o.label)}">${esc(o.label || o.key)}${isRec ? ' ★' : ''}</button>`;
+              })
+              .join('');
+            return `<div class="plan-decision-card" data-plan-decision="${esc(d.decision_id)}">
+              <div class="plan-decision-head">
+                <span class="plan-decision-badge">Decision Needed</span>
+                <span class="mono muted">${esc(d.decision_id)} · ${esc(d.node_id)}</span>
+              </div>
+              <div class="plan-decision-prompt">${esc(d.question_text)}</div>
+              <div class="plan-decision-actions">${btns}<span class="plan-decision-msg muted" data-plan-decision-msg="${esc(d.decision_id)}"></span></div>
+            </div>`;
+          })
+          .join('')}
+      </div>`
+    : '';
+
+  return `<div class="plan-tracker" data-plan-tracker="${esc(plan.question_id)}">
+    <div class="plan-tracker-head">
+      <div class="plan-tracker-title">
+        <strong>Experiment Plan</strong>
+        <span class="mini-chip">${esc(plan.playbook || 'custom')}</span>
+        <span class="muted">rev ${esc(String(plan.revision || 1))}</span>
+      </div>
+      <div class="plan-tracker-summary muted">${done}/${total} steps done (${pct}%)</div>
+    </div>
+    <div class="plan-stepper">${stepperHtml}</div>
+    ${targetsHtml}
+    ${decisionsHtml}
+  </div>`;
+}
+
 async function renderQuestionsView() {
   const container = document.getElementById('questions-list');
   const metaEl = document.getElementById('questions-meta');
@@ -1566,15 +1697,21 @@ async function renderQuestionsView() {
       }
     }
     await Promise.all(fetchJobs);
-    // The pooled logit lift of each shown question, computed by the ledger.
+    // The pooled logit lift and active experiment plan of each shown question.
     const liftByQ = {};
-    await Promise.all(
-      shownQuestions.map((q) =>
+    const planByQ = {};
+    await Promise.all([
+      ...shownQuestions.map((q) =>
         fetchQuestionPooledLift(q.question_id)
           .then((d) => { liftByQ[q.question_id] = d; })
           .catch(() => { liftByQ[q.question_id] = null; })
-      )
-    );
+      ),
+      ...shownQuestions.map((q) =>
+        fetchQuestionPlan(q.question_id)
+          .then((p) => { planByQ[q.question_id] = p; })
+          .catch(() => { planByQ[q.question_id] = null; })
+      ),
+    ]);
     const runCode = await loadRunCode();
 
     metaEl.innerHTML = state.qFocus
@@ -2097,6 +2234,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
 
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml, baselineChipHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
+          ${questionPlanTrackerHtml(planByQ[q.question_id])}
           ${questionBenchmarksHtml(benchChips)}
           ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations, { master: ladderMaster, rows: ladderRows })}
           <div class="table-scroll">
@@ -3955,7 +4093,7 @@ function connectSse() {
     scheduleActiveViewRefresh();
   };
 
-  for (const evType of ['run.started', 'run.outcomes', 'run.completed', 'run.updated', 'ledger.updated']) {
+  for (const evType of ['run.started', 'run.outcomes', 'run.completed', 'run.updated', 'ledger.updated', 'plan.updated', 'plan.target_reached', 'plan.alert', 'plan.decision_answered']) {
     es.addEventListener(evType, handleEvent(evType));
   }
 }
@@ -4457,6 +4595,33 @@ function bindEvents() {
 
   // View 1A: Questions tab clicks (fold/unfold question, open benchmark view, theory flyover, or inline benchmark drill-down)
   document.getElementById('questions-list')?.addEventListener('click', async (e) => {
+    const planAnsBtn = e.target.closest('[data-plan-answer-key]');
+    if (planAnsBtn) {
+      e.stopPropagation();
+      const qid = planAnsBtn.dataset.planAnswerQ;
+      const did = planAnsBtn.dataset.planAnswerId;
+      const key = planAnsBtn.dataset.planAnswerKey;
+      const msgEl = document.querySelector(`[data-plan-decision-msg="${CSS.escape(did)}"]`);
+      planAnsBtn.disabled = true;
+      try {
+        const resp = await fetch(`/api/v1/questions/${encodeURIComponent(qid)}/plan/decisions/${encodeURIComponent(did)}/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answer_key: key, answer_note: 'Approved in UI' }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          if (msgEl) msgEl.textContent = (err && err.error && err.error.message) || `Sign in as owner (HTTP ${resp.status})`;
+          planAnsBtn.disabled = false;
+          return;
+        }
+        await renderQuestionsView();
+      } catch {
+        if (msgEl) msgEl.textContent = 'Request failed';
+        planAnsBtn.disabled = false;
+      }
+      return;
+    }
     const copyLink = e.target.closest('[data-copy-question-link]');
     if (copyLink) {
       e.stopPropagation();
