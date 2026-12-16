@@ -11,11 +11,12 @@
 //!   [0.005, 0.995]); its variance is varT/nT + varC/nC with each sample variance floored at 0.04, and a single
 //!   treatment run borrowing the control variance.
 //! - **Pooling**: DerSimonian-Laird random effects over the studies (w_j = 1 / (v_j + tau²)), CI90 = delta ± 1.6449·se,
-//!   I² from Cochran's Q. Verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE from the CI, or NEEDS_RUNS when no study has
-//!   two treatment runs.
-//! - **Lead ordering**: the pooled lift (a theory with no powered study 500 below any powered one, a theory with no
-//!   study last), then the midpoint of the treatment score range, then the question's theory order. The lead is the
-//!   first theory with a pooled lift.
+//!   I² from Cochran's Q. Verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE from the CI, or NEEDS_RUNS when any active
+//!   benchmark linked to the question lacks a powered study (n >= 2 treatment runs).
+//! - **Lead ordering**: full-coverage powered theories first by pooled lift, then partial-coverage powered theories
+//!   (-250 + delta), then unpowered theories (-500 + delta), then theories with no study (-999); ties break by the
+//!   midpoint of the treatment score range, then the question's theory order. The lead is the first theory with a
+//!   pooled lift.
 //!
 //! Benchmarks are taken hardest first (lowest control median over the models), then by id; the models of a benchmark
 //! are every model with runs on it, sorted. That order only decides the summation order and the order of the studies.
@@ -162,11 +163,20 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
     let mut order: Vec<(f64, &BenchInput)> = benches.iter().map(|b| (hardest_control(b), b)).collect();
     order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal).then_with(|| a.1.benchmark_id.cmp(&b.1.benchmark_id)));
 
+    let active_benchmarks_total: usize = benches
+        .iter()
+        .filter(|b| b.active && b.is_log_gap)
+        .map(|b| b.benchmark_id.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+
     struct Row {
         tid: String,
         studies: Vec<Study>,
         pooled: Option<Pooled>,
         powered: bool,
+        active_benchmarks_covered: usize,
+        full_coverage: bool,
         sort_score: f64,
         agg: Option<(f64, f64)>,
         mid: f64,
@@ -194,13 +204,21 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
             }
             let mut pooled = meta_pool(&studies);
             let powered = studies.iter().any(|s| s.n >= 2);
+            let active_benchmarks_covered: usize = studies
+                .iter()
+                .filter(|s| s.n >= 2)
+                .map(|s| s.benchmark_id.as_str())
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            let full_coverage = active_benchmarks_total > 0 && active_benchmarks_covered >= active_benchmarks_total;
             if let Some(p) = pooled.as_mut()
-                && !powered
+                && (!powered || !full_coverage)
             {
                 p.verdict = "NEEDS_RUNS";
             }
             let sort_score = match &pooled {
-                Some(p) if powered => p.delta,
+                Some(p) if full_coverage && powered => p.delta,
+                Some(p) if powered => -250.0 + p.delta,
                 Some(p) => -500.0 + p.delta,
                 None => -999.0,
             };
@@ -208,7 +226,7 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
                 (mins.iter().copied().fold(f64::INFINITY, f64::min), maxs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
             });
             let mid = agg.map_or(-1.0, |(lo, hi)| 0.5 * (lo + hi));
-            Row { tid: tid.clone(), studies, pooled, powered, sort_score, agg, mid }
+            Row { tid: tid.clone(), studies, pooled, powered, active_benchmarks_covered, full_coverage, sort_score, agg, mid }
         })
         .collect();
     // Stable, like Array.prototype.sort: ties keep the question's theory order.
@@ -239,6 +257,11 @@ pub fn pool_question(benches: &[BenchInput], theory_ids: &[String]) -> Value {
                     "k": p.k, "delta": p.delta, "se": p.se, "ci90": p.ci90, "tau2": p.tau2, "i2_pct": p.i2_pct, "verdict": p.verdict,
                 })),
                 "has_powered_study": r.powered,
+                "coverage": {
+                    "covered": r.active_benchmarks_covered,
+                    "total": active_benchmarks_total,
+                    "full": r.full_coverage,
+                },
                 "sort_score": r.sort_score,
                 "treatment_min": r.agg.map(|a| a.0),
                 "treatment_max": r.agg.map(|a| a.1),
@@ -591,7 +614,7 @@ impl LedgerService {
         out["baseline_model"] = json!(baseline_model);
         if used_fallback_scorers.is_empty() {
             out["scorer_id"] = json!(LIFT_SCORER);
-            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active log_gap_score benchmarks; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when any active benchmark lacks a powered study (n >= 2 treatment runs).");
         } else {
             let sid = if used_fallback_scorers.len() == 1 {
                 used_fallback_scorers[0].as_str()
@@ -599,7 +622,7 @@ impl LedgerService {
                 "official_progress"
             };
             out["scorer_id"] = json!(sid);
-            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active benchmarks normalized to [0, 1] progress via each official scorer's floor/ceiling bounds; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when no study has 2 treatment runs.");
+            out["method"] = json!("DerSimonian-Laird random-effects pooled logit lift vs same-model CONTROL over (benchmark x model) studies on active benchmarks normalized to [0, 1] progress via each official scorer's floor/ceiling bounds; CI90 = delta +/- 1.6449 se; I2 from Cochran's Q; NEEDS_RUNS when any active benchmark lacks a powered study (n >= 2 treatment runs).");
         }
         Ok(out)
     }
@@ -637,5 +660,78 @@ mod tests {
         let per = c["per_benchmark"].as_array().unwrap();
         let inv_row = per.iter().find(|x| x["benchmark_id"] == "bm-inv").unwrap();
         assert_eq!(inv_row["status"], "inverted");
+    }
+
+    fn bench_with(id: &str, ctrl: &[f64], treatments: &[(&str, &[f64])]) -> BenchInput {
+        let rankings: Vec<Value> = treatments
+            .iter()
+            .map(|(tid, vals)| json!({"theory_id": tid, "treatment_values": vals}))
+            .collect();
+        BenchInput {
+            benchmark_id: id.to_string(),
+            is_log_gap: true,
+            active: true,
+            rankings: vec![(
+                "m1".to_string(),
+                Some(json!({
+                    "control_n": ctrl.len(),
+                    "control_values": ctrl,
+                    "rankings": rankings,
+                })),
+            )],
+        }
+    }
+
+    #[test]
+    fn pool_question_enforces_full_active_benchmark_coverage() {
+        // 2 active benchmarks:
+        // - TH-A has n>=2 solid gain on BOTH benchmarks (full_coverage = true, SIGNIFICANT_GAIN)
+        // - TH-B has n>=2 MUCH larger gain on ONLY 1 benchmark (full_coverage = false, NEEDS_RUNS, ranks BELOW TH-A)
+        // - TH-C has 0 runs (full_coverage = false, pooled = null, ranks last)
+        let b1 = bench_with(
+            "bm-1",
+            &[0.2, 0.22, 0.25],
+            &[("TH-A", &[0.55, 0.60, 0.58]), ("TH-B", &[0.92, 0.95, 0.94])],
+        );
+        let b2 = bench_with(
+            "bm-2",
+            &[0.3, 0.32, 0.35],
+            &[("TH-A", &[0.65, 0.70, 0.68])],
+        );
+        let out = pool_question(
+            &[b1, b2],
+            &["TH-B".to_string(), "TH-C".to_string(), "TH-A".to_string()],
+        );
+        assert_eq!(out["lead"], "TH-A", "full-coverage theory leads over larger partial-coverage gain: {out}");
+        let theories = out["theories"].as_array().unwrap();
+        let order: Vec<&str> = theories.iter().map(|t| t["theory_id"].as_str().unwrap()).collect();
+        assert_eq!(order, vec!["TH-A", "TH-B", "TH-C"], "{out}");
+
+        let a = &theories[0];
+        assert_eq!(a["coverage"], json!({"covered": 2, "total": 2, "full": true}));
+        assert_eq!(a["pooled"]["verdict"], "SIGNIFICANT_GAIN");
+        assert!(a["sort_score"].as_f64().unwrap() > 0.0);
+
+        let b = &theories[1];
+        assert_eq!(b["coverage"], json!({"covered": 1, "total": 2, "full": false}));
+        assert_eq!(b["pooled"]["verdict"], "NEEDS_RUNS");
+        assert!(b["pooled"]["delta"].as_f64().unwrap() > a["pooled"]["delta"].as_f64().unwrap(), "TH-B has larger single-benchmark delta");
+        assert!(b["sort_score"].as_f64().unwrap() < -200.0 && b["sort_score"].as_f64().unwrap() > -300.0, "partial-coverage band: {b}");
+
+        let c = &theories[2];
+        assert_eq!(c["coverage"], json!({"covered": 0, "total": 2, "full": false}));
+        assert!(c["pooled"].is_null());
+        assert_eq!(c["sort_score"], -999.0);
+    }
+
+    #[test]
+    fn pool_question_single_active_benchmark_full_coverage() {
+        let b1 = bench_with("bm-only", &[0.2, 0.25, 0.22], &[("TH-1", &[0.7, 0.75, 0.72])]);
+        let out = pool_question(&[b1], &["TH-1".to_string()]);
+        assert_eq!(out["lead"], "TH-1");
+        let t = &out["theories"][0];
+        assert_eq!(t["coverage"], json!({"covered": 1, "total": 1, "full": true}));
+        assert_eq!(t["pooled"]["verdict"], "SIGNIFICANT_GAIN");
+        assert!(t["sort_score"].as_f64().unwrap() > 0.0);
     }
 }
