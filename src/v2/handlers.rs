@@ -45,6 +45,30 @@ pub struct QuestionOf<T> {
     #[serde(flatten)]
     pub req: T,
 }
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanNodeOf<T> {
+    pub question_id: String,
+    pub node_id: String,
+    #[serde(flatten)]
+    pub req: T,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanDecisionOf<T> {
+    pub question_id: String,
+    pub decision_id: String,
+    #[serde(flatten)]
+    pub req: T,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ReadPlanIn {
+    pub question_id: String,
+    /// Optional wave filter (e.g. `q5w2`).
+    pub wave: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct QuestionIdIn {
+    pub question_id: String,
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Empty {}
@@ -667,6 +691,77 @@ fn runner_theory_log_refusal(minter: &str, theory_id: &str) -> AppError {
 async_handler!(GetTheoryResults, "get_theory_results", "Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model).", OK, TheoryModelIn,
     |s, i| s.get_theory_results(&i.theory_id, i.model.as_deref(), i.question_id.as_deref()));
 
+// ---- experiment planner ----
+
+fn runner_plan_refusal(tool: &str, minter: &str, question_id: &str) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
+        format!(
+            "{tool} is refused for an API token on question {question_id}: a runner token may mutate experiment plans \
+             only on a question its minter ({minter}) owns; call {tool} signed in as the user instead."
+        ),
+    )
+    .with_details(json!({"tool": tool, "question_id": question_id, "minter": minter}))
+    .with_http_status(StatusCode::FORBIDDEN)
+}
+
+macro_rules! plan_owned_handler {
+    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident| $body:expr) => {
+        pub struct $name(pub Shared);
+        impl Handler for $name {
+            type Input = $input;
+            type Output = Value;
+            const NAME: &'static str = $tool;
+            const DESCRIPTION: &'static str = $desc;
+            const SESSION: SessionUse = SessionUse::None;
+            const REST_SUCCESS_STATUS: StatusCode = StatusCode::$status;
+            const REQUIRES_AUTH: bool = true;
+            fn rest_status(&self, out: &Value) -> StatusCode {
+                if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::$status }
+            }
+            async fn call(&self, ctx: &RequestContext, $i: $input) -> AppResult<Value> {
+                let $s = self.0.svc()?;
+                let p = ctx.principal();
+                let caller = p.authenticated.then(|| p.subject.clone());
+                let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+                let named = signed_in_name(ctx);
+                let r = tokio::task::spawn_blocking(move || -> Result<crate::models::LedgerResult<Value>, AppError> {
+                    remember_caller(&$s, named);
+                    if let Some(minter) = &token_minter {
+                        let qid = crate::db::normalize_id_case($i.question_id.trim(), "Q");
+                        let owner = $s.db.question_owner(&qid).map_err(AppError::internal)?.flatten();
+                        if owner.as_deref() != Some(minter.as_str()) {
+                            return Err(runner_plan_refusal($tool, minter, &qid));
+                        }
+                    }
+                    let $c = caller.as_deref();
+                    Ok($body)
+                })
+                .await
+                .map_err(AppError::internal)??;
+                lift(r)
+            }
+        }
+    };
+}
+
+sync_handler!(ReadExperimentPlan, "read_experiment_plan", "Read a question's experiment plan DAG reconciled live against runs and validity gates. Optional wave filter.", OK, ReadPlanIn,
+    |s, i| s.read_experiment_plan(&i.question_id, i.wave.as_deref()));
+sync_handler!(NextExperimentSteps, "next_experiment_steps", "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, and open blocking decisions.", OK, QuestionIdIn,
+    |s, i| s.next_experiment_steps(&i.question_id));
+plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::CreatePlanReq>,
+    |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
+plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
+    |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
+plan_owned_handler!(CompleteExperimentStep, "complete_experiment_step", "Mark an experiment plan step done with an outcome_note. Checks live run targets and smoke/canary/calibration/verdict guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
+    |s, c, i| s.complete_experiment_step(&i.question_id, &i.node_id, i.req, c));
+plan_owned_handler!(AmendExperimentPlan, "amend_experiment_plan", "Amend an active experiment plan: append a new wave sub-playbook or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions.", OK, QuestionOf<crate::planner::AmendPlanReq>,
+    |s, c, i| s.amend_experiment_plan(&i.question_id, i.req, c));
+plan_owned_handler!(RaisePlanDecision, "raise_plan_decision", "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::RaiseDecisionReq>,
+    |s, c, i| s.raise_plan_decision(&i.question_id, i.req, c));
+sync_handler!(write AnswerPlanDecision, "answer_plan_decision", "Question owner (JWT session only, not runner tokens): answer an open plan decision checkpoint, unblocking the node and emitting plan.decision_answered.", OK, PlanDecisionOf<crate::planner::AnswerDecisionReq>,
+    |s, c, i| s.answer_plan_decision(&i.question_id, &i.decision_id, i.req, c));
+
 // ---- skills ----
 
 pub struct GetSkill;
@@ -759,6 +854,15 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
         .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
         .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")
+        // experiment planner
+        .both(CreateExperimentPlan(s()), Method::POST, "/api/v1/questions/{question_id}/plan")
+        .both(ReadExperimentPlan(s()), Method::GET, "/api/v1/questions/{question_id}/plan")
+        .both(NextExperimentSteps(s()), Method::GET, "/api/v1/questions/{question_id}/plan/next")
+        .both(UpdateExperimentStep(s()), Method::PATCH, "/api/v1/questions/{question_id}/plan/nodes/{node_id}")
+        .both(CompleteExperimentStep(s()), Method::POST, "/api/v1/questions/{question_id}/plan/nodes/{node_id}/complete")
+        .both(AmendExperimentPlan(s()), Method::POST, "/api/v1/questions/{question_id}/plan/amend")
+        .both(RaisePlanDecision(s()), Method::POST, "/api/v1/questions/{question_id}/plan/decisions")
+        .both(AnswerPlanDecision(s()), Method::POST, "/api/v1/questions/{question_id}/plan/decisions/{decision_id}/answer")
         .both(ListTheories(s()), Method::GET, "/api/v1/theories")
         .rest(CreateTheory(s()), Method::POST, "/api/v1/theories")
         .both(SubmitTheory(s()), Method::POST, "/api/v1/theories/submit")
@@ -820,7 +924,17 @@ pub const RUNNER_WRITES: &[&str] =
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the
 /// target (`RecordGate` / `RescoreRun`: the benchmark or a question linking it; `AttachTheoryLog`: the theory's
 /// submitter or an owner of a question owning/linking it; `SubmitTheory`: the target question).
-pub const RUNNER_OWNED_WRITES: &[&str] = &["record_gate", "rescore_run", "attach_theory_log", "submit_theory"];
+pub const RUNNER_OWNED_WRITES: &[&str] = &[
+    "record_gate",
+    "rescore_run",
+    "attach_theory_log",
+    "submit_theory",
+    "create_experiment_plan",
+    "update_experiment_step",
+    "complete_experiment_step",
+    "amend_experiment_plan",
+    "raise_plan_decision",
+];
 
 /// The framework's token management writes (`auth.api_tokens`); the framework itself refuses them for a token caller.
 pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];

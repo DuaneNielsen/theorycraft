@@ -33,12 +33,12 @@ async fn marketplace_catalog_archives_bundle_and_get_skill() {
     assert_eq!(plugins.len(), 1, "expected 1 plugin: {cat}");
     let tc = &plugins[0];
     assert_eq!(tc["name"], "theorycraft");
-    assert_eq!(tc["version"], "0.2.0");
+    assert_eq!(tc["version"], "0.3.0");
     assert_eq!(tc["warnings"], json!([]), "unexpected warnings: {tc}");
-    assert_eq!(tc["archive"], "/marketplace/archives/theorycraft/0.2.0.zip");
-    assert_eq!(tc["download"], "/marketplace/plugins/theorycraft/0.2.0");
+    assert_eq!(tc["archive"], "/marketplace/archives/theorycraft/0.3.0.zip");
+    assert_eq!(tc["download"], "/marketplace/plugins/theorycraft/0.3.0");
 
-    for path in ["/marketplace/plugins/theorycraft/0.2.0", "/marketplace/archives/theorycraft/0.2.0.zip", "/marketplace/bundle.zip"] {
+    for path in ["/marketplace/plugins/theorycraft/0.3.0", "/marketplace/archives/theorycraft/0.3.0.zip", "/marketplace/bundle.zip"] {
         let resp = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(resp.status(), 200, "GET {path}");
         assert_eq!(resp.headers().get("content-type").and_then(|v| v.to_str().ok()), Some("application/zip"));
@@ -85,7 +85,7 @@ async fn marketplace_native_catalogs_with_public_origin() {
         assert_eq!(resp.status(), 200, "GET {path}");
         let body: Value = resp.json().await.unwrap();
         let raw = serde_json::to_string(&body).unwrap();
-        assert!(raw.contains("https://theorycraft.gigamind.io/marketplace/archives/theorycraft/0.2.0.zip"), "{path} missing archive url: {raw}");
+        assert!(raw.contains("https://theorycraft.gigamind.io/marketplace/archives/theorycraft/0.3.0.zip"), "{path} missing archive url: {raw}");
         assert!(raw.contains("theorycraft"), "{path} missing theorycraft: {raw}");
     }
 }

@@ -6,6 +6,7 @@ pub mod github;
 pub mod inference;
 pub mod models;
 pub mod parity;
+pub mod planner;
 pub mod pooled_lift;
 mod question_answer;
 mod saturation;

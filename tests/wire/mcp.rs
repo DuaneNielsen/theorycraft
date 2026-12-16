@@ -64,6 +64,17 @@ async fn tools_list_names_and_schemas() {
     want.push("set_inference_engine");
     // read-only token usage analytics
     want.push("get_token_usage");
+    // native per-question experiment planner
+    want.extend([
+        "create_experiment_plan",
+        "read_experiment_plan",
+        "next_experiment_steps",
+        "update_experiment_step",
+        "complete_experiment_step",
+        "amend_experiment_plan",
+        "raise_plan_decision",
+        "answer_plan_decision",
+    ]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {

@@ -59,6 +59,7 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/questions", "create_question"),
     ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
     ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
+    ("POST", "/api/v1/questions/Q1/plan/decisions/D1/answer", "answer_plan_decision"),
     ("POST", "/api/v1/theories", "create_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
 ];
@@ -79,6 +80,7 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("create_question", json!({"question_id": "Q9", "title": "By token"})),
         ("set_question_links", json!({"question_id": "Q1", "benchmark_ids": ["bm"]})),
         ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
+        ("answer_plan_decision", json!({"question_id": "Q1", "decision_id": "D1", "answer_key": "approve"})),
         ("set_theory_benchmarks", json!({"theory_id": "TH-1", "benchmark_ids": ["bm"]})),
     ]
 }
@@ -345,8 +347,8 @@ async fn the_runner_token_policy_classifies_every_registered_route() {
     let mut refused = Vec::new();
     for h in handlers.as_array().unwrap() {
         let (Some(name), Some(m), Some(p)) = (h["name"].as_str(), h["rest"]["method"].as_str(), h["rest"]["path"].as_str()) else { continue };
-        if name == "revoke_api_token" {
-            continue; // checked with a real id below (an unknown id is still refused first)
+        if name == "revoke_api_token" || emcp_ledger::v2::handlers::RUNNER_OWNED_WRITES.contains(&name) {
+            continue; // checked with real owned/unowned targets in dedicated tests
         }
         let path = p.replace('{', "").replace('}', "");
         let mut req = http.request(m.parse().unwrap(), format!("{base}{path}")).bearer_auth(&w.token);

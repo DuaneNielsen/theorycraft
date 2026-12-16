@@ -71,6 +71,12 @@ name = "v2_marketplace"
 path = "tests/v2_marketplace.rs"
 test = false
 
+# Native per-question experiment planner over REST, MCP, SSE, and multi-user auth; one process per test.
+[[test]]
+name = "v2_planner"
+path = "tests/v2_planner.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]

@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 12] = [
+pub static MIGRATIONS: [Migration; 13] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -63,7 +63,101 @@ pub static MIGRATIONS: [Migration; 12] = [
     Migration::new(10, "backfill_log_gap_score_all", backfill_log_gap_score),
     Migration::new(11, "backfill_question_baseline_model", backfill_question_baseline_model),
     Migration::new(12, "backfill_owner_question_links", backfill_owner_question_links),
+    Migration::new(13, "experiment_planner_tables", experiment_planner_tables),
 ];
+
+/// Migration 13: per-question experiment planner & tracker tables (experiment_plans, plan_nodes,
+/// plan_edges, plan_run_targets, plan_decisions). Portable SQLite + PostgreSQL DDL.
+fn experiment_planner_tables(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS experiment_plans (
+            question_id TEXT PRIMARY KEY,
+            playbook TEXT NOT NULL,
+            status TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS plan_nodes (
+            node_id TEXT PRIMARY KEY,
+            question_id TEXT NOT NULL,
+            wave TEXT,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            instructions TEXT,
+            status TEXT NOT NULL,
+            spec_json TEXT NOT NULL,
+            outcome_note TEXT,
+            completed_by TEXT,
+            completed_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_plan_nodes_question ON plan_nodes(question_id)",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS plan_edges (
+            question_id TEXT NOT NULL,
+            from_node_id TEXT NOT NULL,
+            to_node_id TEXT NOT NULL,
+            edge_kind TEXT NOT NULL,
+            PRIMARY KEY (question_id, from_node_id, to_node_id)
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS plan_run_targets (
+            target_id TEXT PRIMARY KEY,
+            node_id TEXT NOT NULL,
+            benchmark_id TEXT NOT NULL,
+            benchmark_rev TEXT,
+            model TEXT NOT NULL,
+            arm TEXT NOT NULL,
+            theory_id TEXT,
+            stage TEXT NOT NULL,
+            instrument TEXT,
+            task_subset TEXT,
+            target_n INTEGER NOT NULL,
+            requires_smoke_gate INTEGER NOT NULL DEFAULT 1,
+            requires_canary_gate INTEGER NOT NULL DEFAULT 0
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_plan_run_targets_node ON plan_run_targets(node_id)",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS plan_decisions (
+            decision_id TEXT PRIMARY KEY,
+            question_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            question_text TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            recommended TEXT,
+            status TEXT NOT NULL,
+            answer_key TEXT,
+            answer_note TEXT,
+            answered_by TEXT,
+            answered_at TEXT,
+            created_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_plan_decisions_question ON plan_decisions(question_id)",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 12: ensure every theory with a valid `owner_question_id` has its corresponding
 /// `(owner_question_id, theory_id)` link in `question_theories` (fixes theories created via
@@ -814,6 +908,10 @@ pub struct LedgerDb {
 }
 
 impl LedgerDb {
+    pub(crate) fn raw_db(&self) -> &Db {
+        &self.db
+    }
+
     /// Opens (creating it if needed) a SQLite ledger file outside the framework: tests and tools such as parity-check's copies.
     pub fn open<P: AsRef<Path>>(path: P) -> LedgerResult<Self> {
         Self::from_db(Db::open_sqlite(path.as_ref(), BUSY_TIMEOUT)?)
@@ -2885,7 +2983,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
