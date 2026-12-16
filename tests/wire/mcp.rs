@@ -76,7 +76,7 @@ async fn tools_list_names_and_schemas() {
     // submitting-runs is the standard for citing a run's code
     assert_eq!(
         skill["inputSchema"]["properties"]["name"]["enum"],
-        json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs"])
+        json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration"])
     );
 }
 
@@ -86,10 +86,12 @@ async fn resources_list_and_read_skills() {
     let l = env.rpc("resources/list", json!({})).await;
     let res = l["result"]["resources"].as_array().unwrap();
     let uris: Vec<&str> = res.iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris[..4], [
+    assert_eq!(uris[..6], [
+        "skill://benchmark-calibration/SKILL.md",
         "skill://build-scorer/SKILL.md",
         "skill://configure-benchmark/SKILL.md",
         "skill://integrate-runner/SKILL.md",
+        "skill://question/SKILL.md",
         "skill://submitting-runs/SKILL.md",
     ]);
     assert_eq!(res[0]["mimeType"], "text/markdown");
@@ -118,14 +120,16 @@ async fn resources_openapi_catalog() {
         assert_eq!(
             uris,
             [
+                "skill://benchmark-calibration/SKILL.md",
                 "skill://build-scorer/SKILL.md",
                 "skill://configure-benchmark/SKILL.md",
                 "skill://integrate-runner/SKILL.md",
+                "skill://question/SKILL.md",
                 "skill://submitting-runs/SKILL.md",
                 "emcp://openapi"
             ]
         );
-        assert_eq!(res[4]["mimeType"], "application/json");
+        assert_eq!(res[6]["mimeType"], "application/json");
 
         // the openapi catalog lists every REST endpoint
         let r = env.rpc("resources/read", json!({"uri": "emcp://openapi"})).await;

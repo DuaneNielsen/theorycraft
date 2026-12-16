@@ -4821,7 +4821,7 @@ const CONNECT_HARNESSES = [
   {
     id: 'antigravity', label: 'Antigravity',
     plugin: (origin) => [
-      'curl -fsSL -o /tmp/theorycraft.zip ' + origin + '/marketplace/archives/theorycraft/0.1.0.zip && agy plugin install /tmp/theorycraft.zip && rm -f /tmp/theorycraft.zip',
+      'curl -fsSL -o /tmp/theorycraft.zip ' + origin + '/marketplace/archives/theorycraft/0.2.0.zip && agy plugin install /tmp/theorycraft.zip && rm -f /tmp/theorycraft.zip',
     ],
     add: (url) => 'agy mcp add --type http theorycraft ' + url,
     signIn: 'Ask me to open /mcp in Antigravity and choose Authenticate for theorycraft (in the app: Customizations → Installed → Authenticate).',
