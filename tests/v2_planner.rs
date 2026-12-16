@@ -355,3 +355,156 @@ async fn planner_auth_runner_token_and_jwt_only_decision_answer() {
     assert_eq!(body["status"], "answered");
     assert_eq!(body["answered_by"], "alice");
 }
+
+#[tokio::test]
+async fn planner_retrospective_calibration_and_subjects_tbd_framing() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+
+    // Create Q6 with NO linked benchmarks and NO configure_question.
+    let r = http
+        .post(format!("{}/api/v1/questions", s.base_url))
+        .json(&json!({
+            "question_id": "Q6",
+            "title": "Q6 Retrospective Calibration",
+            "question": "Can we frame with subjects_tbd and calibrate retrospectively?"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+
+    // 1. Create plan with subjects_tbd=true, no benchmarks, no model (non-retrospective CALIB initially).
+    let (st, body) = mcp_call(
+        &s,
+        "create_experiment_plan",
+        json!({
+            "question_id": "Q6",
+            "playbook": "standard-research-loop-v1",
+            "wave": "q6w1",
+            "subjects_tbd": true
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "create_experiment_plan: {body}");
+    let plan = mcp_result_json(&body);
+    let nodes = plan["nodes"].as_array().unwrap();
+    let frame = nodes.iter().find(|n| n["node_id"] == "Q6-FRAME").unwrap();
+    let calib = nodes.iter().find(|n| n["node_id"] == "Q6-CALIB").unwrap();
+    assert_eq!(frame["kind"], "frame");
+    assert_eq!(frame["spec"]["subjects_tbd"], true);
+    assert!(frame["spec"]["baseline_model"].is_null());
+    assert_eq!(frame["ready"], true);
+    assert_eq!(frame["ready_to_complete"], true);
+
+    // Vacuous truth fix: Q6-CALIB has 0 run_targets and pending upstream -> ready=false, ready_to_complete=false.
+    assert_eq!(calib["run_targets"].as_array().unwrap().len(), 0);
+    assert_eq!(calib["ready"], false);
+    assert_eq!(calib["ready_to_complete"], false);
+
+    // 2. Complete Q6-FRAME with subjects_tbd=true and baseline_model: null without configure_question/links.
+    let (st, body) = mcp_call(
+        &s,
+        "complete_experiment_step",
+        json!({
+            "question_id": "Q6",
+            "node_id": "Q6-FRAME",
+            "outcome_note": "Framed Q6 with subjects_tbd=true; subjects will be selected after retrospective calibration"
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let res = mcp_result_json(&body);
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["ready_nodes"], json!(["Q6-CALIB"]));
+
+    // 3. After FRAME is done, non-retrospective Q6-CALIB with 0 targets still has ready_to_complete=false and refuses completion.
+    let (st, body) = mcp_call(&s, "read_experiment_plan", json!({"question_id": "Q6"}), None).await;
+    assert_eq!(st, 200);
+    let plan = mcp_result_json(&body);
+    let calib = plan["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q6-CALIB").unwrap();
+    assert_eq!(calib["ready"], true);
+    assert_eq!(calib["ready_to_complete"], false);
+
+    let (st, body) = mcp_call(
+        &s,
+        "complete_experiment_step",
+        json!({
+            "question_id": "Q6",
+            "node_id": "Q6-CALIB",
+            "outcome_note": "premature completion without targets or retrospective=true"
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let refused = mcp_result_json(&body);
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["code"], "guardrail_failed");
+
+    // 4. Mark Q6-CALIB retrospective with source_benchmarks via update_experiment_step.
+    let (st, body) = mcp_call(
+        &s,
+        "update_experiment_step",
+        json!({
+            "question_id": "Q6",
+            "node_id": "Q6-CALIB",
+            "spec": {
+                "retrospective": true,
+                "source_benchmarks": ["fcs-207"],
+                "source_run_ids": ["RUN-FCS-207-CTRL-1"]
+            }
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let updated = mcp_result_json(&body);
+    assert_eq!(updated["spec"]["retrospective"], true);
+    assert_eq!(updated["spec"]["source_benchmarks"], json!(["fcs-207"]));
+    assert_eq!(updated["spec"]["source_run_ids"], json!(["RUN-FCS-207-CTRL-1"]));
+    assert_eq!(updated["ready"], true);
+    assert_eq!(updated["ready_to_complete"], true);
+
+    // 5. Complete Q6-CALIB cleanly with retrospective calibration evidence.
+    let (st, body) = mcp_call(
+        &s,
+        "complete_experiment_step",
+        json!({
+            "question_id": "Q6",
+            "node_id": "Q6-CALIB",
+            "outcome_note": "Retrospective calibration from fcs-207 (median 48%, cluster_bootstrap)"
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let done = mcp_result_json(&body);
+    assert_eq!(done["ok"], true);
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["ready_nodes"], json!(["Q6W1-LIT"]));
+
+    // 6. Also verify create_experiment_plan with retrospective_calibration=true & source_benchmarks over REST.
+    let r = http
+        .post(format!("{}/api/v1/questions/Q6/plan", s.base_url))
+        .json(&json!({
+            "playbook": "calibration-only",
+            "replace": true,
+            "subjects_tbd": true,
+            "retrospective_calibration": true,
+            "source_benchmarks": ["fcs-207"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let replaced: Value = r.json().await.unwrap();
+    let calib = replaced["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q6-CALIB").unwrap();
+    assert_eq!(calib["spec"]["retrospective"], true);
+    assert_eq!(calib["spec"]["source_benchmarks"], json!(["fcs-207"]));
+    // Upstream Q6-FRAME is still pending -> ready_to_complete must be false until FRAME completes.
+    assert_eq!(calib["ready"], false);
+    assert_eq!(calib["ready_to_complete"], false);
+}

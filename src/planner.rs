@@ -20,6 +20,7 @@ use crate::models::{GateRecord, LedgerError, LedgerResult};
 
 pub const VALID_PLAYBOOKS: &[&str] = &["standard-research-loop-v1", "calibration-only", "wave-only", "custom"];
 pub const VALID_NODE_KINDS: &[&str] = &[
+    "frame",
     "lit_discovery",
     "theory_gen",
     "calibration",
@@ -35,6 +36,41 @@ pub const VALID_NODE_KINDS: &[&str] = &[
     "custom",
 ];
 pub const VALID_NODE_STATUSES: &[&str] = &["pending", "in_progress", "blocked", "done", "skipped", "failed"];
+
+fn is_run_bearing_kind(kind: &str) -> bool {
+    matches!(kind, "calibration" | "scored_wave" | "smoke")
+}
+
+fn is_retrospective_calibration(kind: &str, spec: &Value) -> bool {
+    kind == "calibration" && spec.get("retrospective").and_then(Value::as_bool) == Some(true)
+}
+
+fn validate_node_spec(spec: &Value) -> LedgerResult<()> {
+    let Some(obj) = spec.as_object() else {
+        return Ok(());
+    };
+    if let Some(v) = obj.get("retrospective") {
+        if !v.is_null() && !v.is_boolean() {
+            return Err(LedgerError::BadRequest("spec.retrospective must be a boolean".into()));
+        }
+    }
+    if let Some(v) = obj.get("subjects_tbd") {
+        if !v.is_null() && !v.is_boolean() {
+            return Err(LedgerError::BadRequest("spec.subjects_tbd must be a boolean".into()));
+        }
+    }
+    for field in ["source_benchmarks", "source_run_ids"] {
+        if let Some(v) = obj.get(field) {
+            if !v.is_null() {
+                let ok = v.as_array().is_some_and(|arr| arr.iter().all(Value::is_string));
+                if !ok {
+                    return Err(LedgerError::BadRequest(format!("spec.{field} must be an array of strings")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -137,6 +173,18 @@ pub struct CreatePlanReq {
     /// Optional task subset (default `all`).
     #[serde(default)]
     pub task_subset: Option<String>,
+    /// Mark the built-in calibration node as retrospective (uses prior runs/benchmarks instead of scheduling new CONTROL run targets).
+    #[serde(default)]
+    pub retrospective_calibration: bool,
+    /// Optional source benchmark IDs for retrospective calibration (stored on the calibration node's `spec.source_benchmarks`).
+    #[serde(default)]
+    pub source_benchmarks: Vec<String>,
+    /// Optional source run IDs for retrospective calibration (stored on the calibration node's `spec.source_run_ids`).
+    #[serde(default)]
+    pub source_run_ids: Vec<String>,
+    /// Mark the built-in framing node with `subjects_tbd: true` (allows `baseline_model: null` and no linked benchmarks yet).
+    #[serde(default)]
+    pub subjects_tbd: bool,
     /// Custom nodes (used when `playbook == "custom"` or to append extra nodes).
     #[serde(default)]
     pub nodes: Vec<PlanNodeInput>,
@@ -515,41 +563,70 @@ fn build_playbook_graph(
     if req.playbook == "standard-research-loop-v1" || req.playbook == "calibration-only" {
         let frame_id = format!("{qid}-FRAME");
         let calib_id = format!("{qid}-CALIB");
+        let mut frame_spec = serde_json::Map::new();
+        frame_spec.insert("baseline_model".into(), json!(model));
+        if req.subjects_tbd {
+            frame_spec.insert("subjects_tbd".into(), json!(true));
+        }
+        let frame_instructions = if req.subjects_tbd {
+            "Document framing scope with subjects_tbd=true (baseline_model and linked benchmarks may remain null/empty until calibration selects subjects)."
+        } else {
+            "Confirm one explicit baseline_model on the question and link target benchmarks. Model changes are competing theories, never mixed into CONTROL."
+        };
         nodes.push(PlanNodeInput {
             node_id: frame_id.clone(),
             wave: None,
-            kind: "custom".into(),
+            kind: "frame".into(),
             title: format!("{qid}: Question framing & baseline model"),
-            instructions: Some("Confirm one explicit baseline_model on the question and link target benchmarks. Model changes are competing theories, never mixed into CONTROL.".into()),
-            spec: Some(json!({"baseline_model": model})),
+            instructions: Some(frame_instructions.into()),
+            spec: Some(Value::Object(frame_spec)),
         });
+        let mut calib_spec = serde_json::Map::new();
+        calib_spec.insert("control_band".into(), json!([0.20, 0.75]));
+        calib_spec.insert("calibration_n".into(), json!(req.calibration_n));
+        if req.retrospective_calibration {
+            calib_spec.insert("retrospective".into(), json!(true));
+            if !req.source_benchmarks.is_empty() {
+                calib_spec.insert("source_benchmarks".into(), json!(req.source_benchmarks));
+            }
+            if !req.source_run_ids.is_empty() {
+                calib_spec.insert("source_run_ids".into(), json!(req.source_run_ids));
+            }
+        }
+        let calib_instructions = if req.retrospective_calibration {
+            "Perform retrospective calibration using existing CONTROL runs from spec.source_benchmarks / spec.source_run_ids, verify operating band and engine, and record calibration evidence."
+        } else {
+            "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic), verify 20-75% operating band, calibrate cross-family judge if rubric-scored, pick non-parametric engine (hodges_lehmann/cluster_bootstrap), verify log_gap_score, and pre-register delta_min + n_req."
+        };
         nodes.push(PlanNodeInput {
             node_id: calib_id.clone(),
             wave: None,
             kind: "calibration".into(),
             title: format!("{qid}: Benchmark calibration (CONTROL 20-75% band)"),
-            instructions: Some("Run 10-20 CONTROL runs on baseline_model (or 1 deterministic), verify 20-75% operating band, calibrate cross-family judge if rubric-scored, pick non-parametric engine (hodges_lehmann/cluster_bootstrap), verify log_gap_score, and pre-register delta_min + n_req.".into()),
-            spec: Some(json!({"control_band": [0.20, 0.75], "calibration_n": req.calibration_n})),
+            instructions: Some(calib_instructions.into()),
+            spec: Some(Value::Object(calib_spec)),
         });
         edges.push(PlanEdgeInput { from_node_id: frame_id, to_node_id: calib_id.clone(), edge_kind: "blocks".into() });
-        if let Some(m) = model.filter(|s| !s.is_empty()) {
-            for b in &benches {
-                let slug = format!("{}-CONTROL-{}", b, m).replace(['/', ' ', ':'], "_");
-                targets.push(RunTargetInput {
-                    target_id: Some(format!("{calib_id}-{slug}")),
-                    node_id: calib_id.clone(),
-                    benchmark_id: b.clone(),
-                    benchmark_rev: None,
-                    model: m.into(),
-                    arm: "CONTROL".into(),
-                    theory_id: None,
-                    stage: "scored".into(),
-                    instrument: req.instrument.clone(),
-                    task_subset: req.task_subset.clone().or_else(|| Some("all".into())),
-                    target_n: req.calibration_n.max(1),
-                    requires_smoke_gate: false,
-                    requires_canary_gate: false,
-                });
+        if !req.retrospective_calibration {
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                for b in &benches {
+                    let slug = format!("{}-CONTROL-{}", b, m).replace(['/', ' ', ':'], "_");
+                    targets.push(RunTargetInput {
+                        target_id: Some(format!("{calib_id}-{slug}")),
+                        node_id: calib_id.clone(),
+                        benchmark_id: b.clone(),
+                        benchmark_rev: None,
+                        model: m.into(),
+                        arm: "CONTROL".into(),
+                        theory_id: None,
+                        stage: "scored".into(),
+                        instrument: req.instrument.clone(),
+                        task_subset: req.task_subset.clone().or_else(|| Some("all".into())),
+                        target_n: req.calibration_n.max(1),
+                        requires_smoke_gate: false,
+                        requires_canary_gate: false,
+                    });
+                }
             }
         }
         if req.playbook == "standard-research-loop-v1" {
@@ -588,6 +665,9 @@ fn validate_graph(nodes: &[PlanNodeInput], edges: &[PlanEdgeInput]) -> LedgerRes
         }
         if !VALID_NODE_KINDS.contains(&n.kind.as_str()) {
             return Err(LedgerError::BadRequest(format!("invalid node kind '{}'", n.kind)));
+        }
+        if let Some(ref s) = n.spec {
+            validate_node_spec(s)?;
         }
         if !ids.insert(n.node_id.clone()) {
             return Err(LedgerError::BadRequest(format!("duplicate node_id '{}'", n.node_id)));
@@ -945,21 +1025,30 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             });
         }
 
+        let spec: Value = serde_json::from_str(&spec_raw).unwrap_or_else(|_| json!({}));
         let depends_on = deps_by_node.get(&nid).cloned().unwrap_or_default();
         let open_decisions = open_dec_by_node.get(&nid).cloned().unwrap_or_default();
         let prereqs_met = depends_on
             .iter()
             .all(|d| matches!(status_by_id.get(d).map(String::as_str), Some("done" | "skipped")));
-        let all_targets_ok = run_targets.iter().all(|t| t.ready_to_complete);
-        let ready_to_complete = open_decisions.is_empty() && all_targets_ok;
+        let retrospective_calib = is_retrospective_calibration(&kind, &spec);
+        let all_targets_ok = if is_run_bearing_kind(&kind) && run_targets.is_empty() {
+            retrospective_calib
+        } else {
+            run_targets.iter().all(|t| t.ready_to_complete)
+        };
+        let active_status = matches!(status.as_str(), "pending" | "in_progress");
+        let ready_to_complete = active_status && prereqs_met && open_decisions.is_empty() && all_targets_ok;
         let ready = open_decisions.is_empty()
-            && ((status == "pending" && prereqs_met) || (status == "in_progress" && !run_targets.is_empty() && all_targets_ok));
+            && ((status == "pending" && prereqs_met)
+                || (status == "in_progress"
+                    && prereqs_met
+                    && ((!run_targets.is_empty() && all_targets_ok) || retrospective_calib)));
         if ready {
             ready_ids.push(nid.clone());
         }
         *counts.entry(status.clone()).or_insert(0) += 1;
 
-        let spec: Value = serde_json::from_str(&spec_raw).unwrap_or_else(|_| json!({}));
         nodes.push(PlanNodeView {
             node_id: nid,
             question_id: qid.to_string(),
@@ -1042,7 +1131,21 @@ pub fn update_step(ledger_db: &LedgerDb, qid: &str, node_id: &str, req: &UpdateS
     let new_title: String = req.title.clone().unwrap_or(row.get("title")?);
     let new_instr: Option<String> = if req.instructions.is_some() { req.instructions.clone() } else { row.get("instructions")? };
     let new_spec: String = match &req.spec {
-        Some(v) => serde_json::to_string(v).unwrap_or_else(|_| "{}".into()),
+        Some(v) => {
+            validate_node_spec(v)?;
+            let existing_raw: String = row.get("spec_json")?;
+            let merged = match (serde_json::from_str::<Value>(&existing_raw).ok(), v) {
+                (Some(Value::Object(mut base)), Value::Object(patch)) => {
+                    for (k, val) in patch {
+                        base.insert(k.clone(), val.clone());
+                    }
+                    Value::Object(base)
+                }
+                _ => v.clone(),
+            };
+            validate_node_spec(&merged)?;
+            serde_json::to_string(&merged).unwrap_or_else(|_| "{}".into())
+        }
         None => row.get("spec_json")?,
     };
     let new_note: Option<String> = if req.outcome_note.is_some() { req.outcome_note.clone() } else { row.get("outcome_note")? };
@@ -1084,9 +1187,32 @@ pub fn complete_step(
         .find(|n| n.node_id == node_id)
         .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id} on {qid}")))?;
 
+    let status_by_id: HashMap<&str, &str> = plan.nodes.iter().map(|n| (n.node_id.as_str(), n.status.as_str())).collect();
     let mut unmet = Vec::new();
+    let unmet_deps: Vec<&str> = node
+        .depends_on
+        .iter()
+        .filter(|d| !matches!(status_by_id.get(d.as_str()).copied(), Some("done" | "skipped")))
+        .map(String::as_str)
+        .collect();
+    if !unmet_deps.is_empty() {
+        unmet.push(format!("upstream dependencies not satisfied: {}", unmet_deps.join(", ")));
+    }
     if !node.open_decisions.is_empty() {
         unmet.push(format!("open decisions blocking node: {}", node.open_decisions.join(", ")));
+    }
+    if is_run_bearing_kind(&node.kind) && node.run_targets.is_empty() && !is_retrospective_calibration(&node.kind, &node.spec) {
+        if node.kind == "calibration" {
+            unmet.push(format!(
+                "calibration node {} has 0 run_targets; schedule CONTROL run_targets or set spec.retrospective=true",
+                node.node_id
+            ));
+        } else {
+            unmet.push(format!(
+                "{} node {} has 0 run_targets; add run_targets before completing",
+                node.kind, node.node_id
+            ));
+        }
     }
     for t in &node.run_targets {
         if t.observed.remaining > 0 {
@@ -1190,6 +1316,9 @@ pub fn amend_plan(ledger_db: &LedgerDb, qid: &str, req: &AmendPlanReq) -> Ledger
     for n in &new_nodes {
         if !VALID_NODE_KINDS.contains(&n.kind.as_str()) {
             return Err(LedgerError::BadRequest(format!("invalid node kind '{}'", n.kind)));
+        }
+        if let Some(ref s) = n.spec {
+            validate_node_spec(s)?;
         }
         if !id_set.insert(n.node_id.clone()) {
             return Err(LedgerError::BadRequest(format!("duplicate node_id '{}'", n.node_id)));
@@ -1415,6 +1544,10 @@ mod tests {
             calibration_n: 1,
             instrument: None,
             task_subset: Some("all".into()),
+            retrospective_calibration: false,
+            source_benchmarks: vec![],
+            source_run_ids: vec![],
+            subjects_tbd: false,
             nodes: vec![],
             edges: vec![],
             run_targets: vec![],
@@ -1484,5 +1617,212 @@ mod tests {
         let with_gate = read_plan(&db, "Q99", Some("q99w1")).unwrap();
         let smoke_node = with_gate.nodes.iter().find(|n| n.node_id == "Q99W1-SMOKE").unwrap();
         assert_eq!(smoke_node.run_targets[0].gates.smoke, "passed");
+    }
+
+    #[test]
+    fn empty_run_targets_not_ready_to_complete_and_refused_unless_retrospective() {
+        let db = LedgerDb::open_in_memory().unwrap();
+        let q = QuestionRecord {
+            question_id: "Q6".into(),
+            title: "Q6 subjects TBD".into(),
+            question: "Does retrospective calibration work?".into(),
+            status: "open".into(),
+            created_at: now_iso(),
+        };
+        db.upsert_question(&q).unwrap();
+        // Deliberately do NOT call configure_question or link any benchmarks.
+
+        let req = CreatePlanReq {
+            playbook: "standard-research-loop-v1".into(),
+            wave: Some("q6w1".into()),
+            benchmarks: vec![],
+            model: None,
+            arms: vec!["CONTROL".into()],
+            n: 6,
+            calibration_n: 10,
+            instrument: None,
+            task_subset: Some("all".into()),
+            retrospective_calibration: false,
+            source_benchmarks: vec![],
+            source_run_ids: vec![],
+            subjects_tbd: true,
+            nodes: vec![],
+            edges: vec![],
+            run_targets: vec![],
+            replace: false,
+        };
+        let plan = create_plan(&db, "Q6", &req, Some("alice")).unwrap();
+
+        // FRAME has subjects_tbd: true, baseline_model: null, ready: true, ready_to_complete: true.
+        let frame = plan.nodes.iter().find(|n| n.node_id == "Q6-FRAME").unwrap();
+        assert_eq!(frame.kind, "frame");
+        assert_eq!(frame.spec["subjects_tbd"], json!(true));
+        assert_eq!(frame.spec["baseline_model"], Value::Null);
+        assert!(frame.ready);
+        assert!(frame.ready_to_complete);
+
+        // CALIB has 0 run_targets and upstream FRAME is pending -> NOT ready and NOT ready_to_complete.
+        let calib = plan.nodes.iter().find(|n| n.node_id == "Q6-CALIB").unwrap();
+        assert!(calib.run_targets.is_empty());
+        assert!(!calib.ready);
+        assert!(!calib.ready_to_complete);
+
+        // Downstream wave nodes (including scored_wave and smoke with 0 targets) are NOT ready_to_complete.
+        for nid in ["Q6W1-LIT", "Q6W1-SMOKE", "Q6W1-BATCH"] {
+            let n = plan.nodes.iter().find(|n| n.node_id == nid).unwrap();
+            assert!(!n.ready, "{nid} should not be ready while upstream is pending");
+            assert!(!n.ready_to_complete, "{nid} should not be ready_to_complete while upstream is pending");
+        }
+
+        // Completing FRAME with subjects_tbd=true and no linked benchmarks / baseline_model: null succeeds cleanly.
+        let r = complete_step(
+            &db,
+            "Q6",
+            "Q6-FRAME",
+            &CompleteStepReq { outcome_note: "Framed Q6 with subjects_tbd=true".into(), force: false, override_reason: None },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(r["ok"], json!(true));
+        assert_eq!(r["ready_nodes"], json!(["Q6-CALIB"]));
+
+        // Now CALIB's upstream is done, so ready=true, but it still has 0 run_targets and is NOT retrospective -> ready_to_complete=false!
+        let after_frame = read_plan(&db, "Q6", None).unwrap();
+        let calib = after_frame.nodes.iter().find(|n| n.node_id == "Q6-CALIB").unwrap();
+        assert!(calib.ready);
+        assert!(!calib.ready_to_complete);
+
+        // Attempting to complete non-retrospective CALIB with 0 run_targets is refused with guardrail_failed.
+        let blocked = complete_step(
+            &db,
+            "Q6",
+            "Q6-CALIB",
+            &CompleteStepReq { outcome_note: "trying to skip calibration".into(), force: false, override_reason: None },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(blocked["ok"], json!(false));
+        assert_eq!(blocked["code"], json!("guardrail_failed"));
+
+        // Mark CALIB as retrospective via update_step with source_benchmarks & source_run_ids.
+        let updated = update_step(
+            &db,
+            "Q6",
+            "Q6-CALIB",
+            &UpdateStepReq {
+                status: None,
+                title: None,
+                instructions: None,
+                spec: Some(json!({
+                    "retrospective": true,
+                    "source_benchmarks": ["fcs-207"],
+                    "source_run_ids": ["RUN-FCS-1", "RUN-FCS-2"]
+                })),
+                outcome_note: None,
+                add_run_targets: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.spec["retrospective"], json!(true));
+        assert_eq!(updated.spec["source_benchmarks"], json!(["fcs-207"]));
+        assert_eq!(updated.spec["source_run_ids"], json!(["RUN-FCS-1", "RUN-FCS-2"]));
+        assert_eq!(updated.spec["control_band"], json!([0.20, 0.75]));
+        assert!(updated.ready);
+        assert!(updated.ready_to_complete);
+
+        // Now complete_step succeeds cleanly with retrospective evidence.
+        let ok = complete_step(
+            &db,
+            "Q6",
+            "Q6-CALIB",
+            &CompleteStepReq {
+                outcome_note: "Retrospective calibration from fcs-207 runs RUN-FCS-1..2".into(),
+                force: false,
+                override_reason: None,
+            },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(ok["ok"], json!(true));
+        assert_eq!(ok["ready_nodes"], json!(["Q6W1-LIT"]));
+    }
+
+    #[test]
+    fn retrospective_calibration_via_create_plan_waits_for_upstream_frame() {
+        let db = LedgerDb::open_in_memory().unwrap();
+        let q = QuestionRecord {
+            question_id: "Q7".into(),
+            title: "Q7 retrospective calibration".into(),
+            question: "Does retrospective calibration respect upstream dependencies?".into(),
+            status: "open".into(),
+            created_at: now_iso(),
+        };
+        db.upsert_question(&q).unwrap();
+
+        let req = CreatePlanReq {
+            playbook: "calibration-only".into(),
+            wave: None,
+            benchmarks: vec!["fcs-207".into()],
+            model: Some("claude-sonnet".into()),
+            arms: vec![],
+            n: 6,
+            calibration_n: 10,
+            instrument: None,
+            task_subset: None,
+            retrospective_calibration: true,
+            source_benchmarks: vec!["fcs-207".into()],
+            source_run_ids: vec![],
+            subjects_tbd: false,
+            nodes: vec![],
+            edges: vec![],
+            run_targets: vec![],
+            replace: false,
+        };
+        let plan = create_plan(&db, "Q7", &req, Some("alice")).unwrap();
+        let calib = plan.nodes.iter().find(|n| n.node_id == "Q7-CALIB").unwrap();
+        assert_eq!(calib.spec["retrospective"], json!(true));
+        assert_eq!(calib.spec["source_benchmarks"], json!(["fcs-207"]));
+        assert!(calib.run_targets.is_empty(), "retrospective calibration should not auto-create CONTROL targets");
+        // Upstream Q7-FRAME is still pending -> ready_to_complete MUST be false.
+        assert!(!calib.ready);
+        assert!(!calib.ready_to_complete);
+
+        // Attempting to complete Q7-CALIB before Q7-FRAME is done fails guardrail.
+        let early = complete_step(
+            &db,
+            "Q7",
+            "Q7-CALIB",
+            &CompleteStepReq { outcome_note: "too early".into(), force: false, override_reason: None },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(early["ok"], json!(false));
+        assert_eq!(early["code"], json!("guardrail_failed"));
+
+        // Complete Q7-FRAME -> Q7-CALIB becomes ready_to_complete == true and completes cleanly.
+        let r = complete_step(
+            &db,
+            "Q7",
+            "Q7-FRAME",
+            &CompleteStepReq { outcome_note: "framed".into(), force: false, override_reason: None },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(r["ok"], json!(true));
+
+        let after = read_plan(&db, "Q7", None).unwrap();
+        let calib = after.nodes.iter().find(|n| n.node_id == "Q7-CALIB").unwrap();
+        assert!(calib.ready);
+        assert!(calib.ready_to_complete);
+
+        let done = complete_step(
+            &db,
+            "Q7",
+            "Q7-CALIB",
+            &CompleteStepReq { outcome_note: "retrospective calibration complete".into(), force: false, override_reason: None },
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(done["ok"], json!(true));
     }
 }
