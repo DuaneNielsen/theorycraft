@@ -339,6 +339,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -468,7 +477,7 @@ dependencies = [
 [[package]]
 name = "emcp"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#7095df8c796505619c743b6a10db4abd8d6126c1"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#fe7450f8b760f59b31470ee3716c124e97af174e"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -487,6 +496,7 @@ dependencies = [
  "rmcp",
  "rusqlite",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -500,12 +510,13 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]
 name = "emcp-db"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#7095df8c796505619c743b6a10db4abd8d6126c1"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#fe7450f8b760f59b31470ee3716c124e97af174e"
 dependencies = [
  "deadpool-postgres",
  "hex",
@@ -522,7 +533,7 @@ dependencies = [
 [[package]]
 name = "emcp-ids"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#7095df8c796505619c743b6a10db4abd8d6126c1"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#fe7450f8b760f59b31470ee3716c124e97af174e"
 dependencies = [
  "emcp-db",
 ]
@@ -557,7 +568,7 @@ dependencies = [
 [[package]]
 name = "emcp-testkit"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#7095df8c796505619c743b6a10db4abd8d6126c1"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?branch=main#fe7450f8b760f59b31470ee3716c124e97af174e"
 dependencies = [
  "emcp",
  "futures",
@@ -633,6 +644,15 @@ name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "zlib-rs",
+]
 
 [[package]]
 name = "fluent-uri"
@@ -2946,6 +2966,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "typed-path"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3515,6 +3541,25 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "zip"
+version = "8.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "typed-path",
+]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"
