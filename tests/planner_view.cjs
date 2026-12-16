@@ -15,10 +15,11 @@ const ctx = vm.createContext({
 });
 vm.runInContext(appJs, ctx);
 
-// 1. Service worker and index.html cache versions bumped to v50.
-assert.match(swJs, /const CACHE_NAME = 'theorycraft-v50';/);
-assert.match(html, /\/styles\.css\?v=50/);
-assert.match(html, /\/app\.js\?v=50/);
+// 1. Service worker and index.html cache versions match (v51+).
+const swVer = swJs.match(/const CACHE_NAME = 'theorycraft-v(\d+)';/);
+assert.ok(swVer && Number(swVer[1]) >= 51, 'CACHE_NAME should be theorycraft-v51 or newer');
+assert.match(html, new RegExp(`/styles\\.css\\?v=${swVer[1]}`));
+assert.match(html, new RegExp(`/app\\.js\\?v=${swVer[1]}`));
 
 // 2. Empty/null plan renders nothing.
 assert.equal(ctx.questionPlanTrackerHtml(null), '');

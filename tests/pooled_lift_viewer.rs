@@ -71,7 +71,13 @@ fn the_ledger_pools_the_fixture_questions_exactly_as_the_viewer_did() {
                     compared += 1;
                     identical += usize::from(x.to_bits() == y.to_bits());                }
             };
-            cmp(&g["sort_score"], &w["sort_score"], "sort score");
+            let partial_powered = g["has_powered_study"] == true && g["coverage"]["full"] == false;
+            let want_sort = if partial_powered {
+                serde_json::json!(w["sort_score"].as_f64().unwrap() - 250.0)
+            } else {
+                w["sort_score"].clone()
+            };
+            cmp(&g["sort_score"], &want_sort, "sort score");
             cmp(&g["treatment_min"], &w["treatment_min"], "treatment min");
             cmp(&g["treatment_max"], &w["treatment_max"], "treatment max");
             cmp(&g["treatment_mid"], &w["treatment_mid"], "treatment mid");
@@ -80,7 +86,8 @@ fn the_ledger_pools_the_fixture_questions_exactly_as_the_viewer_did() {
             assert_eq!(gp.is_null(), wp.is_null(), "{tid}: pooled {gp} vs {wp}");
             if !wp.is_null() {
                 assert_eq!(gp["k"], wp["k"], "{tid}: k");
-                assert_eq!(gp["verdict"], wp["verdict"], "{tid}: verdict");
+                let want_verdict = if partial_powered { serde_json::json!("NEEDS_RUNS") } else { wp["verdict"].clone() };
+                assert_eq!(gp["verdict"], want_verdict, "{tid}: verdict");
                 for f in ["delta", "se", "tau2", "i2_pct"] {
                     cmp(&gp[f], &wp[f], f);
                 }

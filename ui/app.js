@@ -159,17 +159,17 @@ function statusClass(status) {
   return known.has(s) ? `status-${s}` : 'status-default';
 }
 
-function verdictPillHtml(verdict, compact = false) {
+function verdictPillHtml(verdict, compact = false, customTip = null) {
   if (verdict === 'SIGNIFICANT_GAIN') {
-    return `<span class="verdict-pill verdict-gain" data-tip="SIGNIFICANT_GAIN: 90% confidence interval is strictly better than CONTROL (L > 0).">${compact ? 'GAIN' : 'SIGNIFICANT_GAIN'}</span>`;
+    return `<span class="verdict-pill verdict-gain" data-tip="${esc(customTip || 'SIGNIFICANT_GAIN: 90% confidence interval is strictly better than CONTROL (L > 0).')}">${compact ? 'GAIN' : 'SIGNIFICANT_GAIN'}</span>`;
   }
   if (verdict === 'SIGNIFICANT_HARM') {
-    return `<span class="verdict-pill verdict-harm" data-tip="SIGNIFICANT_HARM: 90% confidence interval is strictly worse than CONTROL (U < 0).">${compact ? 'HARM' : 'SIGNIFICANT_HARM'}</span>`;
+    return `<span class="verdict-pill verdict-harm" data-tip="${esc(customTip || 'SIGNIFICANT_HARM: 90% confidence interval is strictly worse than CONTROL (U < 0).')}">${compact ? 'HARM' : 'SIGNIFICANT_HARM'}</span>`;
   }
   if (verdict === 'NOISE') {
-    return `<span class="verdict-pill verdict-noise" data-tip="NOISE: 90% confidence interval straddles 0 — cannot separate this theory from CONTROL run-to-run variance yet.">${compact ? 'NOISE' : 'NOISE'}</span>`;
+    return `<span class="verdict-pill verdict-noise" data-tip="${esc(customTip || 'NOISE: 90% confidence interval straddles 0 — cannot separate this theory from CONTROL run-to-run variance yet.')}">${compact ? 'NOISE' : 'NOISE'}</span>`;
   }
-  return `<span class="verdict-pill verdict-needs" data-tip="NEEDS_RUNS: Fewer than 2 valid runs in either CONTROL or this theory — collect at least N≥2 runs to evaluate.">NEEDS_RUNS</span>`;
+  return `<span class="verdict-pill verdict-needs" data-tip="${esc(customTip || 'NEEDS_RUNS: Fewer than 2 valid runs in either CONTROL or this theory — collect at least N≥2 runs to evaluate.')}">NEEDS_RUNS</span>`;
 }
 
 function cvBadgeHtml(band, cvLabel) {
@@ -1865,7 +1865,6 @@ async function renderQuestionsView() {
           .map((tid) => {
             const th = state.theories.find((t) => t.theory_id === tid);
             const tname = th ? th.name : tid;
-            const tstatus = th ? th.status : 'testing';
 
             // The pooled logit lift, its studies and the lead order come from the ledger (GET
             // /api/v1/questions/{id}/pooled-lift, the same service function as question_answer).
@@ -2027,15 +2026,39 @@ async function renderQuestionsView() {
                 })()
               : `<td class="num muted">—</td>`;
 
+            const cov = lift && lift.coverage ? lift.coverage : null;
+            const covTotal = cov && Number.isFinite(cov.total) ? cov.total : activeQBenches.length;
+            const covCovered = cov && Number.isFinite(cov.covered) ? cov.covered : 0;
+            const fullCoverage = cov ? Boolean(cov.full) : Boolean(pooled && pooled.verdict !== 'NEEDS_RUNS');
+
             const tallyParts = [];
-            if (pooled) tallyParts.push(verdictPillHtml(pooled.verdict, true));
-            if (nGain) tallyParts.push(`<span class="mini-chip" style="color:#86efac;">${nGain}G</span>`);
-            if (nHarm) tallyParts.push(`<span class="mini-chip" style="color:#fca5a5;">${nHarm}H</span>`);
-            if (nNoise) tallyParts.push(`<span class="mini-chip">${nNoise}N</span>`);
-            if (tstatus && tstatus !== 'testing' && tstatus !== 'inconclusive') {
-              tallyParts.push(`<span class="status-pill ${statusClass(tstatus)}">${esc(tstatus)}</span>`);
+            if (!pooled) {
+              const denom = covTotal > 0 ? covTotal : qBenches.length;
+              const needsTip = denom > 0
+                ? `NEEDS_RUNS: 0/${denom} active benchmarks covered — collect at least N≥2 runs on each active benchmark to evaluate.`
+                : null;
+              tallyParts.push(verdictPillHtml('NEEDS_RUNS', true, needsTip));
+              if (denom > 0) {
+                tallyParts.push(`<span class="mini-chip muted" title="Active benchmark coverage (powered studies n≥2)">0 / ${denom}</span>`);
+              }
+            } else if (!fullCoverage) {
+              const needsTip = covTotal > 0
+                ? `NEEDS_RUNS: ${covCovered}/${covTotal} active benchmarks covered (n≥2) — collect at least N≥2 runs on all ${covTotal} active benchmarks for a question-level verdict.`
+                : null;
+              tallyParts.push(verdictPillHtml(pooled.verdict, true, needsTip));
+              if (nGain) tallyParts.push(`<span class="mini-chip" style="color:#86efac;">${nGain}G</span>`);
+              if (nHarm) tallyParts.push(`<span class="mini-chip" style="color:#fca5a5;">${nHarm}H</span>`);
+              if (nNoise) tallyParts.push(`<span class="mini-chip">${nNoise}N</span>`);
+              if (covTotal > 0) {
+                tallyParts.push(`<span class="mini-chip muted" title="Active benchmark coverage (powered studies n≥2)">${covCovered} / ${covTotal}</span>`);
+              }
+            } else {
+              tallyParts.push(verdictPillHtml(pooled.verdict, true));
+              if (nGain) tallyParts.push(`<span class="mini-chip" style="color:#86efac;">${nGain}G</span>`);
+              if (nHarm) tallyParts.push(`<span class="mini-chip" style="color:#fca5a5;">${nHarm}H</span>`);
+              if (nNoise) tallyParts.push(`<span class="mini-chip">${nNoise}N</span>`);
             }
-            const tallyHtml = tallyParts.length > 0 ? tallyParts.join(' ') : `<span class="mini-chip muted">0 / ${qBenches.length}</span>`;
+            const tallyHtml = tallyParts.join(' ');
 
             const rowKey = `${q.question_id}::${tid}`;
             const html = `<tr class="clickable" data-toggle-q-row="${esc(rowKey)}" title="Click row to expand/collapse per-benchmark results">
