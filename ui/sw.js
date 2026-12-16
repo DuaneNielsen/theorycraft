@@ -1,4 +1,4 @@
-const CACHE_NAME = 'theorycraft-v48';
+const CACHE_NAME = 'theorycraft-v49';
 const SHELL_ASSETS = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

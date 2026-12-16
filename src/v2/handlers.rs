@@ -166,7 +166,7 @@ pub struct TheoryIdIn {
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct GetSkillIn {
-    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs"]))]
+    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration"]))]
     pub name: String,
 }
 
@@ -674,7 +674,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark or submitting-runs).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question or benchmark-calibration).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;

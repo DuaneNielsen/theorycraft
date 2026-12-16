@@ -1,7 +1,7 @@
 {
   "name": "theorycraft",
-  "version": "0.1.0",
-  "description": "Theorycraft research ledger skills: integrating benchmark runners, building scorer plugins, configuring benchmarks, and citing experiment code.",
+  "version": "0.2.0",
+  "description": "Theorycraft research ledger skills: running research questions, calibrating benchmarks, configuring benchmarks, integrating runners, building scorers, and citing experiment code.",
   "author": {
     "name": "Duane Nielsen"
   }
