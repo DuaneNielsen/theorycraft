@@ -54,7 +54,7 @@ const run = (code) => vm.runInContext(code, ctx);
       'codex mcp login theorycraft',
     ],
     antigravity: [
-      origin + '/marketplace/archives/theorycraft/0.2.0.zip',
+      origin + '/marketplace/archives/theorycraft/0.3.0.zip',
       'agy plugin install',
       'agy mcp add --type http theorycraft ' + url,
       'Authenticate',
