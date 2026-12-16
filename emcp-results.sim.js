@@ -191,13 +191,23 @@ function rankBenchmark(s, benchmarkId, scorerIdOverride, model = 'gemini-4-hydro
   const ctrlRuns = okRuns.filter((r) => r.arm === 'CONTROL');
   const ctx = { priors: computePriors(ctrlRuns) };
   const theoryIds = [...new Set(okRuns.map((r) => r.theory_id).filter(Boolean))];
-  const ranked = theoryIds.map((tid) => ({
-    theory_id: tid,
-    name: (s.theories[tid] && s.theories[tid].name) || tid,
-    ...computeCi90(scorer.direction, scorerId, ctrlRuns, okRuns.filter((r) => r.theory_id === tid)),
-    certified_runs: okRuns.filter((r) => r.theory_id === tid && isCertified(r)).length,
-    reproduced_by: [...new Set(okRuns.filter((r) => r.theory_id === tid && r.reproduced_by).map((r) => r.reproduced_by))],
-  }));
+  const ranked = theoryIds.map((tid) => {
+    const ci = computeCi90(scorer.direction, scorerId, ctrlRuns, okRuns.filter((r) => r.theory_id === tid));
+    const certRuns = okRuns.filter((r) => r.theory_id === tid && isCertified(r)).length;
+    const isNotable = ci.verdict === 'SIGNIFICANT_GAIN' && certRuns === 0;
+    const th = s.theories[tid];
+    return {
+      theory_id: tid,
+      name: (th && th.name) || tid,
+      theory_owner: (th && (th.owner || th.submitted_by)) || null,
+      ...ci,
+      certified_runs: certRuns,
+      notable_result: isNotable,
+      badge: isNotable ? 'Notable Result' : null,
+      reproduced_by: [...new Set(okRuns.filter((r) => r.theory_id === tid && r.reproduced_by).map((r) => r.reproduced_by))],
+      contributors: [...new Set(okRuns.filter((r) => r.theory_id === tid && r.submitted_by).map((r) => r.submitted_by))],
+    };
+  });
   ranked.sort((a, c) => (c.delta_signed ?? -999) - (a.delta_signed ?? -999));
   return {
     benchmark_id: benchmarkId,
@@ -292,14 +302,28 @@ function scoringFor(_s, b, q) {
 
 const isCertified = (r) => r.certification === 'certified';
 
-// Phase 1 GitHub check: the repo (and commit, when given) a benchmark, a scorer or a run names must exist on GitHub.
-// The sim models GitHub as s.github = { 'owner/repo': [commit, ...] }; a ledger with no auth (s.github absent) skips it.
+// Phase 1 GitHub / Forgejo check: the repo (and commit, when given) a benchmark, a scorer or a run names must exist.
+// The sim models GitHub as s.github = { 'owner/repo': [commit, ...] } and Forgejo question repos in s.questionRepos.
 function onGitHub(s, repo, commit) {
   if (!s.github) return true;
   const commits = s.github[repo];
-  return Boolean(commits) && (!commit || commits.includes(commit));
+  if (Boolean(commits) && (!commit || commits.includes(commit))) return true;
+  if (s.questionRepos) {
+    const qr = Object.values(s.questionRepos).find((x) => `questions/${x.question_id}` === repo || x.repo_url === repo);
+    if (qr && (!commit || (qr.commits || []).includes(commit))) return true;
+  }
+  return false;
 }
 const codeNotFound = (what, repo, commit) => refuse('code_not_found', `${what} names ${repo}${commit ? '@' + commit : ''}, which is not on GitHub`, { repo, commit: commit || null });
+
+const SIM_NOW_ISO = '2026-12-16T19:00:00Z';
+const SIM_NOW_MS = Date.parse(SIM_NOW_ISO);
+
+function computePlanFreshness(lastActivityAt) {
+  const hours = Math.max(0, Math.round(((SIM_NOW_MS - Date.parse(lastActivityAt)) / 3600000) * 10) / 10);
+  const freshness = hours < 12 ? 'active' : hours <= 48 ? 'stale' : 'abandoned';
+  return { hours_since_activity: hours, freshness };
+}
 
 function makeSeededWorld() {
   // 6 representative tests for frontier-spec-ab (2 visible + 4 hidden: 1 easy, 1 medium, 2 hard 0/3 on prose)
@@ -463,23 +487,29 @@ function makeMultiUserWorld() {
   const s = makeSeededWorld();
   s.multiUser = true;
   // The identity provider's directory: the subjects it can sign in.
-  s.identities = { duane: { identity: 'duane' }, ana: { identity: 'ana' }, kim: { identity: 'kim' } };
+  s.identities = { duane: { identity: 'duane' }, ana: { identity: 'ana' }, kim: { identity: 'kim' }, ben: { identity: 'ben' } };
   s.certifications = [];
   s.questions = {
     'Q-SPEC': {
       question_id: 'Q-SPEC',
       title: 'Does a typed spec help an agent write a correct parser?',
+      summary: 'Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.',
+      keywords: ['spec', 'specs', 'coding', 'parser', 'hidden-test', 'correctness', 'invariants'],
       owner: 'duane',
       benchmark_ids: ['frontier-spec-ab'],
       baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' },
       scoring: { 'frontier-spec-ab': 'overall_pass_rate' },
+      repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SPEC',
     },
   };
   for (const b of Object.values(s.benchmarks)) {
     b.owner = 'duane';
     b.github_repo = `acme/bench-${b.benchmark_id}`;
   }
-  for (const t of Object.values(s.theories)) t.submitted_by = 'duane';
+  for (const t of Object.values(s.theories)) {
+    t.submitted_by = 'duane';
+    t.owner = 'duane';
+  }
   for (const r of s.runs) {
     r.submitted_by = 'duane';
     r.code_ref = { repo: `acme/bench-${r.benchmark_id}`, commit: 'seed' };
@@ -493,12 +523,15 @@ function makeMultiUserWorld() {
   s.questions['Q-REASON'] = {
     question_id: 'Q-REASON',
     title: 'Does checking its own steps help an agent?',
+    summary: 'Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.',
+    keywords: ['reasoning', 'verification', 'self-check', 'steps'],
     owner: 'ana',
     benchmark_ids: ['frontier-spec-ab'],
     baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' },
     scoring: { 'frontier-spec-ab': 'overall_pass_rate' },
+    repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-REASON',
   };
-  s.theories['TH-300'] = { theory_id: 'TH-300', name: 'Chain-of-verification', status: 'testing', submitted_by: 'ana', question_id: 'Q-REASON' };
+  s.theories['TH-300'] = { theory_id: 'TH-300', name: 'Chain-of-verification', status: 'testing', owner: 'ana', submitted_by: 'ana', question_id: 'Q-REASON' };
   const submitted = (run_id, arm, theory_id, submitted_by, repo, outcomes) => ({
     run_id, benchmark_id: 'frontier-spec-ab', benchmark_rev: 'v1', arm, theory_id, model: 'gemini-4-hydrogen-medium', status: 'ok', failure_reason: null,
     tokens: 95000, agent_time_s: 140, paired_control_run_id: null, outcomes, submitted_by, code_ref: { repo, commit: 'b4d1e5f' }, certification: 'uncertified',
@@ -508,6 +541,87 @@ function makeMultiUserWorld() {
     submitted('ana-2', 'TH-300', 'TH-300', 'ana', 'ana/th-300', fsOutcomes()),
     submitted('kim-ctrl-0', 'CONTROL', null, 'kim', 'kim/ctrl', fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle'])),
   );
+  // Forgejo question repos (public per-question paper dump + hybrid/genealogy index + experiment code)
+  s.questionRepos = {
+    'Q-SPEC': {
+      question_id: 'Q-SPEC',
+      repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SPEC',
+      sso_provider: SIM_ISS,
+      indexed_at: '2026-12-16T18:00:00Z',
+      branches: ['main', 'exp/duane-th093', 'exp/ben-wave-1'],
+      commits: ['main', 'seed', 'c4f91a2', 'f7a29e1'],
+      papers: [
+        {
+          paper_id: 'arxiv:2405.01102',
+          title: 'Typed Specifications Reduce Hidden-Test Hallucinations in Code Agents',
+          arxiv_url: 'https://arxiv.org/abs/2405.01102',
+          cites: ['arxiv:2401.08821'],
+          cited_by: ['arxiv:2502.14409'],
+          linked_theory_id: 'TH-093',
+          summary: 'Pairing prose specs with typed TOML invariants eliminates parser edge-case regressions on hidden tests.',
+          methods: 'Controlled A/B evaluation across 50 hidden parser and linter invariants.',
+        },
+        {
+          paper_id: 'arxiv:2401.08821',
+          title: 'Executable Simulation Traces as Agentic Specifications',
+          arxiv_url: 'https://arxiv.org/abs/2401.08821',
+          cites: [],
+          cited_by: ['arxiv:2405.01102'],
+          linked_theory_id: 'TH-104',
+          summary: 'Executable scenario simulations improve hidden-test pass rates over prose-only specifications.',
+          methods: 'Rehearsal trace compilation and hidden-test evaluation.',
+        },
+        {
+          paper_id: 'arxiv:2502.14409',
+          title: 'Property-Based Grammar Fuzzing for Spec-Driven Synthesis',
+          arxiv_url: 'https://arxiv.org/abs/2502.14409',
+          cites: ['arxiv:2405.01102'],
+          cited_by: [],
+          linked_theory_id: null,
+          summary: 'Generates grammar-guided counterexamples from spec invariants before code submission to catch hidden-test edge cases.',
+          methods: 'Grammar-guided fuzz loop coupled to formal spec invariant checks.',
+        },
+      ],
+    },
+    'Q-REASON': {
+      question_id: 'Q-REASON',
+      repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-REASON',
+      sso_provider: SIM_ISS,
+      indexed_at: '2026-12-16T12:00:00Z',
+      branches: ['main'],
+      commits: ['main', 'seed'],
+      papers: [],
+    },
+  };
+  // Shared experiment plans (one per question, pull-based freshness: active <12h, stale 12-48h, abandoned >48h)
+  s.experimentPlans = {
+    'Q-SPEC': {
+      question_id: 'Q-SPEC',
+      revision: 2,
+      nodes: [
+        {
+          node_id: 'duane-wave-1',
+          title: 'Baseline + TH-093/TH-104 hidden-test verification',
+          contributor: 'duane',
+          status: 'running',
+          last_activity_at: '2026-12-16T17:00:00Z',
+          ok: 6,
+          running: 1,
+          remaining: 2,
+        },
+        {
+          node_id: 'ben-wave-1',
+          title: 'Grammar-guided invariant synthesis sweep',
+          contributor: 'ben',
+          status: 'running',
+          last_activity_at: '2026-12-14T15:00:00Z',
+          ok: 0,
+          running: 0,
+          remaining: 3,
+        },
+      ],
+    },
+  };
   // What exists on GitHub (phase 1 checks that a named repo and commit exist; nothing is cloned or run).
   s.github = {
     'kim/bench-lit-recall': ['main'],
@@ -587,6 +701,22 @@ AgentSim.define({
           'Agents making ad-hoc value judgements instead of reporting plain statistical confidence',
         ],
       },
+      {
+        name: 'Collaborator',
+        role: 'External researcher joining an existing open question (human)',
+        description: 'Searches open questions before starting duplicate work, extends the question Forgejo paper dump via OIDC SSO, appends their own waves to the shared experiment plan without disturbing others, and proposes new theories that surface as Notable Results for the benchmark owner to reproduce and certify.',
+        goals: [
+          'Discover existing open questions, benchmarks, and supporting evidence before duplicating work',
+          'Explore and extend the per-question Forgejo paper dump with hybrid and genealogy search',
+          'Coordinate via the shared experiment plan with pull-based freshness while preserving contributor agency',
+          'Earn clear attribution as theory owner on the question and contributor leaderboards',
+        ],
+        pains: [
+          'Repeating literature searches or experiments another contributor already ran',
+          'Stale or abandoned waves blocking new contributors from making progress',
+          'Strong uncertified results going unnoticed by the benchmark owner',
+        ],
+      },
     ],
     stories: [
       {
@@ -649,6 +779,16 @@ AgentSim.define({
         narrative: 'The Research Lead asks which theories actually help on a benchmark, then where a theory still needs runs before anything can be said about it. Each answer is a single call and a plain statement.',
         scenes: ['Which theories help on frontier-spec-ab', 'Where TH-097 still needs runs'],
       },
+      {
+        title: 'Collaborating on a question: discovery, Forgejo paper dump, shared plan & notable results',
+        persona: 'Collaborator',
+        narrative: 'Ana searches open questions before starting duplicate research, inspects Q-SPEC evidence, explores and extends its Forgejo paper dump via genealogy search, coordinates on the shared experiment plan (seeing Duane active and Ben abandoned without being able to cancel their steps), submits a new theory that hits SIGNIFICANT_GAIN as a Notable Result, and Duane is notified, reproduces it, certifies it, and both earn credit on the contributor leaderboard.',
+        scenes: [
+          '7.1 Discovery & existing evidence: Ana checks what is already known before investing',
+          '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
+          '7.3 Benchmark owner notified, reproduces & certifies',
+        ],
+      },
     ],
   },
 
@@ -670,6 +810,11 @@ AgentSim.define({
     'BENCH-VERSIONING': 'Benchmarks maintain explicit version history (v1, v2, ...): set_benchmark_status quarantines/invalidates flawed versions, create_benchmark_version publishes redesigned versions, and list_rerun_candidates finds previously no-effect theories.',
     'REST-API': 'All 17 endpoints are mirrored on the HTTP JSON REST API and documented in emcp://openapi.',
     'SKILLS': 'Progressive skills integrate-runner (how to wire any CLI/runner into the REST ingestion & SSE lifecycle) and build-scorer (how to write, preview, and promote a pluggable scorer over raw outcomes[]) load on demand.',
+    'QUESTION-DISCOVERY': 'Search existing open questions & benchmarks before starting duplicate research; surface current knowledge + supporting evidence.',
+    'QUESTION-REPO-PAPERS': 'One public Forgejo repo per question (OIDC SSO via same identity) holding full downloaded papers + searchable hybrid/genealogy index, benchmarks, and experiment code; deduplicates already-indexed papers.',
+    'SHARED-EXPERIMENT-PLAN': 'One shared experiment plan per question where any signed-in contributor can append waves/targets (tagged with contributor) without being able to cancel another user\'s work; pull-based freshness (active < 12h, stale 12-48h, abandoned > 48h).',
+    'NOTABLE-RESULT-CERT': 'Uncertified SIGNIFICANT_GAIN surfaces a positive Notable Result badge on the Question leaderboard and notifies the benchmark owner (benchmark.notable_result + list_notable_results), prompting the owner\'s AI to offer reproduction and certification.',
+    'ATTRIBUTION-LEADERBOARD': 'Each theory has one immutable owner (first proposer); multiple contributors can submit runs/reproductions; question contributors and a contributor leaderboard track both theory proposers and reproducers.',
   },
 
   worlds: {
@@ -679,6 +824,7 @@ AgentSim.define({
     '4. Adding a theory to a question and tracking progress': () => makeMultiUserWorld(),
     '5. Reviewing a benchmark': () => makeMultiUserWorld(),
     '6. Research lead: progress across the field': () => makeMultiUserWorld(),
+    '7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)': () => makeMultiUserWorld(),
   },
 
   tools: {
@@ -783,22 +929,22 @@ AgentSim.define({
 
     submit_theory: {
       auth: true,
-      implements: ['OPEN-SUBMISSION'],
-      doc: 'Anyone may submit a theory against a question; it must then work (REST: POST /api/v1/theories).',
+      implements: ['OPEN-SUBMISSION', 'ATTRIBUTION-LEADERBOARD'],
+      doc: 'Anyone may submit a theory against a question; the first proposer becomes its immutable owner (REST: POST /api/v1/theories).',
       example: { theory_id: 'TH-201', name: 'Schema-first prompting', question_id: 'Q-SPEC' },
       run(s, a, ctx) {
         const who = me(s, ctx);
         if (s.theories[a.theory_id]) return refuse('already_exists', `${a.theory_id} exists, submitted by ${s.theories[a.theory_id].submitted_by}`, { theory_id: a.theory_id });
         if (!s.questions[a.question_id]) return refuse('unknown_question', `no question ${a.question_id}`, { question_id: a.question_id });
-        s.theories[a.theory_id] = { theory_id: a.theory_id, name: String(a.name), status: 'testing', submitted_by: who, question_id: a.question_id };
-        return { ok: true, applied: true, theory_id: a.theory_id, submitted_by: who };
+        s.theories[a.theory_id] = { theory_id: a.theory_id, name: String(a.name), status: 'testing', owner: who, submitted_by: who, question_id: a.question_id };
+        return { ok: true, applied: true, theory_id: a.theory_id, owner: who, submitted_by: who };
       },
     },
 
     submit_run: {
       auth: true,
-      implements: ['OPEN-SUBMISSION', 'CERTIFICATION', 'BENCHMARK-REGISTRATION'],
-      doc: "Submit a run of a theory with the exact code it ran (repo + commit, which must exist on GitHub). It starts uncertified and ranks at once. A run of someone else's theory is labelled reproduced_by you (REST: POST /api/v1/runs).",
+      implements: ['OPEN-SUBMISSION', 'CERTIFICATION', 'BENCHMARK-REGISTRATION', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
+      doc: "Submit a run of a theory with the exact code it ran (repo + commit, which must exist on GitHub or the question's Forgejo repo). It starts uncertified and ranks at once. A run of someone else's theory is labelled reproduced_by you. If an uncertified theory hits SIGNIFICANT_GAIN, flags notable_result for the benchmark owner (REST: POST /api/v1/runs).",
       example: { run_id: 'kim-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', model: 'gemini-4-hydrogen-medium', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, outcomes: [] },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -822,15 +968,36 @@ AgentSim.define({
         if (!a.code_ref || !a.code_ref.commit || !a.code_ref.repo) throw new Error('400 code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying');
         if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the run', a.code_ref.repo, a.code_ref.commit);
         // Anyone may run someone else's theory; the run is labelled as a reproduction by its submitter.
-        const reproducedBy = th.submitted_by !== who ? who : null;
+        const theoryOwner = th.owner || th.submitted_by;
+        const reproducedBy = theoryOwner !== who ? who : null;
         if (s.runs.some((r) => r.run_id === a.run_id)) return refuse('already_exists', `run ${a.run_id} exists`, { run_id: a.run_id });
+        const model = String(a.model || 'gemini-4-hydrogen-medium');
         s.runs.push({
           run_id: String(a.run_id), benchmark_id: b.benchmark_id, benchmark_rev: b.benchmark_rev, arm: th.theory_id, theory_id: th.theory_id,
-          model: String(a.model || 'gemini-4-hydrogen-medium'), status: 'ok', failure_reason: null, tokens: Number(a.tokens || 0), agent_time_s: Number(a.agent_time_s || 0),
+          model, status: 'ok', failure_reason: null, tokens: Number(a.tokens || 0), agent_time_s: Number(a.agent_time_s || 0),
           paired_control_run_id: null, outcomes: Array.isArray(a.outcomes) ? a.outcomes : [],
           submitted_by: who, code_ref: a.code_ref, certification: 'uncertified', reproduced_by: reproducedBy,
         });
-        return { ok: true, applied: true, run_id: a.run_id, certification: 'uncertified', ...(reproducedBy ? { reproduced_by: reproducedBy, theory_submitted_by: th.submitted_by } : {}) };
+        const ranked = rankBenchmark(s, b.benchmark_id, b.official_scorer, model);
+        const row = ranked.rankings.find((x) => x.theory_id === th.theory_id);
+        const notable = Boolean(row && row.notable_result);
+        return {
+          ok: true, applied: true, run_id: a.run_id, certification: 'uncertified',
+          ...(reproducedBy ? { reproduced_by: reproducedBy, theory_submitted_by: th.submitted_by, theory_owner: theoryOwner } : {}),
+          ...(notable ? {
+            notable_result: true,
+            badge: 'Notable Result',
+            notable_event: {
+              event: 'benchmark.notable_result',
+              benchmark_id: b.benchmark_id,
+              benchmark_owner: b.owner,
+              theory_id: th.theory_id,
+              theory_owner: theoryOwner,
+              delta: row.delta_signed,
+              code_ref: a.code_ref,
+            },
+          } : {}),
+        };
       },
     },
 
@@ -855,8 +1022,8 @@ AgentSim.define({
     },
 
     question_leaderboard: {
-      implements: ['CERT-LEADERBOARD'],
-      doc: "A question's leaderboard on one benchmark, ranked by the question owner's scoring metric against the owner's baseline. Every theory and every run counts by default; each row says how many of its runs the benchmark owner certified and who reproduced it. certified_only: true narrows the runs and the controls to certified ones (REST: GET /api/v1/questions/:id/leaderboard?benchmark_id=&certified_only=).",
+      implements: ['CERT-LEADERBOARD', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
+      doc: "A question's leaderboard on one benchmark, ranked by the question owner's scoring metric against the owner's baseline. Every theory and every run counts by default; each row says its theory_owner, contributors, how many of its runs the benchmark owner certified, who reproduced it, and flags notable_result: true (Notable Result badge) when verdict is SIGNIFICANT_GAIN with 0 certified runs. certified_only: true narrows the runs and the controls to certified ones (REST: GET /api/v1/questions/:id/leaderboard?benchmark_id=&certified_only=).",
       example: { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: false },
       run(s, a) {
         const q = s.questions[a.question_id];
@@ -868,6 +1035,405 @@ AgentSim.define({
         const ranked = rankBenchmark(s, b.benchmark_id, scoringFor(s, b, q), model, null, certifiedOnly ? isCertified : null);
         const uncertifiedControls = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && r.arm === 'CONTROL' && !isCertified(r)).map((r) => r.run_id);
         return { question_id: q.question_id, owner: q.owner, benchmark_id: b.benchmark_id, benchmark_owner: b.owner, certified_only: certifiedOnly, control_n: ranked.control_n, uncertified_controls: certifiedOnly ? [] : uncertifiedControls, scorer_id: ranked.scorer_id, baseline: q.baseline, rankings: ranked.rankings };
+      },
+    },
+
+    // ---- Collaboration: discovery, Forgejo paper dump, shared experiment plan, notable results & attribution ----
+    search_questions: {
+      implements: ['QUESTION-DISCOVERY'],
+      doc: 'Search open research questions and linked benchmarks by topic or keywords before starting duplicate research.',
+      example: { query: 'best way to write specs for coding agents' },
+      run(s, a = {}) {
+        const query = String(a.query || '').trim();
+        const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+        const matches = Object.values(s.questions || {}).map((q) => {
+          const bDocs = (q.benchmark_ids || []).map((id) => {
+            const b = s.benchmarks[id];
+            return b ? `${b.benchmark_id} ${b.type || ''} ${b.description || ''}` : id;
+          }).join(' ');
+          const haystack = `${q.question_id} ${q.title || ''} ${q.summary || ''} ${(q.keywords || []).join(' ')} ${bDocs}`.toLowerCase();
+          const score = tokens.length ? tokens.filter((t) => haystack.includes(t)).length : 1;
+          if (score === 0) return null;
+          const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
+          let lead = null;
+          for (const bid of q.benchmark_ids || []) {
+            const b = s.benchmarks[bid];
+            if (!b) continue;
+            const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
+            const best = ranked.rankings.find((r) => r.verdict === 'SIGNIFICANT_GAIN');
+            if (best && (!lead || (best.delta_signed ?? -999) > (lead.delta_signed ?? -999))) {
+              lead = { theory_id: best.theory_id, name: best.name, benchmark_id: bid, delta_signed: best.delta_signed, certified_runs: best.certified_runs };
+            }
+          }
+          return {
+            score,
+            question_id: q.question_id,
+            title: q.title,
+            owner: q.owner,
+            benchmark_ids: q.benchmark_ids,
+            lead_theory: lead,
+            summary_evidence: q.summary || '',
+            repo_url: q.repo_url || `https://git.theorycraft.gigamind.io/questions/${q.question_id}`,
+          };
+        }).filter(Boolean).sort((x, y) => y.score - x.score);
+        return { query, matches: matches.map(({ score: _sc, ...rest }) => rest) };
+      },
+    },
+
+    question_answer: {
+      implements: ['QUESTION-DISCOVERY', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
+      doc: 'Return current answer summary, supporting evidence, Forgejo repo URL, contributors, and pending notable results for a question.',
+      example: { question_id: 'Q-SPEC' },
+      run(s, a) {
+        const q = s.questions && s.questions[a.question_id];
+        if (!q) throw new Error(`404 unknown question: ${a.question_id}`);
+        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
+        const evidence = [];
+        const notableResults = [];
+        const contributorSet = new Set([q.owner]);
+        for (const bid of q.benchmark_ids || []) {
+          const b = s.benchmarks[bid];
+          if (!b) continue;
+          if (b.owner) contributorSet.add(b.owner);
+          const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
+          for (const row of ranked.rankings) {
+            if (row.theory_owner) contributorSet.add(row.theory_owner);
+            for (const c of row.contributors || []) contributorSet.add(c);
+            for (const rep of row.reproduced_by || []) contributorSet.add(rep);
+            if (row.verdict === 'SIGNIFICANT_GAIN') {
+              evidence.push({
+                benchmark_id: bid,
+                theory_id: row.theory_id,
+                name: row.name,
+                theory_owner: row.theory_owner,
+                delta_signed: row.delta_signed,
+                ci90: row.ci90,
+                certified_runs: row.certified_runs,
+                notable_result: row.notable_result,
+              });
+            }
+            if (row.notable_result) {
+              notableResults.push({
+                badge: 'Notable Result',
+                theory_id: row.theory_id,
+                theory_owner: row.theory_owner,
+                benchmark_id: bid,
+                benchmark_owner: b.owner,
+                delta: row.delta_signed,
+              });
+            }
+          }
+        }
+        return {
+          question_id: q.question_id,
+          title: q.title,
+          owner: q.owner,
+          answer_summary: q.summary || `Current evidence across ${(q.benchmark_ids || []).join(', ')}.`,
+          supporting_evidence: evidence,
+          repo_url: q.repo_url || `https://git.theorycraft.gigamind.io/questions/${q.question_id}`,
+          contributors: [...contributorSet].sort(),
+          notable_results: notableResults,
+        };
+      },
+    },
+
+    get_question_repo: {
+      implements: ['QUESTION-REPO-PAPERS'],
+      doc: 'Return the public Forgejo repository metadata for a question (OIDC SSO provider, paper count, index timestamp, branches).',
+      example: { question_id: 'Q-SPEC' },
+      run(s, a) {
+        const qr = s.questionRepos && s.questionRepos[a.question_id];
+        if (!qr) throw new Error(`404 unknown question repo: ${a.question_id}`);
+        return {
+          question_id: qr.question_id,
+          repo_url: qr.repo_url,
+          sso_provider: qr.sso_provider,
+          paper_count: qr.papers.length,
+          indexed_at: qr.indexed_at,
+          branches: [...qr.branches],
+        };
+      },
+    },
+
+    search_question_papers: {
+      implements: ['QUESTION-REPO-PAPERS'],
+      doc: 'Search the question Forgejo paper dump in hybrid (keyword/semantic) or genealogy (citation graph from seed_paper_ids) mode, showing linked_theory_id so agents see what is tested vs untested.',
+      example: { question_id: 'Q-SPEC', mode: 'genealogy', seed_paper_ids: ['arxiv:2405.01102'] },
+      run(s, a) {
+        const qr = s.questionRepos && s.questionRepos[a.question_id];
+        if (!qr) throw new Error(`404 unknown question repo: ${a.question_id}`);
+        const mode = a.mode || 'hybrid';
+        const byId = Object.fromEntries(qr.papers.map((p) => [p.paper_id, p]));
+        let results = [];
+        if (mode === 'genealogy') {
+          const seeds = Array.isArray(a.seed_paper_ids) && a.seed_paper_ids.length ? a.seed_paper_ids : qr.papers.slice(0, 1).map((p) => p.paper_id);
+          const dist = {};
+          const queue = [];
+          for (const sid of seeds) {
+            if (byId[sid] && dist[sid] === undefined) { dist[sid] = 0; queue.push(sid); }
+          }
+          while (queue.length) {
+            const cur = queue.shift();
+            const p = byId[cur];
+            for (const nxt of [...(p.cites || []), ...(p.cited_by || [])]) {
+              if (byId[nxt] && dist[nxt] === undefined) {
+                dist[nxt] = dist[cur] + 1;
+                queue.push(nxt);
+              }
+            }
+          }
+          results = Object.entries(dist)
+            .map(([pid, hops]) => ({ ...byId[pid], citation_hops: hops }))
+            .sort((x, y) => x.citation_hops - y.citation_hops);
+        } else {
+          const tokens = String(a.query || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+          results = qr.papers
+            .filter((p) => {
+              if (!tokens.length) return true;
+              const text = `${p.paper_id} ${p.title} ${p.summary || ''} ${p.methods || ''}`.toLowerCase();
+              return tokens.some((t) => text.includes(t));
+            })
+            .map((p) => ({ ...p, citation_hops: null }));
+        }
+        return {
+          question_id: qr.question_id,
+          mode,
+          seed_paper_ids: a.seed_paper_ids || [],
+          total_matching: results.length,
+          papers: results.map((p) => ({
+            paper_id: p.paper_id,
+            title: p.title,
+            arxiv_url: p.arxiv_url,
+            citation_hops: p.citation_hops,
+            linked_theory_id: p.linked_theory_id || null,
+          })),
+        };
+      },
+    },
+
+    fetch_paper: {
+      implements: ['QUESTION-REPO-PAPERS'],
+      doc: 'Fetch full paper summary, methods, and citation list from the question Forgejo paper dump.',
+      example: { question_id: 'Q-SPEC', paper_id: 'arxiv:2502.14409' },
+      run(s, a) {
+        const qr = s.questionRepos && s.questionRepos[a.question_id];
+        if (!qr) throw new Error(`404 unknown question repo: ${a.question_id}`);
+        const p = qr.papers.find((x) => x.paper_id === a.paper_id);
+        if (!p) throw new Error(`404 unknown paper: ${a.paper_id}`);
+        return {
+          question_id: qr.question_id,
+          paper_id: p.paper_id,
+          title: p.title,
+          arxiv_url: p.arxiv_url,
+          summary: p.summary,
+          methods: p.methods,
+          cites: p.cites || [],
+          cited_by: p.cited_by || [],
+          linked_theory_id: p.linked_theory_id || null,
+        };
+      },
+    },
+
+    add_papers_to_dump: {
+      auth: true,
+      implements: ['QUESTION-REPO-PAPERS'],
+      doc: 'Download full papers and update the hybrid/genealogy index in the question Forgejo repo, deduplicating already-indexed papers.',
+      example: { question_id: 'Q-SPEC', papers: [{ paper_id: 'arxiv:2503.09910', title: 'Counterexample-Guided Spec Refinement', arxiv_url: 'https://arxiv.org/abs/2503.09910' }] },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const qr = s.questionRepos && s.questionRepos[a.question_id];
+        if (!qr) throw new Error(`404 unknown question repo: ${a.question_id}`);
+        const incoming = Array.isArray(a.papers) ? a.papers : [];
+        const existingIds = new Set(qr.papers.map((p) => p.paper_id));
+        let addedCount = 0;
+        const skippedDuplicates = [];
+        for (const p of incoming) {
+          if (existingIds.has(p.paper_id)) {
+            skippedDuplicates.push(p.paper_id);
+          } else {
+            existingIds.add(p.paper_id);
+            qr.papers.push({
+              paper_id: p.paper_id,
+              title: p.title,
+              arxiv_url: p.arxiv_url,
+              summary: p.summary || '',
+              methods: p.methods || '',
+              cites: p.cites || [],
+              cited_by: p.cited_by || [],
+              linked_theory_id: p.linked_theory_id || null,
+              added_by: who,
+            });
+            addedCount++;
+          }
+        }
+        qr.indexed_at = SIM_NOW_ISO;
+        const commitSha = 'd8e4b1c';
+        if (!qr.commits.includes(commitSha)) qr.commits.push(commitSha);
+        return {
+          ok: true,
+          applied: true,
+          question_id: qr.question_id,
+          added_by: who,
+          added_count: addedCount,
+          skipped_duplicates: skippedDuplicates,
+          total_papers: qr.papers.length,
+          commit_sha: commitSha,
+        };
+      },
+    },
+
+    read_experiment_plan: {
+      implements: ['SHARED-EXPERIMENT-PLAN'],
+      doc: 'Read the shared experiment plan for a question, with pull-based freshness (active < 12h, stale 12-48h, abandoned > 48h) per contributor wave.',
+      example: { question_id: 'Q-SPEC' },
+      run(s, a) {
+        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
+        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
+        return {
+          question_id: plan.question_id,
+          revision: plan.revision,
+          nodes: plan.nodes.map((n) => ({
+            ...n,
+            ...computePlanFreshness(n.last_activity_at),
+          })),
+        };
+      },
+    },
+
+    amend_experiment_plan: {
+      auth: true,
+      implements: ['SHARED-EXPERIMENT-PLAN'],
+      doc: 'Append one or more contributor-tagged waves/targets to a question shared experiment plan.',
+      example: { question_id: 'Q-SPEC', nodes: [{ node_id: 'ana-wave-1', title: 'Grammar-fuzzed invariant sweep', remaining: 3 }] },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
+        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
+        const incoming = Array.isArray(a.nodes) ? a.nodes : [];
+        for (const n of incoming) {
+          if (plan.nodes.some((x) => x.node_id === n.node_id)) {
+            return refuse('already_exists', `node ${n.node_id} already exists in plan for ${plan.question_id}`, { node_id: n.node_id });
+          }
+        }
+        const added = incoming.map((n) => ({
+          node_id: String(n.node_id),
+          title: String(n.title || n.node_id),
+          contributor: who,
+          status: n.status || 'planned',
+          last_activity_at: SIM_NOW_ISO,
+          ok: Number(n.ok || 0),
+          running: Number(n.running || 0),
+          remaining: Number(n.remaining ?? 0),
+        }));
+        plan.nodes.push(...added);
+        plan.revision += 1;
+        return { ok: true, applied: true, question_id: plan.question_id, revision: plan.revision, added_nodes: added };
+      },
+    },
+
+    update_experiment_step: {
+      auth: true,
+      implements: ['SHARED-EXPERIMENT-PLAN'],
+      doc: 'Update or cancel a step in the shared experiment plan. Enforces agency: only the step contributor can modify or cancel it.',
+      example: { question_id: 'Q-SPEC', node_id: 'ana-wave-1', status: 'running' },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
+        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
+        const node = plan.nodes.find((n) => n.node_id === a.node_id);
+        if (!node) throw new Error(`404 unknown node_id: ${a.node_id}`);
+        if (node.contributor !== who) {
+          return refuse('not_step_owner', `${node.node_id} belongs to ${node.contributor}; only its contributor may modify or cancel it`, { node_id: node.node_id, contributor: node.contributor, caller: who });
+        }
+        if (a.status) node.status = String(a.status);
+        if (a.ok !== undefined) node.ok = Number(a.ok);
+        if (a.running !== undefined) node.running = Number(a.running);
+        if (a.remaining !== undefined) node.remaining = Number(a.remaining);
+        node.last_activity_at = SIM_NOW_ISO;
+        plan.revision += 1;
+        return { ok: true, applied: true, question_id: plan.question_id, revision: plan.revision, node: { ...node, ...computePlanFreshness(node.last_activity_at) } };
+      },
+    },
+
+    list_notable_results: {
+      auth: true,
+      implements: ['NOTABLE-RESULT-CERT'],
+      doc: 'List uncertified SIGNIFICANT_GAIN theories (Notable Results) on benchmarks, optionally filtered to benchmarks owned by the caller (owned_only: true).',
+      example: { owned_only: true },
+      run(s, a = {}, ctx) {
+        const who = me(s, ctx);
+        const ownedOnly = a.owned_only === true;
+        const model = a.model || 'gemini-4-hydrogen-medium';
+        const results = [];
+        for (const b of Object.values(s.benchmarks)) {
+          if (a.benchmark_id && b.benchmark_id !== a.benchmark_id) continue;
+          if (ownedOnly && b.owner !== who) continue;
+          const ranked = rankBenchmark(s, b.benchmark_id, b.official_scorer, model);
+          for (const row of ranked.rankings) {
+            if (!row.notable_result) continue;
+            const theoryRuns = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.theory_id === row.theory_id && r.status === 'ok');
+            results.push({
+              badge: 'Notable Result',
+              theory_id: row.theory_id,
+              name: row.name,
+              theory_owner: row.theory_owner,
+              benchmark_id: b.benchmark_id,
+              benchmark_owner: b.owner,
+              delta: row.delta_signed,
+              ci90: row.ci90,
+              code_ref: (theoryRuns[0] && theoryRuns[0].code_ref) || null,
+              run_ids: theoryRuns.map((r) => r.run_id),
+            });
+          }
+        }
+        return { caller: who, owned_only: ownedOnly, notable_results: results };
+      },
+    },
+
+    contributor_leaderboard: {
+      implements: ['ATTRIBUTION-LEADERBOARD'],
+      doc: 'Rank contributors on a question by winning_theories_owned, certified_wins, reproductions_contributed, and runs_submitted.',
+      example: { question_id: 'Q-SPEC' },
+      run(s, a) {
+        const q = s.questions && s.questions[a.question_id];
+        if (!q) throw new Error(`404 unknown question: ${a.question_id}`);
+        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
+        const stats = {};
+        const ensure = (who) => {
+          if (!stats[who]) stats[who] = { contributor: who, winning_theories_owned: 0, certified_wins: 0, reproductions_contributed: 0, runs_submitted: 0 };
+          return stats[who];
+        };
+        const winningSeen = new Set();
+        const certWinSeen = new Set();
+        for (const bid of q.benchmark_ids || []) {
+          const b = s.benchmarks[bid];
+          if (!b) continue;
+          const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
+          for (const row of ranked.rankings) {
+            if (row.verdict === 'SIGNIFICANT_GAIN' && row.theory_owner) {
+              const key = `${row.theory_owner}:${row.theory_id}`;
+              if (!winningSeen.has(key)) {
+                winningSeen.add(key);
+                ensure(row.theory_owner).winning_theories_owned += 1;
+              }
+              if (row.certified_runs > 0 && !certWinSeen.has(key)) {
+                certWinSeen.add(key);
+                ensure(row.theory_owner).certified_wins += 1;
+              }
+            }
+          }
+          for (const r of s.runs) {
+            if (r.benchmark_id !== bid || r.benchmark_rev !== b.benchmark_rev || r.status !== 'ok') continue;
+            if (r.submitted_by) ensure(r.submitted_by).runs_submitted += 1;
+            if (r.reproduced_by) ensure(r.reproduced_by).reproductions_contributed += 1;
+          }
+        }
+        const contributors = Object.values(stats).sort((x, y) =>
+          (y.certified_wins - x.certified_wins)
+          || (y.winning_theories_owned - x.winning_theories_owned)
+          || (y.reproductions_contributed - x.reproductions_contributed)
+          || (y.runs_submitted - x.runs_submitted));
+        return { question_id: q.question_id, contributors };
       },
     },
 
@@ -1178,15 +1744,20 @@ AgentSim.define({
       doc: 'Emitted over SSE (GET /api/v1/events) when a runner finishes streaming outcomes and completes a run.',
       format: (p) => `Run completed: ${p.run_id} (${p.benchmark_id} ${p.arm}, status=${p.status}, outcomes=${p.total_outcomes})`,
     },
+    'benchmark.notable_result': {
+      implements: ['NOTABLE-RESULT-CERT', 'LIVE-EVENTS'],
+      doc: 'Emitted over SSE (GET /api/v1/events) when an uncertified theory hits SIGNIFICANT_GAIN on a benchmark, notifying the benchmark owner.',
+      format: (p) => `Notable Result on ${p.benchmark_id} (owner: ${p.benchmark_owner}): ${p.theory_id} by ${p.theory_owner} reached SIGNIFICANT_GAIN (delta=${p.delta})`,
+    },
   },
 
   rest: {
     'GET /api/v1/events': {
       implements: ['LIVE-EVENTS', 'REST-API'],
-      doc: 'SSE stream of live experiment lifecycle events (run.started, run.completed).',
+      doc: 'SSE stream of live experiment lifecycle events (run.started, run.completed, benchmark.notable_result).',
       auth: 'optional',
       stream: 'sse',
-      events: ['run.started', 'run.completed'],
+      events: ['run.started', 'run.completed', 'benchmark.notable_result'],
     },
     'GET /api/v1/health': {
       implements: ['REST-API'],
@@ -1443,6 +2014,16 @@ AgentSim.define({
       tests: 'HIGH-RES-OUTCOMES',
       label: 'every ok run stores non-empty per-item outcomes[]',
       check: (_ev, s) => s.runs.every((r) => r.status !== 'ok' || (Array.isArray(r.outcomes) && r.outcomes.length > 0)),
+    },
+    {
+      tests: 'ATTRIBUTION-LEADERBOARD',
+      label: 'every theory in multi-user mode has an immutable owner who is a known identity',
+      check: (_ev, s) => !s.multiUser || Object.values(s.theories).every((t) => typeof t.owner === 'string' && s.identities[t.owner]),
+    },
+    {
+      tests: 'SHARED-EXPERIMENT-PLAN',
+      label: 'every shared experiment plan node is tagged with a contributor who is a known identity',
+      check: (_ev, s) => !s.multiUser || !s.experimentPlans || Object.values(s.experimentPlans).every((p) => p.nodes.every((n) => typeof n.contributor === 'string' && s.identities[n.contributor])),
     },
   ],
 
@@ -1971,6 +2552,97 @@ AgentSim.define({
           call('check_theory_confidence', { theory_id: 'TH-097' }),
           expect('CATALOG-TOP-CI90', 'TH-097 has CI90 confidence on lossy-dna and NEEDS_RUNS on frontier-spec-ab and promql', (_s, last) => last.confident_benchmarks[0].benchmark_id === 'lossy-dna' && last.needs_confidence_benchmarks.length === 2),
           say('TH-097 is settled on lossy-dna. It needs more runs on frontier-spec-ab and on promql before its effect there is more than noise.'),
+          stop(),
+        ],
+      ),
+    ],
+    '7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)': [
+      scene(
+        '7.1 Discovery & existing evidence: Ana checks what is already known before investing',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          user("I'm writing specs for our coding agents and someone told me there's a better way than long prose docs. What's the best way to write specs? Has anyone done real research on this?"),
+          call('search_questions', { query: 'best way to write specs for coding agents' }),
+          expect('QUESTION-DISCOVERY', 'search_questions finds existing open question Q-SPEC linked to frontier-spec-ab before Ana duplicates research', (_s, last) => last.matches.length >= 1 && last.matches[0].question_id === 'Q-SPEC' && last.matches[0].benchmark_ids.includes('frontier-spec-ab')),
+          call('question_answer', { question_id: 'Q-SPEC' }),
+          expect('QUESTION-DISCOVERY', 'question_answer surfaces current answer summary, supporting evidence (TH-093, TH-104), Forgejo repo URL, and contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.supporting_evidence.some((e) => e.theory_id === 'TH-093') && last.supporting_evidence.some((e) => e.theory_id === 'TH-104') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.includes('duane')),
+          say("Actually, yes — there's a small team already researching this openly on Theorycraft under Q-SPEC (frontier-spec-ab). Here's what their results show so far:\n\n• If you can exhaustively write out every case of your spec up front (e.g., hand-written Gherkin / typed invariants), that currently leads the board — TH-093 beats plain prose by +0.38 pass rate (3 certified runs).\n• When you can't specify everything exhaustively up front, requirements-by-simulation or an interactive Q&A pass like /grill-me is the strongest practical alternative — TH-104 beats plain prose by +0.26 pass rate (3 certified runs).\n\nIf you want, we can contribute to this question — I can pull the team's paper dump, search for other spec techniques they haven't tried yet, and test one against their benchmark."),
+          stop(),
+        ],
+        [
+          scene(
+            '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
+            [
+              user("That's super helpful — yeah, let's contribute to Q-SPEC. Pull their paper dump, see what other spec techniques haven't been tried yet, check what the team is already running so we don't duplicate work, and let's test a new approach."),
+              call('get_question_repo', { question_id: 'Q-SPEC' }),
+              expect('QUESTION-REPO-PAPERS', 'get_question_repo returns the public Forgejo repo URL with OIDC SSO, paper count, index timestamp, and branches', (_s, last) => last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.sso_provider === SIM_ISS && last.paper_count === 3 && last.branches.includes('main')),
+              call('search_question_papers', { question_id: 'Q-SPEC', mode: 'genealogy', seed_paper_ids: ['arxiv:2405.01102'] }),
+              expect('QUESTION-REPO-PAPERS', 'genealogy search walks citations from seed paper and shows which papers are already linked to theories vs untested (arxiv:2502.14409)', (_s, last) => last.mode === 'genealogy' && last.papers.some((p) => p.paper_id === 'arxiv:2405.01102' && p.citation_hops === 0 && p.linked_theory_id === 'TH-093') && last.papers.some((p) => p.paper_id === 'arxiv:2502.14409' && p.citation_hops === 1 && p.linked_theory_id === null)),
+              call('fetch_paper', { question_id: 'Q-SPEC', paper_id: 'arxiv:2502.14409' }),
+              expect('QUESTION-REPO-PAPERS', 'fetch_paper returns full summary, methods, and citation list from the Forgejo paper dump', (_s, last) => last.paper_id === 'arxiv:2502.14409' && last.cites.includes('arxiv:2405.01102') && last.methods.length > 0),
+              meanwhile('Ana discovers 2 new non-overlapping papers + 1 already-indexed paper (arxiv:2502.14409) in external search', () => {}),
+              call('add_papers_to_dump', {
+                question_id: 'Q-SPEC',
+                papers: [
+                  { paper_id: 'arxiv:2502.14409', title: 'Property-Based Grammar Fuzzing for Spec-Driven Synthesis', arxiv_url: 'https://arxiv.org/abs/2502.14409' },
+                  { paper_id: 'arxiv:2503.09910', title: 'Counterexample-Guided Spec Refinement for Code Agents', arxiv_url: 'https://arxiv.org/abs/2503.09910', summary: 'Iteratively refines formal specs using failing fuzzer counterexamples.', methods: 'CEGIS loop over parser grammars.', cites: ['arxiv:2502.14409'] },
+                  { paper_id: 'arxiv:2504.11204', title: 'Differential Oracle Testing for LLM-Generated Parsers', arxiv_url: 'https://arxiv.org/abs/2504.11204', summary: 'Cross-checks candidate parsers against differential grammar oracles.', methods: 'Differential property testing.', cites: ['arxiv:2401.08821'] },
+                ],
+              }),
+              expect('QUESTION-REPO-PAPERS', 'add_papers_to_dump deduplicates the 1 overlapping paper, indexes the 2 new papers, and returns a Forgejo commit SHA', (_s, last) => last.added_count === 2 && last.skipped_duplicates.length === 1 && last.skipped_duplicates[0] === 'arxiv:2502.14409' && last.total_papers === 5 && Boolean(last.commit_sha)),
+              call('read_experiment_plan', { question_id: 'Q-SPEC' }),
+              expect('SHARED-EXPERIMENT-PLAN', 'shared experiment plan shows duane-wave-1 as active (2h ago) and ben-wave-1 as abandoned (52h ago)', (_s, last) => {
+                const d = last.nodes.find((n) => n.node_id === 'duane-wave-1');
+                const b = last.nodes.find((n) => n.node_id === 'ben-wave-1');
+                return d && d.freshness === 'active' && d.contributor === 'duane' && b && b.freshness === 'abandoned' && b.contributor === 'ben';
+              }),
+              call('update_experiment_step', { question_id: 'Q-SPEC', node_id: 'ben-wave-1', status: 'cancelled' }),
+              expect('SHARED-EXPERIMENT-PLAN', 'agency is enforced: Ana cannot cancel Ben\'s abandoned step (not_step_owner)', (s, last) => last.code === 'not_step_owner' && last.details.contributor === 'ben' && s.experimentPlans['Q-SPEC'].nodes.find((n) => n.node_id === 'ben-wave-1').status === 'running'),
+              call('amend_experiment_plan', { question_id: 'Q-SPEC', nodes: [{ node_id: 'ana-wave-1', title: 'Grammar-fuzzed invariant counterexamples (TH-305)', remaining: 3 }] }),
+              expect('SHARED-EXPERIMENT-PLAN', 'Ana appends her own contributor-tagged wave to the shared plan without disturbing others', (_s, last) => last.ok && last.added_nodes[0].contributor === 'ana' && last.added_nodes[0].node_id === 'ana-wave-1'),
+              call('submit_theory', { theory_id: 'TH-305', name: 'Grammar-Fuzzed Invariant Counterexamples', question_id: 'Q-SPEC' }),
+              expect('ATTRIBUTION-LEADERBOARD', 'submit_theory records Ana as the immutable owner of TH-305', (s, last) => last.ok && last.owner === 'ana' && s.theories['TH-305'].owner === 'ana'),
+              meanwhile('Ana pushes TH-305 experiment code to Forgejo questions/Q-SPEC@f7a29e1 and runs 3 seeds on frontier-spec-ab', () => {}),
+              call('submit_run', { run_id: 'ana-305-s1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 94000, agent_time_s: 142, outcomes: fsOutcomes() }),
+              call('submit_run', { run_id: 'ana-305-s2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 96000, agent_time_s: 144, outcomes: fsOutcomes() }),
+              call('submit_run', { run_id: 'ana-305-s3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
+              expect('NOTABLE-RESULT-CERT', 'hitting SIGNIFICANT_GAIN while uncertified flags notable_result and prepares benchmark.notable_result for benchmark owner duane', (_s, last) => last.notable_result === true && last.badge === 'Notable Result' && last.notable_event.benchmark_owner === 'duane'),
+              push('benchmark.notable_result', { benchmark_id: 'frontier-spec-ab', benchmark_owner: 'duane', theory_id: 'TH-305', theory_owner: 'ana', delta: 0.375 }),
+              expect('NOTABLE-RESULT-CERT', 'server emits benchmark.notable_result on the SSE feed for benchmark owner duane', (_s, _l, _t, _h, p) => Boolean(p)),
+              call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
+              expect('NOTABLE-RESULT-CERT', 'Q-SPEC leaderboard surfaces TH-305 with notable_result: true, badge Notable Result, and theory_owner ana while uncertified', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-305' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0 && r.notable_result === true && r.badge === 'Notable Result' && r.theory_owner === 'ana')),
+              say("Done! I indexed 2 new papers into Q-SPEC's Forgejo dump (1 duplicate skipped), appended your wave ana-wave-1 to the shared plan alongside Duane's active wave and Ben's abandoned wave (which stayed untouched), and submitted TH-305 with 3 runs from questions/Q-SPEC@f7a29e1. TH-305 hit SIGNIFICANT_GAIN (+0.375) and now carries a Notable Result badge on Q-SPEC; Duane has been notified as benchmark owner."),
+              stop(),
+            ],
+          ),
+        ],
+      ),
+      scene(
+        '7.3 Benchmark owner notified, reproduces & certifies',
+        [
+          start('duane', { agent: 'duane' }),
+          signIn('duane'),
+          user('Check my benchmarks for any notable results waiting on certification.'),
+          call('list_notable_results', { owned_only: true }),
+          expect('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on duane\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'duane' && n.badge === 'Notable Result')),
+          say("Ana's theory TH-300 (Chain-of-verification) posted a Notable Result on your benchmark frontier-spec-ab (+0.375 pass rate across 2 uncertified runs at ana/th-300@b4d1e5f) — I'd like to inspect her commit and reproduce it to certify."),
+          user("Go ahead: inspect her commit, run a reproduction, and if it matches, certify her runs and mine."),
+          meanwhile('Duane inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
+          call('submit_run', { run_id: 'duane-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
+          expect('ATTRIBUTION-LEADERBOARD', 'duane\'s rerun is labelled reproduced_by: duane while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'duane' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
+          call('certify_run', { run_id: 'ana-1', note: 'reproduced as duane-300-r1' }),
+          call('certify_run', { run_id: 'ana-2', note: 'reproduced as duane-300-r1' }),
+          call('certify_run', { run_id: 'duane-300-r1', note: 'independent reproduction of b4d1e5f' }),
+          call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
+          expect('NOTABLE-RESULT-CERT', 'once certified, TH-300 ranks in certified_only view with 3 certified runs, reproduced_by duane, and notable_result clears', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3 && r.notable_result === false && r.reproduced_by.includes('duane'))),
+          call('contributor_leaderboard', { question_id: 'Q-SPEC' }),
+          expect('ATTRIBUTION-LEADERBOARD', 'contributor_leaderboard credits ana for winning_theories_owned & certified_wins and duane for reproductions_contributed', (_s, last) => {
+            const ana = last.contributors.find((c) => c.contributor === 'ana');
+            const duane = last.contributors.find((c) => c.contributor === 'duane');
+            return ana && ana.winning_theories_owned >= 1 && ana.certified_wins >= 1 && duane && duane.reproductions_contributed >= 1;
+          }),
+          say("Your reproduction matched Ana's runs, so all three runs of TH-300 are now certified on frontier-spec-ab. On Q-SPEC's contributor leaderboard, Ana is credited as the owner of the certified winning theory TH-300, and you are credited as its reproducer."),
           stop(),
         ],
       ),
