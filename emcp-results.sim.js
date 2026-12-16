@@ -1042,7 +1042,7 @@ AgentSim.define({
     search_questions: {
       implements: ['QUESTION-DISCOVERY'],
       doc: 'Search open research questions and linked benchmarks by topic or keywords before starting duplicate research.',
-      example: { query: 'hidden-test correctness coding specs' },
+      example: { query: 'best way to write specs for coding agents' },
       run(s, a = {}) {
         const query = String(a.query || '').trim();
         const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
@@ -2562,19 +2562,19 @@ AgentSim.define({
         [
           start('ana', { agent: 'ana' }),
           signIn('ana'),
-          user('How do we improve hidden-test correctness in coding specs? Check if anyone is already working on this.'),
-          call('search_questions', { query: 'hidden-test correctness in coding specs' }),
+          user("I'm writing specs for our coding agents and someone told me there's a better way than long prose docs. What's the best way to write specs? Has anyone done real research on this?"),
+          call('search_questions', { query: 'best way to write specs for coding agents' }),
           expect('QUESTION-DISCOVERY', 'search_questions finds existing open question Q-SPEC linked to frontier-spec-ab before Ana duplicates research', (_s, last) => last.matches.length >= 1 && last.matches[0].question_id === 'Q-SPEC' && last.matches[0].benchmark_ids.includes('frontier-spec-ab')),
           call('question_answer', { question_id: 'Q-SPEC' }),
           expect('QUESTION-DISCOVERY', 'question_answer surfaces current answer summary, supporting evidence (TH-093, TH-104), Forgejo repo URL, and contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.supporting_evidence.some((e) => e.theory_id === 'TH-093') && last.supporting_evidence.some((e) => e.theory_id === 'TH-104') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.includes('duane')),
-          say("Here's what we already know in Q-SPEC (owned by duane, benchmark frontier-spec-ab): TH-093 (Typed Schema + Invariants TOML, +0.38 pass rate, 3 certified runs) and TH-104 (Readable Rehearsal Simulation Code, +0.26 pass rate, 3 certified runs) both show statistically significant gains on hidden-test correctness. There is also a public Forgejo repo at https://git.theorycraft.gigamind.io/questions/Q-SPEC with indexed papers and experiment code. Would you like to invest in Q-SPEC and explore new theories?"),
+          say("Actually, yes — there's a small team already researching this openly on Theorycraft under Q-SPEC (frontier-spec-ab). Here's what their results show so far:\n\n• If you can exhaustively write out every case of your spec up front (e.g., hand-written Gherkin / typed invariants), that currently leads the board — TH-093 beats plain prose by +0.38 pass rate (3 certified runs).\n• When you can't specify everything exhaustively up front, requirements-by-simulation or an interactive Q&A pass like /grill-me is the strongest practical alternative — TH-104 beats plain prose by +0.26 pass rate (3 certified runs).\n\nIf you want, we can contribute to this question — I can pull the team's paper dump, search for other spec techniques they haven't tried yet, and test one against their benchmark."),
           stop(),
         ],
         [
           scene(
             '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
             [
-              user("Yes, let's invest in Q-SPEC. Inspect the question repo, trace the paper genealogy, add any new papers we find, check the shared experiment plan, and test a new grammar-fuzzing theory."),
+              user("That's super helpful — yeah, let's contribute to Q-SPEC. Pull their paper dump, see what other spec techniques haven't been tried yet, check what the team is already running so we don't duplicate work, and let's test a new approach."),
               call('get_question_repo', { question_id: 'Q-SPEC' }),
               expect('QUESTION-REPO-PAPERS', 'get_question_repo returns the public Forgejo repo URL with OIDC SSO, paper count, index timestamp, and branches', (_s, last) => last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.sso_provider === SIM_ISS && last.paper_count === 3 && last.branches.includes('main')),
               call('search_question_papers', { question_id: 'Q-SPEC', mode: 'genealogy', seed_paper_ids: ['arxiv:2405.01102'] }),
