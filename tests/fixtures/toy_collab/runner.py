@@ -44,7 +44,7 @@ def build_outcomes(arm: str, tasks: list[dict]) -> tuple[list[dict], int]:
         outcomes.append(
             {
                 "item_id": task["id"],
-                "status": "pass" if ok else "fail",
+                "status": "passed" if ok else "failed",
                 "split": "public",
                 "category": "spec_fidelity",
                 "numeric_value": 1.0 if ok else 0.0,

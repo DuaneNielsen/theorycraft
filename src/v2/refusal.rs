@@ -50,6 +50,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("FIELD_REQUIRED", "a required text field is missing or blank; details.field names it"),
     ("already_owned", "the question or benchmark id already exists; details.owner names its owner (never overwritten)"),
     ("not_owner", "only the owner of the question or benchmark may change it; details.owner and details.caller"),
+    ("not_step_owner", "only the contributor who owns an experiment plan step may modify or cancel it; details.node_id, details.contributor and details.caller"),
     ("unknown_benchmark", "a benchmark id names no benchmark, or is not linked to the question; details names them"),
     ("scorer_not_registered", "the metric is not registered on the benchmark; details.owner (who registers it) and details.registered"),
     ("already_exists", "submit_theory / submit_run: the theory or run id exists; never overwritten (details.theory_id or details.run_id)"),
@@ -64,7 +65,7 @@ pub const CODES: &[(&str, &str)] = &[
 
 /// The codes the service returns as typed refusals (`models::refused`), not derived from a message by `classify`.
 pub const TYPED_CODES: &[&str] = &[
-    "already_owned", "not_owner", "unknown_benchmark", "scorer_not_registered", "unknown_question", "already_exists",
+    "already_owned", "not_owner", "not_step_owner", "unknown_benchmark", "scorer_not_registered", "unknown_question", "already_exists",
     "already_certified", "code_not_found", "model_required", "code_host_unsupported", "code_host_not_allowed",
 ];
 

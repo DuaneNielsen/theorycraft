@@ -77,6 +77,12 @@ name = "v2_planner"
 path = "tests/v2_planner.rs"
 test = false
 
+# Multi-user collaboration backend (paper dump, shared plan freshness+agency, notable results, contributor leaderboard); one process per test.
+[[test]]
+name = "v2_collab"
+path = "tests/v2_collab.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]

@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 13] = [
+pub static MIGRATIONS: [Migration; 14] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -64,7 +64,68 @@ pub static MIGRATIONS: [Migration; 13] = [
     Migration::new(11, "backfill_question_baseline_model", backfill_question_baseline_model),
     Migration::new(12, "backfill_owner_question_links", backfill_owner_question_links),
     Migration::new(13, "experiment_planner_tables", experiment_planner_tables),
+    Migration::new(14, "collaboration_tables", collaboration_tables),
 ];
+
+/// Migration 14: multi-user collaboration tables (`question_repos`, `question_papers`),
+/// contributor/activity tracking on `plan_nodes`, and immutable `owner` on `theories`.
+/// Portable SQLite + PostgreSQL DDL.
+fn collaboration_tables(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS question_repos (
+            question_id TEXT PRIMARY KEY,
+            repo_url TEXT NOT NULL,
+            sso_provider TEXT,
+            default_branch TEXT NOT NULL DEFAULT 'main',
+            last_commit TEXT,
+            indexed_at TEXT
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS question_papers (
+            question_id TEXT NOT NULL,
+            paper_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            arxiv_url TEXT,
+            summary TEXT NOT NULL DEFAULT '',
+            methods TEXT NOT NULL DEFAULT '',
+            full_text TEXT NOT NULL DEFAULT '',
+            cites_json TEXT NOT NULL DEFAULT '[]',
+            linked_theory_id TEXT,
+            added_by TEXT,
+            added_at TEXT NOT NULL,
+            commit_sha TEXT,
+            PRIMARY KEY (question_id, paper_id)
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_question_papers_question ON question_papers(question_id)",
+        &[],
+    )?;
+    tx.add_column_if_missing("plan_nodes", "contributor", "TEXT")?;
+    tx.add_column_if_missing("plan_nodes", "last_activity_at", "TEXT")?;
+    tx.execute(
+        "UPDATE plan_nodes SET last_activity_at = updated_at WHERE last_activity_at IS NULL",
+        &[],
+    )?;
+    tx.execute(
+        "UPDATE plan_nodes SET contributor = (
+            SELECT created_by FROM experiment_plans WHERE experiment_plans.question_id = plan_nodes.question_id
+        ) WHERE contributor IS NULL",
+        &[],
+    )?;
+    tx.add_column_if_missing("theories", "owner", "TEXT")?;
+    tx.execute(
+        "UPDATE theories SET owner = COALESCE(
+            submitted_by,
+            (SELECT owner FROM questions WHERE questions.question_id = theories.owner_question_id)
+        ) WHERE owner IS NULL",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 13: per-question experiment planner & tracker tables (experiment_plans, plan_nodes,
 /// plan_edges, plan_run_targets, plan_decisions). Portable SQLite + PostgreSQL DDL.
@@ -1688,10 +1749,28 @@ impl LedgerDb {
             .flatten())
     }
 
-    /// Records the submitter of a theory that has none on record.
+    /// Immutable owner of a theory (falls back to `submitted_by` if `owner` is unset).
+    pub fn theory_owner(&self, theory_id: &str) -> LedgerResult<Option<String>> {
+        Ok(self
+            .one("SELECT COALESCE(owner, submitted_by) FROM theories WHERE theory_id = ?", args![theory_id], |r| {
+                r.get::<Option<String>>(0)
+            })?
+            .flatten())
+    }
+
+    /// Records the submitter (and immutable owner) of a theory that has none on record.
     pub fn set_theory_submitted_by(&self, theory_id: &str, who: &str) -> LedgerResult<()> {
         self.db.execute(
-            "UPDATE theories SET submitted_by = ? WHERE theory_id = ? AND submitted_by IS NULL",
+            "UPDATE theories SET submitted_by = COALESCE(submitted_by, ?), owner = COALESCE(owner, ?) WHERE theory_id = ?",
+            args![who, who, theory_id],
+        )?;
+        Ok(())
+    }
+
+    /// Records the immutable owner of a theory if not yet set.
+    pub fn set_theory_owner(&self, theory_id: &str, who: &str) -> LedgerResult<()> {
+        self.db.execute(
+            "UPDATE theories SET owner = ? WHERE theory_id = ? AND owner IS NULL",
             args![who, theory_id],
         )?;
         Ok(())
@@ -2983,7 +3062,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();

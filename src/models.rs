@@ -331,6 +331,18 @@ pub struct RankedTheoryRow {
     /// Who submitted the theory's ranked runs, each with a readable name (sorted by id).
     #[serde(default)]
     pub submitters: Vec<Person>,
+    /// Immutable owner of the theory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theory_owner: Option<String>,
+    /// All distinct contributor handles (theory owner, submitters, reproducers).
+    #[serde(default)]
+    pub contributors: Vec<String>,
+    /// True when the theory achieved SIGNIFICANT_GAIN while still uncertified (`certified_runs == 0`).
+    #[serde(default)]
+    pub notable_result: bool,
+    /// Badge label when `notable_result` is true (`"Notable Result"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
     #[serde(flatten)]
     pub ci: Ci90Result,
 }

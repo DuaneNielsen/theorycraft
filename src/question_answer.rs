@@ -169,11 +169,21 @@ impl LedgerService {
         for q in &wanted {
             answers.push(self.one_question_answer(q, &scorers).await?);
         }
-        Ok(json!({
+        let mut out = json!({
             "scope": if question_id.is_some() { "one question" } else { "every open question" },
             "how_to_report": "State the lead only as far as pooled.verdict supports it. Quote the evidence (cells, n, CI) and list every caveat; never present a lead whose verdict is not ACCEPT, or that has caveats, as settled.",
             "answers": answers,
-        }))
+        });
+        if question_id.is_some() {
+            if let Some(first) = out["answers"].as_array().and_then(|a| a.first()).cloned() {
+                for key in ["question_id", "title", "owner", "repo_url", "contributors", "supporting_evidence", "notable_results"] {
+                    if let Some(val) = first.get(key) {
+                        out[key] = val.clone();
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn one_question_answer(&self, q: &Value, scorers: &Value) -> LedgerResult<Value> {
@@ -262,11 +272,20 @@ impl LedgerService {
             }
         }
         let all_caveats = c;
+        let q_owner = q["owner"].as_str();
+        let repo_url = self.question_repo_url(&qid)?;
+        let (supporting_evidence, contributors, notable_results) =
+            self.question_collab_summary(&qid, q_owner, &bids).await?;
         Ok(json!({
             "question_id": qid,
             "title": q["title"],
             "question": q["question"],
+            "owner": q["owner"],
             "status": q["status"],
+            "repo_url": repo_url,
+            "contributors": contributors,
+            "supporting_evidence": supporting_evidence,
+            "notable_results": notable_results,
             "lead": lead.map(|p| p.0.clone()),
             "lead_basis": lead_basis,
             "pooled_lift": lift,

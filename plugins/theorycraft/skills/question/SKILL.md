@@ -22,3 +22,5 @@ Routes and first probe. Every REST path is under /api/v1: there is no bare /cont
    - Question summary and leaderboard: GET /api/v1/questions/answer (MCP question_answer) and GET /api/v1/questions/{question_id}/leaderboard (MCP question_leaderboard).
    - Per-theory statistical advice and confidence: GET /api/v1/theories/{theory_id}/rule-advice (MCP theory_rule_advice), GET /api/v1/theories/{theory_id}/confidence (MCP check_theory_confidence), and GET /api/v1/theories/{theory_id}/results (MCP get_theory_results).
    - Record mechanism explanations and status transitions with POST /api/v1/theories/{theory_id}/logs (MCP attach_theory_log), citing exact `run_ids`.
+6. **Collaborating across multiple users.** To search existing questions, use the shared Forgejo paper dump and shared experiment plan, or reproduce and certify Notable Results on benchmarks you own, load the `collaborate` skill (`get_skill("collaborate")`).
+   See `skill://collaborate/SKILL.md` for both the collaborator loop and the benchmark-owner certification workflow.

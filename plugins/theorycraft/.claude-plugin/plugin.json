@@ -1,6 +1,6 @@
 {
   "name": "theorycraft",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Theorycraft research ledger skills and monitor: planning and tracking research questions, calibrating benchmarks, configuring benchmarks, integrating runners, building scorers, and citing experiment code.",
   "author": {
     "name": "Duane Nielsen"

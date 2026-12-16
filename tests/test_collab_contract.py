@@ -6,38 +6,119 @@ Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
                   and uncertified SIGNIFICANT_GAIN -> Notable Result
   - Scenario 7.3: Benchmark owner notified (list_notable_results), reproduces & certifies,
                   certified_only leaderboard + contributor_leaderboard attribution
-
-Fixture integrity tests run and pass immediately; the live server contract tests are
-marked xfail(strict=False) until Phase 3 implements the collaboration endpoints.
 """
 
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
 import os
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric import ec
+import jwt
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "toy_collab"
 RUNNER_SCRIPT = FIXTURE_DIR / "runner.py"
-
-PHASE3_XFAIL = pytest.mark.xfail(
-    strict=False,
-    reason="Phase 3 collaboration endpoints pending",
-)
+RESOURCE = "https://theorycraft.example"
 
 
 def _load_fixture(name: str) -> dict:
     return json.loads((FIXTURE_DIR / name).read_text(encoding="utf-8"))
+
+
+def _b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+class _MockIssuer:
+    """Loopback OIDC discovery + JWKS server signing ES256 tokens (mirrors tests/support/issuer.rs)."""
+
+    def __init__(self) -> None:
+        self._key = ec.generate_private_key(ec.SECP256R1())
+        pub = self._key.public_key().public_numbers()
+        jwks = {
+            "keys": [
+                {
+                    "kid": "test",
+                    "kty": "EC",
+                    "alg": "ES256",
+                    "crv": "P-256",
+                    "use": "sig",
+                    "x": _b64u(pub.x.to_bytes(32, "big")),
+                    "y": _b64u(pub.y.to_bytes(32, "big")),
+                }
+            ]
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self_h) -> None:  # noqa: N802
+                if self_h.path == "/.well-known/openid-configuration":
+                    body = json.dumps({"issuer": issuer_url, "jwks_uri": f"{issuer_url}/jwks.json"}).encode()
+                elif self_h.path == "/jwks.json":
+                    body = json.dumps(jwks).encode()
+                else:
+                    self_h.send_response(404)
+                    self_h.end_headers()
+                    return
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "application/json")
+                self_h.send_header("Content-Length", str(len(body)))
+                self_h.end_headers()
+                self_h.wfile.write(body)
+
+            def log_message(self_h, format: str, *args: object) -> None:  # noqa: A002
+                pass
+
+        self._srv = HTTPServer(("127.0.0.1", 0), Handler)
+        issuer_url = f"http://127.0.0.1:{self._srv.server_port}"
+        self.url = issuer_url
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread.start()
+
+    def token(self, sub: str) -> str:
+        claims = {"iss": self.url, "sub": sub, "aud": RESOURCE, "exp": int(time.time()) + 600}
+        return jwt.encode(claims, self._key, algorithm="ES256", headers={"kid": "test"})
+
+    def close(self) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
+
+
+class _MockCodeHost:
+    """Loopback GitHub API mock accepting all repos/commits."""
+
+    def __init__(self) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self_h) -> None:  # noqa: N802
+                self_h.send_response(200 if self_h.path.startswith("/repos/") else 404)
+                self_h.send_header("Content-Type", "application/json")
+                self_h.end_headers()
+                self_h.wfile.write(b"{}")
+
+            def log_message(self_h, format: str, *args: object) -> None:  # noqa: A002
+                pass
+
+        self._srv = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._srv.server_port}"
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
 
 
 def _free_port() -> int:
@@ -118,7 +199,11 @@ def _wait_ready(base_url: str, timeout_s: float = 15.0) -> None:
     raise RuntimeError(f"emcp-ledger-v2 did not become ready at {base_url}")
 
 
-def _boot_server(tmp_path: Path) -> tuple[subprocess.Popen[str], str]:
+def _boot_server(
+    tmp_path: Path,
+    issuer: _MockIssuer,
+    code_host: _MockCodeHost,
+) -> tuple[subprocess.Popen[str], str]:
     binary = _server_bin()
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -136,6 +221,13 @@ app:
   db_file: "{tmp_path / 'ledger.sqlite'}"
   scorers_dir: "{REPO_ROOT / 'scorers'}"
   ui_dir: "{REPO_ROOT / 'ui'}"
+  github_api: "{code_host.url}"
+auth:
+  enabled: true
+  mode: optional
+  issuer: "{issuer.url}"
+  audience: "{RESOURCE}"
+  resource: "{RESOURCE}"
 """,
         encoding="utf-8",
     )
@@ -155,32 +247,104 @@ app:
     return srv, base_url
 
 
-def _seed_base_question(base_url: str) -> dict:
+def _binary_outcomes(pass_count: int) -> list[dict]:
+    return [
+        {
+            "item_id": f"spec-{i + 1}",
+            "status": "passed" if i < pass_count else "failed",
+            "split": "public",
+            "category": "spec_fidelity",
+            "numeric_value": 1.0 if i < pass_count else 0.0,
+        }
+        for i in range(6)
+    ]
+
+
+def _seed_base_question(base_url: str, duane_tok: str) -> dict:
     qdata = _load_fixture("question.json")
-    bench = qdata["benchmark"]
+    bench = dict(qdata["benchmark"])
+    bench["official_scorer_unit"] = "net_bits"
+    bench["github_repo"] = "duane/toy-spec-add"
     question = qdata["question"]
-    _http_json("POST", f"{base_url}/api/v1/benchmarks", bench)
-    _http_json(
-        "POST",
-        f"{base_url}/api/v1/questions",
+
+    cb = _mcp_call(base_url, "create_benchmark", bench, token=duane_tok)
+    assert cb.get("ok") is not False, f"create_benchmark refused: {cb}"
+    _mcp_call(
+        base_url,
+        "create_question",
         {"question_id": question["question_id"], "title": question["title"]},
+        token=duane_tok,
     )
-    _http_json(
-        "PUT",
-        f"{base_url}/api/v1/questions/{question['question_id']}/links",
-        {"benchmark_ids": [bench["benchmark_id"]]},
+    _mcp_call(
+        base_url,
+        "set_question_links",
+        {"question_id": question["question_id"], "benchmark_ids": [bench["benchmark_id"]]},
+        token=duane_tok,
+    )
+    _mcp_call(
+        base_url,
+        "configure_question",
+        {
+            "question_id": question["question_id"],
+            "benchmark_id": bench["benchmark_id"],
+            "scorer_id": "jeffreys_net_bits",
+            "baseline": {"arm": "CONTROL", "model": question["baseline_model"]},
+        },
+        token=duane_tok,
     )
     for th in qdata["seed_theories"]:
-        _http_json(
-            "POST",
-            f"{base_url}/api/v1/theories/submit",
+        _mcp_call(
+            base_url,
+            "submit_theory",
             {
                 "question_id": question["question_id"],
                 "theory_id": th["theory_id"],
                 "name": th["name"],
                 "hypothesis": th["hypothesis"],
             },
+            token=duane_tok,
         )
+
+    # Seed certified CONTROL (3/6), TH-093 (6/6), and TH-104 (5/6) runs owned by duane.
+    commit = "1111222233334444555566667777888899990000"
+    for i in range(1, 4):
+        rid = f"ctrl-{i}"
+        _mcp_call(
+            base_url,
+            "submit_run",
+            {
+                "run_id": rid,
+                "benchmark_id": bench["benchmark_id"],
+                "control": True,
+                "model": question["baseline_model"],
+                "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
+                "tokens": 100,
+                "agent_time_s": 1.0,
+                "outcomes": _binary_outcomes(3),
+            },
+            token=duane_tok,
+        )
+        _mcp_call(base_url, "certify_run", {"run_id": rid}, token=duane_tok)
+
+    for tid, passes in (("TH-093", 6), ("TH-104", 5)):
+        for i in range(1, 4):
+            rid = f"{tid}-r{i}"
+            _mcp_call(
+                base_url,
+                "submit_run",
+                {
+                    "run_id": rid,
+                    "benchmark_id": bench["benchmark_id"],
+                    "theory_id": tid,
+                    "model": question["baseline_model"],
+                    "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
+                    "tokens": 110,
+                    "agent_time_s": 1.1,
+                    "outcomes": _binary_outcomes(passes),
+                },
+                token=duane_tok,
+            )
+            _mcp_call(base_url, "certify_run", {"run_id": rid}, token=duane_tok)
     return qdata
 
 
@@ -234,38 +398,42 @@ def test_toy_collab_runner_deterministic_scoring() -> None:
     assert th305_pass == 6  # 100% gain
 
 
-# ---- Phase 3 red-first collaboration contract tests ----
+# ---- Phase 3 live collaboration contract tests ----
 
 
-@PHASE3_XFAIL
 def test_contract_discovery_and_evidence() -> None:
     """Scenario 7.1 contract: search_questions + question_answer surface Q-SPEC, TH-093, TH-104."""
-    with tempfile.TemporaryDirectory(prefix="tc-collab-c1-") as tmp:
-        srv, base_url = _boot_server(Path(tmp))
-        try:
-            _seed_base_question(base_url)
+    issuer = _MockIssuer()
+    code_host = _MockCodeHost()
+    try:
+        with tempfile.TemporaryDirectory(prefix="tc-collab-c1-") as tmp:
+            srv, base_url = _boot_server(Path(tmp), issuer, code_host)
+            try:
+                _seed_base_question(base_url, issuer.token("duane"))
 
-            found = _mcp_call(
-                base_url,
-                "search_questions",
-                {"query": "best way to write specs for coding agents"},
-            )
-            matches = found.get("matches", [])
-            assert matches and matches[0]["question_id"] == "Q-SPEC"
-            assert "toy-spec-add" in matches[0].get("benchmark_ids", [])
+                found = _mcp_call(
+                    base_url,
+                    "search_questions",
+                    {"query": "best way to write specs for coding agents"},
+                )
+                matches = found.get("matches", [])
+                assert matches and matches[0]["question_id"] == "Q-SPEC"
+                assert "toy-spec-add" in matches[0].get("benchmark_ids", [])
 
-            ans = _mcp_call(base_url, "question_answer", {"question_id": "Q-SPEC"})
-            assert ans["question_id"] == "Q-SPEC"
-            evidence_ids = {e["theory_id"] for e in ans.get("supporting_evidence", [])}
-            assert {"TH-093", "TH-104"}.issubset(evidence_ids)
-            assert ans.get("repo_url")
-            assert "duane" in ans.get("contributors", [])
-        finally:
-            srv.terminate()
-            srv.wait(timeout=5)
+                ans = _mcp_call(base_url, "question_answer", {"question_id": "Q-SPEC"})
+                assert ans["question_id"] == "Q-SPEC"
+                evidence_ids = {e["theory_id"] for e in ans.get("supporting_evidence", [])}
+                assert {"TH-093", "TH-104"}.issubset(evidence_ids)
+                assert ans.get("repo_url")
+                assert "duane" in ans.get("contributors", [])
+            finally:
+                srv.terminate()
+                srv.wait(timeout=5)
+    finally:
+        issuer.close()
+        code_host.close()
 
 
-@PHASE3_XFAIL
 def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
     """Scenario 7.2 contract: Forgejo paper dump, shared plan freshness+agency, and Notable Result."""
     papers_fixture = _load_fixture("papers.json")
@@ -273,134 +441,255 @@ def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
     qdata = _load_fixture("question.json")
     th305 = qdata["collab_theories"]["scenario_2"]
 
-    with tempfile.TemporaryDirectory(prefix="tc-collab-c2-") as tmp:
-        srv, base_url = _boot_server(Path(tmp))
-        try:
-            _seed_base_question(base_url)
+    issuer = _MockIssuer()
+    code_host = _MockCodeHost()
+    duane_tok = issuer.token("duane")
+    ana_tok = issuer.token("ana")
+    try:
+        with tempfile.TemporaryDirectory(prefix="tc-collab-c2-") as tmp:
+            srv, base_url = _boot_server(Path(tmp), issuer, code_host)
+            try:
+                _seed_base_question(base_url, duane_tok)
 
-            repo = _mcp_call(base_url, "get_question_repo", {"question_id": "Q-SPEC"})
-            assert repo["question_id"] == "Q-SPEC"
-            assert repo["paper_count"] == 3
-            assert "main" in repo.get("branches", [])
+                # Seed initial 3 papers and shared plan with Duane (active) + Ben (abandoned >48h).
+                _mcp_call(
+                    base_url,
+                    "add_papers_to_dump",
+                    {"question_id": "Q-SPEC", "papers": papers_fixture["initial_papers"]},
+                    token=duane_tok,
+                )
+                now = datetime.now(timezone.utc)
+                seed_nodes = [
+                    {
+                        "node_id": n["node_id"],
+                        "kind": "scored_wave",
+                        "title": n["title"],
+                        "contributor": n["contributor"],
+                        "status": n["status"],
+                        "last_activity_at": (now - timedelta(hours=n["age_hours"])).isoformat(),
+                    }
+                    for n in plan_fixture["seed_nodes"]
+                ]
+                _mcp_call(
+                    base_url,
+                    "create_experiment_plan",
+                    {"question_id": "Q-SPEC", "playbook": "custom", "nodes": seed_nodes},
+                    token=duane_tok,
+                )
 
-            gen = _mcp_call(
-                base_url,
-                "search_question_papers",
-                {
-                    "question_id": "Q-SPEC",
-                    "mode": "genealogy",
-                    "seed_paper_ids": ["arxiv:2405.01102"],
-                },
-            )
-            assert gen["mode"] == "genealogy"
-            by_id = {p["paper_id"]: p for p in gen.get("papers", [])}
-            assert by_id["arxiv:2405.01102"]["citation_hops"] == 0
-            assert by_id["arxiv:2405.01102"]["linked_theory_id"] == "TH-093"
-            assert by_id["arxiv:2502.14409"]["citation_hops"] == 1
-            assert by_id["arxiv:2502.14409"]["linked_theory_id"] is None
+                repo = _mcp_call(base_url, "get_question_repo", {"question_id": "Q-SPEC"})
+                assert repo["question_id"] == "Q-SPEC"
+                assert repo["paper_count"] == 3
+                assert "main" in repo.get("branches", [])
 
-            paper = _mcp_call(
-                base_url,
-                "fetch_paper",
-                {"question_id": "Q-SPEC", "paper_id": "arxiv:2502.14409"},
-            )
-            assert "arxiv:2405.01102" in paper.get("cites", [])
-            assert paper.get("methods")
+                gen = _mcp_call(
+                    base_url,
+                    "search_question_papers",
+                    {
+                        "question_id": "Q-SPEC",
+                        "mode": "genealogy",
+                        "seed_paper_ids": ["arxiv:2405.01102"],
+                    },
+                )
+                assert gen["mode"] == "genealogy"
+                by_id = {p["paper_id"]: p for p in gen.get("papers", [])}
+                assert by_id["arxiv:2405.01102"]["citation_hops"] == 0
+                assert by_id["arxiv:2405.01102"]["linked_theory_id"] == "TH-093"
+                assert by_id["arxiv:2502.14409"]["citation_hops"] == 1
+                assert by_id["arxiv:2502.14409"]["linked_theory_id"] is None
 
-            added = _mcp_call(
-                base_url,
-                "add_papers_to_dump",
-                {"question_id": "Q-SPEC", "papers": papers_fixture["incoming_batch"]},
-            )
-            assert added["added_count"] == 2
-            assert added["skipped_duplicates"] == ["arxiv:2502.14409"]
-            assert added["total_papers"] == 5
-            assert added.get("commit_sha")
+                paper = _mcp_call(
+                    base_url,
+                    "fetch_paper",
+                    {"question_id": "Q-SPEC", "paper_id": "arxiv:2502.14409"},
+                )
+                assert "arxiv:2405.01102" in paper.get("cites", [])
+                assert paper.get("methods")
 
-            plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC"})
-            plan_nodes = {n["node_id"]: n for n in plan.get("nodes", [])}
-            assert plan_nodes["duane-wave-1"]["freshness"] == "active"
-            assert plan_nodes["ben-wave-1"]["freshness"] == "abandoned"
+                added = _mcp_call(
+                    base_url,
+                    "add_papers_to_dump",
+                    {"question_id": "Q-SPEC", "papers": papers_fixture["incoming_batch"]},
+                    token=ana_tok,
+                )
+                assert added["added_count"] == 2
+                assert added["skipped_duplicates"] == ["arxiv:2502.14409"]
+                assert added["total_papers"] == 5
+                assert added.get("commit_sha")
 
-            refusal = _mcp_call(
-                base_url,
-                "update_experiment_step",
-                {"question_id": "Q-SPEC", "node_id": "ben-wave-1", "status": "cancelled"},
-            )
-            assert refusal.get("code") == "not_step_owner"
+                plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC"})
+                plan_nodes = {n["node_id"]: n for n in plan.get("nodes", [])}
+                assert plan_nodes["duane-wave-1"]["freshness"] == "active"
+                assert plan_nodes["ben-wave-1"]["freshness"] == "abandoned"
 
-            amended = _mcp_call(
-                base_url,
-                "amend_experiment_plan",
-                {"question_id": "Q-SPEC", "nodes": [plan_fixture["ana_amendment"]]},
-            )
-            assert amended.get("ok") is True
-            assert amended["added_nodes"][0]["node_id"] == "ana-wave-1"
+                refusal = _mcp_call(
+                    base_url,
+                    "update_experiment_step",
+                    {"question_id": "Q-SPEC", "node_id": "ben-wave-1", "status": "cancelled"},
+                    token=ana_tok,
+                )
+                assert refusal.get("code") == "not_step_owner"
 
-            submitted = _mcp_call(
-                base_url,
-                "submit_theory",
-                {
-                    "theory_id": th305["theory_id"],
-                    "name": th305["name"],
-                    "question_id": "Q-SPEC",
-                },
-            )
-            assert submitted.get("owner")
+                amended = _mcp_call(
+                    base_url,
+                    "amend_experiment_plan",
+                    {"question_id": "Q-SPEC", "nodes": [plan_fixture["ana_amendment"]]},
+                    token=ana_tok,
+                )
+                assert amended.get("ok") is True
+                assert amended["added_nodes"][0]["node_id"] == "ana-wave-1"
 
-            board = _mcp_call(
-                base_url,
-                "question_leaderboard",
-                {"question_id": "Q-SPEC", "benchmark_id": "toy-spec-add"},
-            )
-            assert any(
-                r.get("theory_id") == "TH-305"
-                and r.get("notable_result") is True
-                and r.get("badge") == "Notable Result"
-                for r in board.get("rankings", [])
-            )
-        finally:
-            srv.terminate()
-            srv.wait(timeout=5)
+                submitted = _mcp_call(
+                    base_url,
+                    "submit_theory",
+                    {
+                        "theory_id": th305["theory_id"],
+                        "name": th305["name"],
+                        "question_id": "Q-SPEC",
+                    },
+                    token=ana_tok,
+                )
+                assert submitted.get("owner") == "ana"
+
+                for i in range(1, 4):
+                    _mcp_call(
+                        base_url,
+                        "submit_run",
+                        {
+                            "run_id": f"ana-305-s{i}",
+                            "benchmark_id": "toy-spec-add",
+                            "theory_id": th305["theory_id"],
+                            "model": qdata["question"]["baseline_model"],
+                            "code_ref": {
+                                "repo": th305["code_ref"]["repo"],
+                                "commit": "f7a29e10f7a29e10f7a29e10f7a29e10f7a29e10",
+                            },
+                            "tokens": 115,
+                            "agent_time_s": 1.2,
+                            "outcomes": _binary_outcomes(6),
+                        },
+                        token=ana_tok,
+                    )
+
+                board = _mcp_call(
+                    base_url,
+                    "question_leaderboard",
+                    {"question_id": "Q-SPEC", "benchmark_id": "toy-spec-add"},
+                )
+                assert any(
+                    r.get("theory_id") == "TH-305"
+                    and r.get("notable_result") is True
+                    and r.get("badge") == "Notable Result"
+                    for r in board.get("rankings", [])
+                )
+            finally:
+                srv.terminate()
+                srv.wait(timeout=5)
+    finally:
+        issuer.close()
+        code_host.close()
 
 
-@PHASE3_XFAIL
 def test_contract_owner_reproduce_and_certify() -> None:
     """Scenario 7.3 contract: list_notable_results(owned_only=True), reproduce, certify, contributor_leaderboard."""
-    with tempfile.TemporaryDirectory(prefix="tc-collab-c3-") as tmp:
-        srv, base_url = _boot_server(Path(tmp))
-        try:
-            _seed_base_question(base_url)
+    qdata = _load_fixture("question.json")
+    th300 = qdata["collab_theories"]["scenario_3"]
+    issuer = _MockIssuer()
+    code_host = _MockCodeHost()
+    duane_tok = issuer.token("duane")
+    ana_tok = issuer.token("ana")
+    try:
+        with tempfile.TemporaryDirectory(prefix="tc-collab-c3-") as tmp:
+            srv, base_url = _boot_server(Path(tmp), issuer, code_host)
+            try:
+                _seed_base_question(base_url, duane_tok)
 
-            notable = _mcp_call(base_url, "list_notable_results", {"owned_only": True})
-            assert notable.get("owned_only") is True
-            assert any(
-                n.get("theory_id") == "TH-300"
-                and n.get("badge") == "Notable Result"
-                for n in notable.get("notable_results", [])
-            )
+                # Ana submits TH-300 + 3 winning uncertified runs.
+                _mcp_call(
+                    base_url,
+                    "submit_theory",
+                    {
+                        "theory_id": th300["theory_id"],
+                        "name": th300["name"],
+                        "question_id": "Q-SPEC",
+                    },
+                    token=ana_tok,
+                )
+                commit = "b4d1e5f0b4d1e5f0b4d1e5f0b4d1e5f0b4d1e5f0"
+                for i in range(1, 4):
+                    _mcp_call(
+                        base_url,
+                        "submit_run",
+                        {
+                            "run_id": f"ana-300-s{i}",
+                            "benchmark_id": "toy-spec-add",
+                            "theory_id": th300["theory_id"],
+                            "model": qdata["question"]["baseline_model"],
+                            "code_ref": {"repo": th300["code_ref"]["repo"], "commit": commit},
+                            "tokens": 115,
+                            "agent_time_s": 1.2,
+                            "outcomes": _binary_outcomes(6),
+                        },
+                        token=ana_tok,
+                    )
 
-            cert_board = _mcp_call(
-                base_url,
-                "question_leaderboard",
-                {
-                    "question_id": "Q-SPEC",
-                    "benchmark_id": "toy-spec-add",
-                    "certified_only": True,
-                },
-            )
-            assert any(
-                r.get("theory_id") == "TH-300"
-                and r.get("certified_runs", 0) >= 3
-                and r.get("notable_result") is False
-                for r in cert_board.get("rankings", [])
-            )
+                notable = _mcp_call(
+                    base_url,
+                    "list_notable_results",
+                    {"owned_only": True},
+                    token=duane_tok,
+                )
+                assert notable.get("owned_only") is True
+                assert any(
+                    n.get("theory_id") == "TH-300"
+                    and n.get("badge") == "Notable Result"
+                    for n in notable.get("notable_results", [])
+                )
 
-            contrib = _mcp_call(base_url, "contributor_leaderboard", {"question_id": "Q-SPEC"})
-            by_handle = {c["contributor"]: c for c in contrib.get("contributors", [])}
-            assert by_handle["ana"]["winning_theories_owned"] >= 1
-            assert by_handle["ana"]["certified_wins"] >= 1
-            assert by_handle["duane"]["reproductions_contributed"] >= 1
-        finally:
-            srv.terminate()
-            srv.wait(timeout=5)
+                # Duane reproduces TH-300 and certifies all runs.
+                repro = _mcp_call(
+                    base_url,
+                    "submit_run",
+                    {
+                        "run_id": "duane-300-r1",
+                        "benchmark_id": "toy-spec-add",
+                        "theory_id": th300["theory_id"],
+                        "model": qdata["question"]["baseline_model"],
+                        "code_ref": {"repo": th300["code_ref"]["repo"], "commit": commit},
+                        "tokens": 112,
+                        "agent_time_s": 1.1,
+                        "outcomes": _binary_outcomes(6),
+                    },
+                    token=duane_tok,
+                )
+                assert repro.get("reproduced_by") == "duane"
+                for rid in ("ana-300-s1", "ana-300-s2", "ana-300-s3", "duane-300-r1"):
+                    _mcp_call(base_url, "certify_run", {"run_id": rid, "note": "reproduced"}, token=duane_tok)
+
+                cert_board = _mcp_call(
+                    base_url,
+                    "question_leaderboard",
+                    {
+                        "question_id": "Q-SPEC",
+                        "benchmark_id": "toy-spec-add",
+                        "certified_only": True,
+                    },
+                )
+                assert any(
+                    r.get("theory_id") == "TH-300"
+                    and r.get("certified_runs", 0) >= 3
+                    and r.get("notable_result") is False
+                    for r in cert_board.get("rankings", [])
+                )
+
+                contrib = _mcp_call(base_url, "contributor_leaderboard", {"question_id": "Q-SPEC"})
+                by_handle = {c["contributor"]: c for c in contrib.get("contributors", [])}
+                assert by_handle["ana"]["winning_theories_owned"] >= 1
+                assert by_handle["ana"]["certified_wins"] >= 1
+                assert by_handle["duane"]["reproductions_contributed"] >= 1
+            finally:
+                srv.terminate()
+                srv.wait(timeout=5)
+    finally:
+        issuer.close()
+        code_host.close()

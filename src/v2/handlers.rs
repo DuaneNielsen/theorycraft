@@ -190,7 +190,7 @@ pub struct TheoryIdIn {
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct GetSkillIn {
-    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration"]))]
+    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate"]))]
     pub name: String,
 }
 
@@ -545,8 +545,8 @@ sync_handler!(write AppendRunOutcomes, "append_run_outcomes", "Stream/append chu
     |s, i| s.append_run_outcomes(&i.run_id, &i.req.outcomes));
 sync_handler!(QueryRunOutcomes, "query_run_outcomes", "Query individual test/instance outcomes for a run filtered by status, split, or category.", OK, QueryOutcomesIn,
     |s, i| s.query_run_outcomes(&i.run_id, i.status.as_deref(), i.split.as_deref(), i.category.as_deref()));
-sync_handler!(write CompleteRun, "complete_run", "Mark a running experiment complete and emit run.completed.", OK, RunOf<CompleteRunReq>,
-    |s, i| s.complete_run(&i.run_id, i.req));
+async_handler!(write CompleteRun, "complete_run", "Mark a running experiment complete and emit run.completed (and benchmark.notable_result if an uncertified theory hits SIGNIFICANT_GAIN).", OK, RunOf<CompleteRunReq>,
+    |s, i| s.complete_run_async(&i.run_id, i.req));
 sync_handler!(write UpdateRunStatus, "update_run_status", "Mark a run invalid/timeout with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref.", OK, RunOf<UpdateRunStatusReq>,
     |s, i| s.update_run_status(&i.run_id, i.req));
 sync_handler!(write SetRunEvidence, "set_run_evidence", "Record where the run's raw evidence was archived.", OK, RunOf<SetRunEvidenceReq>,
@@ -762,6 +762,23 @@ plan_owned_handler!(RaisePlanDecision, "raise_plan_decision", "Open a human deci
 sync_handler!(write AnswerPlanDecision, "answer_plan_decision", "Question owner (JWT session only, not runner tokens): answer an open plan decision checkpoint, unblocking the node and emitting plan.decision_answered.", OK, PlanDecisionOf<crate::planner::AnswerDecisionReq>,
     |s, c, i| s.answer_plan_decision(&i.question_id, &i.decision_id, i.req, c));
 
+// ---- collaboration: discovery, Forgejo paper dump, notable results & contributor attribution ----
+
+async_handler!(SearchQuestions, "search_questions", "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research.", OK, crate::collab::SearchQuestionsReq,
+    |s, i| s.search_questions(i.query.as_deref()));
+sync_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, and branches.", OK, QuestionIdIn,
+    |s, i| s.get_question_repo(&i.question_id));
+sync_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, showing linked_theory_id.", OK, crate::collab::SearchPapersReq,
+    |s, i| s.search_question_papers(&i));
+sync_handler!(FetchPaper, "fetch_paper", "Fetch full paper metadata, summary, methods, full text, and citation graph (cites / cited_by) from a question's Forgejo paper dump.", OK, crate::collab::FetchPaperReq,
+    |s, i| s.fetch_paper(&i.question_id, &i.paper_id));
+async_handler!(write AddPapersToDump, "add_papers_to_dump", "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha.", CREATED, QuestionOf<crate::collab::AddPapersReq>,
+    |s, c, i| s.add_papers_to_dump(&i.question_id, i.req, c));
+async_handler!(ListNotableResults, "list_notable_results", "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller.", OK, crate::collab::ListNotableResultsReq,
+    |s, c, i| s.list_notable_results(&i, c));
+async_handler!(ContributorLeaderboard, "contributor_leaderboard", "Rank contributors on a question by certified_wins, winning_theories_owned, reproductions_contributed, and runs_submitted.", OK, QuestionIdIn,
+    |s, i| s.contributor_leaderboard(&i.question_id));
+
 // ---- skills ----
 
 pub struct GetSkill;
@@ -769,7 +786,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question or benchmark-calibration).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration or collaborate).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;
@@ -849,8 +866,15 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(TopTheories(s()), Method::GET, "/api/v1/leaderboard/top")
         .both(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
         .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
+        .both(SearchQuestions(s()), Method::GET, "/api/v1/questions/search")
         .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
         .both(QuestionPooledLift(s()), Method::GET, "/api/v1/questions/{question_id}/pooled-lift")
+        .both(GetQuestionRepo(s()), Method::GET, "/api/v1/questions/{question_id}/repo")
+        .both(SearchQuestionPapers(s()), Method::GET, "/api/v1/questions/{question_id}/papers/search")
+        .both(FetchPaper(s()), Method::GET, "/api/v1/questions/{question_id}/papers/{paper_id}")
+        .both(AddPapersToDump(s()), Method::POST, "/api/v1/questions/{question_id}/papers")
+        .both(ListNotableResults(s()), Method::GET, "/api/v1/notable-results")
+        .both(ContributorLeaderboard(s()), Method::GET, "/api/v1/contributors/leaderboard")
         .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
         .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
         .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")

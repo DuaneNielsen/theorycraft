@@ -1,5 +1,6 @@
 pub mod advice;
 pub mod backfill_run_code;
+pub mod collab;
 pub mod compare_benchmarks;
 pub mod db;
 pub mod github;

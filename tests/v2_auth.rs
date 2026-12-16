@@ -86,6 +86,7 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/questions/Q1/plan/amend", "amend_experiment_plan"),
     ("POST", "/api/v1/questions/Q1/plan/decisions", "raise_plan_decision"),
     ("POST", "/api/v1/questions/Q1/plan/decisions/D1/answer", "answer_plan_decision"),
+    ("POST", "/api/v1/questions/Q1/papers", "add_papers_to_dump"),
     ("POST", "/api/v1/theories", "create_theory"),
     ("POST", "/api/v1/theories/submit", "submit_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
@@ -98,6 +99,7 @@ const WRITE_TOOLS: &[&str] = &[
     "set_delta_min", "set_inference_engine", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run",
     "create_question", "set_question_links", "configure_question",
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
+    "add_papers_to_dump",
     "submit_theory", "set_theory_benchmarks", "attach_theory_log",
 ];
 
