@@ -1,0 +1,61 @@
+{
+  "question_id": "Q-SPEC",
+  "repo_url": "https://git.theorycraft.example/questions/Q-SPEC",
+  "sso_provider": "https://auth.theorycraft.example",
+  "branches": ["main"],
+  "initial_papers": [
+    {
+      "paper_id": "arxiv:2405.01102",
+      "title": "Exhaustive Typed Invariants for Spec-Driven Code Generation",
+      "arxiv_url": "https://arxiv.org/abs/2405.01102",
+      "summary": "Evaluates hand-written Gherkin and typed invariant specifications against plain prose prompts for coding agents.",
+      "methods": "Controlled A/B battery comparing typed invariant contracts against prose specs.",
+      "cites": [],
+      "cited_by": ["arxiv:2502.14409"],
+      "linked_theory_id": "TH-093"
+    },
+    {
+      "paper_id": "arxiv:2401.08821",
+      "title": "Interactive Requirements Elicitation for Autonomous Coding Agents",
+      "arxiv_url": "https://arxiv.org/abs/2401.08821",
+      "summary": "Tests structured Q&A and requirements-by-simulation passes prior to code synthesis.",
+      "methods": "Interactive elicitation interview followed by scenario-tree verification.",
+      "cites": [],
+      "cited_by": [],
+      "linked_theory_id": "TH-104"
+    },
+    {
+      "paper_id": "arxiv:2502.14409",
+      "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+      "arxiv_url": "https://arxiv.org/abs/2502.14409",
+      "summary": "Uses property-based grammar fuzzers to discover edge cases missing from initial agent specifications.",
+      "methods": "Automated grammar-fuzzed property tests generating counterexample specs.",
+      "cites": ["arxiv:2405.01102"],
+      "cited_by": [],
+      "linked_theory_id": null
+    }
+  ],
+  "incoming_batch": [
+    {
+      "paper_id": "arxiv:2502.14409",
+      "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+      "arxiv_url": "https://arxiv.org/abs/2502.14409"
+    },
+    {
+      "paper_id": "arxiv:2503.09910",
+      "title": "Counterexample-Guided Spec Refinement for Code Agents",
+      "arxiv_url": "https://arxiv.org/abs/2503.09910",
+      "summary": "Iteratively refines formal specs using failing fuzzer counterexamples.",
+      "methods": "CEGIS loop over parser grammars.",
+      "cites": ["arxiv:2502.14409"]
+    },
+    {
+      "paper_id": "arxiv:2504.11204",
+      "title": "Differential Oracle Testing for LLM-Generated Parsers",
+      "arxiv_url": "https://arxiv.org/abs/2504.11204",
+      "summary": "Cross-checks candidate parsers against differential grammar oracles.",
+      "methods": "Differential property testing.",
+      "cites": ["arxiv:2401.08821"]
+    }
+  ]
+}

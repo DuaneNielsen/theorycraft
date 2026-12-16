@@ -1,0 +1,23 @@
+{
+  "issuer": "https://auth.theorycraft.example",
+  "identities": [
+    {
+      "handle": "duane",
+      "subject": "user_duane",
+      "role": "question_and_benchmark_owner",
+      "display_name": "Duane"
+    },
+    {
+      "handle": "ben",
+      "subject": "user_ben",
+      "role": "prior_collaborator",
+      "display_name": "Ben"
+    },
+    {
+      "handle": "ana",
+      "subject": "user_ana",
+      "role": "new_collaborator",
+      "display_name": "Ana"
+    }
+  ]
+}

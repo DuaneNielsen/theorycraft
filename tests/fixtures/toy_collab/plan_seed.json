@@ -1,0 +1,33 @@
+{
+  "question_id": "Q-SPEC",
+  "playbook": "standard-research-loop-v1",
+  "seed_nodes": [
+    {
+      "node_id": "duane-wave-1",
+      "title": "Owner baseline & typed invariant sweep (TH-093 / TH-104)",
+      "contributor": "duane",
+      "status": "running",
+      "age_hours": 2,
+      "expected_freshness": "active",
+      "ok": 3,
+      "running": 1,
+      "remaining": 2
+    },
+    {
+      "node_id": "ben-wave-1",
+      "title": "Prior collaborator exploratory wave",
+      "contributor": "ben",
+      "status": "running",
+      "age_hours": 52,
+      "expected_freshness": "abandoned",
+      "ok": 0,
+      "running": 1,
+      "remaining": 3
+    }
+  ],
+  "ana_amendment": {
+    "node_id": "ana-wave-1",
+    "title": "Grammar-fuzzed invariant counterexamples (TH-305)",
+    "remaining": 3
+  }
+}
