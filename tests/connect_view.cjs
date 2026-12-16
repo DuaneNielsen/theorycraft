@@ -1,5 +1,6 @@
 // Sign in / Sign up in the viewer: a top-right button opens a dialog with one tab per agent
-// harness; each tab holds one pasteable block (add the MCP server, sign in, whoami, runner token) and one Copy button.
+// harness; each tab holds a concise 2-step pasteable block (Plugin + MCP recommended where supported,
+// or MCP only) and one Copy button. No whoami or manual runner-token steps.
 // The MCP URL comes from the server's protected-resource metadata (auth.resource), never from the page's source.
 // Run: node tests/connect_view.cjs (tests/connect_view.rs runs it under cargo test).
 const assert = require('node:assert/strict');
@@ -29,31 +30,60 @@ const run = (code) => vm.runInContext(code, ctx);
     assert.ok(!/example\.com|theorycraft\.[a-z]+\.io|localhost:\d|127\.0\.0\.1/.test(text), name + ' names no host');
   }
 
-  // The harnesses, in order.
+  // The harnesses, in order (plugin-capable harnesses first).
   const labels = run('CONNECT_HARNESSES.map((h) => h.label)');
-  assert.deepEqual([...labels], ['Claude Code', 'Codex', 'Gemini CLI', 'Cursor', 'VS Code (Copilot)', 'Antigravity', 'Any MCP client']);
+  assert.deepEqual([...labels], ['Claude Code', 'Codex', 'Antigravity', 'Gemini CLI', 'Cursor', 'VS Code (Copilot)', 'Any MCP client']);
 
-  // Each block: the URL, the harness's own command, the sign-in, whoami, and the runner token stored once.
   const url = 'https://ledger.example/mcp';
-  const expect = {
-    'claude-code': ['claude mcp add --transport http theorycraft ' + url, 'claude mcp login theorycraft', '/mcp'],
+  const origin = 'https://ledger.example';
+  const signIn = run('CONNECT_SIGN_IN');
+
+  // Plugin + MCP (default / recommended) for plugin-capable harnesses.
+  const pluginExpect = {
+    'claude-code': [
+      'claude plugin marketplace add ' + origin + '/marketplace/claude/marketplace.json',
+      'claude plugin install theorycraft@emcp-ledger',
+      'claude mcp add --transport http theorycraft ' + url,
+      'claude mcp login theorycraft',
+    ],
+    codex: [
+      origin + '/marketplace/bundle.zip',
+      'codex plugin marketplace add',
+      'codex plugin add theorycraft@emcp-ledger',
+      'codex mcp add theorycraft --url ' + url,
+      'codex mcp login theorycraft',
+    ],
+    antigravity: [
+      origin + '/marketplace/archives/theorycraft/0.1.0.zip',
+      'agy plugin install',
+      'agy mcp add --type http theorycraft ' + url,
+      'Authenticate',
+    ],
+  };
+  for (const [id, needles] of Object.entries(pluginExpect)) {
+    const block = ctx.connectBlock(id, url, 'plugin');
+    for (const n of needles) assert.ok(block.includes(n), id + ' (plugin) lacks: ' + n);
+    assert.ok(block.includes(signIn), id + ': sign-in wording');
+    assert.ok(!/whoami|create_api_token|\.config\/theorycraft\/token/i.test(block), id + ': no whoami or token talk');
+    assert.ok(!/localhost|redirect|warning/i.test(block), id + ': no redirect or warning talk');
+  }
+
+  // MCP-only mode works for every harness, with no plugin commands and no whoami/token steps.
+  const mcpExpect = {
+    'claude-code': ['claude mcp add --transport http theorycraft ' + url, 'claude mcp login theorycraft'],
     codex: ['codex mcp add theorycraft --url ' + url, 'codex mcp login theorycraft'],
+    antigravity: ['agy mcp add --type http theorycraft ' + url, 'Authenticate'],
     'gemini-cli': ['gemini mcp add --transport http theorycraft ' + url, '/mcp auth theorycraft'],
     cursor: ['~/.cursor/mcp.json', '"mcpServers"', '"theorycraft": {"url": "' + url + '"}'],
     vscode: ["code --add-mcp '{\"name\":\"theorycraft\",\"type\":\"http\",\"url\":\"" + url + "\"}'", '.vscode/mcp.json', 'Authenticate'],
-    antigravity: ['agy mcp add --type http theorycraft ' + url, 'Authenticate'],
-    any: ['Streamable HTTP', 'registers itself'],
+    any: ['Streamable HTTP', 'protected-resource metadata'],
   };
-  const signIn = run('CONNECT_SIGN_IN');
-  for (const [id, needles] of Object.entries(expect)) {
-    const block = ctx.connectBlock(id, url);
-    assert.ok(block.includes('MCP server URL: ' + url), id + ': the URL');
-    for (const n of needles) assert.ok(block.includes(n), id + ' lacks: ' + n);
-    assert.ok(block.includes(signIn), id + ': the sign-in wording');
-    assert.match(block, /call the theorycraft whoami tool\. It must answer authenticated: true/);
-    assert.match(block, /create_api_token/);
-    assert.match(block, /~\/\.config\/theorycraft\/token with mode 600/);
-    assert.match(block, /Never show the token/);
+  for (const [id, needles] of Object.entries(mcpExpect)) {
+    const block = ctx.connectBlock(id, url, 'mcp');
+    for (const n of needles) assert.ok(block.includes(n), id + ' (mcp) lacks: ' + n);
+    assert.ok(!block.includes('/marketplace/'), id + ' (mcp) omits marketplace');
+    assert.ok(block.includes(signIn), id + ': sign-in wording');
+    assert.ok(!/whoami|create_api_token|\.config\/theorycraft\/token/i.test(block), id + ': no whoami or token talk');
     assert.ok(!/localhost|redirect|warning/i.test(block), id + ': no redirect or warning talk');
   }
   assert.equal(ctx.connectBlock('nope', url), '');
@@ -72,16 +102,17 @@ const run = (code) => vm.runInContext(code, ctx);
   const down = await ctx.connectMcpUrl(async () => { throw new Error('offline'); }, 'http://h:1');
   assert.deepEqual({ ...down }, { url: 'http://h:1/mcp', signInOff: true });
 
-  // Tabs and panels: one tab each, one selected, its panel shown, each panel one Copy button.
+  // Tabs and panels: one tab each, one selected, its panel shown, each panel one Copy button, plugin mode toggle on plugin harnesses.
   const tabs = ctx.connectTabsHtml('codex');
   assert.equal((tabs.match(/role="tab"/g) || []).length, 7);
   assert.equal((tabs.match(/aria-selected="true"/g) || []).length, 1);
   assert.match(tabs, /id="connect-tab-codex"[^>]*aria-selected="true"[^>]*tabindex="0"/);
-  const panels = ctx.connectPanelsHtml('codex', url);
+  const panels = ctx.connectPanelsHtml('codex', url, 'plugin');
   assert.equal((panels.match(/role="tabpanel"/g) || []).length, 7);
   assert.equal((panels.match(/ hidden>/g) || []).length, 6);
   assert.match(panels, /id="connect-panel-codex" aria-labelledby="connect-tab-codex">/);
   assert.equal((panels.match(/data-connect-copy=/g) || []).length, 7);
+  assert.equal((panels.match(/data-connect-mode="plugin"/g) || []).length, 3);
   assert.ok(panels.includes('&quot;theorycraft&quot;'), 'the block is escaped into the page');
   console.log('connect_view ok');
 })().catch((e) => { console.error(e); process.exit(1); });
