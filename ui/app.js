@@ -4788,70 +4788,95 @@ function bindEvents() {
 // sign-in page, not the steps: when it ships, this is the line to edit.
 const CONNECT_SIGN_IN = 'A browser window opens to sign in to Theorycraft: I sign up or sign in there, pick my identity, and approve.';
 
-const CONNECT_INTRO = "Theorycraft is used through your agent. Reading needs no sign-in. To take part, copy the block for your agent and paste it into it: your agent adds Theorycraft and starts the sign-up, a sign-in window opens, you pick your identity, and you're in.";
+const CONNECT_INTRO = 'Reading needs no sign-in. To participate, paste the block for your agent — install the plugin (recommended) to get Theorycraft skills and MCP, or connect MCP only.';
 
-// One entry per harness: how to add a remote (streamable HTTP) MCP server and how to start its sign-in. Each command is
-// checked against the source named in source (the harness's own --help where it is installed, else its docs).
+function connectOrigin(url) {
+  return String(url || '').replace(/\/mcp\/?$/, '');
+}
+
+// One entry per harness: optional plugin install (recommended) plus remote Streamable HTTP MCP setup and sign-in.
+// Each command is checked against the source named in source.
 const CONNECT_HARNESSES = [
   {
     id: 'claude-code', label: 'Claude Code',
-    add: (url) => 'Run: claude mcp add --transport http theorycraft ' + url,
-    signIn: 'Run: claude mcp login theorycraft (or ask me to run /mcp in Claude Code, pick theorycraft and authenticate).',
-    source: 'claude mcp add --help, claude mcp login --help (Claude Code 2.1.345); code.claude.com/docs/en/mcp',
+    plugin: (origin) => [
+      'claude plugin marketplace add ' + origin + '/marketplace/claude/marketplace.json',
+      'claude plugin install theorycraft@emcp-ledger',
+    ],
+    add: (url) => 'claude mcp add --transport http theorycraft ' + url,
+    signIn: 'Run: claude mcp login theorycraft.',
+    source: 'claude plugin / claude mcp (Claude Code 2.1.348)',
   },
   {
     id: 'codex', label: 'Codex',
-    add: (url) => 'Run: codex mcp add theorycraft --url ' + url,
-    signIn: 'Run: codex mcp login theorycraft (skip it if adding the server already opened the sign-in).',
-    source: 'codex mcp add --help, codex mcp login --help (codex-cli 0.175.0)',
+    plugin: (origin) => [
+      'curl -fsSL -o /tmp/tc-bundle.zip ' + origin + '/marketplace/bundle.zip && unzip -qo /tmp/tc-bundle.zip -d ~/.codex/marketplaces/theorycraft && rm -f /tmp/tc-bundle.zip',
+      'codex plugin marketplace add ~/.codex/marketplaces/theorycraft',
+      'codex plugin add theorycraft@emcp-ledger',
+    ],
+    add: (url) => 'codex mcp add theorycraft --url ' + url,
+    signIn: 'Run: codex mcp login theorycraft (skip if adding the server already opened sign-in).',
+    source: 'codex plugin / codex mcp (codex-cli 0.177.4)',
+  },
+  {
+    id: 'antigravity', label: 'Antigravity',
+    plugin: (origin) => [
+      'curl -fsSL -o /tmp/theorycraft.zip ' + origin + '/marketplace/archives/theorycraft/0.1.0.zip && agy plugin install /tmp/theorycraft.zip && rm -f /tmp/theorycraft.zip',
+    ],
+    add: (url) => 'agy mcp add --type http theorycraft ' + url,
+    signIn: 'Ask me to open /mcp in Antigravity and choose Authenticate for theorycraft (in the app: Customizations → Installed → Authenticate).',
+    source: 'agy plugin / agy mcp (agy 1.5.31)',
   },
   {
     id: 'gemini-cli', label: 'Gemini CLI',
-    add: (url) => 'Run: gemini mcp add --transport http theorycraft ' + url,
+    add: (url) => 'gemini mcp add --transport http theorycraft ' + url,
     signIn: 'Ask me to run /mcp auth theorycraft in Gemini CLI.',
     source: 'geminicli.com/docs/tools/mcp-server',
   },
   {
     id: 'cursor', label: 'Cursor',
-    add: (url) => 'Add this entry under "mcpServers" in ~/.cursor/mcp.json, keeping any servers already there: "theorycraft": {"url": "' + url + '"}',
-    signIn: 'Ask me to open Cursor Settings, MCP, and sign in to theorycraft when Cursor asks.',
-    source: 'cursor.com/docs/context/mcp (served at docs.grok.com/build/agents-window/mcp)',
+    add: (url) => 'Add under "mcpServers" in ~/.cursor/mcp.json (keeping existing servers): "theorycraft": {"url": "' + url + '"}',
+    signIn: 'Ask me to open Cursor Settings → MCP and sign in to theorycraft.',
+    source: 'cursor.com/docs/context/mcp',
   },
   {
     id: 'vscode', label: 'VS Code (Copilot)',
-    add: (url) => "Run: code --add-mcp '" + JSON.stringify({ name: 'theorycraft', type: 'http', url }) + "' (or add \"theorycraft\": {\"type\": \"http\", \"url\": \"" + url + '"} under "servers" in .vscode/mcp.json).',
-    signIn: 'Ask me to start theorycraft from "MCP: List Servers" and choose Authenticate when VS Code asks.',
-    source: 'code --help (VS Code 1.149.0, --add-mcp); code.visualstudio.com/docs/agents/reference/mcp-configuration and /docs/agents/run/manage-mcp-servers',
-  },
-  {
-    id: 'antigravity', label: 'Antigravity',
-    add: (url) => 'Run: agy mcp add --type http theorycraft ' + url,
-    signIn: 'Ask me to run /mcp in Antigravity and choose Authenticate for theorycraft (in the app: Customizations, Installed, Authenticate).',
-    source: 'agy mcp add --help (agy 1.5.28); antigravity.google/docs/mcp',
+    add: (url) => "code --add-mcp '" + JSON.stringify({ name: 'theorycraft', type: 'http', url }) + "' (or add \"theorycraft\": {\"type\": \"http\", \"url\": \"" + url + '"} under "servers" in .vscode/mcp.json)',
+    signIn: 'Ask me to start theorycraft from "MCP: List Servers" and choose Authenticate.',
+    source: 'code --help (VS Code 1.149.0, --add-mcp)',
   },
   {
     id: 'any', label: 'Any MCP client',
-    add: (url) => 'Add a remote MCP server named theorycraft, transport Streamable HTTP, URL ' + url + '. It needs no client ID or secret: your client finds the sign-in in the server\'s OAuth protected-resource metadata and registers itself.',
-    signIn: 'Start the sign-in for theorycraft the way your client does it.',
-    source: 'MCP authorization spec (protected-resource metadata, dynamic client registration)',
+    add: (url) => 'Add a remote Streamable HTTP MCP server named theorycraft at ' + url + ' (no client ID or secret needed; your client uses OAuth protected-resource metadata).',
+    signIn: 'Start sign-in for theorycraft in your client.',
+    source: 'MCP authorization spec',
   },
 ];
 
-const connectState = { url: null, signInOff: false, active: 'claude-code' };
+const connectState = { url: null, signInOff: false, active: 'claude-code', mode: 'plugin' };
 
-// The pasteable block for one harness: add the server, sign in, check with whoami, then mint the runner token once.
-function connectBlock(harnessId, url) {
+// Clean 2-step pasteable block: (1) install plugin + add MCP (recommended) or MCP only, (2) sign in.
+// No whoami check and no manual runner-token steps — the harness UI shows connection state and runners handle auth behind the scenes.
+function connectBlock(harnessId, url, mode = 'plugin') {
   const h = CONNECT_HARNESSES.find((x) => x.id === harnessId);
   if (!h) return '';
+  const usePlugin = mode !== 'mcp' && typeof h.plugin === 'function';
+  const origin = connectOrigin(url);
+  if (usePlugin) {
+    const cmds = [...h.plugin(origin), h.add(url)].map((c) => '   ' + c);
+    return [
+      'Connect me to Theorycraft.',
+      '',
+      '1. Install the Theorycraft plugin and add the MCP server:',
+      ...cmds,
+      '2. Sign in. ' + h.signIn + ' ' + CONNECT_SIGN_IN,
+    ].join('\n');
+  }
   return [
-    'Connect me to Theorycraft, an experiment ledger, through its MCP server.',
+    'Connect me to Theorycraft.',
     '',
-    'MCP server URL: ' + url,
-    '',
-    '1. Add the server. ' + h.add(url),
-    '2. Sign me in. ' + h.signIn + ' ' + CONNECT_SIGN_IN + ' Wait until I say I am done.',
-    '3. Check it worked: call the theorycraft whoami tool. It must answer authenticated: true and name me.',
-    '4. Once per machine, for research runners: if ~/.config/theorycraft/token does not exist yet, call the theorycraft create_api_token tool with {"label": "research runners <this machine\'s hostname>"} and store the token in ~/.config/theorycraft/token with mode 600, as the theorycraft integrate-runner skill (skill://integrate-runner/SKILL.md) says. Never show the token in chat, a command line or a log.',
+    '1. Add the MCP server: ' + h.add(url),
+    '2. Sign in. ' + h.signIn + ' ' + CONNECT_SIGN_IN,
   ].join('\n');
 }
 
@@ -4877,11 +4902,21 @@ function connectTabsHtml(activeId) {
   }).join('');
 }
 
-function connectPanelsHtml(activeId, url) {
+function connectModeHtml(h, mode) {
+  if (typeof h.plugin !== 'function') return '';
+  const isPlugin = mode !== 'mcp';
+  return '<div class="connect-modes" role="group" aria-label="Install method">' +
+    '<button type="button" class="connect-mode' + (isPlugin ? ' active' : '') + '" data-connect-mode="plugin" aria-pressed="' + isPlugin + '">Plugin + MCP <span class="connect-rec">Recommended</span></button>' +
+    '<button type="button" class="connect-mode' + (!isPlugin ? ' active' : '') + '" data-connect-mode="mcp" aria-pressed="' + (!isPlugin) + '">MCP only</button>' +
+    '</div>';
+}
+
+function connectPanelsHtml(activeId, url, mode = 'plugin') {
   return CONNECT_HARNESSES.map((h) => {
     const on = h.id === activeId;
     return '<div role="tabpanel" class="connect-panel" id="connect-panel-' + h.id + '" aria-labelledby="connect-tab-' + h.id + '"' + (on ? '' : ' hidden') + '>' +
-      '<pre class="connect-block" tabindex="0" aria-label="Text to paste into ' + esc(h.label) + '">' + esc(connectBlock(h.id, url)) + '</pre>' +
+      connectModeHtml(h, mode) +
+      '<pre class="connect-block" tabindex="0" aria-label="Text to paste into ' + esc(h.label) + '">' + esc(connectBlock(h.id, url, mode)) + '</pre>' +
       '<div class="connect-actions"><button type="button" class="connect-copy" data-connect-copy="' + h.id + '">Copy</button>' +
       '<span class="connect-copied" role="status" aria-live="polite"></span>' +
       '<span class="connect-source muted">Checked against: ' + esc(h.source) + '</span></div></div>';
@@ -4892,7 +4927,7 @@ function renderConnect() {
   const url = connectState.url || '';
   document.getElementById('connect-intro').textContent = CONNECT_INTRO;
   document.getElementById('connect-tabs').innerHTML = connectTabsHtml(connectState.active);
-  document.getElementById('connect-panels').innerHTML = connectPanelsHtml(connectState.active, url);
+  document.getElementById('connect-panels').innerHTML = connectPanelsHtml(connectState.active, url, connectState.mode);
   document.getElementById('connect-url').textContent = url + (connectState.signInOff ? ' (sign-in is off on this ledger)' : '');
 }
 
@@ -4943,9 +4978,15 @@ function bindConnect() {
     if (e.target === dialog || e.target.closest('[data-close-connect]')) { dialog.close(); return; }
     const tab = e.target.closest('[data-connect-tab]');
     if (tab) { selectConnectTab(tab.dataset.connectTab, false); return; }
+    const modeBtn = e.target.closest('[data-connect-mode]');
+    if (modeBtn) {
+      connectState.mode = modeBtn.dataset.connectMode;
+      renderConnect();
+      return;
+    }
     const copy = e.target.closest('[data-connect-copy]');
     if (copy) {
-      const ok = await copyText(connectBlock(copy.dataset.connectCopy, connectState.url));
+      const ok = await copyText(connectBlock(copy.dataset.connectCopy, connectState.url, connectState.mode));
       const status = copy.parentElement.querySelector('.connect-copied');
       status.textContent = ok ? 'Copied' : 'Copy failed: select the text and copy it';
       setTimeout(() => { status.textContent = ''; }, 2500);
