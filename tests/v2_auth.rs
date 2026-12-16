@@ -359,3 +359,84 @@ async fn the_tokens_subject_is_the_caller_and_owner() {
     assert_eq!((r["structuredContent"]["identity"].as_str(), r["structuredContent"]["owns"]["questions"].clone()), (Some("bob"), json!([])), "{r}");
     s.stop().await;
 }
+
+#[tokio::test]
+async fn gateway_auth_hop_mapping_revocation_and_runner_tokens() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let hop = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let hop_path = tmp.path().join("hop.token");
+    std::fs::write(&hop_path, hop).unwrap();
+    let rev_path = tmp.path().join("revocations.json");
+    std::fs::write(&rev_path, r#"{"subjects":[],"session_ids":[]}"#).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hop_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&rev_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let identity_issuer = "https://legacy-workos.example";
+    let auth = format!(
+        "auth:\n  enabled: true\n  mode: optional\n  protect: [mcp, rest]\n  issuer: {}\n  audience: [{RESOURCE}]\n  resource: {RESOURCE}\n  api_tokens: {{enabled: true}}\n  gateway:\n    enabled: true\n    hop_token_file: \"{}\"\n    subject_claim: workos_id\n    identity_issuer: \"{identity_issuer}\"\n    revocations_file: \"{}\"\n",
+        issuer.url,
+        hop_path.display(),
+        rev_path.display()
+    );
+    let s = TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml(&auth))).await;
+    let base = s.mcp_url.trim_end_matches("/mcp").to_string();
+    let http = reqwest::Client::new();
+
+    // Direct request without gateway hop header is refused 403.
+    let no_hop = http.get(format!("{base}/api/v1/whoami")).send().await.unwrap();
+    assert_eq!(no_hop.status(), 403);
+
+    // Anonymous read with hop header succeeds (optional mode).
+    let anon = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).send().await.unwrap();
+    assert_eq!(anon.status(), 200);
+    let anon_body: Value = anon.json().await.unwrap();
+    assert_eq!(anon_body["authenticated"], json!(false));
+
+    // Bad bearer or wrong audience with hop header is 401.
+    let bad = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth("not-a-jwt").send().await.unwrap();
+    assert_eq!(bad.status(), 401);
+    let wrong_aud = issuer.token_with("kc-sub-1", json!({"workos_id": "user_duane", "aud": "https://other.example"}));
+    let wa = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth(&wrong_aud).send().await.unwrap();
+    assert_eq!(wa.status(), 401);
+
+    // Valid JWT maps subject_claim (workos_id) and identity_issuer, and owns created questions.
+    let jwt = issuer.token_with("kc-sub-1", json!({"workos_id": "user_duane"}));
+    let who = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth(&jwt).send().await.unwrap();
+    assert_eq!(who.status(), 200);
+    let who_body: Value = who.json().await.unwrap();
+    assert_eq!(who_body["authenticated"], json!(true));
+    assert_eq!(who_body["identity"], "user_duane");
+    assert_eq!(who_body["issuer"], identity_issuer);
+
+    // Mint a runner token (emcp_pat_) via MCP through the gateway and verify it works with the hop header.
+    let mint = http
+        .post(&s.mcp_url)
+        .header("x-emcp-gateway-hop", hop)
+        .header("accept", "application/json, text/event-stream")
+        .bearer_auth(&jwt)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_api_token","arguments":{"label":"stage-runner"}}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mint.status(), 200);
+    let mint_body: Value = mint.json().await.unwrap();
+    let pat = mint_body["result"]["structuredContent"]["token"].as_str().expect("runner token");
+    assert!(pat.starts_with("emcp_pat_"), "unexpected token prefix: {pat}");
+    let pat_who = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth(pat).send().await.unwrap();
+    assert_eq!(pat_who.status(), 200);
+    let pat_body: Value = pat_who.json().await.unwrap();
+    assert_eq!(pat_body["identity"], "user_duane");
+
+    // Subject revocation blocks both JWT and runner token on next request.
+    std::fs::write(&rev_path, r#"{"subjects":["user_duane"],"session_ids":[]}"#).unwrap();
+    let rev_jwt = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth(&jwt).send().await.unwrap();
+    assert_eq!(rev_jwt.status(), 401);
+    let rev_pat = http.get(format!("{base}/api/v1/whoami")).header("x-emcp-gateway-hop", hop).bearer_auth(pat).send().await.unwrap();
+    assert_eq!(rev_pat.status(), 401);
+    s.stop().await;
+}
