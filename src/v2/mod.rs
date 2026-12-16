@@ -17,6 +17,7 @@
 //!   signed-in user mints runner tokens (`create_api_token`); `handlers::runner_token_policy` lets a token caller read
 //!   and submit runs, and record gates on its minter's own benchmarks and questions (code `RUNNER_TOKEN_FORBIDDEN` for
 //!   every other write).
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use emcp::axum::Router;
@@ -24,7 +25,7 @@ use emcp::axum::extract::{Query, State};
 use emcp::axum::http::HeaderMap;
 use emcp::axum::response::Response;
 use emcp::axum::routing::get;
-use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, CustomHttpContext, JsonSchema, Skill, StartContext};
+use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, CustomHttpContext, JsonSchema, Marketplace, Skill, StartContext, Visibility};
 use serde::Deserialize;
 
 use crate::db::LedgerDb;
@@ -77,6 +78,18 @@ pub struct LedgerConfig {
     /// host]; ["github"] makes runs cite GitHub only (code_host_not_allowed). Benchmarks and scorers are not narrowed.
     #[serde(default)]
     pub run_code_hosts: Option<Vec<String>>,
+    /// Directory of EMCP marketplace plugin packages (each immediate child directory or ZIP has `.claude-plugin/plugin.json`).
+    #[serde(default)]
+    pub plugins_dir: Option<String>,
+    /// Marketplace read visibility: "public" (default) or "authenticated" (requires `auth.enabled`).
+    #[serde(default)]
+    pub marketplace_visibility: Option<String>,
+    /// Canonical HTTPS origin (e.g. `https://theorycraft.gigamind.io`) enabling native Claude/Antigravity marketplace catalogs.
+    #[serde(default)]
+    pub public_origin: Option<String>,
+    /// Optional OAuth scope required for HTTP PUT plugin publishing (disabled when unset).
+    #[serde(default)]
+    pub marketplace_publish_scope: Option<String>,
 }
 
 /// One code host besides GitHub (`app.code_hosts[]`).
@@ -318,6 +331,90 @@ pub fn build_app() -> App {
     build_app_with(Shared::default())
 }
 
+/// Reads an `app.<key>` scalar from the `--config <yaml>` file passed on the command line, if any.
+/// Used for `AppBuilder::marketplace(...)`, which is configured before `emcp::run` parses the full config.
+fn config_file_path() -> Option<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--config" || arg == "-c" {
+            return args.next().map(PathBuf::from);
+        }
+        if let Some(p) = arg.strip_prefix("--config=") {
+            return Some(PathBuf::from(p));
+        }
+    }
+    None
+}
+
+fn yaml_app_scalar(config_path: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(config_path).ok()?;
+    let mut in_app = false;
+    for raw in text.lines() {
+        let trimmed_start = raw.trim_start();
+        if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - trimmed_start.len();
+        if indent == 0 {
+            in_app = trimmed_start == "app:" || trimmed_start.starts_with("app: #");
+            continue;
+        }
+        if in_app {
+            if let Some(rest) = trimmed_start.strip_prefix(&format!("{key}:")) {
+                let val = rest.split('#').next().unwrap_or("").trim();
+                let val = val.trim_matches(|c| c == '"' || c == '\'').trim();
+                if !val.is_empty() && val != "null" && val != "~" {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn env_or_yaml(env_key: &str, config_path: Option<&Path>, yaml_key: &str) -> Option<String> {
+    if let Ok(v) = std::env::var(env_key) {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    config_path.and_then(|p| yaml_app_scalar(p, yaml_key))
+}
+
+/// Builds the EMCP marketplace configuration from `EMCP_LEDGER__APP__*` env vars or `--config` `app:` keys.
+fn configure_marketplace() -> Marketplace {
+    let cfg_path = config_file_path();
+    let plugins_dir = env_or_yaml("EMCP_LEDGER__APP__PLUGINS_DIR", cfg_path.as_deref(), "plugins_dir")
+        .map(PathBuf::from)
+        .or_else(|| {
+            cfg_path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|dir| dir.join("plugins"))
+                .filter(|p| p.is_dir())
+        })
+        .or_else(|| {
+            let local = PathBuf::from("plugins");
+            local.is_dir().then_some(local)
+        })
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins"));
+
+    let mut market = Marketplace::from_directory(plugins_dir);
+    if let Some(vis) = env_or_yaml("EMCP_LEDGER__APP__MARKETPLACE_VISIBILITY", cfg_path.as_deref(), "marketplace_visibility") {
+        if vis.eq_ignore_ascii_case("authenticated") {
+            market = market.visibility(Visibility::Authenticated);
+        }
+    }
+    if let Some(origin) = env_or_yaml("EMCP_LEDGER__APP__PUBLIC_ORIGIN", cfg_path.as_deref(), "public_origin") {
+        market = market.public_origin(origin);
+    }
+    if let Some(scope) = env_or_yaml("EMCP_LEDGER__APP__MARKETPLACE_PUBLISH_SCOPE", cfg_path.as_deref(), "marketplace_publish_scope") {
+        market = market.publish_scope(scope);
+    }
+    market
+}
+
 /// Builds the application around `shared`: a caller holding a clone reaches the started ledger service
 /// (`Shared::svc`), as the in-process tests do.
 pub fn build_app_with(shared: Shared) -> App {
@@ -330,6 +427,7 @@ pub fn build_app_with(shared: Shared) -> App {
     let (registered, writes) = handlers::register(b, &shared);
     // Runner tokens (auth.api_tokens): an API-token caller may read, submit runs and gate its minter's work (handlers.rs).
     b = registered.authorizer(handlers::runner_token_policy(writes));
+    b = b.marketplace(configure_marketplace()).skills_over_mcp();
     for name in crate::skills::SKILL_NAMES {
         let (summary, body) = get_skill_body(name).expect("built-in skill");
         b = b.skill(Skill { name, summary, body });

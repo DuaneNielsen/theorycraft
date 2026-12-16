@@ -65,6 +65,12 @@ name = "v2_run_code"
 path = "tests/v2_run_code.rs"
 test = false
 
+# EMCP marketplace plugin hosting and SEP-2640 skills-over-MCP; one process per test like v2_auth.
+[[test]]
+name = "v2_marketplace"
+path = "tests/v2_marketplace.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]

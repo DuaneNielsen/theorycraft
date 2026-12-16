@@ -839,7 +839,7 @@ pub fn runner_token_policy(writes: Vec<&'static str>) -> impl Fn(&emcp::Principa
         if p.api_token.is_none() || RUNNER_WRITES.contains(&call.name) || RUNNER_OWNED_WRITES.contains(&call.name) {
             return emcp::AuthDecision::Allow;
         }
-        if writes.contains(&call.name) || TOKEN_MANAGEMENT.contains(&call.name) {
+        if writes.contains(&call.name) || TOKEN_MANAGEMENT.contains(&call.name) || call.name == "marketplace_publish" {
             return emcp::AuthDecision::DenyWithCode {
                 code: emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
                 message: format!(
