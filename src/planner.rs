@@ -35,7 +35,17 @@ pub const VALID_NODE_KINDS: &[&str] = &[
     "decision",
     "custom",
 ];
-pub const VALID_NODE_STATUSES: &[&str] = &["pending", "in_progress", "blocked", "done", "skipped", "failed"];
+pub const VALID_NODE_STATUSES: &[&str] = &[
+    "pending",
+    "planned",
+    "in_progress",
+    "running",
+    "blocked",
+    "done",
+    "skipped",
+    "failed",
+    "cancelled",
+];
 
 fn is_run_bearing_kind(kind: &str) -> bool {
     matches!(kind, "calibration" | "scored_wave" | "smoke")
@@ -76,17 +86,49 @@ fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+fn default_node_kind() -> String {
+    "custom".into()
+}
+
+pub fn compute_freshness(last_activity_at: Option<&str>) -> (String, Option<f64>) {
+    let Some(ts) = last_activity_at.filter(|s| !s.trim().is_empty()) else {
+        return ("active".into(), None);
+    };
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) else {
+        return ("active".into(), None);
+    };
+    let secs = (Utc::now() - dt.with_timezone(&Utc)).num_seconds().max(0);
+    let hours = ((secs as f64) / 3600.0 * 100.0).round() / 100.0;
+    let label = if hours < 12.0 {
+        "active"
+    } else if hours <= 48.0 {
+        "stale"
+    } else {
+        "abandoned"
+    };
+    (label.into(), Some(hours))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PlanNodeInput {
     pub node_id: String,
     #[serde(default)]
     pub wave: Option<String>,
+    #[serde(default = "default_node_kind")]
     pub kind: String,
     pub title: String,
     #[serde(default)]
     pub instructions: Option<String>,
     #[serde(default)]
     pub spec: Option<Value>,
+    #[serde(default)]
+    pub contributor: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub last_activity_at: Option<String>,
+    #[serde(default)]
+    pub remaining: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -240,7 +282,8 @@ pub struct CompleteStepReq {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AmendPlanReq {
-    /// Why the plan is being amended (recorded in history/events).
+    /// Why the plan is being amended (recorded in history/events). Optional when appending contributor `nodes`.
+    #[serde(default)]
     pub reason: String,
     /// Optional: append a fresh wave sub-playbook (`wave-only`) with this wave id (e.g. `q6w2`).
     #[serde(default)]
@@ -260,8 +303,8 @@ pub struct AmendPlanReq {
     pub instrument: Option<String>,
     #[serde(default)]
     pub task_subset: Option<String>,
-    /// Arbitrary additional nodes, edges, or run targets to insert.
-    #[serde(default)]
+    /// Arbitrary additional nodes, edges, or run targets to insert (`nodes` is accepted as an alias for `add_nodes`).
+    #[serde(default, alias = "nodes")]
     pub add_nodes: Vec<PlanNodeInput>,
     #[serde(default)]
     pub add_edges: Vec<PlanEdgeInput>,
@@ -352,6 +395,10 @@ pub struct PlanNodeView {
     pub outcome_note: Option<String>,
     pub completed_by: Option<String>,
     pub completed_at: Option<String>,
+    pub contributor: Option<String>,
+    pub last_activity_at: Option<String>,
+    pub freshness: String,
+    pub age_hours: Option<f64>,
     pub depends_on: Vec<String>,
     pub run_targets: Vec<RunTargetView>,
     pub open_decisions: Vec<String>,
@@ -421,6 +468,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Literature discovery & prior art"),
             instructions: Some("Harvest primary papers with verified IDs/citations and identify candidate mechanisms and failure modes.".into()),
             spec: Some(json!({})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-THEORIES"),
@@ -429,6 +480,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Register competing theories & scope"),
             instructions: Some("Submit competing theories via submit_theory(question_id=...) with falsifiable hypotheses, scope, and a compute-matched BoN-k baseline when spending >= 1.5x CONTROL.".into()),
             spec: Some(json!({})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-PREREG"),
@@ -437,6 +492,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Pre-register arms, N, delta_min, gates & stop rules"),
             instructions: Some("Freeze PREREG.md before any scored run: arms, benchmarks, benchmark_rev, model, N from n_req, delta_min, inference engine, hard smoke/canary gates, and explicit stop rules.".into()),
             spec: Some(json!({"n": n, "arms": arms, "benchmarks": benchmarks})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-PREP"),
@@ -445,6 +504,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Prep harness, sandbox & parity review"),
             instructions: Some("Prepare runner, arms, sandbox isolation, and confirm arm parity and zero ground-truth leakage before smoke.".into()),
             spec: Some(json!({})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-SMOKE"),
@@ -453,6 +516,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Smoke & canary runs (N=1/arm) + record gates"),
             instructions: Some("Run N=1 interleaved per arm (stage=smoke) and canary for any tool_mediated theory. Record passing gates via record_gate before advancing.".into()),
             spec: Some(json!({"n": 1})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-PILOT-GATE"),
@@ -461,6 +528,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Pilot / launch gate & CONTROL band check"),
             instructions: Some("Verify clean smoke/canary gates, measured per-run tokens/cost, and CONTROL operating band (20-75%). Raise a plan_decision for launch approval or amend to recalibrate.".into()),
             spec: Some(json!({"control_band": [0.20, 0.75]})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-BATCH"),
@@ -469,6 +540,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Scored interleaved wave (N={n}/arm)"),
             instructions: Some("Run interleaved CONTROL and treatment arms to target N with code_ref, tags.question, tags.instrument, tags.task_subset, and tags.stage=scored.".into()),
             spec: Some(json!({"n": n})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-ANALYSE"),
@@ -477,6 +552,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Analysis, pooled lift & cost multiple"),
             instructions: Some("Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).".into()),
             spec: Some(json!({})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
         PlanNodeInput {
             node_id: format!("{p}-WRITEUP"),
@@ -485,6 +564,10 @@ fn build_wave_nodes(
             title: format!("{wave}: Write-up & theory logs"),
             instructions: Some("Write RESULTS.md, update question doc & theory cards, and attach theory_logs citing exact run_ids.".into()),
             spec: Some(json!({})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         },
     ];
     let mut edges = Vec::new();
@@ -580,6 +663,10 @@ fn build_playbook_graph(
             title: format!("{qid}: Question framing & baseline model"),
             instructions: Some(frame_instructions.into()),
             spec: Some(Value::Object(frame_spec)),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         });
         let mut calib_spec = serde_json::Map::new();
         calib_spec.insert("control_band".into(), json!([0.20, 0.75]));
@@ -605,6 +692,10 @@ fn build_playbook_graph(
             title: format!("{qid}: Benchmark calibration (CONTROL 20-75% band)"),
             instructions: Some(calib_instructions.into()),
             spec: Some(Value::Object(calib_spec)),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
         });
         edges.push(PlanEdgeInput { from_node_id: frame_id, to_node_id: calib_id.clone(), edge_kind: "blocks".into() });
         if !req.retrospective_calibration {
@@ -700,12 +791,25 @@ fn insert_nodes_edges_targets(
     edges: &[PlanEdgeInput],
     targets: &[RunTargetInput],
     now: &str,
+    actor: Option<&str>,
 ) -> LedgerResult<()> {
     for n in nodes {
-        let spec_json = serde_json::to_string(&n.spec.clone().unwrap_or_else(|| json!({}))).unwrap_or_else(|_| "{}".into());
+        let mut spec_val = n.spec.clone().unwrap_or_else(|| json!({}));
+        if let Some(rem) = n.remaining {
+            if let Some(obj) = spec_val.as_object_mut() {
+                obj.entry("remaining").or_insert_with(|| json!(rem));
+            }
+        }
+        let spec_json = serde_json::to_string(&spec_val).unwrap_or_else(|_| "{}".into());
+        let status = match n.status.as_deref() {
+            Some(s) if VALID_NODE_STATUSES.contains(&s) => s.to_string(),
+            _ => "pending".to_string(),
+        };
+        let contributor = n.contributor.clone().or_else(|| actor.map(String::from));
+        let last_activity_at = n.last_activity_at.clone().unwrap_or_else(|| now.to_string());
         db.execute(
-            "INSERT INTO plan_nodes (node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, ?, ?)",
+            "INSERT INTO plan_nodes (node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, created_at, updated_at, contributor, last_activity_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)",
             args![
                 n.node_id.clone(),
                 qid.to_string(),
@@ -713,9 +817,12 @@ fn insert_nodes_edges_targets(
                 n.kind.clone(),
                 n.title.clone(),
                 n.instructions.clone(),
+                status,
                 spec_json,
                 now.to_string(),
-                now.to_string()
+                now.to_string(),
+                contributor,
+                last_activity_at
             ],
         )?;
     }
@@ -778,7 +885,7 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
          VALUES (?, ?, 'active', 1, ?, ?, ?)",
         args![qid.to_string(), req.playbook.clone(), actor.map(String::from), now.clone(), now.clone()],
     )?;
-    insert_nodes_edges_targets(db, qid, &nodes, &edges, &targets, &now)?;
+    insert_nodes_edges_targets(db, qid, &nodes, &edges, &targets, &now, actor)?;
     read_plan(ledger_db, qid, None)
 }
 
@@ -948,7 +1055,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
     }
 
     let node_rows = db.query(
-        "SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at
+        "SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, contributor, last_activity_at, updated_at
          FROM plan_nodes WHERE question_id = ? ORDER BY created_at ASC, node_id ASC",
         args![qid.to_string()],
     )?;
@@ -958,6 +1065,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         let nid: String = nr.get("node_id")?;
         let st: String = nr.get("status")?;
         status_by_id.insert(nid.clone(), st.clone());
+        let last_act: Option<String> = nr.get::<Option<String>>("last_activity_at")?.or(nr.get::<Option<String>>("updated_at")?);
         raw_nodes.push((
             nid,
             nr.get::<Option<String>>("wave")?,
@@ -969,6 +1077,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             nr.get::<Option<String>>("outcome_note")?,
             nr.get::<Option<String>>("completed_by")?,
             nr.get::<Option<String>>("completed_at")?,
+            nr.get::<Option<String>>("contributor")?,
+            last_act,
         ));
     }
 
@@ -976,7 +1086,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     let mut ready_ids = Vec::new();
     let all_gates = ledger_db.list_gates()?;
-    for (nid, wave, kind, title, instructions, status, spec_raw, outcome_note, completed_by, completed_at) in raw_nodes {
+    for (nid, wave, kind, title, instructions, status, spec_raw, outcome_note, completed_by, completed_at, contributor, last_activity_at) in raw_nodes {
         if let Some(wf) = wave_filter {
             if wave.as_deref() != Some(wf) {
                 continue;
@@ -1049,6 +1159,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         }
         *counts.entry(status.clone()).or_insert(0) += 1;
 
+        let (freshness, age_hours) = compute_freshness(last_activity_at.as_deref());
         nodes.push(PlanNodeView {
             node_id: nid,
             question_id: qid.to_string(),
@@ -1061,6 +1172,10 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             outcome_note,
             completed_by,
             completed_at,
+            contributor,
+            last_activity_at,
+            freshness,
+            age_hours,
             depends_on,
             run_targets,
             open_decisions,
@@ -1107,14 +1222,40 @@ pub fn next_steps(ledger_db: &LedgerDb, qid: &str) -> LedgerResult<Value> {
     }))
 }
 
-pub fn update_step(ledger_db: &LedgerDb, qid: &str, node_id: &str, req: &UpdateStepReq) -> LedgerResult<PlanNodeView> {
+pub fn update_step(
+    ledger_db: &LedgerDb,
+    qid: &str,
+    node_id: &str,
+    req: &UpdateStepReq,
+    actor: Option<&str>,
+) -> LedgerResult<Value> {
     let db = ledger_db.raw_db();
     let row = db
         .query_optional(
-            "SELECT status, title, instructions, spec_json, outcome_note FROM plan_nodes WHERE question_id = ? AND node_id = ?",
+            "SELECT status, title, instructions, spec_json, outcome_note, contributor FROM plan_nodes WHERE question_id = ? AND node_id = ?",
             args![qid.to_string(), node_id.to_string()],
         )?
         .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id} on {qid}")))?;
+
+    let contributor: Option<String> = row.get("contributor")?;
+    let owner = match contributor {
+        Some(c) if !c.trim().is_empty() => Some(c),
+        _ => db
+            .query_optional(
+                "SELECT created_by FROM experiment_plans WHERE question_id = ?",
+                args![qid.to_string()],
+            )?
+            .and_then(|r| r.get::<Option<String>>("created_by").ok().flatten()),
+    };
+    if let (Some(who), Some(step_owner)) = (actor, owner.as_deref()) {
+        if step_owner != who {
+            return Ok(crate::models::refused(
+                "not_step_owner",
+                format!("{node_id} belongs to {step_owner}; only its contributor may modify or cancel it"),
+                json!({"node_id": node_id, "contributor": step_owner, "caller": who}),
+            ));
+        }
+    }
 
     let new_status = match req.status.as_deref() {
         Some(s) => {
@@ -1151,23 +1292,25 @@ pub fn update_step(ledger_db: &LedgerDb, qid: &str, node_id: &str, req: &UpdateS
     let new_note: Option<String> = if req.outcome_note.is_some() { req.outcome_note.clone() } else { row.get("outcome_note")? };
     let now = now_iso();
     db.execute(
-        "UPDATE plan_nodes SET status = ?, title = ?, instructions = ?, spec_json = ?, outcome_note = ?, updated_at = ?
+        "UPDATE plan_nodes SET status = ?, title = ?, instructions = ?, spec_json = ?, outcome_note = ?, updated_at = ?, last_activity_at = ?
          WHERE question_id = ? AND node_id = ?",
-        args![new_status, new_title, new_instr, new_spec, new_note, now.clone(), qid.to_string(), node_id.to_string()],
+        args![new_status, new_title, new_instr, new_spec, new_note, now.clone(), now.clone(), qid.to_string(), node_id.to_string()],
     )?;
     if !req.add_run_targets.is_empty() {
         let mut normalized = req.add_run_targets.clone();
         for t in &mut normalized {
             t.node_id = node_id.to_string();
         }
-        insert_nodes_edges_targets(db, qid, &[], &[], &normalized, &now)?;
+        insert_nodes_edges_targets(db, qid, &[], &[], &normalized, &now, actor)?;
     }
     db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
     let plan = read_plan(ledger_db, qid, None)?;
-    plan.nodes
+    let node = plan
+        .nodes
         .into_iter()
         .find(|n| n.node_id == node_id)
-        .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id}")))
+        .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id}")))?;
+    Ok(serde_json::to_value(node)?)
 }
 
 pub fn complete_step(
@@ -1269,8 +1412,13 @@ pub fn complete_step(
     }))
 }
 
-pub fn amend_plan(ledger_db: &LedgerDb, qid: &str, req: &AmendPlanReq) -> LedgerResult<PlanView> {
-    if req.reason.trim().is_empty() {
+pub fn amend_plan(
+    ledger_db: &LedgerDb,
+    qid: &str,
+    req: &AmendPlanReq,
+    actor: Option<&str>,
+) -> LedgerResult<(PlanView, Vec<String>)> {
+    if req.reason.trim().is_empty() && req.add_nodes.is_empty() && req.add_wave.is_none() {
         return Err(LedgerError::BadRequest("amendment reason must be non-empty".into()));
     }
     let existing = read_plan(ledger_db, qid, None)?;
@@ -1336,14 +1484,16 @@ pub fn amend_plan(ledger_db: &LedgerDb, qid: &str, req: &AmendPlanReq) -> Ledger
         return Err(LedgerError::BadRequest("amended plan graph contains a cycle".into()));
     }
 
+    let added_ids: Vec<String> = new_nodes.iter().map(|n| n.node_id.clone()).collect();
     let now = now_iso();
     let db = ledger_db.raw_db();
-    insert_nodes_edges_targets(db, qid, &new_nodes, &new_edges, &new_targets, &now)?;
+    insert_nodes_edges_targets(db, qid, &new_nodes, &new_edges, &new_targets, &now, actor)?;
     db.execute(
         "UPDATE experiment_plans SET revision = revision + 1, updated_at = ? WHERE question_id = ?",
         args![now, qid.to_string()],
     )?;
-    read_plan(ledger_db, qid, None)
+    let updated = read_plan(ledger_db, qid, None)?;
+    Ok((updated, added_ids))
 }
 
 pub fn raise_decision(ledger_db: &LedgerDb, qid: &str, req: &RaiseDecisionReq) -> LedgerResult<PlanDecisionView> {
@@ -1721,14 +1871,15 @@ mod tests {
                 outcome_note: None,
                 add_run_targets: vec![],
             },
+            Some("alice"),
         )
         .unwrap();
-        assert_eq!(updated.spec["retrospective"], json!(true));
-        assert_eq!(updated.spec["source_benchmarks"], json!(["fcs-207"]));
-        assert_eq!(updated.spec["source_run_ids"], json!(["RUN-FCS-1", "RUN-FCS-2"]));
-        assert_eq!(updated.spec["control_band"], json!([0.20, 0.75]));
-        assert!(updated.ready);
-        assert!(updated.ready_to_complete);
+        assert_eq!(updated["spec"]["retrospective"], json!(true));
+        assert_eq!(updated["spec"]["source_benchmarks"], json!(["fcs-207"]));
+        assert_eq!(updated["spec"]["source_run_ids"], json!(["RUN-FCS-1", "RUN-FCS-2"]));
+        assert_eq!(updated["spec"]["control_band"], json!([0.20, 0.75]));
+        assert_eq!(updated["ready"], json!(true));
+        assert_eq!(updated["ready_to_complete"], json!(true));
 
         // Now complete_step succeeds cleanly with retrospective evidence.
         let ok = complete_step(

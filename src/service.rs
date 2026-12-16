@@ -902,7 +902,7 @@ impl LedgerService {
         let _ = self.event_sink.set(tx);
     }
 
-    fn emit(&self, event_type: &str, benchmark_id: &str, payload: Value) {
+    pub(crate) fn emit(&self, event_type: &str, benchmark_id: &str, payload: Value) {
         let ev = SseEvent {
             event_type: event_type.to_string(),
             benchmark_id: benchmark_id.to_string(),
@@ -1749,10 +1749,7 @@ impl LedgerService {
             }
         }
 
-        #[allow(clippy::type_complexity)]
-        #[allow(clippy::type_complexity)]
-        let mut rows: Vec<(String, String, Option<f64>, Vec<f64>, usize, crate::models::Ci90Result, usize, Vec<String>, BTreeSet<String>)> =
-            Vec::new();
+        let mut rows = Vec::new();
         for tid in theory_ids {
             let theory = self.db.get_theory(&tid)?;
             // A theory is ranked only on its questions' linked benchmarks; other runs stay as history.
@@ -1784,7 +1781,18 @@ impl LedgerService {
                 .into_iter()
                 .collect();
             let submitters: BTreeSet<String> = theirs().filter_map(|r| r.run.submitted_by.clone()).collect();
-            rows.push((tid, name, arm_median, arm_vals, n_failed, ci, certified_runs, reproduced_by, submitters));
+            let theory_owner = self.db.theory_owner(&tid)?;
+            let mut contributors_set: BTreeSet<String> = submitters.clone();
+            if let Some(ref owner) = theory_owner {
+                contributors_set.insert(owner.clone());
+            }
+            for rep in &reproduced_by {
+                contributors_set.insert(rep.clone());
+            }
+            let contributors: Vec<String> = contributors_set.into_iter().collect();
+            let notable_result = ci.verdict == "SIGNIFICANT_GAIN" && certified_runs == 0;
+            let badge = notable_result.then(|| "Notable Result".to_string());
+            rows.push((tid, name, arm_median, arm_vals, n_failed, ci, certified_runs, reproduced_by, submitters, theory_owner, contributors, notable_result, badge));
         }
 
         rows.sort_by(|a, b| {
@@ -1800,7 +1808,7 @@ impl LedgerService {
             .into_iter()
             .enumerate()
             .map(
-                |(idx, (theory_id, name, treatment_median, treatment_values, n_failed, ci, certified_runs, reproduced_by, submitters))| {
+                |(idx, (theory_id, name, treatment_median, treatment_values, n_failed, ci, certified_runs, reproduced_by, submitters, theory_owner, contributors, notable_result, badge))| {
                     RankedTheoryRow {
                         rank: idx + 1,
                         theory_id,
@@ -1814,6 +1822,10 @@ impl LedgerService {
                             .into_iter()
                             .map(|id| crate::models::Person { name: display_name(&names, &id), id })
                             .collect(),
+                        theory_owner,
+                        contributors,
+                        notable_result,
+                        badge,
                         ci,
                     }
                 },
@@ -2741,10 +2753,13 @@ impl LedgerService {
         if let Some(who) = caller {
             self.db.set_theory_submitted_by(&theory_id, who)?;
         }
+        let owner_to_set = caller.unwrap_or(LOCAL_USER);
+        self.db.set_theory_owner(&theory_id, owner_to_set)?;
         out["ok"] = json!(true);
         out["applied"] = json!(true);
         out["question_id"] = json!(qid);
         out["submitted_by"] = json!(self.db.theory_submitted_by(&theory_id)?);
+        out["owner"] = json!(self.db.theory_owner(&theory_id)?);
         Ok(out)
     }
 
@@ -3710,13 +3725,14 @@ impl LedgerService {
             Err(refusal) => return Ok(refusal),
         };
         let theory_submitted_by = match &theory {
-            Some(t) => self.db.theory_submitted_by(&t.theory_id)?,
+            Some(t) => self.db.theory_owner(&t.theory_id)?,
             None => None,
         };
         let reproduced_by = match (caller, &theory) {
             (Some(who), Some(_)) if theory_submitted_by.as_deref() != Some(who) => Some(who.to_string()),
             _ => None,
         };
+        let model_for_check = req.model.clone();
         let mut tags = req.tags;
         if !tags.is_object() {
             tags = json!({});
@@ -3767,10 +3783,19 @@ impl LedgerService {
         out["submitted_by"] = json!(caller);
         if theory.is_none() {
             out["control"] = json!(true);
+        } else {
+            out["theory_owner"] = json!(theory_submitted_by);
         }
         if let Some(who) = reproduced_by {
             out["reproduced_by"] = json!(who);
             out["theory_submitted_by"] = json!(theory_submitted_by);
+        }
+        if let Some(ref t) = theory {
+            if let Some(ev) = self.check_and_emit_notable_result(&b.benchmark_id, &model_for_check, &t.theory_id).await {
+                out["notable_result"] = json!(true);
+                out["badge"] = json!("Notable Result");
+                out["notable_event"] = ev;
+            }
         }
         Ok(out)
     }
@@ -3899,6 +3924,22 @@ impl LedgerService {
             "total_outcomes": total_outcomes,
             "event_emitted": "run.completed",
         }))
+    }
+
+    pub async fn complete_run_async(&self, run_id: &str, req: CompleteRunReq) -> LedgerResult<Value> {
+        let mut out = self.complete_run(run_id, req)?;
+        if out.get("status").and_then(Value::as_str) == Some("ok") {
+            if let Ok(Some(run)) = self.db.get_run(run_id) {
+                if let Some(ref tid) = run.theory_id {
+                    if let Some(ev) = self.check_and_emit_notable_result(&run.benchmark_id, &run.model, tid).await {
+                        out["notable_result"] = json!(true);
+                        out["badge"] = json!("Notable Result");
+                        out["notable_event"] = ev;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn set_run_evidence(&self, run_id: &str, req: SetRunEvidenceReq) -> LedgerResult<Value> {
@@ -4193,21 +4234,20 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        if let Some(r) = self.question_guard(&qid, caller, "updates steps on its experiment plan")? {
-            return Ok(r);
+        let res = crate::planner::update_step(&self.db, &qid, node_id.trim(), &req, caller)?;
+        if res.get("ok") != Some(&Value::Bool(false)) {
+            self.emit(
+                "plan.updated",
+                &qid,
+                json!({
+                    "question_id": qid,
+                    "node_id": res["node_id"],
+                    "status": res["status"],
+                    "action": "step_updated",
+                }),
+            );
         }
-        let node = crate::planner::update_step(&self.db, &qid, node_id.trim(), &req)?;
-        self.emit(
-            "plan.updated",
-            &qid,
-            json!({
-                "question_id": qid,
-                "node_id": node.node_id,
-                "status": node.status,
-                "action": "step_updated",
-            }),
-        );
-        Ok(serde_json::to_value(node)?)
+        Ok(res)
     }
 
     pub fn complete_experiment_step(
@@ -4245,11 +4285,17 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        if let Some(r) = self.question_guard(&qid, caller, "amends its experiment plan")? {
-            return Ok(r);
-        }
-        let reason = req.reason.clone();
-        let plan = crate::planner::amend_plan(&self.db, &qid, &req)?;
+        let reason = if req.reason.trim().is_empty() {
+            "collaborator amendment".to_string()
+        } else {
+            req.reason.clone()
+        };
+        let (plan, added_ids) = crate::planner::amend_plan(&self.db, &qid, &req, caller)?;
+        let added_nodes: Vec<&crate::planner::PlanNodeView> = plan
+            .nodes
+            .iter()
+            .filter(|n| added_ids.iter().any(|id| id == &n.node_id))
+            .collect();
         self.emit(
             "plan.updated",
             &qid,
@@ -4261,7 +4307,13 @@ impl LedgerService {
                 "ready_nodes": plan.summary["ready_nodes"],
             }),
         );
-        Ok(serde_json::to_value(plan)?)
+        let mut out = serde_json::to_value(&plan)?;
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("ok".into(), json!(true));
+            obj.insert("applied".into(), json!(true));
+            obj.insert("added_nodes".into(), serde_json::to_value(added_nodes)?);
+        }
+        Ok(out)
     }
 
     pub fn raise_plan_decision(

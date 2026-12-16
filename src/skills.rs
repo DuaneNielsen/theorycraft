@@ -9,6 +9,7 @@ const CONFIGURE_BENCHMARK_MD: &str = include_str!("../plugins/theorycraft/skills
 const SUBMITTING_RUNS_MD: &str = include_str!("../plugins/theorycraft/skills/submitting-runs/SKILL.md");
 const QUESTION_MD: &str = include_str!("../plugins/theorycraft/skills/question/SKILL.md");
 const BENCHMARK_CALIBRATION_MD: &str = include_str!("../plugins/theorycraft/skills/benchmark-calibration/SKILL.md");
+const COLLABORATE_MD: &str = include_str!("../plugins/theorycraft/skills/collaborate/SKILL.md");
 
 /// Parse YAML frontmatter (`--- ... ---`) from a `SKILL.md` document, returning `(description, body)`.
 fn parse_skill_md(raw: &'static str) -> (&'static str, &'static str) {
@@ -23,13 +24,14 @@ fn parse_skill_md(raw: &'static str) -> (&'static str, &'static str) {
 }
 
 /// Every shipped skill by name (the get_skill enum and the framework's skill resources).
-pub const SKILL_NAMES: [&str; 6] = [
+pub const SKILL_NAMES: [&str; 7] = [
     "integrate-runner",
     "build-scorer",
     "configure-benchmark",
     "submitting-runs",
     "question",
     "benchmark-calibration",
+    "collaborate",
 ];
 
 const HTTP_METHODS: [&str; 5] = ["GET", "POST", "PATCH", "PUT", "DELETE"];
@@ -76,6 +78,7 @@ pub fn get_skill_body(name: &str) -> Option<(&'static str, &'static str)> {
         "submitting-runs" => Some(parse_skill_md(SUBMITTING_RUNS_MD)),
         "question" => Some(parse_skill_md(QUESTION_MD)),
         "benchmark-calibration" => Some(parse_skill_md(BENCHMARK_CALIBRATION_MD)),
+        "collaborate" => Some(parse_skill_md(COLLABORATE_MD)),
         _ => None,
     }
 }
