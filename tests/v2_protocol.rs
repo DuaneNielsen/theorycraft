@@ -162,9 +162,9 @@ async fn legacy_paths_and_verbs_are_the_registered_routes() {
     ] {
         assert!(routes.contains(&(m.to_string(), p.to_string())), "{m} {p} not registered: {routes:?}");
     }
-    // MCP: exactly the ledger's 56 tools (48 prior + 8 experiment planner tools), no framework webhook tools.
+    // MCP: exactly the ledger's 63 tools (48 prior + 8 experiment planner + 7 collaboration tools), no framework webhook tools.
     let tools = s.mcp(None).await.list_tools().await;
-    assert_eq!(tools.len(), 56, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
+    assert_eq!(tools.len(), 63, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
     s.stop().await;
 }
 
