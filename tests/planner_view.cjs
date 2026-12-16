@@ -1,5 +1,6 @@
-// Compact PWA experiment plan tracker UI tests (stepper, run-target progress bars, open decisions).
-// Run: testq node --test tests/planner_view.cjs
+// Experiment Plan link in Questions view + Planned Queue status bars, question/scope filters,
+// and running-first sorting in the Runs panel.
+// Run: testq node tests/planner_view.cjs
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -9,24 +10,35 @@ const html = fs.readFileSync('ui/index.html', 'utf8');
 const swJs = fs.readFileSync('ui/sw.js', 'utf8');
 const css = fs.readFileSync('ui/styles.css', 'utf8');
 
-const ctx = vm.createContext({
-  document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
-  fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
-});
-vm.runInContext(appJs, ctx);
+const elements = {};
+const classSet = () => {
+  const s = new Set();
+  return {
+    add: (c) => s.add(c),
+    remove: (c) => s.delete(c),
+    contains: (c) => s.has(c),
+    toggle: (c, on) => {
+      const want = on === undefined ? !s.has(c) : Boolean(on);
+      if (want) s.add(c);
+      else s.delete(c);
+      return want;
+    },
+  };
+};
+const el = (id) =>
+  (elements[id] ||= {
+    id,
+    value: '',
+    innerHTML: '',
+    textContent: '',
+    dataset: {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    classList: classSet(),
+    setAttribute() {},
+  });
 
-// 1. Service worker and index.html cache versions match (v51+).
-const swVer = swJs.match(/const CACHE_NAME = 'theorycraft-v(\d+)';/);
-assert.ok(swVer && Number(swVer[1]) >= 51, 'CACHE_NAME should be theorycraft-v51 or newer');
-assert.match(html, new RegExp(`/styles\\.css\\?v=${swVer[1]}`));
-assert.match(html, new RegExp(`/app\\.js\\?v=${swVer[1]}`));
-
-// 2. Empty/null plan renders nothing.
-assert.equal(ctx.questionPlanTrackerHtml(null), '');
-assert.equal(ctx.questionPlanTrackerHtml({ nodes: [] }), '');
-
-// 3. Full plan renders stepper, run-target progress bar, smoke gate pill, and open decision with recommended button.
-const samplePlan = {
+const samplePlanQ5 = {
   question_id: 'Q5',
   playbook: 'standard-research-loop-v1',
   revision: 2,
@@ -75,26 +87,131 @@ const samplePlan = {
   ],
 };
 
-const out = ctx.questionPlanTrackerHtml(samplePlan);
-assert.ok(out.includes('data-plan-tracker="Q5"'), 'tracker container');
-assert.ok(out.includes('standard-research-loop-v1'), 'playbook badge');
-assert.ok(out.includes('rev 2'), 'revision');
-assert.ok(out.includes('1/3 steps done (33%)'), 'completion summary');
-assert.ok(out.includes('plan-step-done') && out.includes('Q5-FRAME'), 'done step');
-assert.ok(out.includes('plan-step-in-progress') && out.includes('Q5W1-BATCH'), 'in-progress step');
-assert.ok(out.includes('plan-step-blocked') && out.includes('Q5W1-PILOT-GATE'), 'blocked step');
-assert.ok(out.includes('TH-153') && out.includes('cr-planted-defects'), 'target arm & benchmark');
-assert.ok(out.includes('4/6 (2 running)'), 'target count');
-assert.ok(out.includes('width:67%'), 'progress bar width');
-assert.ok(out.includes('smoke: passed'), 'smoke gate pill');
-assert.ok(out.includes('Q5W1-APPROVE') && out.includes('Launch scored wave 1?'), 'open decision rendered');
-assert.ok(out.includes('data-plan-answer-key="approve"') && out.includes('Approve ★'), 'recommended option highlighted');
-assert.ok(!out.includes('Q5W0-OLD'), 'answered decisions omitted from open decisions block');
+const sampleRuns = [
+  { run_id: 'run-ok-newest', benchmark_id: 'cr-planted-defects', benchmark_rev: 'v1', arm: 'TH-153', status: 'ok', created_at: '2026-12-16T12:00:00Z' },
+  { run_id: 'run-running-older', benchmark_id: 'cr-planted-defects', benchmark_rev: 'v1', arm: 'TH-153', status: 'running', created_at: '2026-12-16T10:00:00Z', tags: { question: 'Q5' } },
+  { run_id: 'run-running-newer', benchmark_id: 'other-bench', benchmark_rev: 'v1', arm: 'TH-153', status: 'running', created_at: '2026-12-16T11:00:00Z', tags: { question: 'Q5' } },
+  { run_id: 'run-other-q', benchmark_id: 'unrelated-bench', benchmark_rev: 'v1', arm: 'CONTROL', status: 'ok', created_at: '2026-12-16T13:00:00Z', tags: { question: 'Q9' } },
+];
 
-// 4. CSS defines tracker classes and app.js listens to plan.* SSE events.
-assert.ok(css.includes('.plan-tracker') && css.includes('.plan-stepper') && css.includes('.plan-decision-btn'));
-for (const ev of ['plan.updated', 'plan.target_reached', 'plan.alert', 'plan.decision_answered']) {
-  assert.ok(appJs.includes(`'${ev}'`), `SSE listener includes ${ev}`);
-}
+const ctx = vm.createContext({
+  URL,
+  URLSearchParams,
+  location: { href: 'https://theorycraft.example.com/' },
+  history: { pushState() {}, replaceState() {} },
+  document: { addEventListener() {}, getElementById: el, querySelectorAll: () => [] },
+  fetch: async (url) => {
+    if (url.startsWith('/api/v1/questions/Q5/plan')) {
+      return { ok: true, status: 200, json: async () => samplePlanQ5 };
+    }
+    if (url.startsWith('/api/v1/questions/')) {
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+    if (url.startsWith('/api/v1/runs?')) {
+      return { ok: true, status: 200, json: async () => ({ runs: sampleRuns, total: sampleRuns.length, next: null }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  },
+});
+vm.runInContext(appJs, ctx);
+const run = (code) => vm.runInContext(code, ctx);
 
-console.log('planner_view ok');
+(async () => {
+  // 1. Service worker and index.html cache versions bumped to v52; Runs toolbar has new controls.
+  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v52';/);
+  assert.match(html, /\/styles\.css\?v=52/);
+  assert.match(html, /\/app\.js\?v=52/);
+  assert.ok(html.includes('id="runs-question"'), 'Runs toolbar has question filter');
+  assert.ok(html.includes('id="runs-scope"'), 'Runs toolbar has scope filter');
+  assert.ok(html.includes('id="runs-planned-queue"'), 'Runs view has planned queue container');
+
+  // 2. Questions view renders compact click-through link and does NOT render bulky .plan-tracker inline.
+  assert.ok(!appJs.includes('data-plan-tracker='), 'Questions view no longer renders bulky .plan-tracker inline');
+  const noPlanLink = ctx.questionPlanLinkHtml('Q5', null);
+  assert.ok(noPlanLink.includes('href="?tab=runs&amp;question=Q5"'), 'no-plan link navigates to ?tab=runs&question=Q5');
+  assert.ok(noPlanLink.includes('View Runs →'), 'no-plan link label');
+
+  const withPlanLink = ctx.questionPlanLinkHtml('Q5', samplePlanQ5);
+  assert.ok(withPlanLink.includes('data-open-question-runs="Q5"'), 'plan link click handler hook');
+  assert.ok(withPlanLink.includes('Plan &amp; Runs · 2 running · 2 queued →'), 'plan link summary');
+  assert.ok(withPlanLink.includes('1 decision'), 'open decision badge on link');
+
+  const donePlanLink = ctx.questionPlanLinkHtml('Q5', {
+    question_id: 'Q5',
+    summary: { total_nodes: 3, done: 3 },
+    nodes: [{ node_id: 'N1', status: 'done', run_targets: [] }],
+    decisions: [],
+  });
+  assert.ok(donePlanLink.includes('Plan &amp; Runs · 3/3 steps →'), 'completed plan falls back to step count');
+
+  // 3. Planned Queue in Runs view renders status bars, smoke gate pills, question chips, and open decisions.
+  const allQueueHtml = ctx.runsPlannedQueueHtml([samplePlanQ5], { questionId: '', scope: 'all' });
+  assert.ok(allQueueHtml.includes('data-runs-planned-queue'), 'planned queue container');
+  assert.ok(allQueueHtml.includes('<span class="mini-chip">Q5</span>'), 'question chip shown when viewing All');
+  assert.ok(allQueueHtml.includes('TH-153') && allQueueHtml.includes('cr-planted-defects'), 'target arm & benchmark');
+  assert.ok(allQueueHtml.includes('4/6 (2 running, 2 remaining)'), 'target progress count');
+  assert.ok(allQueueHtml.includes('width:67%'), 'ok progress bar width');
+  assert.ok(allQueueHtml.includes('smoke: passed'), 'smoke gate pill');
+  assert.ok(allQueueHtml.includes('Q5W1-APPROVE') && allQueueHtml.includes('Launch scored wave 1?'), 'open decision rendered');
+  assert.ok(allQueueHtml.includes('data-plan-answer-key="approve"') && allQueueHtml.includes('Approve ★'), 'recommended option highlighted');
+  assert.ok(!allQueueHtml.includes('Q5W0-OLD'), 'answered decisions omitted');
+
+  // Completed scope hides planned queue completely.
+  assert.equal(ctx.runsPlannedQueueHtml([samplePlanQ5], { questionId: 'Q5', scope: 'completed' }), '');
+
+  // 4. Running-first sorting and question matching.
+  const sorted = ctx.sortRunsForLedger(sampleRuns);
+  assert.deepEqual(
+    Array.from(sorted.map((r) => r.run_id)),
+    ['run-running-newer', 'run-running-older', 'run-other-q', 'run-ok-newest'],
+    'running runs sorted to top (newest first), then completed (newest first)'
+  );
+
+  const questions = [{ question_id: 'Q5', title: 'Code Review', benchmark_ids: ['cr-planted-defects'] }];
+  assert.equal(ctx.runMatchesQuestion(sampleRuns[0], 'Q5', questions), true, 'matches by benchmark_ids without tags.question');
+  assert.equal(ctx.runMatchesQuestion(sampleRuns[2], 'Q5', questions), true, 'matches by tags.question');
+  assert.equal(ctx.runMatchesQuestion(sampleRuns[3], 'Q5', questions), false, 'excludes unrelated question');
+
+  // 5. End-to-end ?tab=runs&question=Q5 route + renderRunsLedgerView().
+  ctx.__qs = questions;
+  run('state.questions = __qs');
+  await ctx.applyRoute(ctx.routeFromUrl('https://theorycraft.example.com/?tab=runs&question=Q5'));
+  assert.equal(run('state.activeTab'), 'runs');
+  assert.equal(run('state.runsQuestionId'), 'Q5');
+  assert.equal(el('runs-question').value, 'Q5');
+  assert.ok(!el('runs-planned-queue').classList.contains('hidden'), 'planned queue visible in default all scope');
+  assert.ok(el('runs-planned-queue').innerHTML.includes('TH-153'), 'planned queue shows Q5 target');
+
+  const tableHtml = el('runs-table-wrap').innerHTML;
+  assert.ok(!tableHtml.includes('run-other-q'), 'Q5 filter excludes unrelated runs');
+  const idxRunNew = tableHtml.indexOf('run-running-newer');
+  const idxRunOld = tableHtml.indexOf('run-running-older');
+  const idxOk = tableHtml.indexOf('run-ok-newest');
+  assert.ok(idxRunNew > 0 && idxRunOld > idxRunNew && idxOk > idxRunOld, 'running rows rendered ahead of completed rows');
+
+  // Filtering to completed hides planned queue and hides running runs.
+  run("state.runsScope = 'completed'");
+  await ctx.renderRunsLedgerView();
+  assert.ok(el('runs-planned-queue').classList.contains('hidden'), 'planned queue hidden in completed scope');
+  assert.equal(el('runs-planned-queue').innerHTML, '');
+  assert.ok(el('runs-table-wrap').innerHTML.includes('run-ok-newest'), 'completed run shown');
+  assert.ok(!el('runs-table-wrap').innerHTML.includes('run-running-newer'), 'running run hidden in completed scope');
+
+  // Filtering to planned shows planned queue and only running runs.
+  run("state.runsScope = 'planned'");
+  await ctx.renderRunsLedgerView();
+  assert.ok(!el('runs-planned-queue').classList.contains('hidden'), 'planned queue visible in planned scope');
+  assert.ok(el('runs-table-wrap').innerHTML.includes('run-running-newer'), 'running run shown in planned scope');
+  assert.ok(!el('runs-table-wrap').innerHTML.includes('run-ok-newest'), 'completed run hidden in planned scope');
+
+  // 6. CSS defines queue & link classes and app.js listens to plan.* SSE events.
+  assert.ok(css.includes('.q-plan-runs-link') && css.includes('.runs-plan-queue') && css.includes('.plan-decision-btn'));
+  for (const ev of ['plan.updated', 'plan.target_reached', 'plan.alert', 'plan.decision_answered']) {
+    assert.ok(appJs.includes(`'${ev}'`), `SSE listener includes ${ev}`);
+  }
+
+  console.log('planner_view ok');
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
