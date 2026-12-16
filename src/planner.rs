@@ -1336,7 +1336,7 @@ pub fn plan_events_for_run(
     for r in rows {
         let Ok(qid) = r.get::<String>("question_id") else { continue };
         let Ok(nid) = r.get::<String>("node_id") else { continue };
-        if status == "failed" {
+        if status == "failed" || status == "invalid" {
             out.push((
                 "plan.alert",
                 qid.clone(),

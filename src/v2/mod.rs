@@ -300,12 +300,14 @@ impl AppLifecycle for Lifecycle {
 #[derive(Deserialize)]
 struct EventsQuery {
     benchmark_id: Option<String>,
+    question_id: Option<String>,
 }
 
-/// SSE at the legacy URL. The event key is the benchmark id (or the entity id of a `ledger.updated`), so
-/// `?benchmark_id=X` selects exactly the events keyed X and no filter selects everything. `Last-Event-ID` resumes.
+/// SSE at the legacy URL. The event key is the benchmark id, question id (for `plan.*`), or entity id of a
+/// `ledger.updated`, so `?benchmark_id=X` or `?question_id=Q5` selects matching events and no filter selects everything.
+/// `Last-Event-ID` resumes.
 async fn events_sse(State(ctx): State<CustomHttpContext>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> Response {
-    ctx.events().sse(&headers, q.benchmark_id)
+    ctx.events().sse(&headers, q.benchmark_id.or(q.question_id))
 }
 
 /// The server's identity. Env prefix `EMCP_LEDGER` (so `EMCP_LEDGER__SERVER__REST__BIND`, `EMCP_LEDGER__APP__DB_FILE`).

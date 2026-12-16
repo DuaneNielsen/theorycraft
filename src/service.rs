@@ -3638,6 +3638,18 @@ impl LedgerService {
                 "total_outcomes": count,
             }),
         );
+        if rec.status != "running" {
+            for (ev_type, key, payload) in crate::planner::plan_events_for_run(
+                &self.db,
+                &rec.benchmark_id,
+                &rec.model,
+                &rec.arm,
+                &rec.run_id,
+                &rec.status,
+            ) {
+                self.emit(ev_type, &key, payload);
+            }
+        }
         let event_emitted: Option<&str> = Some(event_name);
 
         let mut resp = json!({
@@ -3869,6 +3881,16 @@ impl LedgerService {
                 "total_outcomes": total_outcomes,
             }),
         );
+        for (ev_type, key, payload) in crate::planner::plan_events_for_run(
+            &self.db,
+            &run.benchmark_id,
+            &run.model,
+            &run.arm,
+            &run.run_id,
+            &run.status,
+        ) {
+            self.emit(ev_type, &key, payload);
+        }
         Ok(json!({
             "run_id": run.run_id,
             "status": run.status,
@@ -4122,6 +4144,175 @@ impl LedgerService {
             "benchmark_rev": record.new_benchmark_rev,
             "history_count": history_count,
         }))
+    }
+
+    // ---- experiment planner ----
+
+    pub fn create_experiment_plan(
+        &self,
+        question_id: &str,
+        req: crate::planner::CreatePlanReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "creates its experiment plan")? {
+            return Ok(r);
+        }
+        let plan = crate::planner::create_plan(&self.db, &qid, &req, caller)?;
+        self.emit(
+            "plan.updated",
+            &qid,
+            json!({
+                "question_id": qid,
+                "revision": plan.revision,
+                "action": "created",
+                "playbook": plan.playbook,
+                "ready_nodes": plan.summary["ready_nodes"],
+            }),
+        );
+        Ok(serde_json::to_value(plan)?)
+    }
+
+    pub fn read_experiment_plan(&self, question_id: &str, wave: Option<&str>) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        let plan = crate::planner::read_plan(&self.db, &qid, wave)?;
+        Ok(serde_json::to_value(plan)?)
+    }
+
+    pub fn next_experiment_steps(&self, question_id: &str) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        let next = crate::planner::next_steps(&self.db, &qid)?;
+        Ok(serde_json::to_value(next)?)
+    }
+
+    pub fn update_experiment_step(
+        &self,
+        question_id: &str,
+        node_id: &str,
+        req: crate::planner::UpdateStepReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "updates steps on its experiment plan")? {
+            return Ok(r);
+        }
+        let node = crate::planner::update_step(&self.db, &qid, node_id.trim(), &req)?;
+        self.emit(
+            "plan.updated",
+            &qid,
+            json!({
+                "question_id": qid,
+                "node_id": node.node_id,
+                "status": node.status,
+                "action": "step_updated",
+            }),
+        );
+        Ok(serde_json::to_value(node)?)
+    }
+
+    pub fn complete_experiment_step(
+        &self,
+        question_id: &str,
+        node_id: &str,
+        req: crate::planner::CompleteStepReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "completes steps on its experiment plan")? {
+            return Ok(r);
+        }
+        let res = crate::planner::complete_step(&self.db, &qid, node_id.trim(), &req, caller)?;
+        if res.get("ok") == Some(&Value::Bool(true)) {
+            self.emit(
+                "plan.updated",
+                &qid,
+                json!({
+                    "question_id": qid,
+                    "node_id": node_id.trim(),
+                    "status": "done",
+                    "action": "step_completed",
+                    "ready_nodes": res["ready_nodes"],
+                }),
+            );
+        }
+        Ok(res)
+    }
+
+    pub fn amend_experiment_plan(
+        &self,
+        question_id: &str,
+        req: crate::planner::AmendPlanReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "amends its experiment plan")? {
+            return Ok(r);
+        }
+        let reason = req.reason.clone();
+        let plan = crate::planner::amend_plan(&self.db, &qid, &req)?;
+        self.emit(
+            "plan.updated",
+            &qid,
+            json!({
+                "question_id": qid,
+                "revision": plan.revision,
+                "action": "amended",
+                "reason": reason,
+                "ready_nodes": plan.summary["ready_nodes"],
+            }),
+        );
+        Ok(serde_json::to_value(plan)?)
+    }
+
+    pub fn raise_plan_decision(
+        &self,
+        question_id: &str,
+        req: crate::planner::RaiseDecisionReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "raises decisions on its experiment plan")? {
+            return Ok(r);
+        }
+        let dec = crate::planner::raise_decision(&self.db, &qid, &req)?;
+        self.emit(
+            "plan.updated",
+            &qid,
+            json!({
+                "question_id": qid,
+                "node_id": dec.node_id,
+                "decision_id": dec.decision_id,
+                "action": "decision_raised",
+            }),
+        );
+        Ok(serde_json::to_value(dec)?)
+    }
+
+    pub fn answer_plan_decision(
+        &self,
+        question_id: &str,
+        decision_id: &str,
+        req: crate::planner::AnswerDecisionReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if let Some(r) = self.question_guard(&qid, caller, "answers decisions on its experiment plan")? {
+            return Ok(r);
+        }
+        let dec = crate::planner::answer_decision(&self.db, &qid, decision_id.trim(), &req, caller)?;
+        self.emit(
+            "plan.decision_answered",
+            &qid,
+            json!({
+                "question_id": qid,
+                "decision_id": dec.decision_id,
+                "node_id": dec.node_id,
+                "answer_key": dec.answer_key,
+                "answer_note": dec.answer_note,
+                "answered_by": dec.answered_by,
+            }),
+        );
+        Ok(serde_json::to_value(dec)?)
     }
 
     pub fn get_run(&self, run_id: &str) -> LedgerResult<Value> {
