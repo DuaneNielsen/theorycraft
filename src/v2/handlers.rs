@@ -779,6 +779,90 @@ async_handler!(ListNotableResults, "list_notable_results", "List uncertified SIG
 async_handler!(ContributorLeaderboard, "contributor_leaderboard", "Rank contributors on a question by certified_wins, winning_theories_owned, reproductions_contributed, and runs_submitted.", OK, QuestionIdIn,
     |s, i| s.contributor_leaderboard(&i.question_id));
 
+// ---- Forgejo per-user push token provisioning ----
+
+fn claim_str(claims: &Value, key: &str) -> Option<String> {
+    claims
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Provisions the caller's Forgejo user and personal fork `<username>/research` (never granting write access
+/// to upstream `theorycraft/research`) and returns a short-lived `write:repository` push token.
+pub struct ForgejoPushToken(pub Shared);
+impl Handler for ForgejoPushToken {
+    type Input = crate::forgejo_push::ForgejoPushTokenReq;
+    type Output = crate::forgejo_push::ForgejoPushTokenResp;
+    const NAME: &'static str = "forgejo_push_token";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal research repository fork (<username>/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts OAuth JWT or Theorycraft API token; fails closed if unauthenticated. Never grants write access to upstream theorycraft/research.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let p = ctx.principal();
+        if !p.authenticated {
+            return Err(AppError::domain(
+                emcp::ErrorCode::new("UNAUTHENTICATED"),
+                "forgejo_push_token requires an authenticated caller (OAuth JWT or Theorycraft API token)",
+            )
+            .with_http_status(StatusCode::UNAUTHORIZED));
+        }
+
+        let svc = self.0.svc()?;
+        let named = signed_in_name(ctx);
+        let subject = p.subject.trim().to_string();
+        let mut email = claim_str(&p.claims, "email");
+        let preferred_username = claim_str(&p.claims, "preferred_username");
+        let mut full_name = claim_str(&p.claims, "name");
+
+        let s2 = svc.clone();
+        let subj_for_db = subject.clone();
+        let recorded_display = tokio::task::spawn_blocking(move || -> Result<Option<String>, AppError> {
+            remember_caller(&s2, named);
+            s2.db.user_display_name(&subj_for_db).map_err(AppError::internal)
+        })
+        .await
+        .map_err(AppError::internal)??;
+
+        if let Some(display) = recorded_display.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            if email.is_none() && display.contains('@') {
+                email = Some(display.clone());
+            }
+            if full_name.is_none() {
+                full_name = Some(display);
+            }
+        }
+        if email.is_none() && subject.contains('@') {
+            email = Some(subject.clone());
+        }
+
+        let caller = crate::forgejo_push::CallerIdentity {
+            subject,
+            email,
+            preferred_username,
+            full_name,
+        };
+
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(|e| match e {
+            crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
+            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m) => AppError::invalid_input(m),
+            crate::forgejo_push::ForgejoPushError::Upstream(m) => AppError::internal(crate::models::LedgerError::Internal(m)),
+        })?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg)
+            .map_err(|e| AppError::internal(crate::models::LedgerError::Internal(e.to_string())))?;
+
+        provisioner.mint_push_token(&caller, &input).await.map_err(|e| match e {
+            crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
+            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m) => AppError::invalid_input(m),
+            crate::forgejo_push::ForgejoPushError::Upstream(m) => AppError::internal(crate::models::LedgerError::Internal(m)),
+        })
+    }
+}
+
 // ---- skills ----
 
 pub struct GetSkill;
@@ -896,6 +980,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
         .both(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
         .both(GetTokenUsage(s()), Method::GET, "/api/v1/token-usage")
+        .both(ForgejoPushToken(s()), Method::POST, "/api/v1/forgejo/push-token")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);
     let mut routes = b.routes;
@@ -974,7 +1059,11 @@ pub const RUNNER_TOKEN_FORBIDDEN: &str = "RUNNER_TOKEN_FORBIDDEN";
 /// own benchmarks; without this a runner token could certify or invalidate runs. JWT and local callers are untouched.
 pub fn runner_token_policy(writes: Vec<&'static str>) -> impl Fn(&emcp::Principal, &emcp::ToolCall) -> emcp::AuthDecision + Send + Sync + 'static {
     move |p, call| {
-        if p.api_token.is_none() || RUNNER_WRITES.contains(&call.name) || RUNNER_OWNED_WRITES.contains(&call.name) {
+        if p.api_token.is_none()
+            || call.name == "forgejo_push_token"
+            || RUNNER_WRITES.contains(&call.name)
+            || RUNNER_OWNED_WRITES.contains(&call.name)
+        {
             return emcp::AuthDecision::Allow;
         }
         if writes.contains(&call.name) || TOKEN_MANAGEMENT.contains(&call.name) || call.name == "marketplace_publish" {

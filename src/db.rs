@@ -1159,6 +1159,11 @@ impl LedgerDb {
             .collect())
     }
 
+    /// The recorded display name for one user id, if any.
+    pub fn user_display_name(&self, user_id: &str) -> LedgerResult<Option<String>> {
+        self.one("SELECT display_name FROM users WHERE user_id = ?", args![user_id], |r| r.get(0))
+    }
+
     /// The owner of a benchmark: None when there is no such benchmark, Some(None) for one with no owner on record.
     pub fn benchmark_owner(&self, benchmark_id: &str) -> LedgerResult<Option<Option<String>>> {
         self.one("SELECT owner FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))
