@@ -190,7 +190,7 @@ pub struct TheoryIdIn {
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct GetSkillIn {
-    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate"]))]
+    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate", "issue"]))]
     pub name: String,
 }
 
@@ -1146,6 +1146,60 @@ impl Handler for MergePullRequest {
     }
 }
 
+/// Lists issues on the Theorycraft Forgejo issue tracker (public read; useful for duplicate checks before filing).
+pub struct ListIssues(pub Shared);
+impl Handler for ListIssues {
+    type Input = crate::forgejo_push::ListIssuesReq;
+    type Output = crate::forgejo_push::ListIssuesResp;
+    const NAME: &'static str = "list_issues";
+    const DESCRIPTION: &'static str = "Search and list issues on the public Theorycraft Forgejo issue tracker (default theorycraft/theorycraft, configurable via THEORYCRAFT_FORGEJO_ISSUES_REPO). Public read — use before report_issue to check for duplicates. Accepts optional q search query, state ('open' | 'closed' | 'all', default 'open'), and limit (1..=50, default 20).";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = false;
+
+    async fn call(&self, _ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env_optional_admin().map_err(map_forgejo_err)?;
+        let (owner, repo) = crate::forgejo_push::issues_repo_from_env(&cfg.org).map_err(map_forgejo_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
+        provisioner.list_issues(&owner, &repo, &input).await.map_err(map_forgejo_err)
+    }
+}
+
+/// Files an issue on the Theorycraft Forgejo issue tracker under the authenticated caller's linked Forgejo identity.
+pub struct ReportIssue(pub Shared);
+impl Handler for ReportIssue {
+    type Input = crate::forgejo_push::ReportIssueReq;
+    type Output = crate::forgejo_push::ReportIssueResp;
+    const NAME: &'static str = "report_issue";
+    const DESCRIPTION: &'static str = "File a bug report or feature request on the Theorycraft Forgejo issue tracker (default theorycraft/theorycraft) under the authenticated caller's linked Forgejo account via Sudo. Requires a signed-in caller (OAuth JWT; runner tokens are refused) linked to a Forgejo account (422 FORGEJO_ACCOUNT_NOT_LINKED otherwise). Appends a safe diagnostics footer and redacts any accidentally included tokens; never include credentials in title or body. Check list_issues first to avoid duplicates.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let svc = self.0.svc()?;
+        let caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
+
+        if input.title.trim().is_empty() {
+            return Err(map_forgejo_err(crate::forgejo_push::ForgejoPushError::InvalidInput(
+                "issue title must not be empty".into(),
+            )));
+        }
+        if input.body.trim().is_empty() {
+            return Err(map_forgejo_err(crate::forgejo_push::ForgejoPushError::InvalidInput(
+                "issue body must not be empty".into(),
+            )));
+        }
+
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let (owner, repo) = crate::forgejo_push::issues_repo_from_env(&cfg.org).map_err(map_forgejo_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
+        let existing_username = provisioner.resolve_existing_username(&caller).await.map_err(map_forgejo_err)?;
+
+        provisioner.report_issue(&existing_username, &owner, &repo, &input).await.map_err(map_forgejo_err)
+    }
+}
+
 // ---- skills ----
 
 pub struct GetSkill;
@@ -1153,7 +1207,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration or collaborate).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate or issue).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;
@@ -1267,6 +1321,8 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(ListRepoPullRequests(s()), Method::GET, "/api/v1/profile/pull-requests")
         .both(GetPullRequest(s()), Method::GET, "/api/v1/forgejo/pulls/{owner}/{repo}/{number}")
         .both(MergePullRequest(s()), Method::POST, "/api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge")
+        .both(ListIssues(s()), Method::GET, "/api/v1/issues")
+        .both(ReportIssue(s()), Method::POST, "/api/v1/issues")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);
     let mut routes = b.routes;

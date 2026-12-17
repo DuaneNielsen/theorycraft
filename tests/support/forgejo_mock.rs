@@ -99,6 +99,26 @@ pub struct MockFile {
     pub content: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct MockLabel {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MockIssue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: String,
+    pub author: String,
+    pub labels: Vec<MockLabel>,
+    pub html_url: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub sudo: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MockTree {
     pub commit_sha: String,
@@ -117,6 +137,8 @@ pub struct MockState {
     pub tokens: BTreeMap<String, Vec<MockToken>>, // username -> tokens
     pub prs: BTreeMap<String, Vec<MockPr>>, // "owner/name" -> PRs
     pub merges: Vec<MockMergeRecord>,
+    pub issues: BTreeMap<String, Vec<MockIssue>>, // "owner/name" -> Issues
+    pub labels: BTreeMap<String, Vec<MockLabel>>, // "owner/name" -> Labels
     pub forks_of: BTreeMap<String, Vec<MockFork>>, // "owner/repo" -> forks
     pub repo_trees: BTreeMap<String, MockTree>, // "owner/repo" -> tree
     pub requests: Vec<RecordedRequest>,
@@ -157,6 +179,8 @@ impl ForgejoMock {
             .route("/api/v1/repos/{owner}/{repo}/pulls/{number}", get(get_pull))
             .route("/api/v1/repos/{owner}/{repo}/pulls/{number}/files", get(get_pull_files))
             .route("/api/v1/repos/{owner}/{repo}/pulls/{number}/merge", post(merge_pull))
+            .route("/api/v1/repos/{owner}/{repo}/issues", get(list_issues).post(create_issue))
+            .route("/api/v1/repos/{owner}/{repo}/labels", get(list_labels))
             .route("/api/v1/repos/{org}/{repo}/forks", get(list_forks).post(fork_repo))
             .route("/api/v1/repos/{owner}/{repo}/git/trees/{sha}", get(get_git_tree))
             .route("/api/v1/repos/{owner}/{repo}/contents/{*path}", get(get_file_contents))
@@ -714,4 +738,142 @@ async fn merge_pull(
         sudo,
     });
     Ok(StatusCode::OK)
+}
+
+fn issue_to_json(iss: &MockIssue) -> Value {
+    json!({
+        "number": iss.number,
+        "title": iss.title,
+        "body": iss.body,
+        "state": iss.state,
+        "html_url": iss.html_url,
+        "user": { "login": iss.author },
+        "labels": iss.labels.iter().map(|l| json!({"id": l.id, "name": l.name})).collect::<Vec<_>>(),
+        "created_at": iss.created_at,
+        "updated_at": iss.updated_at,
+    })
+}
+
+async fn list_labels(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(String::from);
+    let sudo = headers.get("sudo").and_then(|v| v.to_str().ok()).map(String::from);
+    s.requests.push(RecordedRequest {
+        method: "GET".into(),
+        path: format!("/api/v1/repos/{owner}/{repo}/labels"),
+        auth,
+        sudo,
+    });
+    let key = format!("{owner}/{repo}");
+    if !s.repos.contains(&key) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let labels = s
+        .labels
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .map(|l| json!({"id": l.id, "name": l.name}))
+        .collect::<Vec<_>>();
+    Ok(Json(Value::Array(labels)))
+}
+
+async fn list_issues(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+    Query(q): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(String::from);
+    let sudo = headers.get("sudo").and_then(|v| v.to_str().ok()).map(String::from);
+    s.requests.push(RecordedRequest {
+        method: "GET".into(),
+        path: format!("/api/v1/repos/{owner}/{repo}/issues"),
+        auth,
+        sudo,
+    });
+    let key = format!("{owner}/{repo}");
+    if !s.repos.contains(&key) && !s.issues.contains_key(&key) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let state_filter = q.get("state").map(String::as_str).unwrap_or("open");
+    let query_filter = q.get("q").map(|v| v.to_ascii_lowercase());
+    let limit = q.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(20);
+    let list: Vec<Value> = s
+        .issues
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .filter(|iss| state_filter == "all" || iss.state == state_filter)
+        .filter(|iss| match &query_filter {
+            Some(needle) if !needle.is_empty() => {
+                iss.title.to_ascii_lowercase().contains(needle) || iss.body.to_ascii_lowercase().contains(needle)
+            }
+            _ => true,
+        })
+        .take(limit)
+        .map(issue_to_json)
+        .collect();
+    Ok(Json(Value::Array(list)))
+}
+
+async fn create_issue(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let mut s = st.lock().unwrap();
+    let sudo = check_auth(&mut s, &headers, "POST", &format!("/api/v1/repos/{owner}/{repo}/issues"))
+        .map_err(|sc| (sc, Json(json!({"message": "unauthorized"}))))?;
+    let Some(sudo_user) = sudo.clone() else {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"message": "Sudo header required"}))));
+    };
+    if !s.users.iter().any(|u| u.login.eq_ignore_ascii_case(&sudo_user)) {
+        return Err((StatusCode::NOT_FOUND, Json(json!({"message": "sudo user does not exist"}))));
+    }
+    let key = format!("{owner}/{repo}");
+    if !s.repos.contains(&key) {
+        return Err((StatusCode::NOT_FOUND, Json(json!({"message": "repository not found"}))));
+    }
+    let title = body["title"].as_str().unwrap_or("").to_string();
+    let issue_body = body["body"].as_str().unwrap_or("").to_string();
+    let wanted_ids: Vec<i64> = body["labels"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let resolved_labels: Vec<MockLabel> = s
+        .labels
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .filter(|l| wanted_ids.contains(&l.id))
+        .cloned()
+        .collect();
+    let next_num = s
+        .issues
+        .get(&key)
+        .map(|list| list.iter().map(|i| i.number).max().unwrap_or(0) + 1)
+        .unwrap_or(1);
+    let base_url = s.base_url.clone();
+    let created = MockIssue {
+        number: next_num,
+        title,
+        body: issue_body,
+        state: "open".into(),
+        author: sudo_user,
+        labels: resolved_labels,
+        html_url: format!("{base_url}/{key}/issues/{next_num}"),
+        created_at: "2026-12-17T18:00:00Z".into(),
+        updated_at: "2026-12-17T18:00:00Z".into(),
+        sudo,
+    };
+    let resp_json = issue_to_json(&created);
+    s.issues.entry(key).or_default().push(created);
+    Ok((StatusCode::CREATED, Json(resp_json)))
 }
