@@ -306,3 +306,82 @@ async fn jev_503_fails_open_gracefully() {
     let theories = list_body["theories"].as_array().expect("theories array");
     assert!(theories.iter().any(|t| t["theory_id"] == "TH-400"));
 }
+
+#[tokio::test]
+async fn jev_rate_limit_returns_429_without_calling_jev_or_persisting() {
+    backend::select_testkit_backend();
+    let (base_url, calls) = spawn_mock_jev(
+        StatusCode::OK,
+        json!({
+            "model": "jev-latest",
+            "answers": {
+                "self_contained": {"p": 0.91},
+                "free_of_internal_jargon": {"p": 0.89}
+            }
+        }),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("TYPESAFE_API_KEY", "test-key");
+        std::env::set_var("THEORYCRAFT_JEV_BASE_URL", &base_url);
+        std::env::set_var("THEORYCRAFT_JEV_RATE_LIMIT_PER_MIN", "2");
+        std::env::set_var("THEORYCRAFT_JEV_RATE_LIMIT_PER_HOUR", "10");
+        std::env::remove_var("THEORYCRAFT_JEV_THRESHOLD");
+    }
+
+    let s = start_ledger().await;
+    create_question(&s, "Q1").await;
+
+    // First 2 submissions succeed and call Jev.
+    for (idx, tid) in ["TH-501", "TH-502"].iter().enumerate() {
+        let (st, body) = s
+            .rest()
+            .post(
+                "/api/v1/theories/submit",
+                &json!({
+                    "theory_id": tid,
+                    "name": format!("Self-consistency sampling run {}", idx + 1),
+                    "question_id": "Q1",
+                    "hypothesis": "Sample multiple independent completions and take the majority answer."
+                }),
+                None,
+            )
+            .await;
+        assert_eq!(st, 201, "submission {tid} should succeed: {body}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // 3rd submission within the 1-minute window is rate-limited (429 RATE_LIMITED)
+    // WITHOUT calling Jev and WITHOUT persisting TH-503.
+    let (st, body) = s
+        .rest()
+        .post(
+            "/api/v1/theories/submit",
+            &json!({
+                "theory_id": "TH-503",
+                "name": "Third submission exceeding per-minute limit",
+                "question_id": "Q1",
+                "hypothesis": "Sample multiple independent completions and take the majority answer."
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 429, "expected 429 RATE_LIMITED, got {st}: {body}");
+    assert_eq!(body["error"]["code"], "RATE_LIMITED");
+    let details = &body["error"]["details"];
+    assert_eq!(details["limit_per_min"], 2);
+    assert_eq!(details["limit_per_hour"], 10);
+    assert!(details["retry_after_secs"].as_u64().unwrap_or(0) >= 1);
+
+    // Jev was NOT called a 3rd time.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // TH-503 was NOT persisted.
+    let (lst, list_body) = s.rest().get("/api/v1/theories", None).await;
+    assert_eq!(lst, 200);
+    let theories = list_body["theories"].as_array().expect("theories array");
+    assert!(
+        !theories.iter().any(|t| t["theory_id"] == "TH-503"),
+        "rate-limited theory must not be persisted"
+    );
+}

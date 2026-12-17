@@ -20,9 +20,10 @@
 //! `tracing::warn!` with credentials redacted) so an upstream outage never blocks
 //! theory submission.
 
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -34,11 +35,19 @@ pub const ENV_BASE_URL: &str = "THEORYCRAFT_JEV_BASE_URL";
 pub const ENV_MODEL: &str = "THEORYCRAFT_JEV_MODEL";
 pub const ENV_THRESHOLD: &str = "THEORYCRAFT_JEV_THRESHOLD";
 pub const ENV_TIMEOUT_MS: &str = "THEORYCRAFT_JEV_TIMEOUT_MS";
+pub const ENV_RATE_LIMIT_PER_MIN: &str = "THEORYCRAFT_JEV_RATE_LIMIT_PER_MIN";
+pub const ENV_RATE_LIMIT_PER_HOUR: &str = "THEORYCRAFT_JEV_RATE_LIMIT_PER_HOUR";
 
 pub const DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
 pub const DEFAULT_MODEL: &str = "jev-latest";
 pub const DEFAULT_THRESHOLD: f64 = 0.5;
 pub const DEFAULT_TIMEOUT_MS: u64 = 10_000;
+pub const DEFAULT_RATE_LIMIT_PER_MIN: usize = 5;
+pub const DEFAULT_RATE_LIMIT_PER_HOUR: usize = 30;
+
+const WINDOW_MIN: Duration = Duration::from_secs(60);
+const WINDOW_HOUR: Duration = Duration::from_secs(3600);
+const MAX_TRACKED_USERS: usize = 10_000;
 
 pub const CHECK_SELF_CONTAINED: &str = "self_contained";
 pub const CHECK_FREE_OF_INTERNAL_JARGON: &str = "free_of_internal_jargon";
@@ -138,6 +147,12 @@ impl ClarityVerdict {
 
 /// Mockable clarity-evaluation trait wired into `submit_theory`.
 pub trait ClarityJudge: Send + Sync {
+    /// Returns `false` for pass-through judges (`NoopClarityJudge`) so per-user rate
+    /// limiting is only enforced when clarity checking is active.
+    fn is_active(&self) -> bool {
+        true
+    }
+
     fn evaluate<'a>(&'a self, input: &'a ClarityInput) -> BoxFuture<'a, ClarityVerdict>;
 }
 
@@ -146,9 +161,154 @@ pub trait ClarityJudge: Send + Sync {
 pub struct NoopClarityJudge;
 
 impl ClarityJudge for NoopClarityJudge {
+    fn is_active(&self) -> bool {
+        false
+    }
+
     fn evaluate<'a>(&'a self, _input: &'a ClarityInput) -> BoxFuture<'a, ClarityVerdict> {
         Box::pin(async { ClarityVerdict::pass() })
     }
+}
+
+/// Returned when a caller exceeds the per-user clarity-judge rate limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RateLimitExceeded {
+    pub retry_after_secs: u64,
+    pub limit_per_min: usize,
+    pub limit_per_hour: usize,
+}
+
+/// In-memory per-user sliding-window rate limiter for `submit_theory` Jev calls.
+///
+/// Tracks per-subject timestamps over both 1-minute and 1-hour windows, prunes stale
+/// timestamps on every check, and caps total tracked subjects to keep memory bounded.
+#[derive(Debug)]
+pub struct ClarityRateLimiter {
+    limit_per_min: usize,
+    limit_per_hour: usize,
+    max_users: usize,
+    windows: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl ClarityRateLimiter {
+    pub fn new(limit_per_min: usize, limit_per_hour: usize) -> Self {
+        Self::with_max_users(limit_per_min, limit_per_hour, MAX_TRACKED_USERS)
+    }
+
+    fn with_max_users(limit_per_min: usize, limit_per_hour: usize, max_users: usize) -> Self {
+        Self {
+            limit_per_min,
+            limit_per_hour,
+            max_users: max_users.max(1),
+            windows: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let limit_per_min = std::env::var(ENV_RATE_LIMIT_PER_MIN)
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_RATE_LIMIT_PER_MIN);
+        let limit_per_hour = std::env::var(ENV_RATE_LIMIT_PER_HOUR)
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_RATE_LIMIT_PER_HOUR);
+        Self::new(limit_per_min, limit_per_hour)
+    }
+
+    pub fn limit_per_min(&self) -> usize {
+        self.limit_per_min
+    }
+
+    pub fn limit_per_hour(&self) -> usize {
+        self.limit_per_hour
+    }
+
+    /// Checks and records one Jev clarity call for `subject` at `Instant::now()`.
+    pub fn check_and_record(&self, subject: &str) -> Result<(), RateLimitExceeded> {
+        self.check_and_record_at(subject, Instant::now())
+    }
+
+    /// Deterministic variant of `check_and_record` for unit tests.
+    pub fn check_and_record_at(&self, subject: &str, now: Instant) -> Result<(), RateLimitExceeded> {
+        let mut map = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+
+        // Bound map size before inserting a brand-new subject.
+        if !map.contains_key(subject) && map.len() >= self.max_users {
+            map.retain(|_, q| {
+                while let Some(&ts) = q.front() {
+                    if now.saturating_duration_since(ts) >= WINDOW_HOUR {
+                        q.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                !q.is_empty()
+            });
+            if map.len() >= self.max_users {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied())
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+        }
+
+        let queue = map.entry(subject.to_string()).or_default();
+        while let Some(&ts) = queue.front() {
+            if now.saturating_duration_since(ts) >= WINDOW_HOUR {
+                queue.pop_front();
+            } else {
+                break;
+            }
+        }
+
+        let mut min_count = 0usize;
+        let mut oldest_in_min: Option<Instant> = None;
+        for &ts in queue.iter() {
+            if now.saturating_duration_since(ts) < WINDOW_MIN {
+                if oldest_in_min.is_none() {
+                    oldest_in_min = Some(ts);
+                }
+                min_count += 1;
+            }
+        }
+
+        let mut retry_after_secs: Option<u64> = None;
+        if self.limit_per_min > 0 && min_count >= self.limit_per_min {
+            if let Some(oldest) = oldest_in_min {
+                let rem = WINDOW_MIN.saturating_sub(now.saturating_duration_since(oldest));
+                let secs = ceil_secs(rem).max(1);
+                retry_after_secs = Some(retry_after_secs.map_or(secs, |cur| cur.max(secs)));
+            }
+        }
+        if self.limit_per_hour > 0 && queue.len() >= self.limit_per_hour {
+            if let Some(&oldest) = queue.front() {
+                let rem = WINDOW_HOUR.saturating_sub(now.saturating_duration_since(oldest));
+                let secs = ceil_secs(rem).max(1);
+                retry_after_secs = Some(retry_after_secs.map_or(secs, |cur| cur.max(secs)));
+            }
+        }
+
+        if let Some(retry_after_secs) = retry_after_secs {
+            return Err(RateLimitExceeded {
+                retry_after_secs,
+                limit_per_min: self.limit_per_min,
+                limit_per_hour: self.limit_per_hour,
+            });
+        }
+
+        queue.push_back(now);
+        Ok(())
+    }
+}
+
+fn ceil_secs(d: Duration) -> u64 {
+    d.as_secs() + u64::from(d.subsec_nanos() > 0)
 }
 
 /// Normalizes a Jev base URL to the `/v1/systemone` endpoint.
@@ -672,5 +832,49 @@ mod tests {
             .unwrap();
         let verdict = judge.evaluate(&ClarityInput::new("Phase 3a", "v2")).await;
         assert!(verdict.clear, "malformed Jev payload must fail open");
+    }
+
+    #[test]
+    fn rate_limiter_enforces_per_user_and_resets_after_window() {
+        let limiter = ClarityRateLimiter::new(2, 3);
+        let t0 = Instant::now();
+
+        // User A: 2 calls in minute 0 allowed, 3rd rejected.
+        assert!(limiter.check_and_record_at("alice", t0).is_ok());
+        assert!(limiter.check_and_record_at("alice", t0 + Duration::from_secs(10)).is_ok());
+        let err = limiter
+            .check_and_record_at("alice", t0 + Duration::from_secs(20))
+            .expect_err("3rd call within 1m must be rate-limited");
+        assert_eq!(err.limit_per_min, 2);
+        assert_eq!(err.limit_per_hour, 3);
+        assert_eq!(err.retry_after_secs, 40);
+
+        // User B is unaffected by User A's limit.
+        assert!(limiter.check_and_record_at("bob", t0 + Duration::from_secs(20)).is_ok());
+        assert!(limiter.check_and_record_at("bob", t0 + Duration::from_secs(25)).is_ok());
+
+        // After 1 minute expires, User A can make 1 more call (reaching hour limit = 3).
+        let t1 = t0 + Duration::from_secs(61);
+        assert!(limiter.check_and_record_at("alice", t1).is_ok());
+
+        // 4th call within the hour is rejected by the hourly cap.
+        let err_hour = limiter
+            .check_and_record_at("alice", t1 + Duration::from_secs(1))
+            .expect_err("4th call within 1h must hit hourly limit");
+        assert!(err_hour.retry_after_secs >= 3500);
+
+        // After 1 hour expires from t0, User A's oldest entry drops off and a new call succeeds.
+        let t2 = t0 + Duration::from_secs(3601);
+        assert!(limiter.check_and_record_at("alice", t2).is_ok());
+    }
+
+    #[test]
+    fn rate_limiter_caps_tracked_users_and_prunes_stale() {
+        let limiter = ClarityRateLimiter::with_max_users(5, 30, 2);
+        let t0 = Instant::now();
+        assert!(limiter.check_and_record_at("u1", t0).is_ok());
+        assert!(limiter.check_and_record_at("u2", t0 + Duration::from_secs(1)).is_ok());
+        assert!(limiter.check_and_record_at("u3", t0 + Duration::from_secs(2)).is_ok());
+        assert_eq!(limiter.windows.lock().unwrap().len(), 2);
     }
 }

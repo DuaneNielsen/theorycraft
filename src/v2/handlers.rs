@@ -640,14 +640,40 @@ impl Handler for SubmitTheory {
             }
         }
         if !input.name.trim().is_empty() || !input.hypothesis.trim().is_empty() {
-            let clarity_input = crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
-            let verdict = self.0.clarity_judge().evaluate(&clarity_input).await;
-            if !verdict.clear {
-                return Err(jargon_rejected_error(&verdict));
+            let judge = self.0.clarity_judge();
+            if judge.is_active() {
+                let rate_key = caller.as_deref().unwrap_or("anonymous");
+                if let Err(exceeded) = self.0.clarity_rate_limiter().check_and_record(rate_key) {
+                    return Err(clarity_rate_limited_error(&exceeded));
+                }
+                let clarity_input = crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
+                let verdict = judge.evaluate(&clarity_input).await;
+                if !verdict.clear {
+                    return Err(jargon_rejected_error(&verdict));
+                }
             }
         }
         lift(svc.submit_theory_as(input, caller.as_deref()).await)
     }
+}
+
+/// Error code returned when `submit_theory` exceeds the per-user clarity-judge rate limit (HTTP 429).
+pub const RATE_LIMITED: &str = "RATE_LIMITED";
+
+fn clarity_rate_limited_error(exceeded: &crate::clarity::RateLimitExceeded) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RATE_LIMITED),
+        format!(
+            "Theory submission clarity check rate limit exceeded (limits: {}/min, {}/hour). Retry after {}s.",
+            exceeded.limit_per_min, exceeded.limit_per_hour, exceeded.retry_after_secs
+        ),
+    )
+    .with_details(json!({
+        "retry_after_secs": exceeded.retry_after_secs,
+        "limit_per_min": exceeded.limit_per_min,
+        "limit_per_hour": exceeded.limit_per_hour,
+    }))
+    .with_http_status(StatusCode::TOO_MANY_REQUESTS)
 }
 
 /// Error code returned when `submit_theory` is rejected by the clarity/jargon gate (HTTP 422).

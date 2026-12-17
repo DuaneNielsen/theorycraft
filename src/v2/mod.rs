@@ -215,6 +215,7 @@ pub struct Shared(Arc<SharedInner>);
 struct SharedInner {
     svc: OnceLock<Arc<LedgerService>>,
     clarity_judge: OnceLock<Arc<dyn crate::clarity::ClarityJudge>>,
+    clarity_rate_limiter: OnceLock<Arc<crate::clarity::ClarityRateLimiter>>,
     /// Multi-user: the framework's `auth.enabled`. Set when the routers are built (after the lifecycle start, before
     /// the first request); false until then and with auth off, where the ledger is single-user exactly as before.
     multi_user: OnceLock<bool>,
@@ -236,6 +237,14 @@ impl Shared {
             .get()
             .cloned()
             .unwrap_or_else(crate::clarity::judge_from_env)
+    }
+
+    /// Per-user sliding-window rate limiter for active clarity-judge calls on `submit_theory`.
+    pub fn clarity_rate_limiter(&self) -> Arc<crate::clarity::ClarityRateLimiter> {
+        self.0
+            .clarity_rate_limiter
+            .get_or_init(|| Arc::new(crate::clarity::ClarityRateLimiter::from_env()))
+            .clone()
     }
 
     /// Injects a custom clarity judge (primarily for tests).
@@ -336,6 +345,11 @@ impl AppLifecycle for Lifecycle {
         });
         *self.forwarder.lock().await = Some((stop, task));
         let _ = self.shared.0.clarity_judge.set(crate::clarity::judge_from_env());
+        let _ = self
+            .shared
+            .0
+            .clarity_rate_limiter
+            .set(Arc::new(crate::clarity::ClarityRateLimiter::from_env()));
         let _ = self.shared.0.svc.set(svc);
         Ok(())
     }
