@@ -155,14 +155,14 @@ fn format_forgejo_url(web: &str, repo_path: &str, commit: Option<&str>, path: Op
     let web = web.trim_end_matches('/');
     match (commit, path) {
         (None, None) => format!("{web}/{repo_path}"),
-        (Some(c), None) => format!("{web}/{repo_path}/commit/{c}"),
+        (Some(c), None) => format!("{web}/{repo_path}/src/commit/{c}"),
         (c, Some(p)) => format!("{web}/{repo_path}/src/commit/{}/{}", c.unwrap_or("HEAD"), encode_code_path(p)),
     }
 }
 
 /// The web page of `commit` in `repo` (at `path`, a folder or file in it, when given), for a link:
 /// github.com/owner/name/tree/commit[/path] on GitHub, <web root>/group/name/-/tree/commit[/path] on a configured
-/// GitLab, and <web root>/owner/name/src/commit/commit/path (or /commit/commit without a path) on Forgejo. With no
+/// GitLab, and <web root>/owner/name/src/commit/commit[/path] on Forgejo. With no
 /// commit (a benchmark that named only its repo) the repo's own page, or the path at HEAD. None for a repo on an
 /// unconfigured host, a malformed repo, a commit that is not a plain ref name or a malformed path.
 pub fn code_url(repo: &str, commit: Option<&str>, path: Option<&str>, hosts: &[NamedCodeHost]) -> Option<String> {
@@ -682,7 +682,7 @@ mod tests {
         );
         assert_eq!(
             url("https://git.example.com/org/research", Some("abc1234"), None).as_deref(),
-            Some("https://git.example.com/org/research/commit/abc1234")
+            Some("https://git.example.com/org/research/src/commit/abc1234")
         );
         assert_eq!(url("https://git.example.com/org/research", None, None).as_deref(), Some("https://git.example.com/org/research"));
         assert_eq!(
@@ -747,7 +747,7 @@ mod tests {
                 base
             )
             .as_deref(),
-            Some("https://git.theorycraft.gigamind.io/theorycraft/research/commit/deadbeef")
+            Some("https://git.theorycraft.gigamind.io/theorycraft/research/src/commit/deadbeef")
         );
         // Even if code_hosts lists the host with default GitLab kind, matching THEORYCRAFT_FORGEJO_URL still emits Forgejo URLs.
         let misconfigured = [NamedCodeHost {
