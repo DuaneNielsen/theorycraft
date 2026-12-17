@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use emcp_ledger::github::{CodeHost, NamedCodeHost};
+use emcp_ledger::github::{CodeHost, CodeHostKind, NamedCodeHost};
 use emcp_ledger::models::LedgerResult;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -62,8 +62,10 @@ async fn world(run_hosts: Option<Vec<&str>>) -> (LedgerService, Arc<Stub>, Arc<S
         .with_code_host(github.clone())
         .with_named_code_host(NamedCodeHost {
             label: "GitLab forge:8929".into(),
+            kind: CodeHostKind::GitLab,
             aliases: vec!["forge:8929".into(), "forge".into()],
             web: "http://forge:8929".into(),
+            repo_aliases: vec![],
             host: gitlab.clone(),
         })
         .with_run_code_hosts(run_hosts.map(|v| v.into_iter().map(String::from).collect()));

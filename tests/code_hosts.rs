@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use emcp_ledger::github::{CodeHost, GitLab, NamedCodeHost};
+use emcp_ledger::github::{CodeHost, CodeHostKind, Forgejo, GitLab, NamedCodeHost, RepoAlias};
 use emcp_ledger::models::LedgerResult;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -84,7 +84,14 @@ async fn world() -> (LedgerService, Arc<Stub>, Arc<Stub>) {
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
     let s = LedgerService::new(Arc::new(backend::ledger_in_memory()), Arc::new(ScorerEngine::new(scorers)))
         .with_code_host(github.clone())
-        .with_named_code_host(NamedCodeHost { label: "GitLab forge:8929".into(), aliases: vec!["forge:8929".into()], web: "http://forge:8929".into(), host: gitlab.clone() });
+        .with_named_code_host(NamedCodeHost {
+            label: "GitLab forge:8929".into(),
+            kind: CodeHostKind::GitLab,
+            aliases: vec!["forge:8929".into()],
+            web: "http://forge:8929".into(),
+            repo_aliases: vec![],
+            host: gitlab.clone(),
+        });
     let r = s
         .create_benchmark_as(
             req(json!({"benchmark_id": "frontier-spec-ab", "type": "spec_fidelity", "measurement_class": "binary_battery",
@@ -505,4 +512,130 @@ async fn a_run_lists_its_code_with_a_link_to_the_commit() {
     assert_eq!(url("elsewhere")["repo"], "https://git.example.org/team/code");
     assert_eq!(url("plain"), Value::Null, "no code recorded, no code_ref");
     assert_eq!(s.get_run("lab").unwrap()["code_ref"]["url"], "http://forge:8929/jdoe/research/-/tree/abc1234");
+}
+
+async fn mock_forgejo() -> (String, Arc<Mutex<Vec<String>>>) {
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use axum::routing::any;
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let app = axum::Router::new().fallback(any(move |req: Request| {
+        let log = log.clone();
+        async move {
+            let path = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+            log.lock().unwrap().push(path.clone());
+            let authed = req.headers().get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("token {TOKEN}"));
+            match (authed, path.as_str()) {
+                (_, p) if p.contains("broken/repo") => StatusCode::INTERNAL_SERVER_ERROR,
+                (true, "/api/v1/repos/theorycraft/research") => StatusCode::OK,
+                (true, "/api/v1/repos/theorycraft/research/git/commits/abc1234") => StatusCode::OK,
+                (true, "/api/v1/repos/theorycraft/research/contents/theories/TH-1?ref=abc1234") => StatusCode::OK,
+                (true, "/api/v1/repos/theorycraft/research/contents/theories/TH-1/run.py?ref=abc1234") => StatusCode::OK,
+                _ => StatusCode::NOT_FOUND,
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), seen)
+}
+
+#[tokio::test]
+async fn the_forgejo_client_checks_repos_commits_and_paths_with_token_auth() {
+    let (url, seen) = mock_forgejo().await;
+    let fj = Forgejo::new(&url, "Forgejo test", Some(TOKEN.into())).unwrap();
+    assert!(fj.exists("theorycraft/research", Some("abc1234")).await.unwrap());
+    assert!(fj.exists("theorycraft/research", None).await.unwrap());
+    assert!(!fj.exists("theorycraft/research", Some("deadbee")).await.unwrap());
+    assert!(!fj.exists("theorycraft/nope", None).await.unwrap());
+    assert!(fj.path_exists("theorycraft/research", "abc1234", "theories/TH-1").await.unwrap());
+    assert!(fj.path_exists("theorycraft/research", "abc1234", "theories/TH-1/run.py").await.unwrap());
+    assert!(!fj.path_exists("theorycraft/research", "abc1234", "theories/missing").await.unwrap());
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        vec![
+            "/api/v1/repos/theorycraft/research/git/commits/abc1234",
+            "/api/v1/repos/theorycraft/research",
+            "/api/v1/repos/theorycraft/research/git/commits/deadbee",
+            "/api/v1/repos/theorycraft/nope",
+            "/api/v1/repos/theorycraft/research/contents/theories/TH-1?ref=abc1234",
+            "/api/v1/repos/theorycraft/research/contents/theories/TH-1/run.py?ref=abc1234",
+            "/api/v1/repos/theorycraft/research/contents/theories/missing?ref=abc1234",
+        ]
+    );
+    // trailing /api/v1 is stripped
+    let fj_v1 = Forgejo::new(&format!("{url}/api/v1/"), "Forgejo test", Some(TOKEN.into())).unwrap();
+    assert!(fj_v1.exists("theorycraft/research", Some("abc1234")).await.unwrap());
+    // without token: private repo is not found; HTTP 500 is an error without leaking the token
+    let anon = Forgejo::new(&url, "Forgejo test", None).unwrap();
+    assert!(!anon.exists("theorycraft/research", Some("abc1234")).await.unwrap());
+    let e = fj.exists("broken/repo", Some("abc1234")).await.unwrap_err().to_string();
+    assert!(e.contains("Forgejo test check of broken/repo answered HTTP 500") && !e.contains(TOKEN), "{e}");
+}
+
+#[tokio::test]
+async fn forgejo_repo_aliases_normalize_legacy_repo_urls_at_write_time() {
+    let forgejo_stub = Stub::new(&[("theorycraft/research", &["abc1234"])]);
+    let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
+    let s = LedgerService::new(Arc::new(backend::ledger_in_memory()), Arc::new(ScorerEngine::new(scorers)))
+        .with_code_host(Stub::new(&[("acme/bench", &["seed"])]))
+        .with_named_code_host(NamedCodeHost {
+            label: "Forgejo git.example.com".into(),
+            kind: CodeHostKind::Forgejo,
+            aliases: vec!["git.example.com".into()],
+            web: "https://git.example.com".into(),
+            repo_aliases: vec![RepoAlias::parse("legacy:8929/oldorg/research", "theorycraft/research").unwrap()],
+            host: forgejo_stub.clone(),
+        });
+    let r = s
+        .create_benchmark_as(
+            req(json!({"benchmark_id": "bm-1", "type": "spec_fidelity", "measurement_class": "binary_battery",
+                "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
+                "github_repo": "acme/bench"})),
+            Some("duane"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    s.create_question_as(req(json!({"question_id": "Q-1", "title": "Q1", "benchmark_ids": ["bm-1"]})), Some("duane")).unwrap();
+    s.submit_theory_as(req(json!({"theory_id": "TH-1", "name": "T1", "question_id": "Q-1"})), Some("q4")).await.unwrap();
+
+    for (idx, legacy_repo) in [
+        "legacy:8929/oldorg/research",
+        "http://legacy:8929/oldorg/research",
+        "legacy/oldorg/research",
+        "git@legacy:oldorg/research.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let run_id = format!("r-alias-{idx}");
+        let r = s
+            .submit_run_as(
+                req(json!({
+                    "run_id": run_id,
+                    "benchmark_id": "bm-1",
+                    "question_id": "Q-1",
+                    "arm": "TH-1",
+                    "theory_id": "TH-1",
+                    "outcomes": outcomes(),
+                    "code_ref": {"repo": legacy_repo, "commit": "abc1234", "path": "theories/TH-1"},
+                })),
+                Some("q4"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r["ok"], true, "{legacy_repo}: {r}");
+        let stored = s.get_run(&run_id).unwrap();
+        assert_eq!(stored["code_ref"]["repo"], "https://git.example.com/theorycraft/research", "{legacy_repo}");
+        assert_eq!(
+            stored["code_ref"]["url"],
+            "https://git.example.com/theorycraft/research/src/commit/abc1234/theories/TH-1",
+            "{legacy_repo}"
+        );
+    }
 }

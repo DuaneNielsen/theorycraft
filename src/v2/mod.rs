@@ -96,19 +96,23 @@ pub struct LedgerConfig {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeHostConfig {
-    /// gitlab (the only kind; GitHub is built in).
+    /// Host flavor: "gitlab" (default), "forgejo", or "gitea" (alias for forgejo). GitHub is built in.
     #[serde(default = "default_code_host_kind")]
     pub kind: String,
-    /// The instance root, e.g. http://forge:8929 (the API is <url>/api/v4).
+    /// The instance root, e.g. http://forge:8929 (GitLab: <url>/api/v4) or https://git.example.com (Forgejo: <url>/api/v1).
     pub url: String,
     /// Further host names a code_ref may use for it (the url's host is always one; a port is ignored), e.g. ["forge"].
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// The environment variable holding a token that can read the repos (GitLab: read_api), needed for private
-    /// repos. When it names a variable that is unset or empty the host is left unchecked (a warning at start), never
-    /// checked anonymously, so private repos are not refused for want of a token. The token is never logged.
+    /// The environment variable holding a token that can read the repos (GitLab: read_api; Forgejo: read:repository),
+    /// needed for private repos. When it names a variable that is unset or empty the host is left unchecked (a warning
+    /// at start), never checked anonymously, so private repos are not refused for want of a token. The token is never logged.
     #[serde(default)]
     pub token_env: Option<String>,
+    /// Optional legacy repo rewrites mapped onto this host's canonical `<url>/<to_repo>` URL at write and read time,
+    /// e.g. `{"legacy-git:8929/oldorg/research": "org/research"}`.
+    #[serde(default)]
+    pub repo_aliases: std::collections::BTreeMap<String, String>,
 }
 
 fn default_code_host_kind() -> String {
@@ -128,30 +132,61 @@ impl CodeHostConfig {
     /// its repos are recorded unchecked (never checked anonymously, so private repos are not refused for want of a
     /// token); always Some since code on an unconfigured host is refused (code_host_unsupported).
     pub fn build(&self) -> AppResult<Option<crate::github::NamedCodeHost>> {
-        if self.kind.trim() != "gitlab" {
-            return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: unknown kind {:?} (gitlab is the only kind)", self.kind))));
-        }
+        let kind = match self.kind.trim().to_ascii_lowercase().as_str() {
+            "gitlab" => crate::github::CodeHostKind::GitLab,
+            "forgejo" | "gitea" => crate::github::CodeHostKind::Forgejo,
+            _ => {
+                return Err(AppError::internal(crate::models::LedgerError::Internal(format!(
+                    "app.code_hosts: unknown kind {:?} (supported: gitlab, forgejo, gitea)",
+                    self.kind
+                ))));
+            }
+        };
         let host = self.url_host();
         if host.is_empty() {
             return Err(AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: url {:?} has no host", self.url))));
         }
-        let label = format!("GitLab {host}");
+        let label = match kind {
+            crate::github::CodeHostKind::GitLab => format!("GitLab {host}"),
+            crate::github::CodeHostKind::Forgejo => format!("Forgejo {host}"),
+        };
         let mut aliases = vec![host.clone()];
         aliases.extend(self.hosts.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()));
-        let web = self.url.trim().trim_end_matches('/').to_string();
+        let web_raw = self.url.trim().trim_end_matches('/');
+        let web = match kind {
+            crate::github::CodeHostKind::GitLab => web_raw.strip_suffix("/api/v4").unwrap_or(web_raw),
+            crate::github::CodeHostKind::Forgejo => web_raw.strip_suffix("/api/v1").unwrap_or(web_raw),
+        }
+        .to_string();
+        let mut repo_aliases = Vec::with_capacity(self.repo_aliases.len());
+        for (from, to) in &self.repo_aliases {
+            let alias = crate::github::RepoAlias::parse(from, to)
+                .map_err(|msg| AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: {msg}"))))?;
+            repo_aliases.push(alias);
+        }
         let token = match self.token_env.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             None => None,
             Some(var) => match std::env::var(var).ok().filter(|t| !t.trim().is_empty()) {
                 Some(t) => Some(t),
                 None => {
                     tracing::warn!(host = %host, token_env = %var, "code host token variable is unset: repos on this host are recorded unchecked");
-                    return Ok(Some(crate::github::NamedCodeHost { label, aliases, web, host: Arc::new(crate::github::Unchecked) }));
+                    return Ok(Some(crate::github::NamedCodeHost {
+                        label,
+                        kind,
+                        aliases,
+                        web,
+                        repo_aliases,
+                        host: Arc::new(crate::github::Unchecked),
+                    }));
                 }
             },
         };
-        let gitlab = crate::github::GitLab::new(&self.url, &label, token).map_err(AppError::internal)?;
-        tracing::info!(host = %host, aliases = ?aliases, "code host configured");
-        Ok(Some(crate::github::NamedCodeHost { label, aliases, web, host: Arc::new(gitlab) }))
+        let client: Arc<dyn crate::github::CodeHost> = match kind {
+            crate::github::CodeHostKind::GitLab => Arc::new(crate::github::GitLab::new(&self.url, &label, token).map_err(AppError::internal)?),
+            crate::github::CodeHostKind::Forgejo => Arc::new(crate::github::Forgejo::new(&self.url, &label, token).map_err(AppError::internal)?),
+        };
+        tracing::info!(kind = ?kind, host = %host, aliases = ?aliases, repo_aliases = repo_aliases.len(), "code host configured");
+        Ok(Some(crate::github::NamedCodeHost { label, kind, aliases, web, repo_aliases, host: client }))
     }
 }
 
