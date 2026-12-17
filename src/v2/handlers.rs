@@ -639,8 +639,50 @@ impl Handler for SubmitTheory {
                 return Err(runner_submit_theory_refusal(minter, &qid));
             }
         }
+        if !input.name.trim().is_empty() || !input.hypothesis.trim().is_empty() {
+            let clarity_input = crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
+            let verdict = self.0.clarity_judge().evaluate(&clarity_input).await;
+            if !verdict.clear {
+                return Err(jargon_rejected_error(&verdict));
+            }
+        }
         lift(svc.submit_theory_as(input, caller.as_deref()).await)
     }
+}
+
+/// Error code returned when `submit_theory` is rejected by the clarity/jargon gate (HTTP 422).
+pub const JARGON_REJECTED: &str = "JARGON_REJECTED";
+
+fn jargon_rejected_error(verdict: &crate::clarity::ClarityVerdict) -> AppError {
+    let guidance = if verdict.rewrite_guidance.trim().is_empty() {
+        crate::clarity::DEFAULT_REWRITE_GUIDANCE
+    } else {
+        verdict.rewrite_guidance.trim()
+    };
+    let failed = if verdict.failed_checks.is_empty() {
+        "clarity".to_string()
+    } else {
+        verdict.failed_checks.join(", ")
+    };
+    let scores = verdict.scores.map(|s| {
+        json!({
+            "self_contained": s.self_contained,
+            "free_of_internal_jargon": s.free_of_internal_jargon,
+        })
+    });
+    AppError::domain(
+        emcp::ErrorCode::new(JARGON_REJECTED),
+        format!(
+            "Theory submission rejected by clarity gate (failed checks: {failed}). {guidance}"
+        ),
+    )
+    .with_details(json!({
+        "scores": scores,
+        "threshold": verdict.threshold,
+        "failed_checks": verdict.failed_checks,
+        "rewrite_guidance": guidance,
+    }))
+    .with_http_status(StatusCode::UNPROCESSABLE_ENTITY)
 }
 
 /// The `RUNNER_TOKEN_FORBIDDEN` refusal for a runner token's `submit_theory` on a question its minter does not own.
