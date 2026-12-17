@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 16] = [
+pub static MIGRATIONS: [Migration; 17] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -67,7 +67,20 @@ pub static MIGRATIONS: [Migration; 16] = [
     Migration::new(14, "collaboration_tables", collaboration_tables),
     Migration::new(15, "user_identity_links", user_identity_links),
     Migration::new(16, "web_auth_tables", web_auth_tables),
+    Migration::new(17, "onboarding_funnel_columns", onboarding_funnel_columns),
 ];
+
+/// Migration 17: onboarding funnel columns on `users` and `web_sessions`.
+/// Portable SQLite + PostgreSQL DDL (`INTEGER NOT NULL DEFAULT 0` for booleans, matching Migration 15/16).
+/// Existing users default to `created_via_web = 0` so pre-existing accounts doing their first web sign-in
+/// are never counted as `signup_new`.
+fn onboarding_funnel_columns(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("users", "created_via_web", "INTEGER NOT NULL DEFAULT 0")?;
+    tx.add_column_if_missing("users", "first_web_signin_at", "TEXT")?;
+    tx.add_column_if_missing("users", "first_mcp_connected_at", "TEXT")?;
+    tx.add_column_if_missing("web_sessions", "is_new_user", "INTEGER NOT NULL DEFAULT 0")?;
+    Ok(())
+}
 
 /// Migration 16: server-side BFF browser auth state (`web_auth_states`) and session store (`web_sessions`).
 /// Portable SQLite + PostgreSQL DDL.
@@ -1053,6 +1066,7 @@ pub struct WebSessionRecord {
     pub expires_at: String,
     pub created_at: String,
     pub updated_at: String,
+    pub is_new_user: bool,
 }
 
 impl std::fmt::Debug for WebSessionRecord {
@@ -1069,8 +1083,33 @@ impl std::fmt::Debug for WebSessionRecord {
             .field("expires_at", &self.expires_at)
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
+            .field("is_new_user", &self.is_new_user)
             .finish()
     }
+}
+
+/// Persisted onboarding funnel state for a single user (`users` table).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserOnboardingRecord {
+    pub created_via_web: bool,
+    pub first_web_signin_at: Option<String>,
+    pub first_mcp_connected_at: Option<String>,
+}
+
+/// Atomic result of upserting a user during BFF `/auth/callback`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSigninOutcome {
+    pub is_new_user: bool,
+    pub created_via_web: bool,
+    pub first_web_signin_at: String,
+    pub first_mcp_connected_at: Option<String>,
+}
+
+/// Atomic result of transitioning `users.first_mcp_connected_at` from `NULL` to a timestamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpActivationOutcome {
+    pub created_via_web: bool,
+    pub first_mcp_connected_at: String,
 }
 
 pub struct LedgerDb {
@@ -1344,6 +1383,174 @@ impl LedgerDb {
         )
     }
 
+    /// Atomically upserts a user during BFF `/auth/callback`, distinguishing a newly inserted
+    /// account (`is_new_user = true`, `created_via_web = true`) from an existing account
+    /// (`is_new_user = false`, preserving `created_via_web` and setting `first_web_signin_at`
+    /// only if previously NULL).
+    pub fn record_web_signin(
+        &self,
+        user_id: &str,
+        display_name: Option<&str>,
+        oidc_sub: Option<&str>,
+        email: Option<&str>,
+        email_verified: Option<bool>,
+        now_iso: &str,
+    ) -> LedgerResult<WebSigninOutcome> {
+        let clean_display = display_name.map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+        let clean_sub = oidc_sub.map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+        let clean_email = email.map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+        let clean_verified = email_verified.map(|b| if b { 1i64 } else { 0i64 });
+        let initial_display = clean_display.clone().unwrap_or_else(|| user_id.to_string());
+
+        self.tx(|tx| {
+            let inserted = tx.execute(
+                "INSERT INTO users (
+                    user_id, display_name, updated_at, oidc_sub, email, email_verified,
+                    created_via_web, first_web_signin_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                 ON CONFLICT (user_id) DO NOTHING",
+                args![
+                    user_id,
+                    &initial_display,
+                    now_iso,
+                    clean_sub.as_deref(),
+                    clean_email.as_deref(),
+                    clean_verified,
+                    now_iso
+                ],
+            )?;
+            if inserted == 1 {
+                return Ok(WebSigninOutcome {
+                    is_new_user: true,
+                    created_via_web: true,
+                    first_web_signin_at: now_iso.to_string(),
+                    first_mcp_connected_at: None,
+                });
+            }
+
+            let existing = tx.query_optional(
+                "SELECT display_name, oidc_sub, email, email_verified,
+                        created_via_web, first_web_signin_at, first_mcp_connected_at
+                 FROM users WHERE user_id = ?",
+                args![user_id],
+            )?;
+            let (
+                prev_display,
+                prev_sub,
+                prev_email,
+                prev_verified,
+                prev_created_via_web,
+                prev_first_web,
+                prev_first_mcp,
+            ): (
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                i64,
+                Option<String>,
+                Option<String>,
+            ) = match existing {
+                Some(r) => (
+                    Some(r.get(0)?),
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<Option<i64>>(4)?.unwrap_or(0),
+                    r.get(5)?,
+                    r.get(6)?,
+                ),
+                None => (None, None, None, None, 0, None, None),
+            };
+            let final_display = clean_display
+                .clone()
+                .or(prev_display)
+                .unwrap_or_else(|| user_id.to_string());
+            let final_sub = clean_sub.clone().or(prev_sub);
+            let final_email = clean_email.clone().or(prev_email);
+            let final_verified = clean_verified.or(prev_verified);
+            let final_first_web = prev_first_web.unwrap_or_else(|| now_iso.to_string());
+
+            tx.execute(
+                "UPDATE users
+                 SET display_name = ?, updated_at = ?, oidc_sub = ?, email = ?, email_verified = ?,
+                     first_web_signin_at = COALESCE(first_web_signin_at, ?)
+                 WHERE user_id = ?",
+                args![
+                    &final_display,
+                    now_iso,
+                    final_sub.as_deref(),
+                    final_email.as_deref(),
+                    final_verified,
+                    now_iso,
+                    user_id
+                ],
+            )?;
+
+            Ok(WebSigninOutcome {
+                is_new_user: false,
+                created_via_web: prev_created_via_web != 0,
+                first_web_signin_at: final_first_web,
+                first_mcp_connected_at: prev_first_mcp,
+            })
+        })
+    }
+
+    /// Atomically records the first successful authenticated MCP connection (`tools/list` or
+    /// `tools/call`) for `user_id`. Returns `Some(outcome)` ONLY on the `NULL -> timestamp`
+    /// transition (deduplicated once per account), and `None` on all subsequent calls.
+    pub fn record_first_mcp_connected(&self, user_id: &str) -> LedgerResult<Option<McpActivationOutcome>> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            tx.execute(
+                "INSERT INTO users (user_id, display_name, updated_at, created_via_web)
+                 VALUES (?, ?, ?, 0)
+                 ON CONFLICT (user_id) DO NOTHING",
+                args![user_id, user_id, &now],
+            )?;
+            let updated = tx.execute(
+                "UPDATE users
+                 SET first_mcp_connected_at = ?
+                 WHERE user_id = ? AND first_mcp_connected_at IS NULL",
+                args![&now, user_id],
+            )?;
+            if updated == 0 {
+                return Ok(None);
+            }
+            let created_via_web: i64 = tx
+                .query_optional("SELECT created_via_web FROM users WHERE user_id = ?", args![user_id])?
+                .map(|r| r.get::<Option<i64>>(0))
+                .transpose()?
+                .flatten()
+                .unwrap_or(0);
+            Ok(Some(McpActivationOutcome {
+                created_via_web: created_via_web != 0,
+                first_mcp_connected_at: now.clone(),
+            }))
+        })
+    }
+
+    /// Reads the onboarding funnel state for `user_id` (defaults to false/None if absent).
+    pub fn user_onboarding(&self, user_id: &str) -> LedgerResult<UserOnboardingRecord> {
+        Ok(self
+            .one(
+                "SELECT created_via_web, first_web_signin_at, first_mcp_connected_at
+                 FROM users WHERE user_id = ?",
+                args![user_id],
+                |r| {
+                    let created_via_web: Option<i64> = r.get(0)?;
+                    let first_web_signin_at: Option<String> = r.get(1)?;
+                    let first_mcp_connected_at: Option<String> = r.get(2)?;
+                    Ok(UserOnboardingRecord {
+                        created_via_web: created_via_web.unwrap_or(0) != 0,
+                        first_web_signin_at,
+                        first_mcp_connected_at,
+                    })
+                },
+            )?
+            .unwrap_or_default())
+    }
+
     // ---- BFF browser auth state & sessions ----
 
     /// Stores a short-lived PKCE auth state and opportunistically prunes expired rows.
@@ -1386,13 +1593,14 @@ impl LedgerDb {
     /// Inserts a new server-side browser session and opportunistically prunes expired sessions.
     pub fn insert_web_session(&self, rec: &WebSessionRecord, now_iso: &str) -> LedgerResult<()> {
         let verified = rec.email_verified.map(|b| if b { 1i64 } else { 0i64 });
+        let is_new_user = if rec.is_new_user { 1i64 } else { 0i64 };
         self.tx(|tx| {
             tx.execute("DELETE FROM web_sessions WHERE expires_at <= ?", args![now_iso])?;
             tx.execute(
                 "INSERT INTO web_sessions (
                     session_id, user_id, oidc_sub, email, email_verified, display_name,
-                    access_token, refresh_token, expires_at, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 args![
                     &rec.session_id,
                     &rec.user_id,
@@ -1404,7 +1612,8 @@ impl LedgerDb {
                     rec.refresh_token.as_deref(),
                     &rec.expires_at,
                     &rec.created_at,
-                    &rec.updated_at
+                    &rec.updated_at,
+                    is_new_user
                 ],
             )?;
             Ok(())
@@ -1415,11 +1624,12 @@ impl LedgerDb {
     pub fn get_web_session(&self, session_id: &str) -> LedgerResult<Option<WebSessionRecord>> {
         self.one(
             "SELECT session_id, user_id, oidc_sub, email, email_verified, display_name,
-                    access_token, refresh_token, expires_at, created_at, updated_at
+                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user
              FROM web_sessions WHERE session_id = ?",
             args![session_id],
             |r| {
                 let verified: Option<i64> = r.get(4)?;
+                let is_new_user: Option<i64> = r.get(11)?;
                 Ok(WebSessionRecord {
                     session_id: r.get(0)?,
                     user_id: r.get(1)?,
@@ -1432,6 +1642,7 @@ impl LedgerDb {
                     expires_at: r.get(8)?,
                     created_at: r.get(9)?,
                     updated_at: r.get(10)?,
+                    is_new_user: is_new_user.unwrap_or(0) != 0,
                 })
             },
         )

@@ -225,6 +225,8 @@ struct SharedInner {
     route_index: OnceLock<serde_json::Value>,
     /// Confidential BFF browser auth helper (initialized when the HTTP router is built).
     web_auth: OnceLock<crate::web_auth::WebAuth>,
+    /// Privacy-safe onboarding funnel OTLP counters + process-local snapshot mirrors.
+    onboarding_metrics: crate::onboarding::OnboardingMetrics,
 }
 
 impl Shared {
@@ -284,6 +286,11 @@ impl Shared {
 
     pub(crate) fn set_web_auth(&self, wa: crate::web_auth::WebAuth) {
         let _ = self.0.web_auth.set(wa);
+    }
+
+    /// Onboarding funnel OTLP metrics recorder.
+    pub fn onboarding_metrics(&self) -> &crate::onboarding::OnboardingMetrics {
+        &self.0.onboarding_metrics
     }
 }
 
@@ -361,6 +368,7 @@ impl AppLifecycle for Lifecycle {
             .clarity_rate_limiter
             .set(Arc::new(crate::clarity::ClarityRateLimiter::from_env()));
         let _ = self.shared.0.svc.set(svc);
+        self.shared.onboarding_metrics().attach_metrics(sc.context().metrics().clone());
         Ok(())
     }
 
@@ -513,6 +521,35 @@ pub fn build_app_with(shared: Shared) -> App {
                 return emcp::RestAuthOutcome::Anonymous;
             };
             wa.authenticate_rest(&shared, &method, &headers).await
+        }
+    });
+    let mcp_shared = shared.clone();
+    b = b.mcp_observer(move |principal, _method| {
+        let shared = mcp_shared.clone();
+        async move {
+            if !principal.authenticated {
+                return;
+            }
+            let Ok(svc) = shared.svc() else {
+                return;
+            };
+            let subject = principal.subject.clone();
+            match tokio::task::spawn_blocking(move || svc.db.record_first_mcp_connected(&subject)).await {
+                Ok(Ok(Some(outcome))) => {
+                    let metrics = shared.onboarding_metrics();
+                    metrics.record_first_mcp_success();
+                    if outcome.created_via_web {
+                        metrics.record_new_account_activated();
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "failed to record first MCP connection");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "first MCP connection task failed");
+                }
+            }
         }
     });
     b = b.marketplace(configure_marketplace()).skills_over_mcp();

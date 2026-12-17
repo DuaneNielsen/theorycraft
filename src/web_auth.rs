@@ -29,6 +29,10 @@ use crate::v2::Shared;
 /// Cookie name holding the opaque 256-bit server-side session identifier.
 pub const SESSION_COOKIE_NAME: &str = "tc_session";
 
+/// Internal claim set on cookie-authenticated `Principal`s indicating whether the session was
+/// created during a `signup_new` BFF callback.
+pub const WEB_IS_NEW_USER_CLAIM: &str = "_tc_web_is_new_user";
+
 /// Default Keycloak OIDC issuer when `THEORYCRAFT_WEB_ISSUER` is unset.
 pub const DEFAULT_WEB_ISSUER: &str = "https://auth.theorycraft.gigamind.io/realms/theorycraft";
 
@@ -563,6 +567,7 @@ fn session_to_principal(rec: &WebSessionRecord, issuer: &str) -> Principal {
     if let Some(name) = &rec.display_name {
         claims.insert("name".into(), json!(name));
     }
+    claims.insert(WEB_IS_NEW_USER_CLAIM.into(), json!(rec.is_new_user));
     Principal {
         api_token: None,
         authenticated: true,
@@ -767,34 +772,47 @@ async fn auth_callback(
         return json_error(StatusCode::BAD_GATEWAY, "IDENTITY_MISSING", "OIDC response missing subject claim");
     };
 
-    // Persist OIDC identity link immediately on browser login (used by Forgejo OIDC matching & display names).
+    // Atomically upsert user identity + onboarding funnel state on browser login.
+    let now2 = Utc::now();
+    let now2_iso = format_rfc3339(now2);
     let svc_id = svc.clone();
     let uid_id = ident.user_id.clone();
     let dn_id = ident.display_name.clone();
     let sub_id = ident.oidc_sub.clone();
     let em_id = ident.email.clone();
     let ev_id = ident.email_verified;
-    if let Err(e) = tokio::task::spawn_blocking(move || {
-        svc_id.remember_user_identity(
+    let now_signin = now2_iso.clone();
+    let is_new_user = match tokio::task::spawn_blocking(move || {
+        svc_id.db.record_web_signin(
             &uid_id,
             dn_id.as_deref(),
             sub_id.as_deref(),
             em_id.as_deref(),
             ev_id,
+            &now_signin,
         )
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r.map_err(|e| e.to_string()))
     {
-        tracing::warn!(error = %e, "failed to remember user identity on browser login");
-    }
+        Ok(outcome) => {
+            if outcome.is_new_user {
+                st.shared.onboarding_metrics().record_signup_new();
+            } else {
+                st.shared.onboarding_metrics().record_signin_returning();
+            }
+            outcome.is_new_user
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to record user web sign-in");
+            false
+        }
+    };
 
     let Ok(session_id) = random_token_b64url(32) else {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL", "random generator failed");
     };
-    let now2 = Utc::now();
-    let now2_iso = format_rfc3339(now2);
     let expires_at = format_rfc3339(now2 + ChronoDuration::seconds(SESSION_TTL_SECS));
     let session_rec = WebSessionRecord {
         session_id: session_id.clone(),
@@ -808,6 +826,7 @@ async fn auth_callback(
         expires_at,
         created_at: now2_iso.clone(),
         updated_at: now2_iso.clone(),
+        is_new_user,
     };
     let svc_sess = svc.clone();
     if let Err(e) = tokio::task::spawn_blocking(move || svc_sess.db.insert_web_session(&session_rec, &now2_iso))

@@ -113,6 +113,12 @@ name = "v2_browser_auth"
 path = "tests/v2_browser_auth.rs"
 test = false
 
+# Onboarding funnel telemetry (signup_new, signin_returning, first_mcp_success, new_account_activated, whoami onboarding); one process per test.
+[[test]]
+name = "v2_onboarding_funnel"
+path = "tests/v2_onboarding_funnel.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]
@@ -129,9 +135,9 @@ rusqlite = { version = "=0.41.1", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 axum = "=0.8.9"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "process", "io-util"] }
-emcp-ids = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "b6eec1f850c90e3f1b1acc0513526fa06963fda8" }
+emcp-ids = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "f7e061e4ac14d227763d33f3e0b168489e07fab9" }
 # Efficient MCP: the server framework (src/v2 + src/bin/emcp-ledger-v2.rs).
-emcp = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "b6eec1f850c90e3f1b1acc0513526fa06963fda8" }
+emcp = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "f7e061e4ac14d227763d33f3e0b168489e07fab9" }
 schemars = "=1.2.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -150,7 +156,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }
 tempfile = "3"
 # The in-process test server and its clients (tests/wire, the v2_* suites, ledger_integration).
-emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "b6eec1f850c90e3f1b1acc0513526fa06963fda8" }
+emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "f7e061e4ac14d227763d33f3e0b168489e07fab9" }
 # tests/v2_auth.rs: the framework's mock issuer (a throwaway ES256 key behind loopback OIDC discovery).
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
 aws-lc-rs = "1"

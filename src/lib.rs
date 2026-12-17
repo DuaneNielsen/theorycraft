@@ -8,6 +8,7 @@ pub mod forgejo_push;
 pub mod github;
 pub mod inference;
 pub mod models;
+pub mod onboarding;
 pub mod parity;
 pub mod planner;
 pub mod pooled_lift;
