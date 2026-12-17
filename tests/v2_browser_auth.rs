@@ -309,6 +309,7 @@ async fn full_mock_oidc_bff_round_trip_and_csrf_and_logout() {
         std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
         std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
         std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_IDP_HINT");
         std::env::set_var("THEORYCRAFT_FORGEJO_URL", &forgejo.url);
         std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN", "fj-admin-secret");
         std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "2");
@@ -334,6 +335,7 @@ async fn full_mock_oidc_bff_round_trip_and_csrf_and_logout() {
     assert_eq!(params.get("redirect_uri").map(String::as_str), Some("http://127.0.0.1/auth/callback"));
     assert_eq!(params.get("scope").map(String::as_str), Some("openid profile email offline_access"));
     assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
+    assert_eq!(params.get("kc_idp_hint").map(String::as_str), Some("workos"));
     let state = params.get("state").unwrap().clone();
     let challenge = params.get("code_challenge").unwrap().clone();
     oidc.set_expected_challenge(challenge);
@@ -436,4 +438,72 @@ async fn full_mock_oidc_bff_round_trip_and_csrf_and_logout() {
     assert_eq!(who_after["authenticated"], false);
 
     s.stop().await;
+}
+
+#[tokio::test]
+async fn login_appends_custom_kc_idp_hint_when_configured() {
+    backend::select_testkit_backend();
+    let oidc = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({"sub": "kc-sub-hint", "email": "hint@example.org", "email_verified": true}),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "workos-prod");
+    }
+
+    let iss = Issuer::start().await;
+    let s = start_ledger(&iss, "").await;
+    let client = no_redirect_client();
+    let base = s.base_url.trim_end_matches('/');
+
+    let resp = client.get(format!("{base}/auth/login")).send().await.unwrap();
+    assert_eq!(resp.status(), 302);
+    let loc = resp.headers().get("location").unwrap().to_str().unwrap();
+    let params = parse_query_params(loc);
+    assert_eq!(params.get("kc_idp_hint").map(String::as_str), Some("workos-prod"));
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn login_omits_kc_idp_hint_when_empty_or_none() {
+    backend::select_testkit_backend();
+    let oidc = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({"sub": "kc-sub-nohint", "email": "nohint@example.org", "email_verified": true}),
+    )
+    .await;
+    let iss = Issuer::start().await;
+    let client = no_redirect_client();
+
+    for disabled_val in ["", "   ", "none", "NONE"] {
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+            std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+            std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+            std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
+            std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", disabled_val);
+        }
+
+        let s = start_ledger(&iss, "").await;
+        let base = s.base_url.trim_end_matches('/');
+        let resp = client.get(format!("{base}/auth/login")).send().await.unwrap();
+        assert_eq!(resp.status(), 302, "disabled_val={disabled_val:?}");
+        let loc = resp.headers().get("location").unwrap().to_str().unwrap();
+        let params = parse_query_params(loc);
+        assert!(
+            !params.contains_key("kc_idp_hint"),
+            "expected kc_idp_hint to be omitted for {disabled_val:?}, got location={loc}"
+        );
+        s.stop().await;
+    }
 }
