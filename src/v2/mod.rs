@@ -164,7 +164,34 @@ impl CodeHostConfig {
                 .map_err(|msg| AppError::internal(crate::models::LedgerError::Internal(format!("app.code_hosts: {msg}"))))?;
             repo_aliases.push(alias);
         }
+        if kind == crate::github::CodeHostKind::Forgejo {
+            let admin_user = std::env::var("THEORYCRAFT_FORGEJO_ADMIN_USER")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            let admin_pass = std::env::var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            if let (Some(user), Some(pass)) = (admin_user, admin_pass) {
+                let client: Arc<dyn crate::github::CodeHost> = Arc::new(
+                    crate::github::Forgejo::with_basic_auth(&self.url, &label, user, pass).map_err(AppError::internal)?,
+                );
+                tracing::info!(
+                    kind = ?kind,
+                    host = %host,
+                    aliases = ?aliases,
+                    repo_aliases = repo_aliases.len(),
+                    auth = "admin_basic",
+                    "code host configured"
+                );
+                return Ok(Some(crate::github::NamedCodeHost { label, kind, aliases, web, repo_aliases, host: client }));
+            }
+        }
         let token = match self.token_env.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            None if kind == crate::github::CodeHostKind::Forgejo => {
+                std::env::var("THEORYCRAFT_FORGEJO_TOKEN").ok().filter(|t| !t.trim().is_empty())
+            }
             None => None,
             Some(var) => match std::env::var(var).ok().filter(|t| !t.trim().is_empty()) {
                 Some(t) => Some(t),

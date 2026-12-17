@@ -639,3 +639,193 @@ async fn forgejo_repo_aliases_normalize_legacy_repo_urls_at_write_time() {
         );
     }
 }
+
+#[tokio::test]
+async fn forgejo_admin_basic_auth_verifies_private_personal_fork_and_falls_back_to_token() {
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use axum::routing::any;
+    use base64::Engine as _;
+
+    const ADMIN_USER: &str = "tc-admin";
+    const ADMIN_PASS: &str = "s3cr3t-admin-pass-xyz";
+    const BOT_TOKEN: &str = "bot-read-token-xyz";
+    let expected_basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{ADMIN_USER}:{ADMIN_PASS}"))
+    );
+    let expected_bot = format!("token {BOT_TOKEN}");
+
+    let seen: Arc<Mutex<Vec<(Option<String>, String)>>> = Arc::default();
+    let log = seen.clone();
+    let expected_basic_srv = expected_basic.clone();
+    let expected_bot_srv = expected_bot.clone();
+    let app = axum::Router::new().fallback(any(move |req: Request| {
+        let log = log.clone();
+        let expected_basic = expected_basic_srv.clone();
+        let expected_bot = expected_bot_srv.clone();
+        async move {
+            let auth = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let path = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+            log.lock().unwrap().push((auth.clone(), path.clone()));
+            let is_admin = auth.as_deref() == Some(expected_basic.as_str());
+            let is_bot = auth.as_deref() == Some(expected_bot.as_str());
+            match path.as_str() {
+                p if p.contains("broken/private-fork") => (StatusCode::INTERNAL_SERVER_ERROR, ""),
+                // Private personal fork: ONLY admin Basic Auth sees it; unauthenticated & bot token get 404.
+                "/api/v1/repos/alice/research-archive"
+                | "/api/v1/repos/alice/research-archive/git/commits/a1b2c3d4"
+                | "/api/v1/repos/alice/research-archive/contents/benchmarks/foo?ref=a1b2c3d4" => {
+                    if is_admin {
+                        (StatusCode::OK, r#"{"content":"PRIVATE_SECRET_CONTENT_MUST_NOT_BE_STORED"}"#)
+                    } else {
+                        (StatusCode::NOT_FOUND, "")
+                    }
+                }
+                // Shared org repo: accessible to both admin Basic Auth and bot token.
+                "/api/v1/repos/theorycraft/research"
+                | "/api/v1/repos/theorycraft/research/git/commits/abc1234"
+                | "/api/v1/repos/theorycraft/research/contents/benchmarks/bar?ref=abc1234" => {
+                    if is_admin || is_bot {
+                        (StatusCode::OK, "{}")
+                    } else {
+                        (StatusCode::NOT_FOUND, "")
+                    }
+                }
+                _ => (StatusCode::NOT_FOUND, ""),
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = format!("http://{addr}");
+
+    // 1. Unauthenticated and bot-token clients get 404 on Alice's private personal fork.
+    let anon = Forgejo::new(&url, "Forgejo test", None).unwrap();
+    assert!(!anon.exists("alice/research-archive", Some("a1b2c3d4")).await.unwrap());
+    assert!(!anon.path_exists("alice/research-archive", "a1b2c3d4", "benchmarks/foo").await.unwrap());
+
+    let bot = Forgejo::new(&url, "Forgejo test", Some(BOT_TOKEN.into())).unwrap();
+    assert!(!bot.exists("alice/research-archive", Some("a1b2c3d4")).await.unwrap());
+    assert!(!bot.path_exists("alice/research-archive", "a1b2c3d4", "benchmarks/foo").await.unwrap());
+
+    // 2. CodeHostConfig::build() prefers THEORYCRAFT_FORGEJO_ADMIN_USER + THEORYCRAFT_FORGEJO_ADMIN_PASSWORD
+    //    (HTTP Basic Auth) when both are set, even when THEORYCRAFT_FORGEJO_TOKEN is set to the bot token.
+    struct EnvRestore(Vec<(&'static str, Option<String>)>);
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (k, v) in &self.0 {
+                unsafe {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+    }
+    let _restore = EnvRestore(vec![
+        ("THEORYCRAFT_FORGEJO_ADMIN_USER", std::env::var("THEORYCRAFT_FORGEJO_ADMIN_USER").ok()),
+        ("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD", std::env::var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD").ok()),
+        ("THEORYCRAFT_FORGEJO_TOKEN", std::env::var("THEORYCRAFT_FORGEJO_TOKEN").ok()),
+    ]);
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_USER", ADMIN_USER);
+        std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD", ADMIN_PASS);
+        std::env::set_var("THEORYCRAFT_FORGEJO_TOKEN", BOT_TOKEN);
+    }
+
+    let cfg: CodeHostConfig = serde_json::from_value(json!({
+        "kind": "forgejo",
+        "url": url,
+        "token_env": "THEORYCRAFT_FORGEJO_TOKEN"
+    }))
+    .unwrap();
+    let named_admin = cfg.build().unwrap().unwrap();
+    assert!(named_admin.host.exists("alice/research-archive", Some("a1b2c3d4")).await.unwrap());
+    assert!(named_admin.host.path_exists("alice/research-archive", "a1b2c3d4", "benchmarks/foo").await.unwrap());
+    assert!(!named_admin.host.path_exists("alice/research-archive", "a1b2c3d4", "benchmarks/missing").await.unwrap());
+
+    // Errors never leak admin credentials.
+    let err_msg = named_admin.host.exists("broken/private-fork", Some("a1b2c3d4")).await.unwrap_err().to_string();
+    assert!(err_msg.contains("answered HTTP 500"), "{err_msg}");
+    assert!(!err_msg.contains(ADMIN_PASS), "admin password leaked in error: {err_msg}");
+    assert!(!err_msg.contains(ADMIN_USER), "admin user leaked in error: {err_msg}");
+
+    // End-to-end submit_run with Alice's private fork succeeds and never persists file content.
+    let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
+    let s = LedgerService::new(Arc::new(backend::ledger_in_memory()), Arc::new(ScorerEngine::new(scorers)))
+        .with_code_host(Stub::new(&[("acme/bench", &["seed"])]))
+        .with_named_code_host(named_admin);
+    s.create_benchmark_as(
+        req(json!({
+            "benchmark_id": "bm-priv",
+            "type": "spec_fidelity",
+            "measurement_class": "binary_battery",
+            "official_scorer": "jeffreys_net_bits",
+            "official_scorer_direction": "higher",
+            "official_scorer_unit": "bits",
+            "github_repo": "acme/bench"
+        })),
+        Some("duane"),
+    )
+    .await
+    .unwrap();
+    s.create_question_as(req(json!({"question_id": "Q-PRIV", "title": "Q", "benchmark_ids": ["bm-priv"]})), Some("duane")).unwrap();
+    s.submit_theory_as(req(json!({"theory_id": "TH-PRIV", "name": "T", "question_id": "Q-PRIV"})), Some("alice")).await.unwrap();
+    let res = s
+        .submit_run_as(
+            req(json!({
+                "run_id": "r-priv-fork",
+                "benchmark_id": "bm-priv",
+                "question_id": "Q-PRIV",
+                "arm": "TH-PRIV",
+                "theory_id": "TH-PRIV",
+                "outcomes": outcomes(),
+                "code_ref": {
+                    "repo": format!("{url}/alice/research-archive"),
+                    "commit": "a1b2c3d4",
+                    "path": "benchmarks/foo"
+                }
+            })),
+            Some("alice"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["ok"], true, "{res}");
+    let stored = s.get_run("r-priv-fork").unwrap();
+    assert!(!stored.to_string().contains("PRIVATE_SECRET_CONTENT_MUST_NOT_BE_STORED"));
+    assert_eq!(stored["code_ref"]["url"], format!("{url}/alice/research-archive/src/commit/a1b2c3d4/benchmarks/foo"));
+
+    // 3. When admin Basic Auth env vars are unset, falls back to THEORYCRAFT_FORGEJO_TOKEN.
+    unsafe {
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_USER");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD");
+    }
+    let named_fallback = cfg.build().unwrap().unwrap();
+    assert!(named_fallback.host.exists("theorycraft/research", Some("abc1234")).await.unwrap());
+    assert!(named_fallback.host.path_exists("theorycraft/research", "abc1234", "benchmarks/bar").await.unwrap());
+    assert!(!named_fallback.host.exists("alice/research-archive", Some("a1b2c3d4")).await.unwrap());
+
+    // Confirm mock observed both Basic Auth (for private fork) and token fallback (for shared repo).
+    let calls = seen.lock().unwrap();
+    assert!(
+        calls.iter().any(|(a, p)| a.as_deref() == Some(expected_basic.as_str())
+            && p == "/api/v1/repos/alice/research-archive/git/commits/a1b2c3d4"),
+        "expected admin Basic Auth commit check on private fork: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|(a, p)| a.as_deref() == Some(expected_basic.as_str())
+            && p == "/api/v1/repos/alice/research-archive/contents/benchmarks/foo?ref=a1b2c3d4"),
+        "expected admin Basic Auth path check on private fork: {calls:?}"
+    );
+    assert!(
+        calls.iter().any(|(a, p)| a.as_deref() == Some(expected_bot.as_str())
+            && p == "/api/v1/repos/theorycraft/research/git/commits/abc1234"),
+        "expected token fallback check on org repo: {calls:?}"
+    );
+}
