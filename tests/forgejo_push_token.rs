@@ -1,12 +1,11 @@
 //! Unit + mock-Forgejo tests for `emcp_ledger::forgejo_push` (runs with plain `cargo test`).
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use emcp_ledger::forgejo_push::{
     CallerIdentity, ForgejoPushConfig, ForgejoPushError, ForgejoPushProvisioner, ForgejoPushTokenReq,
 };
-use tracing::instrument::WithSubscriber;
 use tracing_subscriber::fmt::MakeWriter;
 
 #[path = "support/forgejo_mock.rs"]
@@ -33,6 +32,22 @@ impl<'a> MakeWriter<'a> for LogBuf {
     fn make_writer(&'a self) -> Self::Writer {
         LogWriter(self.0.clone())
     }
+}
+
+/// Installs one process-wide `INFO` subscriber so `tracing`'s global callsite interest cache is
+/// always active regardless of test execution order across parallel threads.
+fn init_test_logs() -> &'static LogBuf {
+    static LOGS: OnceLock<LogBuf> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buf = LogBuf::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buf.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+        buf
+    })
 }
 
 #[tokio::test]
@@ -91,16 +106,10 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
         email_verified: true,
     };
 
-    let logs = LogBuf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(logs.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .finish();
+    let logs = init_test_logs();
 
     let resp = prov
         .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None })
-        .with_subscriber(subscriber)
         .await
         .unwrap();
 
@@ -124,9 +133,11 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
     let minted_id = push_tokens[0].id;
 
     let log_text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-    let audit_lines: Vec<&str> = log_text.lines().filter(|l| l.contains("minted forgejo push token")).collect();
-    assert_eq!(audit_lines.len(), 1, "expected exactly 1 audit line, got:\n{log_text}");
-    assert!(audit_lines[0].contains("existing-alice"), "{log_text}");
+    let audit_lines: Vec<&str> = log_text
+        .lines()
+        .filter(|l| l.contains("minted forgejo push token") && l.contains("existing-alice"))
+        .collect();
+    assert_eq!(audit_lines.len(), 1, "expected exactly 1 audit line for existing-alice, got:\n{log_text}");
     assert!(audit_lines[0].contains("existing-alice/research"), "{log_text}");
     assert!(audit_lines[0].contains(&format!("token_id={minted_id}")), "{log_text}");
     assert!(audit_lines[0].contains("expires_at="), "{log_text}");
@@ -136,6 +147,7 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
 
 #[tokio::test]
 async fn resolves_caller_with_no_email_via_oidc_sub_adds_read_only_team_forks_upstream_and_clamps_ttl() {
+    let _ = init_test_logs();
     let basic = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode("tc-admin:super-pass")
@@ -270,6 +282,7 @@ async fn refuses_bare_workos_identity_and_unverified_email_without_creating_forg
 
 #[tokio::test]
 async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
+    let _ = init_test_logs();
     let mock = ForgejoMock::start(Some("token admin-tok".into()), false).await;
     {
         let mut st = mock.state.lock().unwrap();
@@ -353,12 +366,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
     };
 
     // 1. Fork question repo (theorycraft/Q4 -> dave/Q4) and verify audit log includes upstream_repo
-    let logs = LogBuf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(logs.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .finish();
+    let logs = init_test_logs();
 
     let q4 = prov
         .mint_push_token(
@@ -368,7 +376,6 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
                 upstream_repo: Some("theorycraft/Q4".into()),
             },
         )
-        .with_subscriber(subscriber)
         .await
         .unwrap();
     assert_eq!(q4.username, "dave");
