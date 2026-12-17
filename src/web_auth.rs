@@ -36,6 +36,9 @@ pub const WEB_IS_NEW_USER_CLAIM: &str = "_tc_web_is_new_user";
 /// Default Keycloak OIDC issuer when `THEORYCRAFT_WEB_ISSUER` is unset.
 pub const DEFAULT_WEB_ISSUER: &str = "https://auth.theorycraft.gigamind.io/realms/theorycraft";
 
+/// Default Keycloak `kc_idp_hint` alias when `THEORYCRAFT_WEB_IDP_HINT` is unset.
+pub const DEFAULT_WEB_IDP_HINT: &str = "workos";
+
 /// Lifetime of a single-use PKCE `web_auth_states` row (10 minutes).
 pub const STATE_TTL_SECS: i64 = 600;
 
@@ -56,6 +59,7 @@ pub struct WebAuthConfig {
     pub subject_claim: Option<String>,
     pub identity_issuer: String,
     pub allowed_origins: Vec<String>,
+    pub idp_hint: Option<String>,
 }
 
 impl fmt::Debug for WebAuthConfig {
@@ -72,6 +76,7 @@ impl fmt::Debug for WebAuthConfig {
             .field("subject_claim", &self.subject_claim)
             .field("identity_issuer", &self.identity_issuer)
             .field("allowed_origins", &self.allowed_origins)
+            .field("idp_hint", &self.idp_hint)
             .finish()
     }
 }
@@ -108,6 +113,17 @@ impl WebAuthConfig {
         let authorization_endpoint = env_nonempty("THEORYCRAFT_WEB_AUTHORIZATION_ENDPOINT");
         let token_endpoint = env_nonempty("THEORYCRAFT_WEB_TOKEN_ENDPOINT");
         let userinfo_endpoint = env_nonempty("THEORYCRAFT_WEB_USERINFO_ENDPOINT");
+        let idp_hint = match std::env::var("THEORYCRAFT_WEB_IDP_HINT") {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            Err(_) => Some(DEFAULT_WEB_IDP_HINT.to_string()),
+        };
         let cookie_secure = match env_nonempty("THEORYCRAFT_WEB_COOKIE_SECURE") {
             Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"),
             None => true,
@@ -136,6 +152,7 @@ impl WebAuthConfig {
             subject_claim: subject_claim.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
             identity_issuer,
             allowed_origins: origins.into_iter().collect(),
+            idp_hint,
         })
     }
 }
@@ -682,6 +699,29 @@ fn not_configured_response() -> Response {
     )
 }
 
+fn build_authorize_url(
+    authorization_endpoint: &str,
+    cfg: &WebAuthConfig,
+    state: &str,
+    code_challenge: &str,
+) -> Result<Url, emcp::url::ParseError> {
+    let mut auth_url = Url::parse(authorization_endpoint)?;
+    {
+        let mut qp = auth_url.query_pairs_mut();
+        qp.append_pair("response_type", "code")
+            .append_pair("client_id", &cfg.client_id)
+            .append_pair("redirect_uri", &cfg.redirect_uri)
+            .append_pair("scope", "openid profile email offline_access")
+            .append_pair("state", state)
+            .append_pair("code_challenge", code_challenge)
+            .append_pair("code_challenge_method", "S256");
+        if let Some(alias) = cfg.idp_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            qp.append_pair("kc_idp_hint", alias);
+        }
+    }
+    Ok(auth_url)
+}
+
 async fn auth_login(
     State(st): State<AuthRouterState>,
     Query(q): Query<LoginQuery>,
@@ -728,21 +768,12 @@ async fn auth_login(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL", "failed to start sign-in");
     }
 
-    let mut auth_url = match Url::parse(&eps.authorization_endpoint) {
+    let auth_url = match build_authorize_url(&eps.authorization_endpoint, cfg, &state, &code_challenge) {
         Ok(u) => u,
         Err(_) => {
             return json_error(StatusCode::BAD_GATEWAY, "OIDC_DISCOVERY_FAILED", "invalid authorization_endpoint");
         }
     };
-    auth_url
-        .query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", &cfg.client_id)
-        .append_pair("redirect_uri", &cfg.redirect_uri)
-        .append_pair("scope", "openid profile email offline_access")
-        .append_pair("state", &state)
-        .append_pair("code_challenge", &code_challenge)
-        .append_pair("code_challenge_method", "S256");
 
     let mut resp = StatusCode::FOUND.into_response();
     if let Ok(loc) = HeaderValue::from_str(auth_url.as_str()) {
@@ -1066,9 +1097,111 @@ mod tests {
             subject_claim: None,
             identity_issuer: DEFAULT_WEB_ISSUER.into(),
             allowed_origins: vec![],
+            idp_hint: None,
         };
         let dbg = format!("{cfg:?}");
         assert!(!dbg.contains("super-secret-value"));
         assert!(dbg.contains("<redacted>"));
+    }
+
+    #[test]
+    fn build_authorize_url_includes_kc_idp_hint_only_when_set() {
+        let mut cfg = WebAuthConfig {
+            client_id: "theorycraft-web".into(),
+            client_secret: "secret".into(),
+            redirect_uri: "https://theorycraft.gigamind.io/auth/callback".into(),
+            issuer: DEFAULT_WEB_ISSUER.into(),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            userinfo_endpoint: None,
+            cookie_secure: true,
+            subject_claim: None,
+            identity_issuer: DEFAULT_WEB_ISSUER.into(),
+            allowed_origins: vec![],
+            idp_hint: Some("workos-prod".into()),
+        };
+
+        let url = build_authorize_url(
+            "https://auth.example.com/protocol/openid-connect/auth",
+            &cfg,
+            "st-1",
+            "ch-1",
+        )
+        .unwrap();
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(params.get("kc_idp_hint").map(String::as_str), Some("workos-prod"));
+
+        cfg.idp_hint = None;
+        let url_none = build_authorize_url(
+            "https://auth.example.com/protocol/openid-connect/auth",
+            &cfg,
+            "st-1",
+            "ch-1",
+        )
+        .unwrap();
+        let params_none: std::collections::HashMap<_, _> = url_none.query_pairs().into_owned().collect();
+        assert!(!params_none.contains_key("kc_idp_hint"));
+
+        cfg.idp_hint = Some("   ".into());
+        let url_blank = build_authorize_url(
+            "https://auth.example.com/protocol/openid-connect/auth",
+            &cfg,
+            "st-1",
+            "ch-1",
+        )
+        .unwrap();
+        let params_blank: std::collections::HashMap<_, _> = url_blank.query_pairs().into_owned().collect();
+        assert!(!params_blank.contains_key("kc_idp_hint"));
+    }
+
+    #[test]
+    fn from_env_parses_idp_hint_default_override_and_disable() {
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web");
+            std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-sec");
+            std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "https://example.com/auth/callback");
+            std::env::remove_var("THEORYCRAFT_WEB_IDP_HINT");
+        }
+        let cfg_unset = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_unset.idp_hint.as_deref(), Some(DEFAULT_WEB_IDP_HINT));
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "");
+        }
+        let cfg_empty = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_empty.idp_hint, None);
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "   ");
+        }
+        let cfg_blank = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_blank.idp_hint, None);
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "none");
+        }
+        let cfg_none = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_none.idp_hint, None);
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "  NONE  ");
+        }
+        let cfg_none_upper = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_none_upper.idp_hint, None);
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_IDP_HINT", "  workos-prod  ");
+        }
+        let cfg_set = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_set.idp_hint.as_deref(), Some("workos-prod"));
+
+        for key in [
+            "THEORYCRAFT_WEB_CLIENT_ID",
+            "THEORYCRAFT_WEB_CLIENT_SECRET",
+            "THEORYCRAFT_WEB_REDIRECT_URI",
+            "THEORYCRAFT_WEB_IDP_HINT",
+        ] {
+            unsafe { std::env::remove_var(key) };
+        }
     }
 }
