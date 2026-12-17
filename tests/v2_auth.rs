@@ -92,6 +92,9 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
     ("POST", "/api/v1/theories/TH-1/logs", "attach_theory_log"),
     ("POST", "/api/v1/forgejo/push-token", "forgejo_push_token"),
+    ("GET", "/api/v1/profile/pull-requests", "list_repo_pull_requests"),
+    ("GET", "/api/v1/forgejo/pulls/theorycraft/Q1/1", "get_pull_request"),
+    ("POST", "/api/v1/forgejo/pulls/theorycraft/Q1/1/merge", "merge_pull_request"),
 ];
 
 /// The MCP tools among the writes (the rest are REST-only).
@@ -102,7 +105,7 @@ const WRITE_TOOLS: &[&str] = &[
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
     "add_papers_to_dump",
     "submit_theory", "set_theory_benchmarks", "attach_theory_log",
-    "forgejo_push_token",
+    "forgejo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).

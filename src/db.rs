@@ -1955,6 +1955,30 @@ impl LedgerDb {
         self.one("SELECT owner FROM questions WHERE question_id = ?", args![question_id], |r| r.get(0))
     }
 
+    /// Returns `(question_id, owner, repo_url)` for every question (LEFT JOIN `question_repos`), sorted by `question_id`.
+    pub fn question_repos_with_owners(&self) -> LedgerResult<Vec<(String, Option<String>, Option<String>)>> {
+        self.all(
+            "SELECT q.question_id, q.owner, qr.repo_url
+             FROM questions q
+             LEFT JOIN question_repos qr ON qr.question_id = q.question_id
+             ORDER BY q.question_id",
+            args![],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
+    /// Returns `(benchmark_id, owner, github_repo)` for every benchmark with a non-empty `github_repo`, sorted by `benchmark_id`.
+    pub fn benchmark_repos_with_owners(&self) -> LedgerResult<Vec<(String, Option<String>, String)>> {
+        self.all(
+            "SELECT benchmark_id, owner, github_repo
+             FROM benchmarks
+             WHERE github_repo IS NOT NULL AND github_repo != ''
+             ORDER BY benchmark_id",
+            args![],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
     /// The ids in `ids` that name no benchmark (blank ids are ignored, as `set_question_benchmarks` ignores them).
     pub fn missing_benchmarks(&self, ids: &[String]) -> LedgerResult<Vec<String>> {
         let mut missing = Vec::new();

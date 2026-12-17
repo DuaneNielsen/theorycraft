@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -48,6 +48,43 @@ pub struct RecordedRequest {
     pub sudo: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MockPrFile {
+    pub filename: String,
+    pub status: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changes: u64,
+    pub previous_filename: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MockPr {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub state: String,
+    pub draft: bool,
+    pub mergeable: bool,
+    pub head_repo: String,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub html_url: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub files: Vec<MockPrFile>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MockMergeRecord {
+    pub repo: String,
+    pub number: u64,
+    pub method: String,
+    pub delete_branch_after_merge: bool,
+    pub sudo: Option<String>,
+}
+
 #[derive(Default)]
 pub struct MockState {
     pub expected_admin_auth: Option<String>,
@@ -57,6 +94,8 @@ pub struct MockState {
     pub teams: Vec<MockTeam>,
     pub repos: BTreeSet<String>, // "owner/name"
     pub tokens: BTreeMap<String, Vec<MockToken>>, // username -> tokens
+    pub prs: BTreeMap<String, Vec<MockPr>>, // "owner/name" -> PRs
+    pub merges: Vec<MockMergeRecord>,
     pub requests: Vec<RecordedRequest>,
 }
 
@@ -91,6 +130,10 @@ impl ForgejoMock {
             .route("/api/v1/teams/{id}/repos/{org}/{repo}", put(add_team_repo))
             .route("/api/v1/teams/{id}/members/{username}", put(add_team_member))
             .route("/api/v1/repos/{owner}/{repo}", get(get_repo))
+            .route("/api/v1/repos/{owner}/{repo}/pulls", get(list_pulls))
+            .route("/api/v1/repos/{owner}/{repo}/pulls/{number}", get(get_pull))
+            .route("/api/v1/repos/{owner}/{repo}/pulls/{number}/files", get(get_pull_files))
+            .route("/api/v1/repos/{owner}/{repo}/pulls/{number}/merge", post(merge_pull))
             .route("/api/v1/repos/{org}/{repo}/forks", post(fork_repo))
             .route("/api/v1/user/repos", post(create_personal_repo))
             .route("/api/v1/users/{username}/tokens", get(list_tokens).post(create_token))
@@ -369,4 +412,142 @@ async fn delete_token(
         list.retain(|t| t.id != id);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn pr_to_json(pr: &MockPr) -> Value {
+    let additions: u64 = pr.files.iter().map(|f| f.additions).sum();
+    let deletions: u64 = pr.files.iter().map(|f| f.deletions).sum();
+    let changed_files = pr.files.len() as u64;
+    json!({
+        "number": pr.number,
+        "title": pr.title,
+        "body": pr.body,
+        "state": pr.state,
+        "draft": pr.draft,
+        "mergeable": pr.mergeable,
+        "html_url": pr.html_url,
+        "user": {"login": pr.author},
+        "head": {
+            "ref": pr.head_branch,
+            "repo": {"full_name": pr.head_repo},
+        },
+        "base": {
+            "ref": pr.base_branch,
+        },
+        "additions": additions,
+        "deletions": deletions,
+        "changed_files": changed_files,
+        "created_at": pr.created_at,
+        "updated_at": pr.updated_at,
+    })
+}
+
+async fn list_pulls(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+    Query(q): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}/pulls"))?;
+    let key = format!("{owner}/{repo}");
+    if !s.repos.contains(&key) && !s.prs.contains_key(&key) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let state_filter = q.get("state").map(String::as_str).unwrap_or("open");
+    let list: Vec<Value> = s
+        .prs
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .filter(|pr| state_filter == "all" || pr.state == state_filter)
+        .map(pr_to_json)
+        .collect();
+    Ok(Json(Value::Array(list)))
+}
+
+async fn get_pull(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}/pulls/{number}"))?;
+    let key = format!("{owner}/{repo}");
+    let pr = s
+        .prs
+        .get(&key)
+        .and_then(|list| list.iter().find(|p| p.number == number))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(pr_to_json(pr)))
+}
+
+async fn get_pull_files(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}/pulls/{number}/files"))?;
+    let key = format!("{owner}/{repo}");
+    let pr = s
+        .prs
+        .get(&key)
+        .and_then(|list| list.iter().find(|p| p.number == number))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let files: Vec<Value> = pr
+        .files
+        .iter()
+        .map(|f| {
+            json!({
+                "filename": f.filename,
+                "status": f.status,
+                "additions": f.additions,
+                "deletions": f.deletions,
+                "changes": f.changes,
+                "previous_filename": f.previous_filename,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(files)))
+}
+
+async fn merge_pull(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+    Json(body): Json<Value>,
+) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+    let mut s = st.lock().unwrap();
+    let sudo = check_auth(&mut s, &headers, "POST", &format!("/api/v1/repos/{owner}/{repo}/pulls/{number}/merge"))
+        .map_err(|sc| (sc, Json(json!({"message": "unauthorized"}))))?;
+    let Some(sudo_user) = sudo.clone() else {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"message": "Sudo header required"}))));
+    };
+    if !s.users.iter().any(|u| u.login.eq_ignore_ascii_case(&sudo_user)) {
+        return Err((StatusCode::NOT_FOUND, Json(json!({"message": "sudo user does not exist"}))));
+    }
+    let key = format!("{owner}/{repo}");
+    let pr = s
+        .prs
+        .get_mut(&key)
+        .and_then(|list| list.iter_mut().find(|p| p.number == number))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"message": "pull request not found"}))))?;
+    if pr.state != "open" || !pr.mergeable {
+        return Err((
+            StatusCode::METHOD_NOT_ALLOWED,
+            Json(json!({"message": "pull request is not mergeable or already merged"})),
+        ));
+    }
+    pr.state = "closed".to_string();
+    let method = body["Do"].as_str().unwrap_or("merge").to_string();
+    let delete_branch_after_merge = body["delete_branch_after_merge"].as_bool().unwrap_or(false);
+    s.merges.push(MockMergeRecord {
+        repo: key,
+        number,
+        method,
+        delete_branch_after_merge,
+        sudo,
+    });
+    Ok(StatusCode::OK)
 }

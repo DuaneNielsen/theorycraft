@@ -790,6 +790,208 @@ fn claim_str(claims: &Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+async fn resolve_forgejo_caller(
+    ctx: &RequestContext,
+    svc: &std::sync::Arc<LedgerService>,
+    tool_name: &str,
+) -> AppResult<crate::forgejo_push::CallerIdentity> {
+    let p = ctx.principal();
+    if !p.authenticated {
+        return Err(AppError::domain(
+            emcp::ErrorCode::new("UNAUTHENTICATED"),
+            format!("{tool_name} requires an authenticated caller (OAuth JWT or Theorycraft API token)"),
+        )
+        .with_http_status(StatusCode::UNAUTHORIZED));
+    }
+
+    let named = signed_in_name(ctx);
+    let subject = p.subject.trim().to_string();
+    let mut email = claim_str(&p.claims, "email");
+    let preferred_username = claim_str(&p.claims, "preferred_username");
+    let mut full_name = claim_str(&p.claims, "name");
+
+    let s2 = svc.clone();
+    let subj_for_db = subject.clone();
+    let recorded_display = tokio::task::spawn_blocking(move || -> Result<Option<String>, AppError> {
+        remember_caller(&s2, named);
+        s2.db.user_display_name(&subj_for_db).map_err(AppError::internal)
+    })
+    .await
+    .map_err(AppError::internal)??;
+
+    if let Some(display) = recorded_display.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        if email.is_none() && display.contains('@') {
+            email = Some(display.clone());
+        }
+        if full_name.is_none() {
+            full_name = Some(display);
+        }
+    }
+    if email.is_none() && subject.contains('@') {
+        email = Some(subject.clone());
+    }
+
+    Ok(crate::forgejo_push::CallerIdentity {
+        subject,
+        email,
+        preferred_username,
+        full_name,
+    })
+}
+
+fn map_forgejo_err(e: crate::forgejo_push::ForgejoPushError) -> AppError {
+    match e {
+        crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
+        crate::forgejo_push::ForgejoPushError::InvalidIdentity(m)
+        | crate::forgejo_push::ForgejoPushError::InvalidInput(m) => {
+            AppError::domain(emcp::ErrorCode::new("INVALID_INPUT"), m)
+                .with_http_status(StatusCode::BAD_REQUEST)
+        }
+        crate::forgejo_push::ForgejoPushError::Forbidden(m) => {
+            AppError::domain(emcp::ErrorCode::new("FORBIDDEN"), m)
+                .with_http_status(StatusCode::FORBIDDEN)
+        }
+        crate::forgejo_push::ForgejoPushError::NotFound(m) => AppError::not_found(m),
+        crate::forgejo_push::ForgejoPushError::Conflict(m) => {
+            AppError::domain(emcp::ErrorCode::new("CONFLICT"), m)
+                .with_http_status(StatusCode::CONFLICT)
+        }
+        crate::forgejo_push::ForgejoPushError::Upstream(m) => {
+            AppError::internal(crate::models::LedgerError::Internal(m))
+        }
+    }
+}
+
+/// Collects all Forgejo question & benchmark repositories owned by `subject` (or personal repos matching
+/// `forgejo_username` when unowned in the ledger), deduplicated by lowercase `owner/repo`.
+async fn collect_owned_forgejo_repos(
+    svc: &std::sync::Arc<LedgerService>,
+    subject: &str,
+    forgejo_username: &str,
+    cfg: &crate::forgejo_push::ForgejoPushConfig,
+) -> AppResult<Vec<crate::forgejo_push::OwnedRepoTarget>> {
+    let s2 = svc.clone();
+    let (questions, benchmarks) = tokio::task::spawn_blocking(move || {
+        let qs = s2.db.question_repos_with_owners().map_err(AppError::internal)?;
+        let bs = s2.db.benchmark_repos_with_owners().map_err(AppError::internal)?;
+        Ok::<_, AppError>((qs, bs))
+    })
+    .await
+    .map_err(AppError::internal)??;
+
+    let forgejo_host = cfg.host();
+    let mut seen = std::collections::BTreeSet::<String>::new();
+    let mut targets = Vec::new();
+
+    for (qid, owner_opt, repo_url_opt) in questions {
+        let (repo_owner, repo_name) = match repo_url_opt.as_deref() {
+            Some(url) => match crate::forgejo_push::parse_forgejo_repo_url(url, &forgejo_host) {
+                Some(pair) => pair,
+                None => continue,
+            },
+            None => (cfg.org.clone(), qid.clone()),
+        };
+        let is_owner = owner_opt.as_deref() == Some(subject)
+            || (owner_opt.is_none() && repo_owner.eq_ignore_ascii_case(forgejo_username));
+        if !is_owner {
+            continue;
+        }
+        let key = format!("{}/{}", repo_owner.to_ascii_lowercase(), repo_name.to_ascii_lowercase());
+        if seen.insert(key) {
+            targets.push(crate::forgejo_push::OwnedRepoTarget {
+                owner: repo_owner,
+                repo: repo_name,
+                repo_kind: "question".to_string(),
+                entity_id: qid,
+            });
+        }
+    }
+
+    for (bid, owner_opt, github_repo) in benchmarks {
+        let Some((repo_owner, repo_name)) = crate::forgejo_push::parse_forgejo_repo_url(&github_repo, &forgejo_host) else {
+            continue;
+        };
+        let is_owner = owner_opt.as_deref() == Some(subject)
+            || (owner_opt.is_none() && repo_owner.eq_ignore_ascii_case(forgejo_username));
+        if !is_owner {
+            continue;
+        }
+        let key = format!("{}/{}", repo_owner.to_ascii_lowercase(), repo_name.to_ascii_lowercase());
+        if seen.insert(key) {
+            targets.push(crate::forgejo_push::OwnedRepoTarget {
+                owner: repo_owner,
+                repo: repo_name,
+                repo_kind: "benchmark".to_string(),
+                entity_id: bid,
+            });
+        }
+    }
+
+    Ok(targets)
+}
+
+/// Strictly verifies that `subject` (with Forgejo login `forgejo_username`) owns `{target_owner}/{target_repo}`
+/// via a question or benchmark in the ledger, or as a personal Forgejo repo not owned by another ledger user.
+async fn verify_forgejo_repo_ownership(
+    svc: &std::sync::Arc<LedgerService>,
+    subject: &str,
+    forgejo_username: &str,
+    cfg: &crate::forgejo_push::ForgejoPushConfig,
+    target_owner: &str,
+    target_repo: &str,
+) -> AppResult<()> {
+    let s2 = svc.clone();
+    let (questions, benchmarks) = tokio::task::spawn_blocking(move || {
+        let qs = s2.db.question_repos_with_owners().map_err(AppError::internal)?;
+        let bs = s2.db.benchmark_repos_with_owners().map_err(AppError::internal)?;
+        Ok::<_, AppError>((qs, bs))
+    })
+    .await
+    .map_err(AppError::internal)??;
+
+    let forgejo_host = cfg.host();
+    let mut matched_entity = false;
+    let mut owned_by_caller = false;
+
+    for (qid, owner_opt, repo_url_opt) in questions {
+        let (repo_owner, repo_name) = match repo_url_opt.as_deref() {
+            Some(url) => match crate::forgejo_push::parse_forgejo_repo_url(url, &forgejo_host) {
+                Some(pair) => pair,
+                None => continue,
+            },
+            None => (cfg.org.clone(), qid.clone()),
+        };
+        if repo_owner.eq_ignore_ascii_case(target_owner) && repo_name.eq_ignore_ascii_case(target_repo) {
+            matched_entity = true;
+            if owner_opt.as_deref() == Some(subject) {
+                owned_by_caller = true;
+            }
+        }
+    }
+
+    for (_bid, owner_opt, github_repo) in benchmarks {
+        let Some((repo_owner, repo_name)) = crate::forgejo_push::parse_forgejo_repo_url(&github_repo, &forgejo_host) else {
+            continue;
+        };
+        if repo_owner.eq_ignore_ascii_case(target_owner) && repo_name.eq_ignore_ascii_case(target_repo) {
+            matched_entity = true;
+            if owner_opt.as_deref() == Some(subject) {
+                owned_by_caller = true;
+            }
+        }
+    }
+
+    if owned_by_caller || (!matched_entity && target_owner.eq_ignore_ascii_case(forgejo_username)) {
+        return Ok(());
+    }
+
+    Err(AppError::domain(
+        emcp::ErrorCode::new("FORBIDDEN"),
+        format!("only the owner of {target_owner}/{target_repo} may merge pull requests"),
+    )
+    .with_http_status(StatusCode::FORBIDDEN))
+}
+
 /// Provisions the caller's Forgejo user and personal fork `<username>/research` (never granting write access
 /// to upstream `theorycraft/research`) and returns a short-lived `write:repository` push token.
 pub struct ForgejoPushToken(pub Shared);
@@ -803,67 +1005,116 @@ impl Handler for ForgejoPushToken {
     const REQUIRES_AUTH: bool = true;
 
     async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
-        let p = ctx.principal();
-        if !p.authenticated {
-            return Err(AppError::domain(
-                emcp::ErrorCode::new("UNAUTHENTICATED"),
-                "forgejo_push_token requires an authenticated caller (OAuth JWT or Theorycraft API token)",
-            )
-            .with_http_status(StatusCode::UNAUTHORIZED));
-        }
-
         let svc = self.0.svc()?;
-        let named = signed_in_name(ctx);
-        let subject = p.subject.trim().to_string();
-        let mut email = claim_str(&p.claims, "email");
-        let preferred_username = claim_str(&p.claims, "preferred_username");
-        let mut full_name = claim_str(&p.claims, "name");
+        let caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
 
-        let s2 = svc.clone();
-        let subj_for_db = subject.clone();
-        let recorded_display = tokio::task::spawn_blocking(move || -> Result<Option<String>, AppError> {
-            remember_caller(&s2, named);
-            s2.db.user_display_name(&subj_for_db).map_err(AppError::internal)
-        })
-        .await
-        .map_err(AppError::internal)??;
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
 
-        if let Some(display) = recorded_display.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-            if email.is_none() && display.contains('@') {
-                email = Some(display.clone());
+        provisioner.mint_push_token(&caller, &input).await.map_err(map_forgejo_err)
+    }
+}
+
+/// Lists open Forgejo pull requests awaiting review across question and benchmark repos owned by the authenticated caller.
+pub struct ListRepoPullRequests(pub Shared);
+impl Handler for ListRepoPullRequests {
+    type Input = crate::forgejo_push::ListRepoPullRequestsReq;
+    type Output = crate::forgejo_push::ListRepoPullRequestsResp;
+    const NAME: &'static str = "list_repo_pull_requests";
+    const DESCRIPTION: &'static str = "List open Forgejo pull requests awaiting review across question and benchmark repositories owned by the authenticated caller. Excludes draft PRs by default (from both pull_requests and count) unless include_drafts=true is passed; accepts optional repo filter (\"<owner>/<repo>\" or bare \"<repo>\").";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let svc = self.0.svc()?;
+        let caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
+
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let repo_filter = match input.repo.as_deref() {
+            Some(r) => {
+                let (fo, fr, _) = crate::forgejo_push::parse_upstream_repo(Some(r), &cfg.org, &cfg.repo)
+                    .map_err(map_forgejo_err)?;
+                Some((fo, fr))
             }
-            if full_name.is_none() {
-                full_name = Some(display);
-            }
-        }
-        if email.is_none() && subject.contains('@') {
-            email = Some(subject.clone());
-        }
-
-        let caller = crate::forgejo_push::CallerIdentity {
-            subject,
-            email,
-            preferred_username,
-            full_name,
+            None => None,
         };
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
+        let username = provisioner.resolve_existing_username(&caller).await.map_err(map_forgejo_err)?;
 
-        let map_err = |e: crate::forgejo_push::ForgejoPushError| match e {
-            crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
-            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m)
-            | crate::forgejo_push::ForgejoPushError::InvalidInput(m) => {
-                AppError::domain(emcp::ErrorCode::new("INVALID_INPUT"), m)
-                    .with_http_status(StatusCode::BAD_REQUEST)
-            }
-            crate::forgejo_push::ForgejoPushError::NotFound(m) => AppError::not_found(m),
-            crate::forgejo_push::ForgejoPushError::Upstream(m) => {
-                AppError::internal(crate::models::LedgerError::Internal(m))
-            }
-        };
+        let mut targets = collect_owned_forgejo_repos(&svc, &caller.subject, &username, provisioner.config()).await?;
+        if let Some((fo, fr)) = repo_filter {
+            targets.retain(|t| t.owner.eq_ignore_ascii_case(&fo) && t.repo.eq_ignore_ascii_case(&fr));
+        }
+        let include_drafts = input.include_drafts.unwrap_or(false);
+        provisioner
+            .list_open_pull_requests(&username, &targets, include_drafts)
+            .await
+            .map_err(map_forgejo_err)
+    }
+}
 
-        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_err)?;
-        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_err)?;
+/// Fetches PR metadata and changed files for a Forgejo pull request so an owner's agent can inspect it before merging.
+pub struct GetPullRequest(pub Shared);
+impl Handler for GetPullRequest {
+    type Input = crate::forgejo_push::GetPullRequestReq;
+    type Output = crate::forgejo_push::PullRequestDetailResp;
+    const NAME: &'static str = "get_pull_request";
+    const DESCRIPTION: &'static str = "Fetch Forgejo pull request metadata (title, body, author, state, draft, mergeable, head/base branches, additions, deletions, changed_files) and the changed file list for {owner}/{repo}#{number}. Requires an authenticated caller.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = true;
 
-        provisioner.mint_push_token(&caller, &input).await.map_err(map_err)
+    async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let svc = self.0.svc()?;
+        let _caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
+
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
+        provisioner.get_pull_request(&input).await.map_err(map_forgejo_err)
+    }
+}
+
+/// Owner-gated merge of a Forgejo pull request via `Sudo` as the authenticated owner.
+pub struct MergePullRequest(pub Shared);
+impl Handler for MergePullRequest {
+    type Input = crate::forgejo_push::MergePullRequestReq;
+    type Output = crate::forgejo_push::MergePullRequestResp;
+    const NAME: &'static str = "merge_pull_request";
+    const DESCRIPTION: &'static str = "Merge a Forgejo pull request ({owner}/{repo}#{number}) on behalf of the authenticated repository owner via Forgejo Sudo. Strictly gated to the owner of the question or benchmark repository (403 FORBIDDEN otherwise). Supports method ('merge' | 'squash' | 'rebase', default 'merge') and optional delete_branch_after_merge. IMPORTANT: merging a PR does NOT certify any runs — certification is a separate ledger flag set via certify_run.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: Self::Input) -> AppResult<Self::Output> {
+        let svc = self.0.svc()?;
+        let caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
+
+        // Validate repo/number/method before checking Forgejo or creating any user.
+        let (owner, repo) =
+            crate::forgejo_push::validate_repo_owner_name(&input.owner, &input.repo).map_err(map_forgejo_err)?;
+        if input.number == 0 {
+            return Err(map_forgejo_err(crate::forgejo_push::ForgejoPushError::InvalidInput(
+                "pull request number must be >= 1".into(),
+            )));
+        }
+        let method = input.method.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("merge");
+        if !matches!(method, "merge" | "squash" | "rebase") {
+            return Err(map_forgejo_err(crate::forgejo_push::ForgejoPushError::InvalidInput(format!(
+                "invalid merge method {method:?}: expected one of \"merge\", \"squash\", \"rebase\""
+            ))));
+        }
+
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
+
+        // Resolve existing username without side effects, then enforce strict owner gate.
+        let existing_username = provisioner.resolve_existing_username(&caller).await.map_err(map_forgejo_err)?;
+        verify_forgejo_repo_ownership(&svc, &caller.subject, &existing_username, provisioner.config(), &owner, &repo).await?;
+
+        // Owner confirmed: ensure Forgejo user exists so Sudo succeeds, then merge.
+        let username = provisioner.ensure_username(&caller).await.map_err(map_forgejo_err)?;
+        provisioner.merge_pull_request(&username, &input).await.map_err(map_forgejo_err)
     }
 }
 
@@ -985,6 +1236,9 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
         .both(GetTokenUsage(s()), Method::GET, "/api/v1/token-usage")
         .both(ForgejoPushToken(s()), Method::POST, "/api/v1/forgejo/push-token")
+        .both(ListRepoPullRequests(s()), Method::GET, "/api/v1/profile/pull-requests")
+        .both(GetPullRequest(s()), Method::GET, "/api/v1/forgejo/pulls/{owner}/{repo}/{number}")
+        .both(MergePullRequest(s()), Method::POST, "/api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);
     let mut routes = b.routes;
@@ -1065,6 +1319,8 @@ pub fn runner_token_policy(writes: Vec<&'static str>) -> impl Fn(&emcp::Principa
     move |p, call| {
         if p.api_token.is_none()
             || call.name == "forgejo_push_token"
+            || call.name == "list_repo_pull_requests"
+            || call.name == "get_pull_request"
             || RUNNER_WRITES.contains(&call.name)
             || RUNNER_OWNED_WRITES.contains(&call.name)
         {
