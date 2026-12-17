@@ -8,8 +8,13 @@ Routes and first probe. Every REST path is under /api/v1. The route index is GET
 ## 1. Discovery & Collaborator Loop
 1. **Search before duplicating research.** Call GET /api/v1/questions/search (MCP `search_questions`) with the user's topic or keywords to check whether an open question already exists.
 2. **Summarize certified evidence first.** Call GET /api/v1/questions/answer (MCP `question_answer`) with `question_id`. Give the user a concise, practical answer grounded in `supporting_evidence` (citing theory IDs, delta, CI90, certified run counts, and caveats), note the team's `repo_url` and `contributors`, and offer to contribute if they want to push the frontier further.
-3. **Inspect and extend the question's Forgejo paper dump.**
+3. **Inspect and extend the question's Forgejo paper dump (1 repo per question).**
    - Call GET /api/v1/questions/{question_id}/repo (MCP `get_question_repo`) to inspect the public Forgejo repo metadata (`repo_url`, `sso_provider`, `paper_count`, `indexed_at`, `branches`).
+   - **Per-question fork workflow:** every question has its own dedicated repository (`theorycraft/Q<n>` — never a per-user monorepo). Fork `theorycraft/Q<n>` to `<user>/Q<n>` to contribute literature updates, extracted open-license papers, or notes, and open a Pull Request back to `theorycraft/Q<n>`.
+   - **Standard repo layout & licensing (`templates/question-repo/LAYOUT.md`):**
+     - `README.md` must keep a **Table of Contents at the top**, question overview, linked standalone benchmark repos, and a paper index generated from `papers/index.json` (with `papers/INDEX.md` holding the complete table for large pools).
+     - Store extracted full-text Markdown under `papers/articles/<slug>.md` (`storage_mode: "extracted_fulltext"`) **only** for explicitly redistributable licenses (`CC-BY*`, `CC-BY-SA*`, `CC0*`, `MIT`, `Apache-2.0`, `public-domain`). Keep `arxiv-nonexclusive`, `all-rights-reserved`, and unknown-license papers strictly as `reference_only` cards under `papers/notes/<slug>.md` (never commit copyrighted full text or PDFs).
+     - Use `python3 scripts/question_repo_format.py fetch-open-papers --repo-dir <dir>` and `python3 scripts/question_repo_format.py render-readme --repo-dir <dir> --question-json <file>` before opening a PR.
    - Search indexed papers with GET /api/v1/questions/{question_id}/papers/search (MCP `search_question_papers`) in `hybrid` (keyword/TF-IDF) or `genealogy` (citation walk from `seed_paper_ids`) mode, noting `linked_theory_id` to separate already-tested papers from untested leads.
    - Read full methods and citations with GET /api/v1/questions/{question_id}/papers/{paper_id} (MCP `fetch_paper`).
    - When external search finds new papers, index them via POST /api/v1/questions/{question_id}/papers (MCP `add_papers_to_dump`) — duplicates are skipped automatically by `paper_id` and a new `commit_sha` is recorded.
