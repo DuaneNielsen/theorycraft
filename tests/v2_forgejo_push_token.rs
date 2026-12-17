@@ -160,5 +160,65 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
         assert_eq!(st.tokens.get("alice-jones").unwrap().len(), 1);
     }
 
+    // 3. Explicit upstream_repo: question repo (theorycraft/Q4) and benchmark repo (duane/theory-yield-q4)
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.repos.insert("theorycraft/Q4".into());
+        st.repos.insert("duane/theory-yield-q4".into());
+    }
+    let (q4_st, q4_body) = mcp_call(
+        &s,
+        "forgejo_push_token",
+        json!({"ttl_hours": 2, "upstream_repo": "theorycraft/Q4"}),
+        Some(&pat),
+    )
+    .await;
+    assert_eq!(q4_st, 200, "{q4_body}");
+    assert_ne!(q4_body["result"]["isError"], json!(true), "{q4_body}");
+    let q4_sc = &q4_body["result"]["structuredContent"];
+    assert_eq!(q4_sc["repo_url"], format!("{}/alice-jones/Q4.git", mock.url));
+    assert_eq!(q4_sc["upstream_url"], format!("{}/theorycraft/Q4.git", mock.url));
+
+    let (bm_st, bm_body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/forgejo/push-token",
+            Some(&json!({"upstream_repo": "duane/theory-yield-q4"})),
+            &[("authorization", auth_jwt.as_str())],
+        )
+        .await;
+    assert_eq!(bm_st, 200, "{bm_body}");
+    assert_eq!(bm_body["repo_url"], format!("{}/alice-jones/theory-yield-q4.git", mock.url));
+    assert_eq!(bm_body["upstream_url"], format!("{}/duane/theory-yield-q4.git", mock.url));
+
+    // 4. Malformed upstream_repo rejected with 400 INVALID_INPUT
+    for bad in ["../bad", "a/b/c"] {
+        let (bad_st, bad_body) = s
+            .rest()
+            .call(
+                "POST",
+                "/api/v1/forgejo/push-token",
+                Some(&json!({"upstream_repo": bad})),
+                &[("authorization", auth_jwt.as_str())],
+            )
+            .await;
+        assert_eq!(bad_st, 400, "expected 400 for {bad:?}: {bad_body}");
+        assert_eq!(bad_body["error"]["code"], "INVALID_INPUT", "{bad_body}");
+    }
+
+    // 5. Explicit missing upstream_repo returns 404 NOT_FOUND (never creates empty repo)
+    let (nf_st, nf_body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/forgejo/push-token",
+            Some(&json!({"upstream_repo": "theorycraft/no-such-repo"})),
+            &[("authorization", auth_jwt.as_str())],
+        )
+        .await;
+    assert_eq!(nf_st, 404, "expected 404 for missing upstream: {nf_body}");
+    assert_eq!(nf_body["error"]["code"], "NOT_FOUND", "{nf_body}");
+
     s.stop().await;
 }

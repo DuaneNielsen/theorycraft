@@ -35,12 +35,17 @@ pub const MAX_TTL_HOURS: u32 = 12;
 pub const TOKEN_NAME_PREFIX: &str = "tc-push-";
 
 /// Input for `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
-/// Intentionally does NOT accept a `repo` parameter: repository scope is hard-pinned server-side.
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 pub struct ForgejoPushTokenReq {
     /// Requested token lifetime in hours (default 4, clamped to 1..=12).
     #[serde(default)]
     pub ttl_hours: Option<u32>,
+    /// Optional upstream Forgejo repository to fork into the caller's personal namespace
+    /// (`"<owner>/<repo>"` or bare `"<repo>"`, which defaults owner to `THEORYCRAFT_FORGEJO_ORG`,
+    /// default `"theorycraft"`). Defaults to `{org}/{default_repo}` (`theorycraft/research`).
+    /// Never grants write access to the upstream repository.
+    #[serde(default)]
+    pub upstream_repo: Option<String>,
 }
 
 /// Output of `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
@@ -120,13 +125,19 @@ impl fmt::Debug for ForgejoPushConfig {
 pub enum ForgejoPushError {
     NotConfigured(String),
     InvalidIdentity(String),
+    InvalidInput(String),
+    NotFound(String),
     Upstream(String),
 }
 
 impl fmt::Display for ForgejoPushError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotConfigured(m) | Self::InvalidIdentity(m) | Self::Upstream(m) => f.write_str(m),
+            Self::NotConfigured(m)
+            | Self::InvalidIdentity(m)
+            | Self::InvalidInput(m)
+            | Self::NotFound(m)
+            | Self::Upstream(m) => f.write_str(m),
         }
     }
 }
@@ -199,6 +210,55 @@ impl ForgejoPushConfig {
 fn normalize_base_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     trimmed.strip_suffix("/api/v1").unwrap_or(trimmed).trim_end_matches('/').to_string()
+}
+
+fn valid_repo_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && !s.contains("..")
+        && !s.starts_with('.')
+        && !s.ends_with('.')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Parses and strictly validates optional `upstream_repo` (`"<owner>/<repo>"` or bare `"<repo>"`).
+/// Returns `(owner, repo, is_explicit)`.
+pub fn parse_upstream_repo(
+    raw: Option<&str>,
+    default_org: &str,
+    default_repo: &str,
+) -> Result<(String, String, bool), ForgejoPushError> {
+    let Some(s) = raw else {
+        return Ok((default_org.to_string(), default_repo.to_string(), false));
+    };
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Err(ForgejoPushError::InvalidInput(
+            "upstream_repo must not be empty (expected \"<owner>/<repo>\" or \"<repo>\")".into(),
+        ));
+    }
+    if trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('\\') || trimmed.chars().any(char::is_whitespace) {
+        return Err(ForgejoPushError::InvalidInput(format!(
+            "invalid upstream_repo {trimmed:?}: must be \"<owner>/<repo>\" or \"<repo>\" with alphanumeric, '-', '_', '.' only"
+        )));
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let (owner, repo) = match parts.as_slice() {
+        [repo] => (default_org, *repo),
+        [owner, repo] => (*owner, *repo),
+        _ => {
+            return Err(ForgejoPushError::InvalidInput(format!(
+                "invalid upstream_repo {trimmed:?}: expected \"<owner>/<repo>\" or \"<repo>\""
+            )));
+        }
+    };
+    if !valid_repo_segment(owner) || !valid_repo_segment(repo) {
+        return Err(ForgejoPushError::InvalidInput(format!(
+            "invalid upstream_repo {trimmed:?}: owner and repo must be non-empty alphanumeric/'-'/'_'/' .' without '..'"
+        )));
+    }
+    Ok((owner.to_string(), repo.to_string(), true))
 }
 
 /// Derives a clean, deterministic, Forgejo-compatible username from a caller identity.
@@ -350,16 +410,22 @@ impl ForgejoPushProvisioner {
             return Err(ForgejoPushError::InvalidIdentity("authenticated caller has an empty subject".into()));
         }
 
+        let (upstream_owner, upstream_repo, explicit_upstream) =
+            parse_upstream_repo(req.upstream_repo.as_deref(), &self.cfg.org, &self.cfg.repo)?;
+
         // 1. Resolve existing Forgejo user or auto-create (bound to Keycloak OIDC when configured).
         let username = self.ensure_user(caller).await?;
 
         // 2. Optional read-only team membership on `{org}/{repo}` (NEVER write).
-        if let Some(read_team) = self.cfg.read_team.as_deref() {
-            self.ensure_read_team_member(read_team, &username).await?;
+        if let Some(read_team) = self.cfg.read_team.as_deref()
+            && upstream_owner.eq_ignore_ascii_case(&self.cfg.org)
+        {
+            self.ensure_read_team_member(read_team, &upstream_repo, &username).await?;
         }
 
-        // 3. Ensure personal repo `{username}/{repo}` exists (fork from `{org}/{repo}`, fallback to create).
-        self.ensure_personal_repo(&username).await?;
+        // 3. Ensure personal repo `{username}/{upstream_repo}` exists (fork from `{upstream_owner}/{upstream_repo}`).
+        self.ensure_personal_repo(&username, &upstream_owner, &upstream_repo, explicit_upstream)
+            .await?;
 
         // 4. Revoke all previous `tc-push-*` tokens for this user (at most 1 active push token per user).
         self.revoke_existing_push_tokens(&username).await?;
@@ -375,11 +441,13 @@ impl ForgejoPushProvisioner {
 
         let minted = self.create_user_token(&username, &token_name).await?;
 
-        let personal_repo = format!("{username}/{}", self.cfg.repo);
+        let personal_repo = format!("{username}/{upstream_repo}");
+        let upstream_full = format!("{upstream_owner}/{upstream_repo}");
         // Exactly one audit log line per mint — NEVER logs the token value.
         tracing::info!(
             user = %username,
             repo = %personal_repo,
+            upstream_repo = %upstream_full,
             expires_at = %expires_at,
             token_id = minted.id,
             "minted forgejo push token"
@@ -391,8 +459,8 @@ impl ForgejoPushProvisioner {
             expires_at,
             expires_in_seconds,
             host: self.cfg.host(),
-            repo_url: format!("{}/{}/{}.git", self.cfg.base_url, username, self.cfg.repo),
-            upstream_url: format!("{}/{}/{}.git", self.cfg.base_url, self.cfg.org, self.cfg.repo),
+            repo_url: format!("{}/{}/{}.git", self.cfg.base_url, username, upstream_repo),
+            upstream_url: format!("{}/{}/{}.git", self.cfg.base_url, upstream_owner, upstream_repo),
             scopes: vec!["write:repository".to_string()],
         })
     }
@@ -521,7 +589,7 @@ impl ForgejoPushProvisioner {
 
     /// Ensures the optional read-only team exists in `org`, has `{org}/{repo}` attached, and includes `username`.
     /// Never grants write or admin permission.
-    async fn ensure_read_team_member(&self, team_name: &str, username: &str) -> Result<(), ForgejoPushError> {
+    async fn ensure_read_team_member(&self, team_name: &str, repo: &str, username: &str) -> Result<(), ForgejoPushError> {
         let org_enc = encode_project_path(&self.cfg.org);
         let teams_url = format!("{}/api/v1/orgs/{org_enc}/teams", self.cfg.base_url);
         let resp = self
@@ -565,7 +633,7 @@ impl ForgejoPushProvisioner {
             created.id
         };
 
-        let repo_enc = encode_project_path(&self.cfg.repo);
+        let repo_enc = encode_project_path(repo);
         let repo_url = format!("{}/api/v1/teams/{team_id}/repos/{org_enc}/{repo_enc}", self.cfg.base_url);
         let r_resp = self
             .apply_admin_auth(self.client.put(repo_url))
@@ -591,12 +659,19 @@ impl ForgejoPushProvisioner {
         Ok(())
     }
 
-    /// Ensures `{username}/{repo}` exists: checks `GET /api/v1/repos/{username}/{repo}`, forks
-    /// `{org}/{repo}` into `{username}`'s namespace if missing, and falls back to creating
-    /// `{username}/{repo}` via `POST /api/v1/user/repos` if upstream is absent (404/403).
-    async fn ensure_personal_repo(&self, username: &str) -> Result<(), ForgejoPushError> {
+    /// Ensures `{username}/{upstream_repo}` exists: checks `GET /api/v1/repos/{username}/{upstream_repo}`,
+    /// forks `{upstream_owner}/{upstream_repo}` into `{username}`'s namespace if missing.
+    /// If `explicit_upstream` is true and upstream does not exist (404), returns `ForgejoPushError::NotFound`
+    /// instead of silently creating an unrelated empty repo.
+    async fn ensure_personal_repo(
+        &self,
+        username: &str,
+        upstream_owner: &str,
+        upstream_repo: &str,
+        explicit_upstream: bool,
+    ) -> Result<(), ForgejoPushError> {
         let user_enc = encode_project_path(username);
-        let repo_enc = encode_project_path(&self.cfg.repo);
+        let repo_enc = encode_project_path(upstream_repo);
         let check_url = format!("{}/api/v1/repos/{user_enc}/{repo_enc}", self.cfg.base_url);
         let resp = self
             .apply_sudo_auth(self.client.get(check_url), username)
@@ -609,22 +684,25 @@ impl ForgejoPushProvisioner {
             s => return Err(ForgejoPushError::Upstream(format!("Forgejo check personal repo answered HTTP {s}"))),
         }
 
-        let org_enc = encode_project_path(&self.cfg.org);
-        let fork_url = format!("{}/api/v1/repos/{org_enc}/{repo_enc}/forks", self.cfg.base_url);
+        let owner_enc = encode_project_path(upstream_owner);
+        let fork_url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/forks", self.cfg.base_url);
         let fork_resp = self
-            .apply_sudo_auth(self.client.post(fork_url).json(&serde_json::json!({ "name": self.cfg.repo })), username)
+            .apply_sudo_auth(self.client.post(fork_url).json(&serde_json::json!({ "name": upstream_repo })), username)
             .send()
             .await
             .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo fork upstream repo failed: {}", e.without_url())))?;
         match fork_resp.status().as_u16() {
             200 | 201 | 202 | 409 => return Ok(()),
+            404 if explicit_upstream => Err(ForgejoPushError::NotFound(format!(
+                "upstream repository {upstream_owner}/{upstream_repo} was not found on Forgejo"
+            ))),
             403 | 404 => {
-                // Upstream repo not present or not forkable: create a personal repo directly.
+                // Default upstream repo not present or not forkable: create a personal repo directly.
                 let create_url = format!("{}/api/v1/user/repos", self.cfg.base_url);
                 let create_resp = self
                     .apply_sudo_auth(
                         self.client.post(create_url).json(&serde_json::json!({
-                            "name": self.cfg.repo,
+                            "name": upstream_repo,
                             "description": "Personal Theorycraft research repository",
                             "private": false,
                             "auto_init": true,
@@ -764,5 +842,27 @@ mod tests {
         };
         let resp_dbg = format!("{resp:?}");
         assert!(!resp_dbg.contains("super-secret-minted-pat"));
+    }
+
+    #[test]
+    fn parses_and_validates_upstream_repo() {
+        assert_eq!(
+            parse_upstream_repo(None, "theorycraft", "research").unwrap(),
+            ("theorycraft".into(), "research".into(), false)
+        );
+        assert_eq!(
+            parse_upstream_repo(Some("Q4"), "theorycraft", "research").unwrap(),
+            ("theorycraft".into(), "Q4".into(), true)
+        );
+        assert_eq!(
+            parse_upstream_repo(Some("duane/theory-yield-q4"), "theorycraft", "research").unwrap(),
+            ("duane".into(), "theory-yield-q4".into(), true)
+        );
+        for bad in ["", "   ", "../bad", "a/b/c", "/a/b", "a/b/", "a/b?x=1", "a/b#frag", "a/..", "./repo", "a/bad..repo"] {
+            assert!(
+                matches!(parse_upstream_repo(Some(bad), "theorycraft", "research"), Err(ForgejoPushError::InvalidInput(_))),
+                "expected InvalidInput for {bad:?}"
+            );
+        }
     }
 }
