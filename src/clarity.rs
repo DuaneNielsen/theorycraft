@@ -436,7 +436,10 @@ impl JevClarityJudge {
         self.threshold
     }
 
-    async fn evaluate_inner(&self, input: &ClarityInput) -> Result<ClarityVerdict, String> {
+    async fn evaluate_inner(
+        &self,
+        input: &ClarityInput,
+    ) -> Result<ClarityVerdict, (crate::metrics::UpstreamErrorReason, String)> {
         let body = build_jev_request(&self.model, input);
         let mut attempt = 0usize;
 
@@ -469,17 +472,26 @@ impl JevClarityJudge {
                     if !status.is_success() {
                         let text = r.text().await.unwrap_or_default();
                         let snippet: String = text.chars().take(200).collect();
-                        return Err(format!("Jev returned HTTP {code}: {snippet}"));
+                        return Err((
+                            crate::metrics::classify_http_status(code),
+                            format!("Jev returned HTTP {code}: {snippet}"),
+                        ));
                     }
-                    let payload: Value = r
-                        .json()
-                        .await
-                        .map_err(|e| format!("Jev response was not valid JSON: {e}"))?;
-                    let scores = parse_jev_scores(&payload)?;
+                    let payload: Value = r.json().await.map_err(|e| {
+                        (
+                            crate::metrics::UpstreamErrorReason::InvalidResponse,
+                            format!("Jev response was not valid JSON: {e}"),
+                        )
+                    })?;
+                    let scores = parse_jev_scores(&payload)
+                        .map_err(|e| (crate::metrics::UpstreamErrorReason::InvalidResponse, e))?;
                     return Ok(ClarityVerdict::from_scores(scores, self.threshold));
                 }
                 Err(e) => {
-                    return Err(format!("Jev HTTP request failed: {e}"));
+                    return Err((
+                        crate::metrics::classify_reqwest_error(&e),
+                        format!("Jev HTTP request failed: {e}"),
+                    ));
                 }
             }
         }
@@ -494,7 +506,11 @@ impl ClarityJudge for JevClarityJudge {
             }
             match self.evaluate_inner(input).await {
                 Ok(verdict) => verdict,
-                Err(err) => {
+                Err((err_reason, err)) => {
+                    crate::metrics::record_upstream_error(
+                        crate::metrics::UpstreamService::Jev,
+                        err_reason,
+                    );
                     let reason = if self.api_key.is_empty() {
                         err
                     } else {

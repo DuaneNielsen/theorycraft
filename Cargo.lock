@@ -477,7 +477,7 @@ dependencies = [
 [[package]]
 name = "emcp"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=f7e061e4ac14d227763d33f3e0b168489e07fab9#f7e061e4ac14d227763d33f3e0b168489e07fab9"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=18c50fa5499b769b1cacec9f9159f645c7fb365d#18c50fa5499b769b1cacec9f9159f645c7fb365d"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -516,7 +516,7 @@ dependencies = [
 [[package]]
 name = "emcp-db"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=f7e061e4ac14d227763d33f3e0b168489e07fab9#f7e061e4ac14d227763d33f3e0b168489e07fab9"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=18c50fa5499b769b1cacec9f9159f645c7fb365d#18c50fa5499b769b1cacec9f9159f645c7fb365d"
 dependencies = [
  "deadpool-postgres",
  "hex",
@@ -533,7 +533,7 @@ dependencies = [
 [[package]]
 name = "emcp-ids"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=f7e061e4ac14d227763d33f3e0b168489e07fab9#f7e061e4ac14d227763d33f3e0b168489e07fab9"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=18c50fa5499b769b1cacec9f9159f645c7fb365d#18c50fa5499b769b1cacec9f9159f645c7fb365d"
 dependencies = [
  "emcp-db",
 ]
@@ -569,7 +569,7 @@ dependencies = [
 [[package]]
 name = "emcp-testkit"
 version = "0.2.0"
-source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=f7e061e4ac14d227763d33f3e0b168489e07fab9#f7e061e4ac14d227763d33f3e0b168489e07fab9"
+source = "git+https://github.com/DuaneNielsen/efficient-mcp?rev=18c50fa5499b769b1cacec9f9159f645c7fb365d#18c50fa5499b769b1cacec9f9159f645c7fb365d"
 dependencies = [
  "emcp",
  "futures",

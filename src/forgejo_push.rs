@@ -929,6 +929,30 @@ impl ForgejoPushProvisioner {
         )))
     }
 
+    fn forgejo_send_err(op: &str, e: reqwest::Error) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(
+            crate::metrics::UpstreamService::Forgejo,
+            crate::metrics::classify_reqwest_error(&e),
+        );
+        ForgejoPushError::Upstream(format!("{op} failed: {}", e.without_url()))
+    }
+
+    fn forgejo_status_err(op: &str, status: u16) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(
+            crate::metrics::UpstreamService::Forgejo,
+            crate::metrics::classify_http_status(status),
+        );
+        ForgejoPushError::Upstream(format!("{op} answered HTTP {status}"))
+    }
+
+    fn forgejo_decode_err(op: &str, e: reqwest::Error) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(
+            crate::metrics::UpstreamService::Forgejo,
+            crate::metrics::UpstreamErrorReason::InvalidResponse,
+        );
+        ForgejoPushError::Upstream(format!("{op} decode failed: {e}"))
+    }
+
     async fn list_admin_users(&self) -> Result<Vec<ForgejoUser>, ForgejoPushError> {
         let mut all = Vec::new();
         for page in 1..=20 {
@@ -937,15 +961,15 @@ impl ForgejoPushProvisioner {
                 .apply_admin_auth(self.client.get(url))
                 .send()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list users failed: {}", e.without_url())))?;
+                .map_err(|e| Self::forgejo_send_err("Forgejo list users", e))?;
             let status = resp.status().as_u16();
             if status != 200 {
-                return Err(ForgejoPushError::Upstream(format!("Forgejo list users answered HTTP {status}")));
+                return Err(Self::forgejo_status_err("Forgejo list users", status));
             }
             let batch: Vec<ForgejoUser> = resp
                 .json()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list users decode failed: {e}")))?;
+                .map_err(|e| Self::forgejo_decode_err("Forgejo list users", e))?;
             let len = batch.len();
             all.extend(batch);
             if len < 100 {
@@ -964,15 +988,15 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.get(&teams_url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list teams failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo list teams", e))?;
         let status = resp.status().as_u16();
         if status != 200 {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo list teams answered HTTP {status}")));
+            return Err(Self::forgejo_status_err("Forgejo list teams", status));
         }
         let teams: Vec<ForgejoTeam> = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list teams decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo list teams", e))?;
 
         let team_id = if let Some(t) = teams.iter().find(|t| t.name.eq_ignore_ascii_case(team_name)) {
             t.id
@@ -989,15 +1013,15 @@ impl ForgejoPushProvisioner {
                 .apply_admin_auth(self.client.post(&teams_url).json(&create_body))
                 .send()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create read team failed: {}", e.without_url())))?;
+                .map_err(|e| Self::forgejo_send_err("Forgejo create read team", e))?;
             let cst = create_resp.status().as_u16();
             if cst != 200 && cst != 201 {
-                return Err(ForgejoPushError::Upstream(format!("Forgejo create read team answered HTTP {cst}")));
+                return Err(Self::forgejo_status_err("Forgejo create read team", cst));
             }
             let created: ForgejoTeam = create_resp
                 .json()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create read team decode failed: {e}")))?;
+                .map_err(|e| Self::forgejo_decode_err("Forgejo create read team", e))?;
             created.id
         };
 
@@ -1007,10 +1031,10 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.put(repo_url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo attach repo to read team failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo attach repo to read team", e))?;
         let rst = r_resp.status().as_u16();
         if !matches!(rst, 200 | 201 | 204) {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo attach repo to read team answered HTTP {rst}")));
+            return Err(Self::forgejo_status_err("Forgejo attach repo to read team", rst));
         }
 
         let user_enc = encode_project_path(username);
@@ -1019,10 +1043,10 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.put(member_url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo add read team member failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo add read team member", e))?;
         let mst = m_resp.status().as_u16();
         if !matches!(mst, 200 | 201 | 204) {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo add read team member answered HTTP {mst}")));
+            return Err(Self::forgejo_status_err("Forgejo add read team member", mst));
         }
         Ok(())
     }
@@ -1045,11 +1069,11 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.get(check_url), username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo check personal repo failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo check personal repo", e))?;
         match resp.status().as_u16() {
             200 => return Ok(()),
             404 => {}
-            s => return Err(ForgejoPushError::Upstream(format!("Forgejo check personal repo answered HTTP {s}"))),
+            s => return Err(Self::forgejo_status_err("Forgejo check personal repo", s)),
         }
 
         let owner_enc = encode_project_path(upstream_owner);
@@ -1058,7 +1082,7 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.post(fork_url).json(&serde_json::json!({ "name": upstream_repo })), username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo fork upstream repo failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo fork upstream repo", e))?;
         match fork_resp.status().as_u16() {
             200 | 201 | 202 | 409 => return Ok(()),
             404 if explicit_upstream => Err(ForgejoPushError::NotFound(format!(
@@ -1079,13 +1103,13 @@ impl ForgejoPushProvisioner {
                     )
                     .send()
                     .await
-                    .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create personal repo failed: {}", e.without_url())))?;
+                    .map_err(|e| Self::forgejo_send_err("Forgejo create personal repo", e))?;
                 match create_resp.status().as_u16() {
                     200 | 201 | 409 => Ok(()),
-                    s => Err(ForgejoPushError::Upstream(format!("Forgejo create personal repo answered HTTP {s}"))),
+                    s => Err(Self::forgejo_status_err("Forgejo create personal repo", s)),
                 }
             }
-            s => Err(ForgejoPushError::Upstream(format!("Forgejo fork upstream repo answered HTTP {s}"))),
+            s => Err(Self::forgejo_status_err("Forgejo fork upstream repo", s)),
         }
     }
 
@@ -1096,15 +1120,15 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.get(&list_url), username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list user tokens failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo list user tokens", e))?;
         let status = resp.status().as_u16();
         if status != 200 {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo list user tokens answered HTTP {status}")));
+            return Err(Self::forgejo_status_err("Forgejo list user tokens", status));
         }
         let tokens: Vec<ForgejoToken> = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list user tokens decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo list user tokens", e))?;
 
         for tok in tokens.into_iter().filter(|t| t.name.starts_with(TOKEN_NAME_PREFIX)) {
             let del_url = format!("{}/api/v1/users/{user_enc}/tokens/{}", self.cfg.base_url, tok.id);
@@ -1112,12 +1136,10 @@ impl ForgejoPushProvisioner {
                 .apply_sudo_auth(self.client.delete(del_url), username)
                 .send()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo delete previous push token failed: {}", e.without_url())))?;
+                .map_err(|e| Self::forgejo_send_err("Forgejo delete previous push token", e))?;
             let dst = del_resp.status().as_u16();
             if !matches!(dst, 200 | 204 | 404) {
-                return Err(ForgejoPushError::Upstream(format!(
-                    "Forgejo delete previous push token answered HTTP {dst}"
-                )));
+                return Err(Self::forgejo_status_err("Forgejo delete previous push token", dst));
             }
         }
         Ok(())
@@ -1134,16 +1156,20 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.post(url).json(&body), username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo mint user token failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo mint user token", e))?;
         let status = resp.status().as_u16();
         if status != 200 && status != 201 {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo mint user token answered HTTP {status}")));
+            return Err(Self::forgejo_status_err("Forgejo mint user token", status));
         }
         let minted: ForgejoToken = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo mint user token decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo mint user token", e))?;
         if minted.sha1.trim().is_empty() {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Forgejo,
+                crate::metrics::UpstreamErrorReason::InvalidResponse,
+            );
             return Err(ForgejoPushError::Upstream("Forgejo mint user token returned an empty token".into()));
         }
         Ok(minted)
@@ -1182,13 +1208,17 @@ impl ForgejoPushProvisioner {
                 .apply_admin_auth(self.client.get(url))
                 .send()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list PRs failed: {}", e.without_url())))?;
+                .map_err(|e| Self::forgejo_send_err("Forgejo list PRs", e))?;
             let status = resp.status().as_u16();
             if status == 404 {
                 // Repo not created on Forgejo yet — skip silently.
                 continue;
             }
             if status != 200 {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Forgejo,
+                    crate::metrics::classify_http_status(status),
+                );
                 return Err(ForgejoPushError::Upstream(format!(
                     "Forgejo list PRs for {}/{} answered HTTP {status}",
                     target.owner, target.repo
@@ -1197,7 +1227,7 @@ impl ForgejoPushProvisioner {
             let prs: Vec<ForgejoPullRequest> = resp
                 .json()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list PRs decode failed: {e}")))?;
+                .map_err(|e| Self::forgejo_decode_err("Forgejo list PRs", e))?;
 
             let repo_full = format!("{}/{}", target.owner, target.repo);
             for pr in prs {
@@ -1256,18 +1286,18 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.get(pr_url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo get PR", e))?;
         let status = resp.status().as_u16();
         if status == 404 {
             return Err(ForgejoPushError::NotFound(format!("pull request {owner}/{repo}#{} was not found", req.number)));
         }
         if status != 200 {
-            return Err(ForgejoPushError::Upstream(format!("Forgejo get PR answered HTTP {status}")));
+            return Err(Self::forgejo_status_err("Forgejo get PR", status));
         }
         let pr: ForgejoPullRequest = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo get PR", e))?;
 
         let files_url = format!(
             "{}/api/v1/repos/{owner_enc}/{repo_enc}/pulls/{}/files",
@@ -1277,15 +1307,15 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.get(files_url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR files failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo get PR files", e))?;
         let files_status = files_resp.status().as_u16();
         let raw_files: Vec<ForgejoChangedFile> = match files_status {
             200 => files_resp
                 .json()
                 .await
-                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR files decode failed: {e}")))?,
+                .map_err(|e| Self::forgejo_decode_err("Forgejo get PR files", e))?,
             404 => Vec::new(),
-            s => return Err(ForgejoPushError::Upstream(format!("Forgejo get PR files answered HTTP {s}"))),
+            s => return Err(Self::forgejo_status_err("Forgejo get PR files", s)),
         };
 
         let files: Vec<PullRequestChangedFile> = raw_files
@@ -1366,7 +1396,7 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.post(url).json(&body), caller_username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo merge PR failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo merge PR", e))?;
         let status = resp.status().as_u16();
         let repo_full = format!("{owner}/{repo}");
         match status {
@@ -1403,7 +1433,7 @@ impl ForgejoPushProvisioner {
                     .unwrap_or_else(|| format!("pull request {repo_full}#{} cannot be merged (HTTP {status})", req.number));
                 Err(ForgejoPushError::Conflict(msg))
             }
-            s => Err(ForgejoPushError::Upstream(format!("Forgejo merge PR answered HTTP {s}"))),
+            s => Err(Self::forgejo_status_err("Forgejo merge PR", s)),
         }
     }
 
@@ -1440,13 +1470,17 @@ impl ForgejoPushProvisioner {
             .apply_admin_auth(self.client.get(url))
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list issues failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo list issues", e))?;
         let status = resp.status().as_u16();
         let repo_full = format!("{owner}/{repo}");
         if status == 404 {
             return Err(ForgejoPushError::NotFound(format!("issues repository {repo_full} was not found")));
         }
         if status != 200 {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Forgejo,
+                crate::metrics::classify_http_status(status),
+            );
             return Err(ForgejoPushError::Upstream(format!(
                 "Forgejo list issues for {repo_full} answered HTTP {status}"
             )));
@@ -1454,7 +1488,7 @@ impl ForgejoPushProvisioner {
         let raw_issues: Vec<ForgejoIssue> = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list issues decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo list issues", e))?;
 
         let issues: Vec<IssueSummary> = raw_issues
             .into_iter()
@@ -1557,13 +1591,17 @@ impl ForgejoPushProvisioner {
             .apply_sudo_auth(self.client.post(url).json(&payload), caller_username)
             .send()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create issue failed: {}", e.without_url())))?;
+            .map_err(|e| Self::forgejo_send_err("Forgejo create issue", e))?;
         let status = resp.status().as_u16();
         let repo_full = format!("{owner}/{repo}");
         if status == 404 {
             return Err(ForgejoPushError::NotFound(format!("issues repository {repo_full} was not found")));
         }
         if status != 200 && status != 201 {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Forgejo,
+                crate::metrics::classify_http_status(status),
+            );
             let msg = resp
                 .json::<ForgejoApiErrorBody>()
                 .await
@@ -1577,7 +1615,7 @@ impl ForgejoPushProvisioner {
         let created: ForgejoIssue = resp
             .json()
             .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create issue decode failed: {e}")))?;
+            .map_err(|e| Self::forgejo_decode_err("Forgejo create issue", e))?;
 
         let issue_url = if created.html_url.trim().is_empty() {
             format!("{}/{}/issues/{}", self.cfg.base_url, repo_full, created.number)
