@@ -564,11 +564,23 @@ impl CodeHost for Forgejo {
             if let Some(t) = &self.token {
                 rq = rq.header("Authorization", format!("token {t}"));
             }
-            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("{} check of {repo} failed: {}", self.label, e.without_url())))?;
+            let resp = rq.send().await.map_err(|e| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Forgejo,
+                    crate::metrics::classify_reqwest_error(&e),
+                );
+                LedgerError::Internal(format!("{} check of {repo} failed: {}", self.label, e.without_url()))
+            })?;
             match resp.status().as_u16() {
                 200 => Ok(true),
                 404 | 422 => Ok(false),
-                s => Err(LedgerError::Internal(format!("{} check of {repo} answered HTTP {s}", self.label))),
+                s => {
+                    crate::metrics::record_upstream_error(
+                        crate::metrics::UpstreamService::Forgejo,
+                        crate::metrics::classify_http_status(s),
+                    );
+                    Err(LedgerError::Internal(format!("{} check of {repo} answered HTTP {s}", self.label)))
+                }
             }
         })
     }
@@ -580,14 +592,23 @@ impl CodeHost for Forgejo {
             if let Some(t) = &self.token {
                 rq = rq.header("Authorization", format!("token {t}"));
             }
-            let resp = rq
-                .send()
-                .await
-                .map_err(|e| LedgerError::Internal(format!("{} check of {repo}/{path} failed: {}", self.label, e.without_url())))?;
+            let resp = rq.send().await.map_err(|e| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Forgejo,
+                    crate::metrics::classify_reqwest_error(&e),
+                );
+                LedgerError::Internal(format!("{} check of {repo}/{path} failed: {}", self.label, e.without_url()))
+            })?;
             match resp.status().as_u16() {
                 200 => Ok(true),
                 404 | 422 => Ok(false),
-                s => Err(LedgerError::Internal(format!("{} check of {repo}/{path} answered HTTP {s}", self.label))),
+                s => {
+                    crate::metrics::record_upstream_error(
+                        crate::metrics::UpstreamService::Forgejo,
+                        crate::metrics::classify_http_status(s),
+                    );
+                    Err(LedgerError::Internal(format!("{} check of {repo}/{path} answered HTTP {s}", self.label)))
+                }
             }
         })
     }

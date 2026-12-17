@@ -7,6 +7,7 @@ pub mod db;
 pub mod forgejo_push;
 pub mod github;
 pub mod inference;
+pub mod metrics;
 pub mod models;
 pub mod onboarding;
 pub mod parity;

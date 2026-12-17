@@ -203,29 +203,49 @@ impl WebAuth {
             return Ok(cached);
         }
         let discovery_url = format!("{}/.well-known/openid-configuration", cfg.issuer.trim_end_matches('/'));
-        let resp = self
-            .http
-            .get(&discovery_url)
-            .send()
-            .await
-            .map_err(|e| format!("OIDC discovery request failed: {e}"))?;
+        let resp = self.http.get(&discovery_url).send().await.map_err(|e| {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::classify_reqwest_error(&e),
+            );
+            format!("OIDC discovery request failed: {e}")
+        })?;
         if !resp.status().is_success() {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::classify_http_status(resp.status().as_u16()),
+            );
             return Err(format!("OIDC discovery returned HTTP {}", resp.status()));
         }
-        let doc: OidcDiscoveryDoc = resp
-            .json()
-            .await
-            .map_err(|e| format!("OIDC discovery JSON parse failed: {e}"))?;
+        let doc: OidcDiscoveryDoc = resp.json().await.map_err(|e| {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::UpstreamErrorReason::InvalidResponse,
+            );
+            format!("OIDC discovery JSON parse failed: {e}")
+        })?;
         let authorization_endpoint = cfg
             .authorization_endpoint
             .clone()
             .or(doc.authorization_endpoint)
-            .ok_or_else(|| "OIDC discovery missing authorization_endpoint".to_string())?;
+            .ok_or_else(|| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Keycloak,
+                    crate::metrics::UpstreamErrorReason::InvalidResponse,
+                );
+                "OIDC discovery missing authorization_endpoint".to_string()
+            })?;
         let token_endpoint = cfg
             .token_endpoint
             .clone()
             .or(doc.token_endpoint)
-            .ok_or_else(|| "OIDC discovery missing token_endpoint".to_string())?;
+            .ok_or_else(|| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Keycloak,
+                    crate::metrics::UpstreamErrorReason::InvalidResponse,
+                );
+                "OIDC discovery missing token_endpoint".to_string()
+            })?;
         let userinfo_endpoint = cfg.userinfo_endpoint.clone().or(doc.userinfo_endpoint);
         let resolved = OidcEndpoints {
             authorization_endpoint,
@@ -254,13 +274,27 @@ impl WebAuth {
             .body(body)
             .send()
             .await
-            .map_err(|e| format!("OIDC token exchange request failed: {e}"))?;
+            .map_err(|e| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Keycloak,
+                    crate::metrics::classify_reqwest_error(&e),
+                );
+                format!("OIDC token exchange request failed: {e}")
+            })?;
         if !resp.status().is_success() {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::classify_http_status(resp.status().as_u16()),
+            );
             return Err(format!("OIDC token exchange returned HTTP {}", resp.status()));
         }
-        resp.json::<TokenResponse>()
-            .await
-            .map_err(|e| format!("OIDC token response parse failed: {e}"))
+        resp.json::<TokenResponse>().await.map_err(|e| {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::UpstreamErrorReason::InvalidResponse,
+            );
+            format!("OIDC token response parse failed: {e}")
+        })
     }
 
     async fn refresh_tokens(&self, refresh_token: &str) -> Result<TokenResponse, String> {
@@ -279,13 +313,29 @@ impl WebAuth {
             .body(body)
             .send()
             .await
-            .map_err(|e| format!("OIDC token refresh request failed: {e}"))?;
+            .map_err(|e| {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Keycloak,
+                    crate::metrics::classify_reqwest_error(&e),
+                );
+                format!("OIDC token refresh request failed: {e}")
+            })?;
         if !resp.status().is_success() {
+            let reason = if resp.status().is_server_error() {
+                crate::metrics::UpstreamErrorReason::Http5xx
+            } else {
+                crate::metrics::UpstreamErrorReason::RefreshFailed
+            };
+            crate::metrics::record_upstream_error(crate::metrics::UpstreamService::Keycloak, reason);
             return Err(format!("OIDC token refresh returned HTTP {}", resp.status()));
         }
-        resp.json::<TokenResponse>()
-            .await
-            .map_err(|e| format!("OIDC refresh response parse failed: {e}"))
+        resp.json::<TokenResponse>().await.map_err(|e| {
+            crate::metrics::record_upstream_error(
+                crate::metrics::UpstreamService::Keycloak,
+                crate::metrics::UpstreamErrorReason::InvalidResponse,
+            );
+            format!("OIDC refresh response parse failed: {e}")
+        })
     }
 
     async fn fetch_userinfo(&self, access_token: &str) -> Option<Value> {

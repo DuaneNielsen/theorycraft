@@ -369,6 +369,7 @@ impl AppLifecycle for Lifecycle {
             .set(Arc::new(crate::clarity::ClarityRateLimiter::from_env()));
         let _ = self.shared.0.svc.set(svc);
         self.shared.onboarding_metrics().attach_metrics(sc.context().metrics().clone());
+        crate::metrics::attach_metrics(sc.context().metrics().clone());
         Ok(())
     }
 
