@@ -528,15 +528,45 @@ impl CodeHost for GitLab {
     }
 }
 
+/// Authentication mode for a [`Forgejo`] code host client.
+/// Credentials are always redacted in `Debug` and never logged or returned in errors.
+enum ForgejoAuth {
+    None,
+    Token(String),
+    Basic { user: String, password: String },
+}
+
+impl std::fmt::Debug for ForgejoAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Token(_) => f.write_str("Token(<redacted>)"),
+            Self::Basic { .. } => f.write_str("Basic(<redacted>)"),
+        }
+    }
+}
+
 /// A Forgejo / Gitea instance (`GET /api/v1/repos/{owner}/{repo}` for a repo,
 /// `GET /api/v1/repos/{owner}/{repo}/git/commits/{sha}` for a commit,
 /// `GET /api/v1/repos/{owner}/{repo}/contents/{path}?ref={sha}` for a path). 200 is found; 404 and 422 are not found;
-/// anything else is an error, never a pass. The token is sent as `Authorization: token <token>` and never logged.
+/// anything else is an error, never a pass. Only HTTP status codes are inspected (file contents are never read or
+/// persisted). Credentials are sent via HTTP Basic Auth (admin service account) or `Authorization: token <token>`,
+/// redacted in `Debug`, and never logged or returned in errors.
 pub struct Forgejo {
     client: reqwest::Client,
     url: String,
     label: String,
-    token: Option<String>,
+    auth: ForgejoAuth,
+}
+
+impl std::fmt::Debug for Forgejo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Forgejo")
+            .field("url", &self.url)
+            .field("label", &self.label)
+            .field("auth", &self.auth)
+            .finish()
+    }
 }
 
 impl Forgejo {
@@ -549,7 +579,38 @@ impl Forgejo {
             .map_err(|e| LedgerError::Internal(format!("Forgejo client: {e}")))?;
         let url = url.trim().trim_end_matches('/');
         let url = url.strip_suffix("/api/v1").unwrap_or(url).to_string();
-        Ok(Self { client, url, label: label.to_string(), token: token.filter(|t| !t.trim().is_empty()) })
+        let auth = match token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            Some(t) => ForgejoAuth::Token(t),
+            None => ForgejoAuth::None,
+        };
+        Ok(Self { client, url, label: label.to_string(), auth })
+    }
+
+    /// Builds a Forgejo client authenticated with HTTP Basic Auth (e.g. the server-side Forgejo admin service
+    /// account so private personal forks can be verified for commit and path existence).
+    /// If either `user` or `password` is empty/whitespace, falls back to unauthenticated.
+    pub fn with_basic_auth(
+        url: &str,
+        label: &str,
+        user: impl Into<String>,
+        password: impl Into<String>,
+    ) -> LedgerResult<Self> {
+        let mut client = Self::new(url, label, None)?;
+        let user = user.into();
+        let password = password.into();
+        let (u, p) = (user.trim(), password.trim());
+        if !u.is_empty() && !p.is_empty() {
+            client.auth = ForgejoAuth::Basic { user: u.to_string(), password: p.to_string() };
+        }
+        Ok(client)
+    }
+
+    fn apply_auth(&self, rq: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.auth {
+            ForgejoAuth::None => rq,
+            ForgejoAuth::Token(t) => rq.header("Authorization", format!("token {t}")),
+            ForgejoAuth::Basic { user, password } => rq.basic_auth(user, Some(password)),
+        }
     }
 }
 
@@ -560,10 +621,7 @@ impl CodeHost for Forgejo {
                 Some(c) => format!("{}/api/v1/repos/{repo}/git/commits/{}", self.url, encode_project_path(c)),
                 None => format!("{}/api/v1/repos/{repo}", self.url),
             };
-            let mut rq = self.client.get(url);
-            if let Some(t) = &self.token {
-                rq = rq.header("Authorization", format!("token {t}"));
-            }
+            let rq = self.apply_auth(self.client.get(url));
             let resp = rq.send().await.map_err(|e| {
                 crate::metrics::record_upstream_error(
                     crate::metrics::UpstreamService::Forgejo,
@@ -588,10 +646,7 @@ impl CodeHost for Forgejo {
     fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
         Box::pin(async move {
             let url = format!("{}/api/v1/repos/{repo}/contents/{}?ref={}", self.url, encode_code_path(path), encode_project_path(commit));
-            let mut rq = self.client.get(url);
-            if let Some(t) = &self.token {
-                rq = rq.header("Authorization", format!("token {t}"));
-            }
+            let rq = self.apply_auth(self.client.get(url));
             let resp = rq.send().await.map_err(|e| {
                 crate::metrics::record_upstream_error(
                     crate::metrics::UpstreamService::Forgejo,
@@ -821,5 +876,25 @@ mod tests {
         let gh = gitea_cfg.build().unwrap().unwrap();
         assert_eq!(gh.kind, CodeHostKind::Forgejo);
         assert_eq!(gh.web, "https://git.example.com");
+    }
+
+    #[test]
+    fn forgejo_debug_redacts_token_and_basic_credentials() {
+        let with_tok = Forgejo::new("https://git.example.com", "Forgejo test", Some("super-secret-token".into())).unwrap();
+        let dbg_tok = format!("{with_tok:?}");
+        assert!(!dbg_tok.contains("super-secret-token"), "token leaked in Debug: {dbg_tok}");
+        assert!(dbg_tok.contains("Token(<redacted>)"), "{dbg_tok}");
+
+        let with_basic =
+            Forgejo::with_basic_auth("https://git.example.com", "Forgejo test", "fj-admin-user", "fj-admin-secret-pass")
+                .unwrap();
+        let dbg_basic = format!("{with_basic:?}");
+        assert!(!dbg_basic.contains("fj-admin-user"), "admin user leaked in Debug: {dbg_basic}");
+        assert!(!dbg_basic.contains("fj-admin-secret-pass"), "admin password leaked in Debug: {dbg_basic}");
+        assert!(dbg_basic.contains("Basic(<redacted>)"), "{dbg_basic}");
+
+        let anon = Forgejo::with_basic_auth("https://git.example.com", "Forgejo test", " ", "pass").unwrap();
+        let dbg_anon = format!("{anon:?}");
+        assert!(dbg_anon.contains("None"), "{dbg_anon}");
     }
 }
