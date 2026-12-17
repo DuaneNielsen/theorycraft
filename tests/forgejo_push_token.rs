@@ -6,6 +6,7 @@ use base64::Engine;
 use emcp_ledger::forgejo_push::{
     CallerIdentity, ForgejoPushConfig, ForgejoPushError, ForgejoPushProvisioner, ForgejoPushTokenReq,
 };
+use tracing::instrument::WithSubscriber;
 use tracing_subscriber::fmt::MakeWriter;
 
 #[path = "support/forgejo_mock.rs"]
@@ -96,10 +97,10 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
         .with_ansi(false)
         .with_max_level(tracing::Level::INFO)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
 
     let resp = prov
         .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None })
+        .with_subscriber(subscriber)
         .await
         .unwrap();
 
@@ -358,7 +359,6 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
         .with_ansi(false)
         .with_max_level(tracing::Level::INFO)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
 
     let q4 = prov
         .mint_push_token(
@@ -368,6 +368,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
                 upstream_repo: Some("theorycraft/Q4".into()),
             },
         )
+        .with_subscriber(subscriber)
         .await
         .unwrap();
     assert_eq!(q4.username, "dave");
