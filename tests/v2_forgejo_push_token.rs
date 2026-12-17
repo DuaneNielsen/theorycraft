@@ -12,7 +12,7 @@ mod forgejo_mock;
 #[path = "support/issuer.rs"]
 mod issuer;
 
-use forgejo_mock::ForgejoMock;
+use forgejo_mock::{ForgejoMock, MockUser};
 use issuer::{Issuer, RESOURCE};
 
 fn root() -> PathBuf {
@@ -72,16 +72,31 @@ async fn unauthenticated_callers_are_rejected_with_401_even_when_auth_off() {
 }
 
 #[tokio::test]
-async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token() {
+async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo_user() {
     backend::select_testkit_backend();
     let mock = ForgejoMock::start(Some("token mock-admin-token".into()), true).await;
+    // Seed existing Keycloak OIDC user in Forgejo (source_id=1, login_name=Keycloak UUID)
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 1,
+            login: "alice-jones".into(),
+            login_name: "69b6ec7c-alice-oidc-uuid".into(),
+            email: "alice.jones@gigamind.io".into(),
+            full_name: "Alice Jones".into(),
+            source_id: 1,
+        });
+        st.repos.insert("theorycraft/Q4".into());
+        st.repos.insert("duane/theory-yield-q4".into());
+    }
+
     // Safe: each nextest test runs in its own isolated process.
     unsafe {
         std::env::set_var("THEORYCRAFT_FORGEJO_URL", &mock.url);
         std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN", "mock-admin-token");
         std::env::set_var("THEORYCRAFT_FORGEJO_ORG", "theorycraft");
         std::env::set_var("THEORYCRAFT_FORGEJO_REPO", "research");
-        std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "4");
+        std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "1");
         std::env::remove_var("THEORYCRAFT_FORGEJO_READ_TEAM");
         std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_USER");
         std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD");
@@ -91,31 +106,23 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
     let s = start_ledger(Some(&iss)).await;
 
     let alice_jwt = iss.token_with(
-        "kc-alice-sub",
-        json!({"email": "alice.jones@gigamind.io", "name": "Alice Jones", "preferred_username": "alice"}),
+        "69b6ec7c-alice-oidc-uuid",
+        json!({
+            "email": "alice.jones@gigamind.io",
+            "email_verified": true,
+            "name": "Alice Jones"
+        }),
     );
     let auth_jwt = format!("Bearer {alice_jwt}");
 
-    // 1. JWT caller via REST POST /api/v1/forgejo/push-token
-    let (st, body) = s
+    // 1. OAuth JWT calls whoami -> persists (oidc_sub, email, email_verified) into `users` table
+    let (w_st, _) = s
         .rest()
-        .call(
-            "POST",
-            "/api/v1/forgejo/push-token",
-            Some(&json!({"ttl_hours": 3})),
-            &[("authorization", auth_jwt.as_str())],
-        )
+        .call("GET", "/api/v1/whoami", None, &[("authorization", auth_jwt.as_str())])
         .await;
-    assert_eq!(st, 200, "REST JWT call failed: {body}");
-    assert_eq!(body["username"], "alice-jones");
-    assert_eq!(body["expires_in_seconds"], 3 * 3600);
-    assert_eq!(body["scopes"], json!(["write:repository"]));
-    assert_eq!(body["repo_url"], format!("{}/alice-jones/research.git", mock.url));
-    assert_eq!(body["upstream_url"], format!("{}/theorycraft/research.git", mock.url));
-    let tok1 = body["token"].as_str().unwrap().to_string();
-    assert!(!tok1.is_empty());
+    assert_eq!(w_st, 200);
 
-    // 2. Mint a Theorycraft API token as Alice, then call BOTH REST & MCP with the API token!
+    // 2. Mint a Theorycraft API token as Alice, then call BOTH REST & MCP using ONLY the API token!
     let m = s.mcp_with_headers(&[("authorization", auth_jwt.as_str())]).await;
     let minted_pat = m
         .call("create_api_token", json!({"label": "git-helper"}), Default::default())
@@ -123,49 +130,26 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
     let pat = minted_pat["structuredContent"]["token"].as_str().unwrap().to_string();
     let auth_pat = format!("Bearer {pat}");
 
-    // 2a. API token via REST
-    let (st2, body2) = s
+    // 2a. API token via REST inherits persisted oidc_sub + verified email -> resolves `alice-jones`
+    let (st1, body1) = s
         .rest()
         .call(
             "POST",
             "/api/v1/forgejo/push-token",
-            Some(&json!({})),
+            Some(&json!({"ttl_hours": 3})),
             &[("authorization", auth_pat.as_str())],
         )
         .await;
-    assert_eq!(st2, 200, "REST API token call failed: {body2}");
-    assert_eq!(body2["username"], "alice-jones", "API token must resolve existing user via login_name");
-    assert_eq!(body2["expires_in_seconds"], 4 * 3600);
-    let tok2 = body2["token"].as_str().unwrap().to_string();
-    assert_ne!(tok2, tok1, "must mint a fresh token");
+    assert_eq!(st1, 200, "REST API token call failed: {body1}");
+    assert_eq!(body1["username"], "alice-jones");
+    assert_eq!(body1["expires_in_seconds"], 3 * 3600);
+    assert_eq!(body1["scopes"], json!(["write:repository"]));
+    assert_eq!(body1["repo_url"], format!("{}/alice-jones/research.git", mock.url));
+    assert_eq!(body1["upstream_url"], format!("{}/theorycraft/research.git", mock.url));
+    let tok1 = body1["token"].as_str().unwrap().to_string();
+    assert!(!tok1.is_empty());
 
-    // 2b. API token via MCP tool `forgejo_push_token`
-    let (mcp_st, mcp_body) = mcp_call(&s, "forgejo_push_token", json!({"ttl_hours": 2}), Some(&pat)).await;
-    assert_eq!(mcp_st, 200, "MCP API token call failed: {mcp_body}");
-    assert_ne!(mcp_body["result"]["isError"], json!(true), "{mcp_body}");
-    let sc = &mcp_body["result"]["structuredContent"];
-    assert_eq!(sc["username"], "alice-jones");
-    assert_eq!(sc["expires_in_seconds"], 2 * 3600);
-    assert_eq!(sc["scopes"], json!(["write:repository"]));
-    assert_eq!(sc["repo_url"], format!("{}/alice-jones/research.git", mock.url));
-
-    // Verify Forgejo state: 1 user (OIDC bound), 0 write teams, personal fork exists, strictly 1 active push token
-    {
-        let st = mock.state.lock().unwrap();
-        assert_eq!(st.users.len(), 1);
-        assert_eq!(st.users[0].source_id, 4);
-        assert_eq!(st.users[0].login_name, "kc-alice-sub");
-        assert!(st.teams.is_empty());
-        assert!(st.repos.contains("alice-jones/research"));
-        assert_eq!(st.tokens.get("alice-jones").unwrap().len(), 1);
-    }
-
-    // 3. Explicit upstream_repo: question repo (theorycraft/Q4) and benchmark repo (duane/theory-yield-q4)
-    {
-        let mut st = mock.state.lock().unwrap();
-        st.repos.insert("theorycraft/Q4".into());
-        st.repos.insert("duane/theory-yield-q4".into());
-    }
+    // 2b. API token via MCP forks explicit question repo (theorycraft/Q4 -> alice-jones/Q4) and rotates token
     let (q4_st, q4_body) = mcp_call(
         &s,
         "forgejo_push_token",
@@ -176,9 +160,12 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
     assert_eq!(q4_st, 200, "{q4_body}");
     assert_ne!(q4_body["result"]["isError"], json!(true), "{q4_body}");
     let q4_sc = &q4_body["result"]["structuredContent"];
+    assert_eq!(q4_sc["username"], "alice-jones");
     assert_eq!(q4_sc["repo_url"], format!("{}/alice-jones/Q4.git", mock.url));
     assert_eq!(q4_sc["upstream_url"], format!("{}/theorycraft/Q4.git", mock.url));
+    assert_ne!(q4_sc["token"].as_str().unwrap(), tok1.as_str());
 
+    // 2c. JWT via REST forks explicit benchmark repo (duane/theory-yield-q4 -> alice-jones/theory-yield-q4)
     let (bm_st, bm_body) = s
         .rest()
         .call(
@@ -192,7 +179,48 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
     assert_eq!(bm_body["repo_url"], format!("{}/alice-jones/theory-yield-q4.git", mock.url));
     assert_eq!(bm_body["upstream_url"], format!("{}/duane/theory-yield-q4.git", mock.url));
 
-    // 4. Malformed upstream_repo rejected with 400 INVALID_INPUT
+    // 3. Unlinked identity (including unverified email) is REFUSED with 422 FORGEJO_ACCOUNT_NOT_LINKED and 0 users created
+    let unverified_jwt = iss.token_with(
+        "unlinked-sub-999",
+        json!({"email": "alice.jones@gigamind.io", "email_verified": false}),
+    );
+    let auth_unverified = format!("Bearer {unverified_jwt}");
+    let (u_st, u_body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/forgejo/push-token",
+            Some(&json!({})),
+            &[("authorization", auth_unverified.as_str())],
+        )
+        .await;
+    assert_eq!(u_st, 422, "unverified email must be refused: {u_body}");
+    assert_eq!(u_body["error"]["code"], "FORGEJO_ACCOUNT_NOT_LINKED", "{u_body}");
+
+    // 4. Bare WorkOS-style API token with NO persisted OIDC/email link is REFUSED with 422 FORGEJO_ACCOUNT_NOT_LINKED
+    let bare_jwt = iss.token("user_01M9EDPHK_NO_FORGEJO_ACCOUNT");
+    let auth_bare_jwt = format!("Bearer {bare_jwt}");
+    let m_bare = s.mcp_with_headers(&[("authorization", auth_bare_jwt.as_str())]).await;
+    let bare_pat = m_bare
+        .call("create_api_token", json!({"label": "bare-pat"}), Default::default())
+        .await["structuredContent"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let auth_bare_pat = format!("Bearer {bare_pat}");
+    let (b_st, b_body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/forgejo/push-token",
+            Some(&json!({})),
+            &[("authorization", auth_bare_pat.as_str())],
+        )
+        .await;
+    assert_eq!(b_st, 422, "unlinked API token must be refused: {b_body}");
+    assert_eq!(b_body["error"]["code"], "FORGEJO_ACCOUNT_NOT_LINKED", "{b_body}");
+
+    // 5. Malformed upstream_repo rejected with 400 INVALID_INPUT
     for bad in ["../bad", "a/b/c"] {
         let (bad_st, bad_body) = s
             .rest()
@@ -207,7 +235,7 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
         assert_eq!(bad_body["error"]["code"], "INVALID_INPUT", "{bad_body}");
     }
 
-    // 5. Explicit missing upstream_repo returns 404 NOT_FOUND (never creates empty repo)
+    // 6. Explicit missing upstream_repo returns 404 NOT_FOUND (never creates empty repo)
     let (nf_st, nf_body) = s
         .rest()
         .call(
@@ -219,6 +247,18 @@ async fn jwt_and_api_token_callers_provision_personal_fork_and_rotate_push_token
         .await;
     assert_eq!(nf_st, 404, "expected 404 for missing upstream: {nf_body}");
     assert_eq!(nf_body["error"]["code"], "NOT_FOUND", "{nf_body}");
+
+    // Verify Forgejo state: still ONLY the 1 original user (0 auto-created!), 0 write teams, 1 active push token
+    {
+        let st = mock.state.lock().unwrap();
+        assert_eq!(st.users.len(), 1, "must NEVER auto-create Forgejo users");
+        assert!(!st.requests.iter().any(|r| r.method == "POST" && r.path == "/api/v1/admin/users"));
+        assert!(st.teams.is_empty());
+        assert!(st.repos.contains("alice-jones/research"));
+        assert!(st.repos.contains("alice-jones/Q4"));
+        assert!(st.repos.contains("alice-jones/theory-yield-q4"));
+        assert_eq!(st.tokens.get("alice-jones").unwrap().len(), 1);
+    }
 
     s.stop().await;
 }

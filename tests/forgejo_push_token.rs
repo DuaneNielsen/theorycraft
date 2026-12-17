@@ -1,6 +1,6 @@
 //! Unit + mock-Forgejo tests for `emcp_ledger::forgejo_push` (runs with plain `cargo test`).
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use emcp_ledger::forgejo_push::{
@@ -34,18 +34,34 @@ impl<'a> MakeWriter<'a> for LogBuf {
     }
 }
 
+/// Installs one process-wide `INFO` subscriber so `tracing`'s global callsite interest cache is
+/// always active regardless of test execution order across parallel threads.
+fn init_test_logs() -> &'static LogBuf {
+    static LOGS: OnceLock<LogBuf> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buf = LogBuf::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buf.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+        buf
+    })
+}
+
 #[tokio::test]
-async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_logs_secret() {
+async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_and_never_logs_secret() {
     let mock = ForgejoMock::start(Some("token admin-secret-tok".into()), true).await;
     {
         let mut st = mock.state.lock().unwrap();
         st.users.push(MockUser {
             id: 7,
             login: "existing-alice".into(),
-            login_name: "kc-alice".into(),
+            login_name: "kc-alice-other".into(),
             email: "alice@example.com".into(),
             full_name: "Alice Existing".into(),
-            source_id: 2,
+            source_id: 1,
         });
         st.repos.insert("existing-alice/research".into());
         st.tokens.insert(
@@ -80,23 +96,17 @@ async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_lo
         org: "theorycraft".into(),
         repo: "research".into(),
         read_team: None,
-        oidc_source_id: Some(2),
+        oidc_source_id: Some(1),
     };
     let prov = ForgejoPushProvisioner::new(cfg).unwrap();
     let caller = CallerIdentity {
-        subject: "kc-alice".into(),
+        subject: "user_01ALICE".into(),
+        oidc_sub: None,
         email: Some("ALICE@EXAMPLE.COM".into()),
-        preferred_username: Some("alice".into()),
-        full_name: Some("Alice".into()),
+        email_verified: true,
     };
 
-    let logs = LogBuf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(logs.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let logs = init_test_logs();
 
     let resp = prov
         .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None })
@@ -111,11 +121,9 @@ async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_lo
     assert!(!resp.token.is_empty());
 
     let st = mock.state.lock().unwrap();
-    // No duplicate user created, no teams created
     assert_eq!(st.users.len(), 1);
     assert!(st.teams.is_empty(), "must never create a write team on upstream");
 
-    // Previous tc-push-* tokens revoked; unrelated user token preserved; exactly 1 active push token
     let user_tokens = st.tokens.get("existing-alice").unwrap();
     assert_eq!(user_tokens.len(), 2);
     assert!(user_tokens.iter().any(|t| t.name == "personal-unrelated-token"));
@@ -124,11 +132,12 @@ async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_lo
     assert_eq!(push_tokens[0].scopes, vec!["write:repository"]);
     let minted_id = push_tokens[0].id;
 
-    // Audit log: exactly 1 info line with user, repo, expires_at, token_id, and NEVER the secret
     let log_text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-    let audit_lines: Vec<&str> = log_text.lines().filter(|l| l.contains("minted forgejo push token")).collect();
-    assert_eq!(audit_lines.len(), 1, "expected exactly 1 audit line, got:\n{log_text}");
-    assert!(audit_lines[0].contains("existing-alice"), "{log_text}");
+    let audit_lines: Vec<&str> = log_text
+        .lines()
+        .filter(|l| l.contains("minted forgejo push token") && l.contains("existing-alice"))
+        .collect();
+    assert_eq!(audit_lines.len(), 1, "expected exactly 1 audit line for existing-alice, got:\n{log_text}");
     assert!(audit_lines[0].contains("existing-alice/research"), "{log_text}");
     assert!(audit_lines[0].contains(&format!("token_id={minted_id}")), "{log_text}");
     assert!(audit_lines[0].contains("expires_at="), "{log_text}");
@@ -137,12 +146,24 @@ async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_lo
 }
 
 #[tokio::test]
-async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
+async fn resolves_caller_with_no_email_via_oidc_sub_adds_read_only_team_forks_upstream_and_clamps_ttl() {
+    let _ = init_test_logs();
     let basic = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode("tc-admin:super-pass")
     );
     let mock = ForgejoMock::start(Some(basic), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 9,
+            login: "bob-smith".into(),
+            login_name: "69b6ec7c-bob-oidc-uuid".into(),
+            email: "bob.smith@gigamind.io".into(),
+            full_name: "Bob Smith".into(),
+            source_id: 1,
+        });
+    }
 
     let cfg = ForgejoPushConfig {
         base_url: mock.url.clone(),
@@ -151,14 +172,15 @@ async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
         org: "theorycraft".into(),
         repo: "research".into(),
         read_team: Some("research-readers".into()),
-        oidc_source_id: Some(3),
+        oidc_source_id: Some(1),
     };
     let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    // Caller with NO email + valid oidc_sub -> resolves existing Forgejo user by login_name (source_id=1)
     let caller = CallerIdentity {
-        subject: "kc-sub-bob-99".into(),
-        email: Some("bob.smith@gigamind.io".into()),
-        preferred_username: Some("bob".into()),
-        full_name: Some("Bob Smith".into()),
+        subject: "user_01BOBWORKOS".into(),
+        oidc_sub: Some("69b6ec7c-bob-oidc-uuid".into()),
+        email: None,
+        email_verified: false,
     };
 
     // Request ttl_hours=99 -> clamped to 12
@@ -173,22 +195,13 @@ async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
     assert_eq!(resp.upstream_url, format!("{}/theorycraft/research.git", mock.url));
 
     let st = mock.state.lock().unwrap();
-    // User created with OIDC source_id & login_name
-    assert_eq!(st.users.len(), 1);
-    assert_eq!(st.users[0].login, "bob-smith");
-    assert_eq!(st.users[0].source_id, 3);
-    assert_eq!(st.users[0].login_name, "kc-sub-bob-99");
-    assert_eq!(st.users[0].email, "bob.smith@gigamind.io");
-
-    // Read-only team created (NEVER write)
+    assert_eq!(st.users.len(), 1, "must reuse existing OIDC user, never create a new one");
     assert_eq!(st.teams.len(), 1);
     assert_eq!(st.teams[0].name, "research-readers");
     assert_eq!(st.teams[0].permission, "read");
     assert!(!st.teams[0].includes_all_repositories);
     assert!(st.teams[0].repos.contains("theorycraft/research"));
     assert!(st.teams[0].members.contains("bob-smith"));
-
-    // Personal fork created
     assert!(st.repos.contains("bob-smith/research"));
     assert!(st
         .requests
@@ -197,8 +210,19 @@ async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
 }
 
 #[tokio::test]
-async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
-    let mock = ForgejoMock::start(Some("token admin-tok".into()), false).await;
+async fn refuses_bare_workos_identity_and_unverified_email_without_creating_forgejo_users() {
+    let mock = ForgejoMock::start(Some("token admin-tok".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 1,
+            login: "duane".into(),
+            login_name: "69b6ec7c-duane-uuid".into(),
+            email: "duane@gigamind.io".into(),
+            full_name: "Duane".into(),
+            source_id: 1,
+        });
+    }
 
     let cfg = ForgejoPushConfig {
         base_url: mock.url.clone(),
@@ -207,14 +231,86 @@ async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
         org: "theorycraft".into(),
         repo: "research".into(),
         read_team: None,
-        oidc_source_id: None,
+        oidc_source_id: Some(1),
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+
+    // 1. Bare WorkOS API token: NO email, NO oidc_sub -> refuses cleanly, 0 users created
+    let bare_workos = CallerIdentity {
+        subject: "user_01M9EDPHK0000000000000".into(),
+        oidc_sub: None,
+        email: None,
+        email_verified: false,
+    };
+    let err1 = prov
+        .mint_push_token(&bare_workos, &ForgejoPushTokenReq::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err1, ForgejoPushError::AccountNotLinked(_)), "expected AccountNotLinked, got {err1}");
+
+    // 2. Matching email but email_verified=false -> refuses cleanly, 0 users created
+    let unverified = CallerIdentity {
+        subject: "user_01UNVERIFIED".into(),
+        oidc_sub: None,
+        email: Some("duane@gigamind.io".into()),
+        email_verified: false,
+    };
+    let err2 = prov
+        .mint_push_token(&unverified, &ForgejoPushTokenReq::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err2, ForgejoPushError::AccountNotLinked(_)), "expected AccountNotLinked, got {err2}");
+
+    // 3. Unknown identity (unknown oidc_sub + unknown verified email) -> refuses cleanly, 0 users created
+    let unknown = CallerIdentity {
+        subject: "user_01STRANGER".into(),
+        oidc_sub: Some("00000000-unknown-uuid".into()),
+        email: Some("stranger@example.com".into()),
+        email_verified: true,
+    };
+    let err3 = prov
+        .mint_push_token(&unknown, &ForgejoPushTokenReq::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err3, ForgejoPushError::AccountNotLinked(_)), "expected AccountNotLinked, got {err3}");
+
+    // Verify 0 Forgejo users were created and POST /api/v1/admin/users was NEVER called
+    let st = mock.state.lock().unwrap();
+    assert_eq!(st.users.len(), 1);
+    assert!(!st.requests.iter().any(|r| r.method == "POST" && r.path == "/api/v1/admin/users"));
+}
+
+#[tokio::test]
+async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
+    let _ = init_test_logs();
+    let mock = ForgejoMock::start(Some("token admin-tok".into()), false).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 5,
+            login: "carol".into(),
+            login_name: "kc-carol-sub".into(),
+            email: "carol@example.com".into(),
+            full_name: "Carol".into(),
+            source_id: 1,
+        });
+    }
+
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: Some(1),
     };
     let prov = ForgejoPushProvisioner::new(cfg).unwrap();
     let caller = CallerIdentity {
-        subject: "carol-sub".into(),
+        subject: "user_01CAROL".into(),
+        oidc_sub: Some("kc-carol-sub".into()),
         email: Some("carol@example.com".into()),
-        preferred_username: None,
-        full_name: Some("Carol".into()),
+        email_verified: true,
     };
 
     // Request ttl_hours=0 -> clamped to 1
@@ -240,6 +336,14 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
     let mock = ForgejoMock::start(Some("token admin-tok".into()), true).await;
     {
         let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 8,
+            login: "dave".into(),
+            login_name: "kc-dave-sub".into(),
+            email: "dave@example.com".into(),
+            full_name: "Dave".into(),
+            source_id: 1,
+        });
         st.repos.insert("theorycraft/Q4".into());
         st.repos.insert("duane/theory-yield-q4".into());
     }
@@ -251,24 +355,18 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
         org: "theorycraft".into(),
         repo: "research".into(),
         read_team: None,
-        oidc_source_id: None,
+        oidc_source_id: Some(1),
     };
     let prov = ForgejoPushProvisioner::new(cfg).unwrap();
     let caller = CallerIdentity {
-        subject: "dave-sub".into(),
+        subject: "user_01DAVE".into(),
+        oidc_sub: Some("kc-dave-sub".into()),
         email: Some("dave@example.com".into()),
-        preferred_username: None,
-        full_name: Some("Dave".into()),
+        email_verified: true,
     };
 
     // 1. Fork question repo (theorycraft/Q4 -> dave/Q4) and verify audit log includes upstream_repo
-    let logs = LogBuf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(logs.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let logs = init_test_logs();
 
     let q4 = prov
         .mint_push_token(

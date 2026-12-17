@@ -19,7 +19,7 @@ mod forgejo_mock;
 mod issuer;
 
 use code_mock::CodeMock;
-use forgejo_mock::{ForgejoMock, MockPr, MockPrFile};
+use forgejo_mock::{ForgejoMock, MockPr, MockPrFile, MockUser};
 use issuer::{Issuer, RESOURCE};
 
 fn root() -> PathBuf {
@@ -120,9 +120,25 @@ async fn list_inspect_and_owner_gated_merge_pull_requests_end_to_end() {
         code.url, mock.url
     );
 
-    // Seed mock Forgejo repos before creating benchmarks so code-host verification finds them.
+    // Seed mock Forgejo users and repos before creating benchmarks so code-host verification finds them.
     {
         let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 1,
+            login: "alice-jones".into(),
+            login_name: "kc-alice-sub".into(),
+            email: "alice.jones@gigamind.io".into(),
+            full_name: "Alice Jones".into(),
+            source_id: 4,
+        });
+        st.users.push(MockUser {
+            id: 2,
+            login: "bob-smith".into(),
+            login_name: "kc-bob-sub".into(),
+            email: "bob.smith@gigamind.io".into(),
+            full_name: "Bob Smith".into(),
+            source_id: 4,
+        });
         st.repos.insert("theorycraft/Q4".into());
         st.repos.insert("alice-jones/bm-forgejo".into());
     }

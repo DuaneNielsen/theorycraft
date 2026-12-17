@@ -203,23 +203,51 @@ pub fn caller_of(ctx: &RequestContext) -> Option<String> {
     p.authenticated.then(|| p.subject.clone())
 }
 
-/// The display name a signed-in (JWT) caller's token claims carry (`name`, else `email`), recorded in the ledger's
-/// users table when it writes so reads can show a name instead of the bare id. An API-token (runner) caller carries
-/// no claims and acts as its minter, whose recorded name its runs show. Never calls the identity provider.
-fn signed_in_name(ctx: &RequestContext) -> Option<(String, String)> {
+/// Identity attributes extracted from a signed-in (OAuth JWT) caller's token claims, persisted in the
+/// ledger's `users` table so reads show a display name and API-token callers (`emcp_pat_*`) inherit their
+/// authoritative OIDC link (`oidc_sub`, `email`, `email_verified`) without calling the identity provider.
+struct SignedInIdentity {
+    user_id: String,
+    display_name: Option<String>,
+    oidc_sub: Option<String>,
+    email: Option<String>,
+    email_verified: Option<bool>,
+}
+
+fn signed_in_name(ctx: &RequestContext) -> Option<SignedInIdentity> {
     let p = ctx.principal();
     if !p.authenticated || p.api_token.is_some() {
         return None;
     }
-    crate::service::claims_display_name(&p.claims).map(|n| (p.subject.clone(), n))
+    let display_name = crate::service::claims_display_name(&p.claims);
+    let oidc_sub = claim_str(&p.claims, "sub");
+    let email = claim_str(&p.claims, "email");
+    let email_verified = p.claims.get("email_verified").and_then(Value::as_bool);
+    if display_name.is_none() && oidc_sub.is_none() && email.is_none() {
+        return None;
+    }
+    Some(SignedInIdentity {
+        user_id: p.subject.clone(),
+        display_name,
+        oidc_sub,
+        email,
+        email_verified,
+    })
 }
 
-/// Records the signed-in caller's display name (see `signed_in_name`). A failure to record is logged, never fatal.
-fn remember_caller(svc: &LedgerService, named: Option<(String, String)>) {
-    if let Some((who, name)) = named
-        && let Err(e) = svc.remember_user_name(&who, &name)
+/// Records the signed-in caller's display name and OAuth identity link (see `signed_in_name`).
+/// A failure to record is logged, never fatal.
+fn remember_caller(svc: &LedgerService, named: Option<SignedInIdentity>) {
+    if let Some(id) = named
+        && let Err(e) = svc.remember_user_identity(
+            &id.user_id,
+            id.display_name.as_deref(),
+            id.oidc_sub.as_deref(),
+            id.email.as_deref(),
+            id.email_verified,
+        )
     {
-        tracing::warn!(error = %e, "could not record the caller's display name");
+        tracing::warn!(error = %e, "could not record the caller's identity");
     }
 }
 
@@ -806,36 +834,33 @@ async fn resolve_forgejo_caller(
 
     let named = signed_in_name(ctx);
     let subject = p.subject.trim().to_string();
-    let mut email = claim_str(&p.claims, "email");
-    let preferred_username = claim_str(&p.claims, "preferred_username");
-    let mut full_name = claim_str(&p.claims, "name");
+    let live_oidc_sub = claim_str(&p.claims, "sub");
+    let live_email = claim_str(&p.claims, "email");
+    let live_email_verified = p.claims.get("email_verified").and_then(Value::as_bool);
 
     let s2 = svc.clone();
     let subj_for_db = subject.clone();
-    let recorded_display = tokio::task::spawn_blocking(move || -> Result<Option<String>, AppError> {
+    let persisted = tokio::task::spawn_blocking(move || -> Result<Option<crate::db::UserIdentityRecord>, AppError> {
         remember_caller(&s2, named);
-        s2.db.user_display_name(&subj_for_db).map_err(AppError::internal)
+        s2.db.user_identity(&subj_for_db).map_err(AppError::internal)
     })
     .await
     .map_err(AppError::internal)??;
 
-    if let Some(display) = recorded_display.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        if email.is_none() && display.contains('@') {
-            email = Some(display.clone());
-        }
-        if full_name.is_none() {
-            full_name = Some(display);
-        }
-    }
-    if email.is_none() && subject.contains('@') {
-        email = Some(subject.clone());
-    }
+    let oidc_sub = live_oidc_sub.or_else(|| persisted.as_ref().and_then(|u| u.oidc_sub.clone()));
+    let (email, email_verified) = if let Some(e) = live_email {
+        (Some(e), live_email_verified.unwrap_or(false))
+    } else if let Some(u) = persisted.as_ref() {
+        (u.email.clone(), u.email_verified)
+    } else {
+        (None, false)
+    };
 
     Ok(crate::forgejo_push::CallerIdentity {
         subject,
+        oidc_sub,
         email,
-        preferred_username,
-        full_name,
+        email_verified,
     })
 }
 
@@ -846,6 +871,10 @@ fn map_forgejo_err(e: crate::forgejo_push::ForgejoPushError) -> AppError {
         | crate::forgejo_push::ForgejoPushError::InvalidInput(m) => {
             AppError::domain(emcp::ErrorCode::new("INVALID_INPUT"), m)
                 .with_http_status(StatusCode::BAD_REQUEST)
+        }
+        crate::forgejo_push::ForgejoPushError::AccountNotLinked(m) => {
+            AppError::domain(emcp::ErrorCode::new("FORGEJO_ACCOUNT_NOT_LINKED"), m)
+                .with_http_status(StatusCode::UNPROCESSABLE_ENTITY)
         }
         crate::forgejo_push::ForgejoPushError::Forbidden(m) => {
             AppError::domain(emcp::ErrorCode::new("FORBIDDEN"), m)
@@ -1112,9 +1141,8 @@ impl Handler for MergePullRequest {
         let existing_username = provisioner.resolve_existing_username(&caller).await.map_err(map_forgejo_err)?;
         verify_forgejo_repo_ownership(&svc, &caller.subject, &existing_username, provisioner.config(), &owner, &repo).await?;
 
-        // Owner confirmed: ensure Forgejo user exists so Sudo succeeds, then merge.
-        let username = provisioner.ensure_username(&caller).await.map_err(map_forgejo_err)?;
-        provisioner.merge_pull_request(&username, &input).await.map_err(map_forgejo_err)
+        // Owner confirmed: merge PR under the linked Forgejo user.
+        provisioner.merge_pull_request(&existing_username, &input).await.map_err(map_forgejo_err)
     }
 }
 

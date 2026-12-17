@@ -491,6 +491,25 @@ impl LedgerService {
         Ok(())
     }
 
+    /// Persists a signed-in JWT caller's identity link (`oidc_sub`, `email`, `email_verified`) alongside
+    /// `display_name` so API-token callers (`emcp_pat_*`) inherit their recorded Keycloak link.
+    pub fn remember_user_identity(
+        &self,
+        user_id: &str,
+        display_name: Option<&str>,
+        oidc_sub: Option<&str>,
+        email: Option<&str>,
+        email_verified: Option<bool>,
+    ) -> LedgerResult<()> {
+        self.db
+            .record_user_identity(user_id, display_name, oidc_sub, email, email_verified)?;
+        if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut seen = self.recorded_names.lock().unwrap_or_else(|e| e.into_inner());
+            seen.insert(user_id.to_string(), name.to_string());
+        }
+        Ok(())
+    }
+
     /// The code host that checks the repo and commit a signed-in caller names (code_not_found).
     pub fn with_code_host(mut self, host: Arc<dyn CodeHost>) -> Self {
         self.code_host = host;
