@@ -1028,7 +1028,7 @@ impl Handler for ForgejoPushToken {
     type Input = crate::forgejo_push::ForgejoPushTokenReq;
     type Output = crate::forgejo_push::ForgejoPushTokenResp;
     const NAME: &'static str = "forgejo_push_token";
-    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") and OAuth JWT or Theorycraft API token; fails closed if unauthenticated. Never grants write access to upstream repositories.";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories.";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1402,7 +1402,6 @@ pub const RUNNER_TOKEN_FORBIDDEN: &str = "RUNNER_TOKEN_FORBIDDEN";
 pub fn runner_token_policy(writes: Vec<&'static str>) -> impl Fn(&emcp::Principal, &emcp::ToolCall) -> emcp::AuthDecision + Send + Sync + 'static {
     move |p, call| {
         if p.api_token.is_none()
-            || call.name == "forgejo_push_token"
             || call.name == "list_repo_pull_requests"
             || call.name == "get_pull_request"
             || RUNNER_WRITES.contains(&call.name)
