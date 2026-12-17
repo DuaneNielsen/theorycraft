@@ -20,7 +20,7 @@ A signed-in MCP session is needed only for the writes a token cannot make: certi
 benchmark its minter does not own (see [the smoke gate](#the-smoke-gate)) and every question, benchmark, scorer and
 theory write.
 
-## What a runner token may do (Duane 2026-12-11)
+## What a runner token may do
 
 A token acts as the user who minted it, and `whoami` names that user. It can **submit runs** and **gate its
 minter's work**:
@@ -109,15 +109,15 @@ ledger = LedgerClient("https://<ledger host>", raise_on_refusal=True)  # or EMCP
 assert ledger.whoami()["authenticated"]                                 # the token file names you
 
 run = ledger.start_run(
-    benchmark_id="frontier-spec-ab", arm="TH-104", theory_id="TH-104",
+    benchmark_id="theory-yield-q4", arm="TH-104", theory_id="TH-104",
     model="gemini-4-hydrogen-medium", wave="wave11", stage="scored",
     question="Q4", instrument="a1b2c3d+tm:9f1e",
-    code_ref=code_ref("DuaneNielsen/theorycraft-experiments", sha, path="theories/TH-104"),  # pushed first; required when signed in
+    code_ref=code_ref("<owner>/theorycraft-experiments", sha, path="theories/TH-104"),  # pushed first; required when signed in
 )                                                  # record_run, status running; omit run_id to allocate one
 run_id = run["run_id"]
 ledger.append_outcomes(run_id, outcomes)           # append_run_outcomes, 200 items a chunk
 ledger.complete_run(run_id, status="ok", tokens=95400, agent_time_s=142.3,
-                    evidence_path=f"/srv/research-evidence/frontier-spec-ab/{run_id}/")
+                    evidence_path=f"/srv/research-evidence/theory-yield-q4/{run_id}/")
 # The run now ranks, uncertified. The smoke gate for wave11 can go with the same token on the minter's own
 # benchmark (see "Who records the gate" above); certify_run is the benchmark's owner's, signed in, if they choose to.
 ```

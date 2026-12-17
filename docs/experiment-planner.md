@@ -265,7 +265,7 @@ flowchart TD
 Add a compact **Experiment Plan** drawer/section inside each Question card on the Questions view (and a dedicated `/plan` sub-view):
 - **Loop stepper:** Shows the current wave's phase (`Calibration → Lit → Theories → Prereg → Smoke → Pilot Gate → Scored Wave → Verdicts`) with color-coded status pills.
 - **Run progress grid:** For the active `calibration` / `smoke` / `scored_wave` node, shows each `(benchmark, arm)` target as a live bar (`4 / 6 ok`, `2 running`, gate badge `smoke ✓` / `canary ✓`).
-- **Pending decisions:** Highlights any open `plan_decisions` checkpoint with inline option buttons so Duane can approve a wave or rule on recalibration right from Theorycraft (or via WebLight/Bluejay).
+- **Pending decisions:** Highlights any open `plan_decisions` checkpoint with inline option buttons so the question owner can approve a wave or rule on recalibration right from Theorycraft (or via WebLight/Bluejay).
 
 ---
 
