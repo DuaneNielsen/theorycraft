@@ -83,6 +83,12 @@ name = "v2_collab"
 path = "tests/v2_collab.rs"
 test = false
 
+# Per-user Forgejo push token provisioning over REST & MCP (JWT + API token + mock Forgejo); one process per test.
+[[test]]
+name = "v2_forgejo_push_token"
+path = "tests/v2_forgejo_push_token.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]

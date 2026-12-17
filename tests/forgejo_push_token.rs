@@ -1,0 +1,236 @@
+//! Unit + mock-Forgejo tests for `emcp_ledger::forgejo_push` (runs with plain `cargo test`).
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
+
+use base64::Engine;
+use emcp_ledger::forgejo_push::{
+    CallerIdentity, ForgejoPushConfig, ForgejoPushProvisioner, ForgejoPushTokenReq,
+};
+use tracing_subscriber::fmt::MakeWriter;
+
+#[path = "support/forgejo_mock.rs"]
+mod forgejo_mock;
+use forgejo_mock::{ForgejoMock, MockToken, MockUser};
+
+#[derive(Clone, Default)]
+struct LogBuf(Arc<Mutex<Vec<u8>>>);
+
+struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogBuf {
+    type Writer = LogWriter;
+    fn make_writer(&'a self) -> Self::Writer {
+        LogWriter(self.0.clone())
+    }
+}
+
+#[tokio::test]
+async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_logs_secret() {
+    let mock = ForgejoMock::start(Some("token admin-secret-tok".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 7,
+            login: "existing-alice".into(),
+            login_name: "kc-alice".into(),
+            email: "alice@example.com".into(),
+            full_name: "Alice Existing".into(),
+            source_id: 2,
+        });
+        st.repos.insert("existing-alice/research".into());
+        st.tokens.insert(
+            "existing-alice".into(),
+            vec![
+                MockToken {
+                    id: 10,
+                    name: "tc-push-exp1000-old1".into(),
+                    scopes: vec!["write:repository".into()],
+                    sha1: "old-secret-1".into(),
+                },
+                MockToken {
+                    id: 11,
+                    name: "tc-push-exp9999999999-active".into(),
+                    scopes: vec!["write:repository".into()],
+                    sha1: "old-secret-2".into(),
+                },
+                MockToken {
+                    id: 12,
+                    name: "personal-unrelated-token".into(),
+                    scopes: vec!["read:user".into()],
+                    sha1: "keep-me".into(),
+                },
+            ],
+        );
+    }
+
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-secret-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: Some(2),
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let caller = CallerIdentity {
+        subject: "kc-alice".into(),
+        email: Some("ALICE@EXAMPLE.COM".into()),
+        preferred_username: Some("alice".into()),
+        full_name: Some("Alice".into()),
+    };
+
+    let logs = LogBuf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(logs.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let resp = prov
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6) })
+        .await
+        .unwrap();
+
+    assert_eq!(resp.username, "existing-alice");
+    assert_eq!(resp.scopes, vec!["write:repository"]);
+    assert_eq!(resp.expires_in_seconds, 6 * 3600);
+    assert_eq!(resp.repo_url, format!("{}/existing-alice/research.git", mock.url));
+    assert_eq!(resp.upstream_url, format!("{}/theorycraft/research.git", mock.url));
+    assert!(!resp.token.is_empty());
+
+    let st = mock.state.lock().unwrap();
+    // No duplicate user created, no teams created
+    assert_eq!(st.users.len(), 1);
+    assert!(st.teams.is_empty(), "must never create a write team on upstream");
+
+    // Previous tc-push-* tokens revoked; unrelated user token preserved; exactly 1 active push token
+    let user_tokens = st.tokens.get("existing-alice").unwrap();
+    assert_eq!(user_tokens.len(), 2);
+    assert!(user_tokens.iter().any(|t| t.name == "personal-unrelated-token"));
+    let push_tokens: Vec<&MockToken> = user_tokens.iter().filter(|t| t.name.starts_with("tc-push-")).collect();
+    assert_eq!(push_tokens.len(), 1);
+    assert_eq!(push_tokens[0].scopes, vec!["write:repository"]);
+    let minted_id = push_tokens[0].id;
+
+    // Audit log: exactly 1 info line with user, repo, expires_at, token_id, and NEVER the secret
+    let log_text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let audit_lines: Vec<&str> = log_text.lines().filter(|l| l.contains("minted forgejo push token")).collect();
+    assert_eq!(audit_lines.len(), 1, "expected exactly 1 audit line, got:\n{log_text}");
+    assert!(audit_lines[0].contains("existing-alice"), "{log_text}");
+    assert!(audit_lines[0].contains("existing-alice/research"), "{log_text}");
+    assert!(audit_lines[0].contains(&format!("token_id={minted_id}")), "{log_text}");
+    assert!(audit_lines[0].contains("expires_at="), "{log_text}");
+    assert!(!log_text.contains(&resp.token), "minted token leaked to logs!\n{log_text}");
+    assert!(!log_text.contains("admin-secret-tok"), "admin token leaked to logs!\n{log_text}");
+}
+
+#[tokio::test]
+async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("tc-admin:super-pass")
+    );
+    let mock = ForgejoMock::start(Some(basic), true).await;
+
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: None,
+        admin_basic: Some(("tc-admin".into(), "super-pass".into())),
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: Some("research-readers".into()),
+        oidc_source_id: Some(3),
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let caller = CallerIdentity {
+        subject: "kc-sub-bob-99".into(),
+        email: Some("bob.smith@gigamind.io".into()),
+        preferred_username: Some("bob".into()),
+        full_name: Some("Bob Smith".into()),
+    };
+
+    // Request ttl_hours=99 -> clamped to 12
+    let resp = prov
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(99) })
+        .await
+        .unwrap();
+
+    assert_eq!(resp.username, "bob-smith");
+    assert_eq!(resp.expires_in_seconds, 12 * 3600);
+    assert_eq!(resp.repo_url, format!("{}/bob-smith/research.git", mock.url));
+    assert_eq!(resp.upstream_url, format!("{}/theorycraft/research.git", mock.url));
+
+    let st = mock.state.lock().unwrap();
+    // User created with OIDC source_id & login_name
+    assert_eq!(st.users.len(), 1);
+    assert_eq!(st.users[0].login, "bob-smith");
+    assert_eq!(st.users[0].source_id, 3);
+    assert_eq!(st.users[0].login_name, "kc-sub-bob-99");
+    assert_eq!(st.users[0].email, "bob.smith@gigamind.io");
+
+    // Read-only team created (NEVER write)
+    assert_eq!(st.teams.len(), 1);
+    assert_eq!(st.teams[0].name, "research-readers");
+    assert_eq!(st.teams[0].permission, "read");
+    assert!(!st.teams[0].includes_all_repositories);
+    assert!(st.teams[0].repos.contains("theorycraft/research"));
+    assert!(st.teams[0].members.contains("bob-smith"));
+
+    // Personal fork created
+    assert!(st.repos.contains("bob-smith/research"));
+    assert!(st
+        .requests
+        .iter()
+        .any(|r| r.method == "POST" && r.path == "/api/v1/repos/theorycraft/research/forks" && r.sudo.as_deref() == Some("bob-smith")));
+}
+
+#[tokio::test]
+async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
+    let mock = ForgejoMock::start(Some("token admin-tok".into()), false).await;
+
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: None,
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let caller = CallerIdentity {
+        subject: "carol-sub".into(),
+        email: Some("carol@example.com".into()),
+        preferred_username: None,
+        full_name: Some("Carol".into()),
+    };
+
+    // Request ttl_hours=0 -> clamped to 1
+    let resp = prov
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(0) })
+        .await
+        .unwrap();
+
+    assert_eq!(resp.username, "carol");
+    assert_eq!(resp.expires_in_seconds, 3600);
+    assert_eq!(resp.repo_url, format!("{}/carol/research.git", mock.url));
+
+    let st = mock.state.lock().unwrap();
+    assert!(st.repos.contains("carol/research"));
+    assert!(st
+        .requests
+        .iter()
+        .any(|r| r.method == "POST" && r.path == "/api/v1/user/repos" && r.sudo.as_deref() == Some("carol")));
+}
