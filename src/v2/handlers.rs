@@ -390,18 +390,45 @@ impl Handler for Whoami {
         let p = ctx.principal();
         let multi_user = self.0.multi_user();
         let identity = (!multi_user || p.authenticated).then(|| p.subject.clone());
-        let owns = match identity.clone() {
-            Some(who) => tokio::task::spawn_blocking(move || svc.db.owned_by(&who, !multi_user)).await.map_err(AppError::internal)?.map_err(AppError::internal)?,
-            None => (vec![], vec![]),
+        let authenticated = p.authenticated;
+        let is_new_user = authenticated
+            && p.api_token.is_none()
+            && p.claims
+                .get(crate::web_auth::WEB_IS_NEW_USER_CLAIM)
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let (owns, onboarding) = match identity.clone() {
+            Some(who) => tokio::task::spawn_blocking(move || -> crate::models::LedgerResult<_> {
+                let owns = svc.db.owned_by(&who, !multi_user)?;
+                let ob = if authenticated {
+                    Some(svc.db.user_onboarding(&who)?)
+                } else {
+                    None
+                };
+                Ok((owns, ob))
+            })
+            .await
+            .map_err(AppError::internal)?
+            .map_err(AppError::internal)?,
+            None => ((vec![], vec![]), None),
         };
-        Ok(json!({
+        let mut body = json!({
             "identity": identity,
             "issuer": p.issuer,
-            "authenticated": p.authenticated,
+            "authenticated": authenticated,
             "multi_user": multi_user,
             "session": ctx.session_id(),
             "owns": {"questions": owns.0, "benchmarks": owns.1},
-        }))
+        });
+        if let Some(ob) = onboarding {
+            body["onboarding"] = json!({
+                "is_new_user": is_new_user,
+                "first_web_signin_at": ob.first_web_signin_at,
+                "first_mcp_connected_at": ob.first_mcp_connected_at,
+                "mcp_connected": ob.first_mcp_connected_at.is_some(),
+            });
+        }
+        Ok(body)
     }
 }
 
