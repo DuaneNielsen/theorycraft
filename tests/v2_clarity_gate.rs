@@ -141,11 +141,12 @@ async fn jev_clear_verdict_persists_theory() {
     let (base_url, calls) = spawn_mock_jev(
         StatusCode::OK,
         json!({
-            "model": "jev-latest",
+            "model": "jev-1.14.0",
             "answers": {
-                "self_contained": {"p": 0.91},
-                "free_of_internal_jargon": {"p": 0.89}
-            }
+                "self_contained": {"type": "noul", "noul": 0.94},
+                "free_of_internal_jargon": {"type": "noul", "noul": 0.94}
+            },
+            "usage": {"input_tokens": 412, "output_tokens": 40}
         }),
     )
     .await;
@@ -187,11 +188,12 @@ async fn jev_jargon_verdict_rejects_422_and_does_not_persist() {
     let (base_url, calls) = spawn_mock_jev(
         StatusCode::OK,
         json!({
-            "model": "jev-latest",
+            "model": "jev-1.14.0",
             "answers": {
-                "self_contained": {"p": 0.12},
-                "free_of_internal_jargon": {"p": 0.08}
-            }
+                "self_contained": {"type": "noul", "noul": 0.23},
+                "free_of_internal_jargon": {"type": "noul", "noul": 0.02}
+            },
+            "usage": {"input_tokens": 471, "output_tokens": 43}
         }),
     )
     .await;
@@ -221,8 +223,8 @@ async fn jev_jargon_verdict_rejects_422_and_does_not_persist() {
     assert_eq!(st, 422, "expected 422 JARGON_REJECTED, got {st}: {body}");
     assert_eq!(body["error"]["code"], "JARGON_REJECTED");
     let details = &body["error"]["details"];
-    assert_eq!(details["scores"]["self_contained"], 0.12);
-    assert_eq!(details["scores"]["free_of_internal_jargon"], 0.08);
+    assert_eq!(details["scores"]["self_contained"], 0.23);
+    assert_eq!(details["scores"]["free_of_internal_jargon"], 0.02);
     assert_eq!(details["threshold"], 0.5);
     let failed = details["failed_checks"].as_array().expect("failed_checks");
     assert_eq!(failed.len(), 2);
@@ -313,11 +315,12 @@ async fn jev_rate_limit_returns_429_without_calling_jev_or_persisting() {
     let (base_url, calls) = spawn_mock_jev(
         StatusCode::OK,
         json!({
-            "model": "jev-latest",
+            "model": "jev-1.14.0",
             "answers": {
-                "self_contained": {"p": 0.91},
-                "free_of_internal_jargon": {"p": 0.89}
-            }
+                "self_contained": {"type": "noul", "noul": 0.94},
+                "free_of_internal_jargon": {"type": "noul", "noul": 0.94}
+            },
+            "usage": {"input_tokens": 412, "output_tokens": 40}
         }),
     )
     .await;
