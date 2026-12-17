@@ -122,7 +122,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
         .await;
     assert_eq!(w_st, 200);
 
-    // 2. Mint a Theorycraft API token as Alice, then call BOTH REST & MCP using ONLY the API token!
+    // 2. Mint a Theorycraft API (runner) token as Alice and verify it is REFUSED (403 RUNNER_TOKEN_FORBIDDEN) on BOTH REST & MCP!
     let m = s.mcp_with_headers(&[("authorization", auth_jwt.as_str())]).await;
     let minted_pat = m
         .call("create_api_token", json!({"label": "git-helper"}), Default::default())
@@ -130,8 +130,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     let pat = minted_pat["structuredContent"]["token"].as_str().unwrap().to_string();
     let auth_pat = format!("Bearer {pat}");
 
-    // 2a. API token via REST inherits persisted oidc_sub + verified email -> resolves `alice-jones`
-    let (st1, body1) = s
+    let (pat_rest_st, pat_rest_body) = s
         .rest()
         .call(
             "POST",
@@ -140,7 +139,34 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
             &[("authorization", auth_pat.as_str())],
         )
         .await;
-    assert_eq!(st1, 200, "REST API token call failed: {body1}");
+    assert_eq!(pat_rest_st, 403, "runner token must be refused on REST: {pat_rest_body}");
+    assert_eq!(pat_rest_body["error"]["code"], "RUNNER_TOKEN_FORBIDDEN", "{pat_rest_body}");
+
+    let (pat_mcp_st, pat_mcp_body) = mcp_call(
+        &s,
+        "forgejo_push_token",
+        json!({"ttl_hours": 2}),
+        Some(&pat),
+    )
+    .await;
+    assert_eq!(pat_mcp_st, 200, "{pat_mcp_body}");
+    assert_eq!(pat_mcp_body["result"]["isError"], json!(true), "runner token must be refused on MCP: {pat_mcp_body}");
+    assert!(
+        pat_mcp_body.to_string().contains("RUNNER_TOKEN_FORBIDDEN"),
+        "expected RUNNER_TOKEN_FORBIDDEN on MCP: {pat_mcp_body}"
+    );
+
+    // 2a. Signed-in OAuth JWT via REST resolves `alice-jones` and mints short-lived push token
+    let (st1, body1) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/forgejo/push-token",
+            Some(&json!({"ttl_hours": 3})),
+            &[("authorization", auth_jwt.as_str())],
+        )
+        .await;
+    assert_eq!(st1, 200, "REST JWT call failed: {body1}");
     assert_eq!(body1["username"], "alice-jones");
     assert_eq!(body1["expires_in_seconds"], 3 * 3600);
     assert_eq!(body1["scopes"], json!(["write:repository"]));
@@ -149,12 +175,12 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     let tok1 = body1["token"].as_str().unwrap().to_string();
     assert!(!tok1.is_empty());
 
-    // 2b. API token via MCP forks explicit question repo (theorycraft/Q4 -> alice-jones/Q4) and rotates token
+    // 2b. Signed-in OAuth JWT via MCP forks explicit question repo (theorycraft/Q4 -> alice-jones/Q4) and rotates token
     let (q4_st, q4_body) = mcp_call(
         &s,
         "forgejo_push_token",
         json!({"ttl_hours": 2, "upstream_repo": "theorycraft/Q4"}),
-        Some(&pat),
+        Some(&alice_jwt),
     )
     .await;
     assert_eq!(q4_st, 200, "{q4_body}");
@@ -197,27 +223,19 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     assert_eq!(u_st, 422, "unverified email must be refused: {u_body}");
     assert_eq!(u_body["error"]["code"], "FORGEJO_ACCOUNT_NOT_LINKED", "{u_body}");
 
-    // 4. Bare WorkOS-style API token with NO persisted OIDC/email link is REFUSED with 422 FORGEJO_ACCOUNT_NOT_LINKED
+    // 4. Bare WorkOS-style JWT with NO Forgejo link is REFUSED with 422 FORGEJO_ACCOUNT_NOT_LINKED
     let bare_jwt = iss.token("user_01M9EDPHK_NO_FORGEJO_ACCOUNT");
     let auth_bare_jwt = format!("Bearer {bare_jwt}");
-    let m_bare = s.mcp_with_headers(&[("authorization", auth_bare_jwt.as_str())]).await;
-    let bare_pat = m_bare
-        .call("create_api_token", json!({"label": "bare-pat"}), Default::default())
-        .await["structuredContent"]["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let auth_bare_pat = format!("Bearer {bare_pat}");
     let (b_st, b_body) = s
         .rest()
         .call(
             "POST",
             "/api/v1/forgejo/push-token",
             Some(&json!({})),
-            &[("authorization", auth_bare_pat.as_str())],
+            &[("authorization", auth_bare_jwt.as_str())],
         )
         .await;
-    assert_eq!(b_st, 422, "unlinked API token must be refused: {b_body}");
+    assert_eq!(b_st, 422, "unlinked JWT must be refused: {b_body}");
     assert_eq!(b_body["error"]["code"], "FORGEJO_ACCOUNT_NOT_LINKED", "{b_body}");
 
     // 5. Malformed upstream_repo rejected with 400 INVALID_INPUT

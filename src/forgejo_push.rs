@@ -30,6 +30,9 @@ use crate::github::encode_project_path;
 pub const DEFAULT_FORGEJO_URL: &str = "https://git.theorycraft.gigamind.io";
 pub const DEFAULT_FORGEJO_ORG: &str = "theorycraft";
 pub const DEFAULT_FORGEJO_REPO: &str = "research";
+pub const DEFAULT_FORGEJO_ISSUES_REPO: &str = "theorycraft/theorycraft";
+pub const DEFAULT_ISSUES_LIMIT: u32 = 20;
+pub const MAX_ISSUES_LIMIT: u32 = 50;
 pub const DEFAULT_TTL_HOURS: u32 = 4;
 pub const MIN_TTL_HOURS: u32 = 1;
 pub const MAX_TTL_HOURS: u32 = 12;
@@ -160,8 +163,9 @@ fn non_empty_env(name: &str) -> Option<String> {
 }
 
 impl ForgejoPushConfig {
-    /// Loads provisioning config from environment variables.
-    pub fn from_env() -> Result<Self, ForgejoPushError> {
+    /// Loads Forgejo config from environment variables without requiring admin credentials
+    /// (used for public read-only endpoints such as `list_issues`).
+    pub fn from_env_optional_admin() -> Result<Self, ForgejoPushError> {
         let raw_url = non_empty_env("THEORYCRAFT_FORGEJO_URL")
             .or_else(|| non_empty_env("FORGEJO_BASE_URL"))
             .unwrap_or_else(|| DEFAULT_FORGEJO_URL.to_string());
@@ -177,14 +181,6 @@ impl ForgejoPushConfig {
             (Some(u), Some(p)) => Some((u, p)),
             _ => None,
         };
-
-        if admin_token.is_none() && admin_basic.is_none() {
-            return Err(ForgejoPushError::NotConfigured(
-                "Forgejo push token provisioning is not configured (set THEORYCRAFT_FORGEJO_ADMIN_TOKEN \
-                 or THEORYCRAFT_FORGEJO_ADMIN_USER + THEORYCRAFT_FORGEJO_ADMIN_PASSWORD)"
-                    .into(),
-            ));
-        }
 
         let org = non_empty_env("THEORYCRAFT_FORGEJO_ORG")
             .map(|s| s.trim_matches('/').to_string())
@@ -211,11 +207,33 @@ impl ForgejoPushConfig {
         })
     }
 
+    /// Loads provisioning config from environment variables (requires admin credentials).
+    pub fn from_env() -> Result<Self, ForgejoPushError> {
+        let cfg = Self::from_env_optional_admin()?;
+        if cfg.admin_token.is_none() && cfg.admin_basic.is_none() {
+            return Err(ForgejoPushError::NotConfigured(
+                "Forgejo push token provisioning is not configured (set THEORYCRAFT_FORGEJO_ADMIN_TOKEN \
+                 or THEORYCRAFT_FORGEJO_ADMIN_USER + THEORYCRAFT_FORGEJO_ADMIN_PASSWORD)"
+                    .into(),
+            ));
+        }
+        Ok(cfg)
+    }
+
     pub fn host(&self) -> String {
         let rest = self.base_url.split_once("://").map_or(self.base_url.as_str(), |(_, r)| r);
         let authority = rest.split('/').next().unwrap_or("");
         authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase()
     }
+}
+
+/// Resolves the Forgejo issues repository `(owner, repo)` from `THEORYCRAFT_FORGEJO_ISSUES_REPO`
+/// (defaulting to `DEFAULT_FORGEJO_ISSUES_REPO`, `"theorycraft/theorycraft"`).
+pub fn issues_repo_from_env(default_org: &str) -> Result<(String, String), ForgejoPushError> {
+    let raw = non_empty_env("THEORYCRAFT_FORGEJO_ISSUES_REPO")
+        .unwrap_or_else(|| DEFAULT_FORGEJO_ISSUES_REPO.to_string());
+    let (owner, repo, _) = parse_upstream_repo(Some(&raw), default_org, "theorycraft")?;
+    Ok((owner, repo))
 }
 
 fn normalize_base_url(raw: &str) -> String {
@@ -554,6 +572,204 @@ struct ForgejoChangedFile {
 struct ForgejoApiErrorBody {
     #[serde(default)]
     message: String,
+}
+
+/// Input for `list_issues` / `GET /api/v1/issues`.
+#[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
+pub struct ListIssuesReq {
+    /// Optional search query to filter issues (useful for duplicate checks before filing).
+    #[serde(default)]
+    pub q: Option<String>,
+    /// Issue state filter: `"open"` (default), `"closed"`, or `"all"`.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Maximum number of issues to return (default 20, clamped to 1..=50).
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// Summary of one Forgejo issue returned by `list_issues`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct IssueSummary {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    pub url: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Output of `list_issues` / `GET /api/v1/issues`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListIssuesResp {
+    pub repo: String,
+    pub count: usize,
+    pub issues: Vec<IssueSummary>,
+}
+
+/// Input for `report_issue` / `POST /api/v1/issues`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct ReportIssueReq {
+    /// Concise issue title (required, non-empty).
+    pub title: String,
+    /// Issue description and reproduction details (required, non-empty; never include tokens or secrets).
+    pub body: String,
+    /// Optional MCP tool name or REST route related to this issue (e.g. `"record_run"` or `"POST /api/v1/runs"`).
+    #[serde(default)]
+    pub tool_or_route: Option<String>,
+    /// Optional server `request_id` associated with a failure.
+    #[serde(default)]
+    pub request_id: Option<String>,
+    /// Optional label names (e.g. `["bug"]` or `["enhancement"]`).
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+}
+
+/// Output of `report_issue` / `POST /api/v1/issues`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ReportIssueResp {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub author: String,
+    pub url: String,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+struct ForgejoLabel {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ForgejoIssue {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    user: ForgejoPrUser,
+    #[serde(default)]
+    labels: Vec<ForgejoLabel>,
+    #[serde(default)]
+    created_at: String,
+    #[serde(default)]
+    updated_at: String,
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '=' | '+' | '/')
+}
+
+fn looks_like_jwt(tok: &str) -> bool {
+    let mut parts = tok.split('.');
+    let (Some(h), Some(p), Some(s), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    h.starts_with("eyJ") && h.len() >= 10 && p.len() >= 10 && s.len() >= 10
+}
+
+/// Redacts accidentally pasted bearer tokens, API keys (`emcp_pat_*`, `ghp_*`, `gho_*`, `glpat-*`),
+/// Forgejo `Authorization: token ...` headers, and JWTs from issue text before filing.
+pub fn redact_secrets(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.char_indices().peekable();
+    let bytes = input.as_bytes();
+    let len = input.len();
+    let mut i = 0;
+
+    while i < len {
+        let rest = &input[i..];
+
+        // Redact "Bearer <token>" (case-insensitive)
+        if rest.len() > 7 && rest[..7].eq_ignore_ascii_case("bearer ") {
+            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if prev_ok {
+                let after = &rest[7..];
+                let ws_len: usize = after.chars().take_while(|c| *c == ' ' || *c == '\t').map(char::len_utf8).sum();
+                let tok_slice = &after[ws_len..];
+                let tok_len: usize = tok_slice.chars().take_while(|c| is_token_char(*c)).map(char::len_utf8).sum();
+                if tok_len >= 6 {
+                    out.push_str(&rest[..7 + ws_len]);
+                    out.push_str("<redacted>");
+                    i += 7 + ws_len + tok_len;
+                    continue;
+                }
+            }
+        }
+
+        // Redact "Authorization: token <token>" or "token <hex/pat>"
+        if rest.len() > 6 && rest[..6].eq_ignore_ascii_case("token ") {
+            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if prev_ok {
+                let after = &rest[6..];
+                let tok_len: usize = after.chars().take_while(|c| is_token_char(*c)).map(char::len_utf8).sum();
+                let tok = &after[..tok_len];
+                // Only redact when it looks like a real secret token (>= 16 chars, no spaces)
+                if tok_len >= 16 && (tok.starts_with("emcp_pat_") || tok.chars().all(|c| c.is_ascii_hexdigit()) || tok.len() >= 24) {
+                    out.push_str(&rest[..6]);
+                    out.push_str("<redacted>");
+                    i += 6 + tok_len;
+                    continue;
+                }
+            }
+        }
+
+        // Redact known token prefixes (`emcp_pat_`, `ghp_`, `gho_`, `glpat-`) and JWTs (`eyJ...`)
+        let prev_ok = i == 0 || !is_token_char(input[..i].chars().next_back().unwrap_or(' '));
+        if prev_ok {
+            let tok_len: usize = rest.chars().take_while(|c| is_token_char(*c)).map(char::len_utf8).sum();
+            let tok = &rest[..tok_len];
+            let is_known_prefix = (tok.starts_with("emcp_pat_") && tok.len() > "emcp_pat_".len())
+                || (tok.starts_with("ghp_") && tok.len() >= 16)
+                || (tok.starts_with("gho_") && tok.len() >= 16)
+                || (tok.starts_with("glpat-") && tok.len() >= 16);
+            if is_known_prefix || looks_like_jwt(tok) {
+                out.push_str("<redacted>");
+                i += tok_len;
+                continue;
+            }
+        }
+
+        // Advance one UTF-8 char
+        if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let _ = &mut chars;
+    out
+}
+
+/// Formats an issue body with a clean diagnostics footer, redacting any accidentally included secrets.
+pub fn format_issue_body(
+    body: &str,
+    caller_username: &str,
+    tool_or_route: Option<&str>,
+    request_id: Option<&str>,
+) -> String {
+    let clean_body = redact_secrets(body.trim());
+    let mut formatted = format!("{clean_body}\n\n---\n### Diagnostics\n- Reported via Theorycraft\n- Caller: `{caller_username}`\n");
+    if let Some(tr) = tool_or_route.map(str::trim).filter(|s| !s.is_empty()) {
+        let clean_tr = redact_secrets(tr);
+        formatted.push_str(&format!("- Tool/Route: `{clean_tr}`\n"));
+    }
+    if let Some(rid) = request_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let clean_rid = redact_secrets(rid);
+        formatted.push_str(&format!("- Request ID: `{clean_rid}`\n"));
+    }
+    formatted
 }
 
 pub struct ForgejoPushProvisioner {
@@ -1190,6 +1406,208 @@ impl ForgejoPushProvisioner {
             s => Err(ForgejoPushError::Upstream(format!("Forgejo merge PR answered HTTP {s}"))),
         }
     }
+
+    /// Lists issues on `{owner}/{repo}` via Forgejo `GET /api/v1/repos/{owner}/{repo}/issues`.
+    /// Works as a public read when admin credentials are absent, or with admin auth when configured.
+    pub async fn list_issues(
+        &self,
+        owner: &str,
+        repo: &str,
+        req: &ListIssuesReq,
+    ) -> Result<ListIssuesResp, ForgejoPushError> {
+        let (owner, repo) = validate_repo_owner_name(owner, repo)?;
+        let state = req.state.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("open");
+        if !matches!(state, "open" | "closed" | "all") {
+            return Err(ForgejoPushError::InvalidInput(format!(
+                "invalid issue state {state:?}: expected one of \"open\", \"closed\", \"all\""
+            )));
+        }
+        let limit = req.limit.unwrap_or(DEFAULT_ISSUES_LIMIT).clamp(1, MAX_ISSUES_LIMIT);
+        let q = req.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+        let owner_enc = encode_project_path(&owner);
+        let repo_enc = encode_project_path(&repo);
+        let mut url = format!(
+            "{}/api/v1/repos/{owner_enc}/{repo_enc}/issues?type=issues&state={state}&limit={limit}",
+            self.cfg.base_url
+        );
+        if let Some(q_val) = q {
+            url.push_str("&q=");
+            url.push_str(&encode_project_path(q_val));
+        }
+
+        let resp = self
+            .apply_admin_auth(self.client.get(url))
+            .send()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list issues failed: {}", e.without_url())))?;
+        let status = resp.status().as_u16();
+        let repo_full = format!("{owner}/{repo}");
+        if status == 404 {
+            return Err(ForgejoPushError::NotFound(format!("issues repository {repo_full} was not found")));
+        }
+        if status != 200 {
+            return Err(ForgejoPushError::Upstream(format!(
+                "Forgejo list issues for {repo_full} answered HTTP {status}"
+            )));
+        }
+        let raw_issues: Vec<ForgejoIssue> = resp
+            .json()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list issues decode failed: {e}")))?;
+
+        let issues: Vec<IssueSummary> = raw_issues
+            .into_iter()
+            .map(|iss| {
+                let url = if iss.html_url.trim().is_empty() {
+                    format!("{}/{}/issues/{}", self.cfg.base_url, repo_full, iss.number)
+                } else {
+                    iss.html_url
+                };
+                IssueSummary {
+                    number: iss.number,
+                    title: iss.title,
+                    state: iss.state,
+                    author: iss.user.login,
+                    labels: iss.labels.into_iter().map(|l| l.name).filter(|n| !n.is_empty()).collect(),
+                    url,
+                    created_at: iss.created_at,
+                    updated_at: iss.updated_at,
+                }
+            })
+            .collect();
+
+        Ok(ListIssuesResp {
+            repo: repo_full,
+            count: issues.len(),
+            issues,
+        })
+    }
+
+    async fn resolve_label_ids(&self, owner_enc: &str, repo_enc: &str, wanted: &[String]) -> Vec<i64> {
+        let wanted_clean: Vec<String> = wanted
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if wanted_clean.is_empty() {
+            return Vec::new();
+        }
+        let url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/labels", self.cfg.base_url);
+        let Ok(resp) = self.apply_admin_auth(self.client.get(url)).send().await else {
+            return Vec::new();
+        };
+        if resp.status().as_u16() != 200 {
+            return Vec::new();
+        }
+        let Ok(repo_labels) = resp.json::<Vec<ForgejoLabel>>().await else {
+            return Vec::new();
+        };
+        repo_labels
+            .into_iter()
+            .filter(|l| l.id > 0 && wanted_clean.iter().any(|w| w == &l.name.to_ascii_lowercase()))
+            .map(|l| l.id)
+            .collect()
+    }
+
+    /// Files an issue on `{owner}/{repo}` via Forgejo `POST /api/v1/repos/{owner}/{repo}/issues`
+    /// using `Sudo: <caller_username>` so the issue is authored under the caller's own Forgejo identity.
+    /// Emits a single `tracing::info!` audit line (`user`, `repo`, `issue_number`), never logging secrets.
+    pub async fn report_issue(
+        &self,
+        caller_username: &str,
+        owner: &str,
+        repo: &str,
+        req: &ReportIssueReq,
+    ) -> Result<ReportIssueResp, ForgejoPushError> {
+        let (owner, repo) = validate_repo_owner_name(owner, repo)?;
+        let title = redact_secrets(req.title.trim());
+        let raw_body = req.body.trim();
+        if title.is_empty() {
+            return Err(ForgejoPushError::InvalidInput("issue title must not be empty".into()));
+        }
+        if raw_body.is_empty() {
+            return Err(ForgejoPushError::InvalidInput("issue body must not be empty".into()));
+        }
+
+        let formatted_body = format_issue_body(
+            raw_body,
+            caller_username,
+            req.tool_or_route.as_deref(),
+            req.request_id.as_deref(),
+        );
+
+        let owner_enc = encode_project_path(&owner);
+        let repo_enc = encode_project_path(&repo);
+        let label_ids = match req.labels.as_deref() {
+            Some(labels) if !labels.is_empty() => self.resolve_label_ids(&owner_enc, &repo_enc, labels).await,
+            _ => Vec::new(),
+        };
+
+        let mut payload = serde_json::json!({
+            "title": title,
+            "body": formatted_body,
+        });
+        if !label_ids.is_empty() {
+            payload["labels"] = serde_json::json!(label_ids);
+        }
+
+        let url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/issues", self.cfg.base_url);
+        let resp = self
+            .apply_sudo_auth(self.client.post(url).json(&payload), caller_username)
+            .send()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create issue failed: {}", e.without_url())))?;
+        let status = resp.status().as_u16();
+        let repo_full = format!("{owner}/{repo}");
+        if status == 404 {
+            return Err(ForgejoPushError::NotFound(format!("issues repository {repo_full} was not found")));
+        }
+        if status != 200 && status != 201 {
+            let msg = resp
+                .json::<ForgejoApiErrorBody>()
+                .await
+                .ok()
+                .map(|b| b.message)
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| format!("Forgejo create issue answered HTTP {status}"));
+            return Err(ForgejoPushError::Upstream(msg));
+        }
+
+        let created: ForgejoIssue = resp
+            .json()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create issue decode failed: {e}")))?;
+
+        let issue_url = if created.html_url.trim().is_empty() {
+            format!("{}/{}/issues/{}", self.cfg.base_url, repo_full, created.number)
+        } else {
+            created.html_url
+        };
+        let author = if created.user.login.trim().is_empty() {
+            caller_username.to_string()
+        } else {
+            created.user.login
+        };
+
+        // Single audit log line — NEVER logs secrets or tokens.
+        tracing::info!(
+            user = %caller_username,
+            repo = %repo_full,
+            issue_number = created.number,
+            "filed forgejo issue"
+        );
+
+        Ok(ReportIssueResp {
+            repo: repo_full,
+            number: created.number,
+            title: created.title,
+            state: created.state,
+            author,
+            url: issue_url,
+            created_at: created.created_at,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1278,5 +1696,31 @@ mod tests {
             parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/a/b/c", "git.theorycraft.gigamind.io"),
             None
         );
+    }
+
+    #[test]
+    fn redacts_tokens_and_formats_issue_diagnostics() {
+        let fake_jwt = ["eyJ0ZXN0aGVhZGVy", "eyJ0ZXN0cGF5bG9hZA", "dGVzdHNpZ25hdHVyZQ"].join(".");
+        let raw = format!(
+            "Failed with Authorization: Bearer {fake_jwt} and key emcp_pat_secret_1234567890 and token deadbeef0123456789abcdef"
+        );
+        let redacted = redact_secrets(&raw);
+        assert!(!redacted.contains("eyJ0ZXN0aGVhZGVy"), "jwt leaked: {redacted}");
+        assert!(!redacted.contains("emcp_pat_secret_1234567890"), "pat leaked: {redacted}");
+        assert!(!redacted.contains("deadbeef0123456789abcdef"), "hex token leaked: {redacted}");
+        assert!(redacted.contains("Bearer <redacted>"), "expected Bearer redaction: {redacted}");
+        assert!(redacted.contains("<redacted>"), "expected redaction markers: {redacted}");
+
+        let body = format_issue_body(
+            "Steps to reproduce with emcp_pat_abc123456",
+            "alice",
+            Some("POST /api/v1/runs"),
+            Some("req-42"),
+        );
+        assert!(!body.contains("emcp_pat_abc123456"));
+        assert!(body.contains("Reported via Theorycraft"));
+        assert!(body.contains("Caller: `alice`"));
+        assert!(body.contains("Tool/Route: `POST /api/v1/runs`"));
+        assert!(body.contains("Request ID: `req-42`"));
     }
 }

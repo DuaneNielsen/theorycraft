@@ -85,8 +85,15 @@ async fn tools_list_names_and_schemas() {
         "list_notable_results",
         "contributor_leaderboard",
     ]);
-    // per-user Forgejo push token provisioning & owner-gated PR review/merge
-    want.extend(["forgejo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request"]);
+    // per-user Forgejo push token provisioning, owner-gated PR review/merge & Forgejo issue reporting
+    want.extend([
+        "forgejo_push_token",
+        "list_repo_pull_requests",
+        "get_pull_request",
+        "merge_pull_request",
+        "list_issues",
+        "report_issue",
+    ]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {
@@ -99,7 +106,7 @@ async fn tools_list_names_and_schemas() {
     // submitting-runs is the standard for citing a run's code
     assert_eq!(
         skill["inputSchema"]["properties"]["name"]["enum"],
-        json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate"])
+        json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate", "issue"])
     );
 }
 
@@ -109,12 +116,13 @@ async fn resources_list_and_read_skills() {
     let l = env.rpc("resources/list", json!({})).await;
     let res = l["result"]["resources"].as_array().unwrap();
     let uris: Vec<&str> = res.iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris[..7], [
+    assert_eq!(uris[..8], [
         "skill://benchmark-calibration/SKILL.md",
         "skill://build-scorer/SKILL.md",
         "skill://collaborate/SKILL.md",
         "skill://configure-benchmark/SKILL.md",
         "skill://integrate-runner/SKILL.md",
+        "skill://issue/SKILL.md",
         "skill://question/SKILL.md",
         "skill://submitting-runs/SKILL.md",
     ]);
@@ -149,12 +157,13 @@ async fn resources_openapi_catalog() {
                 "skill://collaborate/SKILL.md",
                 "skill://configure-benchmark/SKILL.md",
                 "skill://integrate-runner/SKILL.md",
+                "skill://issue/SKILL.md",
                 "skill://question/SKILL.md",
                 "skill://submitting-runs/SKILL.md",
                 "emcp://openapi"
             ]
         );
-        assert_eq!(res[7]["mimeType"], "application/json");
+        assert_eq!(res[8]["mimeType"], "application/json");
 
         // the openapi catalog lists every REST endpoint
         let r = env.rpc("resources/read", json!({"uri": "emcp://openapi"})).await;
