@@ -292,7 +292,7 @@ async fn the_submitting_runs_skill_is_served() {
     let (_, r) = mcp_call(&s, "get_skill", json!({"name": "submitting-runs"}), None).await;
     assert_eq!(r["uri"], "skill://submitting-runs/SKILL.md", "{r}");
     let body = r["body"].as_str().unwrap();
-    for needle in ["Your code can be anywhere", "DuaneNielsen/theorycraft-experiments", "theories/<id>", "a repo of its own", "Push first, then cite",
+    for needle in ["Your code can be anywhere", "<owner>/theorycraft-experiments", "theories/<id>", "a repo of its own", "Push first, then cite",
         "full 40-character sha", "code_host_unsupported", "code_host_not_allowed", "code_not_found", "FIELD_REQUIRED", "details.how_to"] {
         assert!(body.contains(needle), "skill lacks {needle}");
     }

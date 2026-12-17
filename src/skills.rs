@@ -161,7 +161,8 @@ mod tests {
     fn submitting_runs_states_the_standard_and_every_code_refusal() {
         let (_, s) = get_skill_body("submitting-runs").expect("shipped");
         for needle in ["record_run (POST /api/v1/runs", "submit_run (POST /api/v1/runs/submit)", "a runner token included",
-            "Your code can be anywhere", "DuaneNielsen/theorycraft-experiments", "theories/<id>", "a repo of its own", "plus path if",
+            "Your code can be anywhere", "<owner>/theorycraft-experiments", "theories/<id>", "a repo of its own", "plus path if",
+            "https://git.theorycraft.gigamind.io/<owner>/<repo>", "theory-yield-q4",
             "Push first, then cite", "full 40-character sha",
             "FIELD_REQUIRED", "code_not_found", "code_host_unsupported", "code_host_not_allowed", "details.how_to", "app.run_code_hosts"] {
             assert!(s.contains(needle), "submitting-runs skill lacks: {needle}");
@@ -173,5 +174,26 @@ mod tests {
         }
         let runner = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/runner-tokens.md")).unwrap();
         assert!(runner.contains("(submitting-runs.md)"), "docs/runner-tokens.md links the standard");
+    }
+
+    #[test]
+    fn skills_use_role_words_and_surface_whoami_ownership() {
+        for name in SKILL_NAMES {
+            let (_, body) = get_skill_body(name).expect("shipped skill");
+            assert!(!body.contains("Duane"), "skill {name} must not hardcode a person name");
+            assert!(!body.contains("forge:8929"), "skill {name} must not cite stale forge:8929");
+            assert!(!body.contains("frontier-spec-ab"), "skill {name} must not cite private benchmark frontier-spec-ab");
+        }
+        for name in ["question", "configure-benchmark"] {
+            let (_, body) = get_skill_body(name).expect("shipped skill");
+            for needle in [
+                "You act as the signed-in principal",
+                "inspect `multi_user` and `owns` first",
+                "Ask the principal first",
+                "Runner tokens are additive-only and are a separate case from your signed-in session; do not borrow one.",
+            ] {
+                assert!(body.contains(needle), "skill {name} lacks: {needle}");
+            }
+        }
     }
 }

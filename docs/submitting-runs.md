@@ -39,9 +39,9 @@ Every code reference has one shape, `code_ref {repo, commit, path?, host?}`, on 
 
    | layout | repo | path |
    |---|---|---|
-   | one monorepo | `DuaneNielsen/theorycraft-experiments` | `theories/<id>` |
-   | (same repo) | `DuaneNielsen/theorycraft-experiments` | `benchmarks/<id>`, `scorers/<file>` |
-   | a repo of its own | e.g. `kim/th-201`, `acme/bench-frontier-spec-ab` | none (the root) |
+   | one monorepo | `<owner>/theorycraft-experiments` | `theories/<id>` |
+   | (same repo) | `<owner>/theorycraft-experiments` | `benchmarks/<id>`, `scorers/<file>` |
+   | a repo of its own | e.g. `kim/th-201`, `acme/bench-theory-yield-q4` | none (the root) |
 
    - Give **repo + commit, plus path if the code is not at the repo root.** The path is a folder or a file, relative to
      the repo root (`theories/TH-201`, `scorers/jeffreys_net_bits.py`); a leading `./` or slash is dropped.
@@ -51,9 +51,9 @@ Every code reference has one shape, `code_ref {repo, commit, path?, host?}`, on 
      either.
    - A reproducer running seven theories keeps them in one monorepo, a path each; a theory's designer may keep a repo
      of their own for it. The ledger treats both the same.
-4. **Hosts.** `owner/name` is GitHub. A configured code host (a self-hosted GitLab, [code-hosts.md](code-hosts.md)) is
-   named by URL (`git@forge:group/name`, `http://forge:8929/group/name`) or by `code_ref.host` (`"forge"`) with a bare
-   `group/name`. Any other host is refused.
+4. **Hosts.** `owner/name` is GitHub. A configured code host (such as Forgejo or a self-hosted GitLab, [code-hosts.md](code-hosts.md)) is
+   named by URL (`https://git.theorycraft.gigamind.io/<owner>/<repo>`) or by `code_ref.host` (e.g. `"forgejo"`) with a bare
+   `<owner>/<repo>`. Any other host is refused.
 
 ## Examples
 
@@ -61,9 +61,9 @@ The runner path (`record_run`, then outcomes, then `complete_run`; [runner-token
 monorepo:
 
 ```json
-{"benchmark_id": "frontier-spec-ab", "arm": "TH-201", "theory_id": "TH-201", "model": "gemini-4-hydrogen-medium",
+{"benchmark_id": "theory-yield-q4", "arm": "TH-201", "theory_id": "TH-201", "model": "gemini-4-hydrogen-medium",
  "status": "running", "tags": {"question": "Q4"},
- "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<full 40-character sha>",
+ "code_ref": {"repo": "<owner>/theorycraft-experiments", "commit": "<full 40-character sha>",
               "path": "theories/TH-201"},
  "outcomes": []}
 ```
@@ -73,19 +73,19 @@ The same run with the theory in a repo of its own: `"code_ref": {"repo": "kim/th
 A benchmark (`create_benchmark`) and a scorer plugin (`register_scorer`) cite theirs the same way:
 
 ```json
-{"benchmark_id": "frontier-spec-ab", "...": "...",
- "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<sha>", "path": "benchmarks/frontier-spec-ab"}}
+{"benchmark_id": "theory-yield-q4", "...": "...",
+ "code_ref": {"repo": "<owner>/theorycraft-experiments", "commit": "<sha>", "path": "benchmarks/theory-yield-q4"}}
 {"scorer_id": "hidden_s_test", "unit": "bits",
- "code_ref": {"repo": "DuaneNielsen/theorycraft-experiments", "commit": "<sha>", "path": "scorers/hidden_s_test.mjs"}}
+ "code_ref": {"repo": "<owner>/theorycraft-experiments", "commit": "<sha>", "path": "scorers/hidden_s_test.mjs"}}
 ```
 
 The research `LedgerClient` (`emcp_ledger_client.py`); `code_ref(repo, commit, path=None, host=None)` builds the dict:
 
 ```python
 from emcp_ledger_client import code_ref
-ledger.start_run(benchmark_id="frontier-spec-ab", arm="TH-201", theory_id="TH-201", model="gemini-4-hydrogen-medium",
+ledger.start_run(benchmark_id="theory-yield-q4", arm="TH-201", theory_id="TH-201", model="gemini-4-hydrogen-medium",
                  question="Q4",
-                 code_ref=code_ref("DuaneNielsen/theorycraft-experiments", sha, path="theories/TH-201"))
+                 code_ref=code_ref("<owner>/theorycraft-experiments", sha, path="theories/TH-201"))
 ```
 
 With a token (a signed-in ledger) the client refuses to start a run without `code_ref` before it sends anything.
@@ -127,7 +127,7 @@ app:
 - Unset (the default): GitHub plus every code host in `app.code_hosts`, so runs whose code is on a self-hosted GitLab keep
   working.
 - `[github]`: a run citing the GitLab is refused with `code_host_not_allowed`. Benchmarks and scorers are not narrowed.
-- Entries are `github` and configured hosts by any of their names (`forge`, `forge:8929`).
+- Entries are `github` and configured hosts by any of their names (e.g. `forgejo`, `git.theorycraft.gigamind.io`).
 - A configured GitLab whose token variable is unset stays a supported host, its repos recorded unchecked
   ([code-hosts.md](code-hosts.md)).
 
