@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 15] = [
+pub static MIGRATIONS: [Migration; 16] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -66,7 +66,43 @@ pub static MIGRATIONS: [Migration; 15] = [
     Migration::new(13, "experiment_planner_tables", experiment_planner_tables),
     Migration::new(14, "collaboration_tables", collaboration_tables),
     Migration::new(15, "user_identity_links", user_identity_links),
+    Migration::new(16, "web_auth_tables", web_auth_tables),
 ];
+
+/// Migration 16: server-side BFF browser auth state (`web_auth_states`) and session store (`web_sessions`).
+/// Portable SQLite + PostgreSQL DDL.
+fn web_auth_tables(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS web_auth_states (
+            state TEXT PRIMARY KEY,
+            pkce_verifier TEXT NOT NULL,
+            return_to TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS web_sessions (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            oidc_sub TEXT,
+            email TEXT,
+            email_verified INTEGER,
+            display_name TEXT,
+            access_token TEXT,
+            refresh_token TEXT,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_web_sessions_expires_at ON web_sessions(expires_at)",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 15: persists OAuth JWT identity links (`oidc_sub`, `email`, `email_verified`) on `users`
 /// so API-token callers (`emcp_pat_*`, which carry only `user_id` and no JWT claims) inherit their
@@ -982,6 +1018,61 @@ pub struct UserIdentityRecord {
     pub email_verified: bool,
 }
 
+/// Short-lived OAuth PKCE state row (single-use, deleted on callback).
+#[derive(Clone)]
+pub struct WebAuthStateRecord {
+    pub state: String,
+    pub pkce_verifier: String,
+    pub return_to: String,
+    pub expires_at: String,
+}
+
+impl std::fmt::Debug for WebAuthStateRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebAuthStateRecord")
+            .field("state", &"<redacted>")
+            .field("pkce_verifier", &"<redacted>")
+            .field("return_to", &self.return_to)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// Server-side BFF browser session row (`web_sessions`).
+/// Tokens and session IDs are redacted in `Debug` so they are never logged.
+#[derive(Clone)]
+pub struct WebSessionRecord {
+    pub session_id: String,
+    pub user_id: String,
+    pub oidc_sub: Option<String>,
+    pub email: Option<String>,
+    pub email_verified: Option<bool>,
+    pub display_name: Option<String>,
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub expires_at: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl std::fmt::Debug for WebSessionRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebSessionRecord")
+            .field("session_id", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .field("oidc_sub", &self.oidc_sub)
+            .field("email", &self.email)
+            .field("email_verified", &self.email_verified)
+            .field("display_name", &self.display_name)
+            .field("access_token", &self.access_token.as_ref().map(|_| "<redacted>"))
+            .field("refresh_token", &self.refresh_token.as_ref().map(|_| "<redacted>"))
+            .field("expires_at", &self.expires_at)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 pub struct LedgerDb {
     db: Db,
     backend: &'static str,
@@ -1251,6 +1342,127 @@ impl LedgerDb {
                 })
             },
         )
+    }
+
+    // ---- BFF browser auth state & sessions ----
+
+    /// Stores a short-lived PKCE auth state and opportunistically prunes expired rows.
+    pub fn insert_web_auth_state(&self, rec: &WebAuthStateRecord, now_iso: &str) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute("DELETE FROM web_auth_states WHERE expires_at <= ?", args![now_iso])?;
+            tx.execute(
+                "INSERT INTO web_auth_states (state, pkce_verifier, return_to, expires_at) VALUES (?, ?, ?, ?)",
+                args![&rec.state, &rec.pkce_verifier, &rec.return_to, &rec.expires_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Atomically consumes a single-use PKCE auth state. Returns `None` if absent, already consumed, or expired.
+    pub fn consume_web_auth_state(&self, state: &str, now_iso: &str) -> LedgerResult<Option<WebAuthStateRecord>> {
+        self.tx(|tx| {
+            let row = tx.query_optional(
+                "SELECT state, pkce_verifier, return_to, expires_at FROM web_auth_states WHERE state = ?",
+                args![state],
+            )?;
+            if row.is_none() {
+                return Ok(None);
+            }
+            tx.execute("DELETE FROM web_auth_states WHERE state = ?", args![state])?;
+            let r = row.unwrap();
+            let rec = WebAuthStateRecord {
+                state: r.get(0)?,
+                pkce_verifier: r.get(1)?,
+                return_to: r.get(2)?,
+                expires_at: r.get(3)?,
+            };
+            if rec.expires_at.as_str() <= now_iso {
+                return Ok(None);
+            }
+            Ok(Some(rec))
+        })
+    }
+
+    /// Inserts a new server-side browser session and opportunistically prunes expired sessions.
+    pub fn insert_web_session(&self, rec: &WebSessionRecord, now_iso: &str) -> LedgerResult<()> {
+        let verified = rec.email_verified.map(|b| if b { 1i64 } else { 0i64 });
+        self.tx(|tx| {
+            tx.execute("DELETE FROM web_sessions WHERE expires_at <= ?", args![now_iso])?;
+            tx.execute(
+                "INSERT INTO web_sessions (
+                    session_id, user_id, oidc_sub, email, email_verified, display_name,
+                    access_token, refresh_token, expires_at, created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                args![
+                    &rec.session_id,
+                    &rec.user_id,
+                    rec.oidc_sub.as_deref(),
+                    rec.email.as_deref(),
+                    verified,
+                    rec.display_name.as_deref(),
+                    rec.access_token.as_deref(),
+                    rec.refresh_token.as_deref(),
+                    &rec.expires_at,
+                    &rec.created_at,
+                    &rec.updated_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Looks up a server-side browser session by its opaque `session_id`.
+    pub fn get_web_session(&self, session_id: &str) -> LedgerResult<Option<WebSessionRecord>> {
+        self.one(
+            "SELECT session_id, user_id, oidc_sub, email, email_verified, display_name,
+                    access_token, refresh_token, expires_at, created_at, updated_at
+             FROM web_sessions WHERE session_id = ?",
+            args![session_id],
+            |r| {
+                let verified: Option<i64> = r.get(4)?;
+                Ok(WebSessionRecord {
+                    session_id: r.get(0)?,
+                    user_id: r.get(1)?,
+                    oidc_sub: r.get(2)?,
+                    email: r.get(3)?,
+                    email_verified: verified.map(|v| v == 1),
+                    display_name: r.get(5)?,
+                    access_token: r.get(6)?,
+                    refresh_token: r.get(7)?,
+                    expires_at: r.get(8)?,
+                    created_at: r.get(9)?,
+                    updated_at: r.get(10)?,
+                })
+            },
+        )
+    }
+
+    /// Updates tokens and expiry on an existing browser session after a server-side refresh.
+    pub fn update_web_session_tokens(
+        &self,
+        session_id: &str,
+        access_token: Option<&str>,
+        refresh_token: Option<&str>,
+        expires_at: &str,
+        updated_at: &str,
+    ) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute(
+                "UPDATE web_sessions
+                 SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ?, updated_at = ?
+                 WHERE session_id = ?",
+                args![access_token, refresh_token, expires_at, updated_at, session_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Deletes a browser session row (logout / expiry cleanup). Returns true if a row existed.
+    pub fn delete_web_session(&self, session_id: &str) -> LedgerResult<bool> {
+        self.tx(|tx| {
+            let n = tx.execute("DELETE FROM web_sessions WHERE session_id = ?", args![session_id])?;
+            Ok(n > 0)
+        })
     }
 
     /// The owner of a benchmark: None when there is no such benchmark, Some(None) for one with no owner on record.
@@ -3180,7 +3392,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
