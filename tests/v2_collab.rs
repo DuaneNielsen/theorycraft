@@ -19,9 +19,12 @@ use serde_json::{Value, json};
 mod backend;
 #[path = "support/code_mock.rs"]
 mod code_mock;
+#[path = "support/forgejo_mock.rs"]
+mod forgejo_mock;
 #[path = "support/issuer.rs"]
 mod issuer;
 use code_mock::CodeMock;
+use forgejo_mock::ForgejoMock;
 use issuer::{Issuer, RESOURCE};
 
 fn root() -> PathBuf {
@@ -235,6 +238,10 @@ async fn collab_discovery_and_paper_dump_hybrid_and_genealogy() {
     assert_eq!(repo0["question_id"], "Q-SPEC");
     assert_eq!(repo0["paper_count"], 0);
     assert!(repo0["branches"].as_array().unwrap().contains(&json!("main")));
+    // Graceful fallback when Forgejo is unconfigured: empty forks & fork_files
+    assert_eq!(repo0["forks"], json!([]));
+    assert_eq!(repo0["fork_files"], json!([]));
+    assert_eq!(repo0["fork_papers_count"], 0);
 
     let seed_papers = mcp_call(
         &s,
@@ -564,4 +571,180 @@ async fn collab_notable_result_sse_certification_and_contributor_leaderboard() {
     assert!(ana_row["winning_theories_owned"].as_u64().unwrap() >= 1);
     assert!(ana_row["certified_wins"].as_u64().unwrap() >= 1);
     assert!(duane_row["reproductions_contributed"].as_u64().unwrap() >= 1);
+}
+
+#[tokio::test]
+async fn fork_aware_question_repo_and_paper_search() {
+    backend::select_testkit_backend();
+    let mock = ForgejoMock::start(None, true).await;
+
+    // Seed mock Forgejo with main repo questions/Q-FORK + 2 forks (alice with new papers, bob identical)
+    let seed_json = serde_json::to_string_pretty(&json!([
+        {
+            "paper_id": "arxiv:2405.01102",
+            "title": "Exhaustive Typed Invariants for Spec-Driven Code Generation",
+            "summary": "Evaluates typed invariant specifications on coding benchmarks."
+        }
+    ]))
+    .unwrap();
+    let alice_paper_json = serde_json::to_string_pretty(&json!([
+        {
+            "paper_id": "arxiv:2601.77777",
+            "title": "Adaptive Spec Pruning for Coding Agents",
+            "summary": "Prunes redundant specification clauses using causal ablation feedback.",
+            "methods": "Iterative clause pruning over benchmark specs.",
+            "cites": ["arxiv:2405.01102"]
+        }
+    ]))
+    .unwrap();
+    let alice_md = "# Causal Spec Notes\n\nUnmerged fork observations on spec pruning variance.\n";
+
+    mock.set_repo_tree(
+        "questions",
+        "Q-FORK",
+        "main-commit-aaa",
+        vec![("papers/index-seed.json", "blob-seed-same", &seed_json)],
+    );
+    mock.add_fork("questions", "Q-FORK", "alice", "Q-FORK", "main", "2026-12-17T14:00:00Z");
+    mock.set_repo_tree(
+        "alice",
+        "Q-FORK",
+        "alice-commit-bbb",
+        vec![
+            ("papers/index-seed.json", "blob-seed-same", &seed_json),
+            ("papers/alice-pruning.json", "blob-alice-1", &alice_paper_json),
+            ("papers/pruning-notes.md", "blob-alice-2", alice_md),
+        ],
+    );
+    mock.add_fork("questions", "Q-FORK", "bob", "Q-FORK", "main", "2026-12-16T09:00:00Z");
+    mock.set_repo_tree(
+        "bob",
+        "Q-FORK",
+        "main-commit-aaa",
+        vec![("papers/index-seed.json", "blob-seed-same", &seed_json)],
+    );
+
+    // Safe: each nextest test runs in its own isolated process.
+    unsafe {
+        std::env::set_var("THEORYCRAFT_FORGEJO_URL", &mock.url);
+        std::env::set_var("THEORYCRAFT_FORGEJO_ORG", "questions");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_TOKEN");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN");
+    }
+
+    let issuer = Issuer::start().await;
+    let code_mock = CodeMock::start().await;
+    let s = start_auth_ledger(&issuer, &code_mock).await;
+    let duane = issuer.token("duane");
+
+    mcp_call(
+        &s,
+        "create_question",
+        json!({"question_id": "Q-FORK", "title": "How do specs affect coding agent accuracy?"}),
+        Some(&duane),
+    )
+    .await;
+
+    mcp_call(
+        &s,
+        "add_papers_to_dump",
+        json!({
+            "question_id": "Q-FORK",
+            "papers": [{
+                "paper_id": "arxiv:2405.01102",
+                "title": "Exhaustive Typed Invariants for Spec-Driven Code Generation",
+                "summary": "Evaluates typed invariant specifications on coding benchmarks.",
+                "cites": []
+            }]
+        }),
+        Some(&duane),
+    )
+    .await;
+
+    // 1. get_question_repo returns backward-compatible main fields + forks + deduplicated fork_files
+    let repo = mcp_call(&s, "get_question_repo", json!({"question_id": "Q-FORK"}), None).await;
+    assert_eq!(repo["question_id"], "Q-FORK");
+    assert_eq!(repo["repo_url"], format!("{}/questions/Q-FORK", mock.url));
+    assert_eq!(repo["paper_count"], 1);
+    assert_eq!(repo["fork_papers_count"], 2);
+
+    let forks = repo["forks"].as_array().unwrap();
+    assert_eq!(forks.len(), 2);
+    let alice_fk = forks.iter().find(|f| f["owner"] == "alice").unwrap();
+    assert_eq!(alice_fk["repo_url"], format!("{}/alice/Q-FORK", mock.url));
+    assert_eq!(alice_fk["default_branch"], "main");
+    assert_eq!(alice_fk["extra_files_count"], 2);
+    let bob_fk = forks.iter().find(|f| f["owner"] == "bob").unwrap();
+    assert_eq!(bob_fk["extra_files_count"], 0);
+
+    let fork_files = repo["fork_files"].as_array().unwrap();
+    assert_eq!(fork_files.len(), 2);
+    assert!(fork_files.iter().all(|f| f["source"] == "fork" && f["fork_owner"] == "alice"));
+    assert!(!fork_files.iter().any(|f| f["path"] == "papers/index-seed.json"));
+
+    // 2. Hybrid search matches BOTH main repo AND unmerged fork papers, without duplicating Bob's fork
+    let search = mcp_call(
+        &s,
+        "search_question_papers",
+        json!({"question_id": "Q-FORK", "query": "spec"}),
+        None,
+    )
+    .await;
+    assert_eq!(search["main_matching"], 1);
+    assert_eq!(search["fork_matching"], 2);
+    assert_eq!(search["total_matching"], 3);
+    let papers = search["papers"].as_array().unwrap();
+
+    let main_p = papers.iter().find(|p| p["paper_id"] == "arxiv:2405.01102").unwrap();
+    assert_eq!(main_p["source"], "main");
+    assert!(main_p["fork_owner"].is_null());
+    assert_eq!(main_p["repo_url"], format!("{}/questions/Q-FORK", mock.url));
+
+    let alice_p = papers.iter().find(|p| p["paper_id"] == "arxiv:2601.77777").unwrap();
+    assert_eq!(alice_p["source"], "fork");
+    assert_eq!(alice_p["fork_owner"], "alice");
+    assert_eq!(alice_p["repo_url"], format!("{}/alice/Q-FORK", mock.url));
+    assert_eq!(alice_p["default_branch"], "main");
+    assert_eq!(alice_p["commit"], "alice-commit-bbb");
+    assert_eq!(
+        alice_p["url"],
+        format!("{}/alice/Q-FORK/src/branch/main/papers/alice-pruning.json", mock.url)
+    );
+    assert!(!papers.iter().any(|p| p["fork_owner"] == "bob"));
+
+    // 3. Genealogy search walks from main seed into Alice's citing fork paper
+    let genealogy = mcp_call(
+        &s,
+        "search_question_papers",
+        json!({"question_id": "Q-FORK", "mode": "genealogy", "seed_paper_ids": ["arxiv:2405.01102"]}),
+        None,
+    )
+    .await;
+    let gp = genealogy["papers"].as_array().unwrap();
+    let gen_alice = gp.iter().find(|p| p["paper_id"] == "arxiv:2601.77777").unwrap();
+    assert_eq!(gen_alice["citation_hops"], 1);
+    assert_eq!(gen_alice["source"], "fork");
+    assert_eq!(gen_alice["fork_owner"], "alice");
+
+    // 4. fetch_paper resolves Alice's unmerged fork paper with direct fork provenance
+    let fetched = mcp_call(
+        &s,
+        "fetch_paper",
+        json!({"question_id": "Q-FORK", "paper_id": "arxiv:2601.77777"}),
+        None,
+    )
+    .await;
+    assert_eq!(fetched["source"], "fork");
+    assert_eq!(fetched["fork_owner"], "alice");
+    assert_eq!(fetched["repo_url"], format!("{}/alice/Q-FORK", mock.url));
+    assert_eq!(
+        fetched["url"],
+        format!("{}/alice/Q-FORK/src/branch/main/papers/alice-pruning.json", mock.url)
+    );
+
+    // 5. REST GET /api/v1/questions/Q-FORK/papers/search?query=pruning matches Alice's fork papers
+    let (st, rest_body) = s.rest().call("GET", "/api/v1/questions/Q-FORK/papers/search?query=pruning", None, &[]).await;
+    assert_eq!(st, 200, "REST search failed: {rest_body}");
+    assert_eq!(rest_body["fork_matching"], 2);
+    assert_eq!(rest_body["main_matching"], 0);
 }
