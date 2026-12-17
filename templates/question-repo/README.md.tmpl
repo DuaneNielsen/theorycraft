@@ -1,0 +1,47 @@
+# {{QUESTION_ID}}: {{TITLE}}
+
+## Table of Contents
+
+- [Question & Motivation](#question--motivation)
+- [Linked Benchmarks](#linked-benchmarks)
+- [Paper Index](#paper-index)
+- [Local Paper Storage & Licensing](#local-paper-storage--licensing)
+- [Contributing (Fork & Pull Request)](#contributing-fork--pull-request)
+
+## Question & Motivation
+
+- **Question ID:** `{{QUESTION_ID}}`
+- **Status:** `{{STATUS}}`
+- **Baseline Model:** `{{BASELINE_MODEL}}`
+{{LEDGER_LINE}}
+{{STATEMENT}}
+
+## Linked Benchmarks
+
+{{BENCHMARKS_SECTION}}
+
+## Paper Index
+
+{{PAPER_INDEX_SECTION}}
+
+## Local Paper Storage & Licensing
+
+All literature metadata for this question lives under [`papers/`](papers/):
+
+- [`papers/index.json`](papers/index.json) — canonical machine-readable manifest of papers, licenses, storage modes, and local paths.
+- [`papers/INDEX.md`](papers/INDEX.md) — complete human-readable paper index table (with Table of Contents).
+- `papers/articles/<slug>.md` — **openly licensed / redistributable papers only** (`CC-BY`, `CC-BY-4.0`, `CC-BY-SA`, `CC0`, `MIT`, `Apache-2.0`, `public-domain`). Source text is extracted to clean Markdown and committed locally so references never rot.
+- `papers/notes/<slug>.md` — **reference cards for non-redistributable papers** (e.g., `arxiv-nonexclusive`, `all-rights-reserved`, or unknown license). Contains bibliographic metadata, canonical source links, and factual research notes only; full copyrighted text and PDFs are never committed.
+
+## Contributing (Fork & Pull Request)
+
+Each Theorycraft research question has its own dedicated repository (`theorycraft/{{QUESTION_ID}}`). Contributors work in a per-question fork rather than a shared monorepo:
+
+1. **Fork** `theorycraft/{{QUESTION_ID}}` to `<your-username>/{{QUESTION_ID}}` on Forgejo.
+2. **Add or update literature** in `papers/index.json`, and run:
+   ```bash
+   python3 scripts/question_repo_format.py fetch-open-papers --repo-dir .
+   python3 scripts/question_repo_format.py render-readme --repo-dir . --question-json question.json
+   ```
+3. **Verify licensing:** confirm that full extracted text under `papers/articles/` is only present for explicitly redistributable licenses, and all other papers remain `reference_only` under `papers/notes/`.
+4. **Open a Pull Request** from `<your-username>/{{QUESTION_ID}}` back to `theorycraft/{{QUESTION_ID}}`.
