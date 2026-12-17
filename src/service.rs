@@ -704,6 +704,13 @@ impl LedgerService {
         })
     }
 
+    /// Rewrites a qualified `CodeRef`'s repo through any configured `app.code_hosts[].repo_aliases`
+    /// so legacy repo URLs are stored and verified under their canonical target URL.
+    fn normalize_code_ref(&self, mut c: CodeRef) -> CodeRef {
+        c.repo = crate::github::canonicalize_repo(&c.repo, &self.code_hosts);
+        c
+    }
+
     /// A run's code for the record: the code_ref's {repo, commit, path?}, `host` folded into the repo and the path
     /// cleaned. A signed-in caller (a runner token included) must give one and it must pass `code_refusal`; the refusal
     /// comes back as Err. With auth off (None) a given code_ref is recorded unchecked and none is required.
@@ -714,7 +721,7 @@ impl LedgerService {
         benchmark_id: &str,
         theory_id: Option<&str>,
     ) -> LedgerResult<Result<Option<CodeRef>, Value>> {
-        let code = code_ref.map(|c| c.qualified()).filter(|c| c.repo_commit().is_some());
+        let code = code_ref.map(|c| self.normalize_code_ref(c.qualified())).filter(|c| c.repo_commit().is_some());
         if caller.is_none() {
             return Ok(Ok(code));
         }
@@ -740,7 +747,7 @@ impl LedgerService {
     /// record code on existing runs (`backfill-run-code`), so they hold it to the same standard.
     pub async fn check_run_code(&self, code: &CodeRef, benchmark_id: Option<&str>, theory_id: Option<&str>) -> LedgerResult<Option<Value>> {
         let host_hint = code.host.as_deref();
-        let c = code.qualified();
+        let c = self.normalize_code_ref(code.qualified());
         if c.repo_commit().is_none() {
             return Ok(Some(self.code_required(CodeUse::Run, "code_ref {repo, commit}", "it is the code the run ran", benchmark_id, theory_id)));
         }
@@ -1036,8 +1043,8 @@ impl LedgerService {
         }
         // The benchmark's code: code_ref {repo, commit, path?, host?}, or the older github_repo (the repo alone).
         let code: Option<CodeRef> = match (&req.code_ref, req.github_repo.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
-            (Some(c), _) => Some(c.qualified()),
-            (None, Some(repo)) => Some(CodeRef { repo: repo.to_string(), commit: String::new(), path: None, host: None }),
+            (Some(c), _) => Some(self.normalize_code_ref(c.qualified())),
+            (None, Some(repo)) => Some(self.normalize_code_ref(CodeRef { repo: repo.to_string(), commit: String::new(), path: None, host: None })),
             (None, None) => None,
         };
         if caller.is_some() {
@@ -1262,7 +1269,7 @@ impl LedgerService {
             return Ok(r);
         }
         let host_hint = req.code_ref.as_ref().and_then(|c| c.host.clone());
-        let code = req.code_ref.as_ref().map(|c| c.qualified());
+        let code = req.code_ref.as_ref().map(|c| self.normalize_code_ref(c.qualified()));
         if caller.is_some() {
             if req.unit.trim().is_empty() {
                 return Err(LedgerError::BadRequest("unit is required".into()));

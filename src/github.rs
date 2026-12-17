@@ -1,8 +1,8 @@
 //! Phase 1 code check (multi-user): the repo and commit a benchmark,
-//! a scorer or a submitted run names must exist on its code host: GitHub, or a GitLab configured in `app.code_hosts`
+//! a scorer or a submitted run names must exist on its code host: GitHub, or a GitLab/Forgejo configured in `app.code_hosts`
 //! (docs/code-hosts.md), and a path inside the repo, when one is given, must exist at that commit. One API call
 //! each (two for a file on GitLab), nothing is cloned or run. Each check sits behind [`CodeHost`] so
-//! tests stub it and never reach a real host; the v2 server installs [`GitHub`] and one [`GitLab`] per configured host.
+//! tests stub it and never reach a real host; the v2 server installs [`GitHub`] and one [`GitLab`] or [`Forgejo`] per configured host.
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -40,23 +40,142 @@ pub fn encode_code_path(path: &str) -> String {
     path.split('/').map(encode_project_path).collect::<Vec<_>>().join("/")
 }
 
+/// Kind of configured non-GitHub code host (`app.code_hosts[].kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodeHostKind {
+    #[default]
+    GitLab,
+    Forgejo,
+}
+
+/// A legacy repo reference rewritten to a canonical repo path on its owning [`NamedCodeHost`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoAlias {
+    /// Source host name (port ignored on match, case-insensitive), e.g. "legacy-git:8929".
+    pub from_host: String,
+    /// Source repo path (trimmed, no leading/trailing slash or ".git"), e.g. "oldorg/research".
+    pub from_path: String,
+    /// Canonical repo path on the owning host, e.g. "org/research".
+    pub to_path: String,
+}
+
+impl RepoAlias {
+    /// Parses a `(from, to)` repo alias entry from config, e.g.
+    /// `("legacy-git:8929/oldorg/research", "org/research")` or `("legacy-git/oldorg/research", "org/research")`.
+    pub fn parse(from: &str, to: &str) -> Result<Self, String> {
+        let from_trimmed = from.trim();
+        let (from_host, from_path) = match parse_repo(from_trimmed) {
+            RepoRef::Other { host, path } => (host, path),
+            _ => {
+                // Also accept bare "host/owner/repo" (a host without a dot or port).
+                if let Some((h, rest)) = from_trimmed.split_once('/') {
+                    let h = h.trim().to_ascii_lowercase();
+                    let p = clean_path(rest);
+                    if !h.is_empty() && path_ok(&p) {
+                        (h, p)
+                    } else {
+                        return Err(format!("invalid repo_aliases source {from:?} (expected host/owner/repo or URL)"));
+                    }
+                } else {
+                    return Err(format!("invalid repo_aliases source {from:?} (expected host/owner/repo or URL)"));
+                }
+            }
+        };
+        if !path_ok(&from_path) {
+            return Err(format!("invalid repo_aliases source path in {from:?}"));
+        }
+        let to_path = clean_path(to);
+        if !path_ok(&to_path) {
+            return Err(format!("invalid repo_aliases target {to:?} (expected owner/repo)"));
+        }
+        Ok(Self { from_host, from_path, to_path })
+    }
+}
+
 /// A configured code host other than GitHub (`app.code_hosts`): the names a reference may use for it and its check.
 #[derive(Clone)]
 pub struct NamedCodeHost {
-    /// How refusals and errors name it ("GitLab forge:8929").
+    /// How refusals and errors name it ("GitLab forge:8929", "Forgejo git.example.com").
     pub label: String,
+    /// Host flavor: GitLab (`/-/tree/...`) or Forgejo/Gitea (`/src/commit/...`).
+    pub kind: CodeHostKind,
     /// Host names a code_ref may use for it ("forge", "forge:8929"); matched with or without a port, case-insensitive.
     pub aliases: Vec<String>,
     /// The host's web root ("http://forge:8929"), where a commit's page is linked.
     pub web: String,
+    /// Optional legacy repo rewrites mapped onto this host's canonical `<web>/<to_path>` URL.
+    pub repo_aliases: Vec<RepoAlias>,
     pub host: std::sync::Arc<dyn CodeHost>,
+}
+
+/// Rewrites `repo` to a configured host's canonical URL (`<web>/<to_path>`) when it matches one of
+/// that host's `repo_aliases`; otherwise returns `repo` unchanged.
+pub fn canonicalize_repo(repo: &str, hosts: &[NamedCodeHost]) -> String {
+    let mut known: Vec<String> = hosts.iter().flat_map(|h| h.aliases.iter().cloned()).collect();
+    known.extend(hosts.iter().flat_map(|h| h.repo_aliases.iter().map(|a| a.from_host.clone())));
+    let RepoRef::Other { host, path } = parse_repo_with(repo, &known) else {
+        return repo.to_string();
+    };
+    for h in hosts {
+        for alias in &h.repo_aliases {
+            if host_matches(&host, std::slice::from_ref(&alias.from_host)) && path.eq_ignore_ascii_case(&alias.from_path) {
+                return format!("{}/{}", h.web.trim_end_matches('/'), alias.to_path);
+            }
+        }
+    }
+    repo.to_string()
+}
+
+fn env_forgejo_base() -> Option<String> {
+    std::env::var("THEORYCRAFT_FORGEJO_URL")
+        .or_else(|_| std::env::var("FORGEJO_BASE_URL"))
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn url_host_of(url: &str) -> String {
+    let u = url.trim();
+    let rest = u.split_once("://").map_or(u, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or("");
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase()
+}
+
+fn matching_forgejo_web(host: &str, forgejo_base: Option<&str>) -> Option<String> {
+    let base = forgejo_base.map(|s| s.trim().trim_end_matches('/')).filter(|s| !s.is_empty())?;
+    let env_host = url_host_of(base);
+    if !env_host.is_empty() && host_matches(host, &[env_host]) {
+        Some(base.to_string())
+    } else {
+        None
+    }
+}
+
+fn format_forgejo_url(web: &str, repo_path: &str, commit: Option<&str>, path: Option<&str>) -> String {
+    let web = web.trim_end_matches('/');
+    match (commit, path) {
+        (None, None) => format!("{web}/{repo_path}"),
+        (Some(c), None) => format!("{web}/{repo_path}/commit/{c}"),
+        (c, Some(p)) => format!("{web}/{repo_path}/src/commit/{}/{}", c.unwrap_or("HEAD"), encode_code_path(p)),
+    }
 }
 
 /// The web page of `commit` in `repo` (at `path`, a folder or file in it, when given), for a link:
 /// github.com/owner/name/tree/commit[/path] on GitHub, <web root>/group/name/-/tree/commit[/path] on a configured
-/// GitLab. With no commit (a benchmark that named only its repo) the repo's own page, or the path at HEAD. None for a
-/// repo on an unconfigured host, a malformed repo, a commit that is not a plain ref name or a malformed path.
+/// GitLab, and <web root>/owner/name/src/commit/commit/path (or /commit/commit without a path) on Forgejo. With no
+/// commit (a benchmark that named only its repo) the repo's own page, or the path at HEAD. None for a repo on an
+/// unconfigured host, a malformed repo, a commit that is not a plain ref name or a malformed path.
 pub fn code_url(repo: &str, commit: Option<&str>, path: Option<&str>, hosts: &[NamedCodeHost]) -> Option<String> {
+    code_url_with_forgejo_base(repo, commit, path, hosts, env_forgejo_base().as_deref())
+}
+
+fn code_url_with_forgejo_base(
+    repo: &str,
+    commit: Option<&str>,
+    path: Option<&str>,
+    hosts: &[NamedCodeHost],
+    forgejo_base: Option<&str>,
+) -> Option<String> {
     let commit = commit.map(str::trim).filter(|c| !c.is_empty());
     if commit.is_some_and(|c| !c.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))) {
         return None;
@@ -65,18 +184,27 @@ pub fn code_url(repo: &str, commit: Option<&str>, path: Option<&str>, hosts: &[N
     if path.as_deref().is_some_and(|p| !code_path_ok(p)) {
         return None;
     }
+    let repo = canonicalize_repo(repo, hosts);
     let tail = match (commit, path.as_deref()) {
         (None, None) => String::new(),
         (c, None) => format!("/tree/{}", c.unwrap_or("HEAD")),
         (c, Some(p)) => format!("/tree/{}/{}", c.unwrap_or("HEAD"), encode_code_path(p)),
     };
     let known: Vec<String> = hosts.iter().flat_map(|h| h.aliases.iter().cloned()).collect();
-    match parse_repo_with(repo, &known) {
+    match parse_repo_with(&repo, &known) {
         RepoRef::GitHub(r) => Some(format!("https://github.com/{r}{tail}")),
         RepoRef::Other { host, path: repo_path } => {
-            let h = hosts.iter().find(|h| host_matches(&host, &h.aliases))?;
-            let tail = if tail.is_empty() { tail } else { format!("/-{tail}") };
-            Some(format!("{}/{repo_path}{tail}", h.web.trim_end_matches('/')))
+            if let Some(h) = hosts.iter().find(|h| host_matches(&host, &h.aliases)) {
+                if h.kind == CodeHostKind::Forgejo || matching_forgejo_web(&host, forgejo_base).is_some() {
+                    return Some(format_forgejo_url(&h.web, &repo_path, commit, path.as_deref()));
+                }
+                let tail = if tail.is_empty() { tail } else { format!("/-{tail}") };
+                Some(format!("{}/{repo_path}{tail}", h.web.trim_end_matches('/')))
+            } else if let Some(forgejo_web) = matching_forgejo_web(&host, forgejo_base) {
+                Some(format_forgejo_url(&forgejo_web, &repo_path, commit, path.as_deref()))
+            } else {
+                None
+            }
         }
         RepoRef::Malformed => None,
     }
@@ -400,6 +528,71 @@ impl CodeHost for GitLab {
     }
 }
 
+/// A Forgejo / Gitea instance (`GET /api/v1/repos/{owner}/{repo}` for a repo,
+/// `GET /api/v1/repos/{owner}/{repo}/git/commits/{sha}` for a commit,
+/// `GET /api/v1/repos/{owner}/{repo}/contents/{path}?ref={sha}` for a path). 200 is found; 404 and 422 are not found;
+/// anything else is an error, never a pass. The token is sent as `Authorization: token <token>` and never logged.
+pub struct Forgejo {
+    client: reqwest::Client,
+    url: String,
+    label: String,
+    token: Option<String>,
+}
+
+impl Forgejo {
+    /// `url` is the instance root (https://git.example.com; a trailing /api/v1 is accepted); `label` names it in errors.
+    pub fn new(url: &str, label: &str, token: Option<String>) -> LedgerResult<Self> {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("emcp-ledger/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| LedgerError::Internal(format!("Forgejo client: {e}")))?;
+        let url = url.trim().trim_end_matches('/');
+        let url = url.strip_suffix("/api/v1").unwrap_or(url).to_string();
+        Ok(Self { client, url, label: label.to_string(), token: token.filter(|t| !t.trim().is_empty()) })
+    }
+}
+
+impl CodeHost for Forgejo {
+    fn exists<'a>(&'a self, repo: &'a str, commit: Option<&'a str>) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let url = match commit {
+                Some(c) => format!("{}/api/v1/repos/{repo}/git/commits/{}", self.url, encode_project_path(c)),
+                None => format!("{}/api/v1/repos/{repo}", self.url),
+            };
+            let mut rq = self.client.get(url);
+            if let Some(t) = &self.token {
+                rq = rq.header("Authorization", format!("token {t}"));
+            }
+            let resp = rq.send().await.map_err(|e| LedgerError::Internal(format!("{} check of {repo} failed: {}", self.label, e.without_url())))?;
+            match resp.status().as_u16() {
+                200 => Ok(true),
+                404 | 422 => Ok(false),
+                s => Err(LedgerError::Internal(format!("{} check of {repo} answered HTTP {s}", self.label))),
+            }
+        })
+    }
+
+    fn path_exists<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
+        Box::pin(async move {
+            let url = format!("{}/api/v1/repos/{repo}/contents/{}?ref={}", self.url, encode_code_path(path), encode_project_path(commit));
+            let mut rq = self.client.get(url);
+            if let Some(t) = &self.token {
+                rq = rq.header("Authorization", format!("token {t}"));
+            }
+            let resp = rq
+                .send()
+                .await
+                .map_err(|e| LedgerError::Internal(format!("{} check of {repo}/{path} failed: {}", self.label, e.without_url())))?;
+            match resp.status().as_u16() {
+                200 => Ok(true),
+                404 | 422 => Ok(false),
+                s => Err(LedgerError::Internal(format!("{} check of {repo}/{path} answered HTTP {s}", self.label))),
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,8 +652,23 @@ mod tests {
         for bad in ["a//b", "../x", "a/../b", "a/./b", "a\\b"] {
             assert!(!code_path_ok(bad), "{bad}");
         }
-        let gl = NamedCodeHost { label: "GitLab forge:8929".into(), aliases: vec!["forge:8929".into()], web: "http://forge:8929".into(), host: std::sync::Arc::new(Unchecked) };
-        let hosts = [gl];
+        let gl = NamedCodeHost {
+            label: "GitLab forge:8929".into(),
+            kind: CodeHostKind::GitLab,
+            aliases: vec!["forge:8929".into()],
+            web: "http://forge:8929".into(),
+            repo_aliases: vec![],
+            host: std::sync::Arc::new(Unchecked),
+        };
+        let fj = NamedCodeHost {
+            label: "Forgejo git.example.com".into(),
+            kind: CodeHostKind::Forgejo,
+            aliases: vec!["git.example.com".into()],
+            web: "https://git.example.com".into(),
+            repo_aliases: vec![RepoAlias::parse("legacy:8929/oldorg/research", "org/research").unwrap()],
+            host: std::sync::Arc::new(Unchecked),
+        };
+        let hosts = [gl, fj];
         let url = |r: &str, c: Option<&str>, p: Option<&str>| code_url(r, c, p, &hosts);
         assert_eq!(url("kim/lab", Some("abc"), None).as_deref(), Some("https://github.com/kim/lab/tree/abc"));
         assert_eq!(url("kim/lab", Some("abc"), Some("theories/TH 1")).as_deref(), Some("https://github.com/kim/lab/tree/abc/theories/TH%201"));
@@ -468,6 +676,32 @@ mod tests {
         assert_eq!(url("kim/lab", None, Some("benchmarks/bm")).as_deref(), Some("https://github.com/kim/lab/tree/HEAD/benchmarks/bm"));
         assert_eq!(url("git@forge:dn/research", Some("abc"), Some("q/x")).as_deref(), Some("http://forge:8929/dn/research/-/tree/abc/q/x"));
         assert_eq!(url("git@forge:dn/research", None, None).as_deref(), Some("http://forge:8929/dn/research"));
+        assert_eq!(
+            url("https://git.example.com/org/research", Some("abc1234"), Some("theories/TH 1")).as_deref(),
+            Some("https://git.example.com/org/research/src/commit/abc1234/theories/TH%201")
+        );
+        assert_eq!(
+            url("https://git.example.com/org/research", Some("abc1234"), None).as_deref(),
+            Some("https://git.example.com/org/research/commit/abc1234")
+        );
+        assert_eq!(url("https://git.example.com/org/research", None, None).as_deref(), Some("https://git.example.com/org/research"));
+        assert_eq!(
+            url("https://git.example.com/org/research", None, Some("benchmarks/bm")).as_deref(),
+            Some("https://git.example.com/org/research/src/commit/HEAD/benchmarks/bm")
+        );
+        for legacy in [
+            "legacy:8929/oldorg/research",
+            "http://legacy:8929/oldorg/research",
+            "legacy/oldorg/research",
+            "git@legacy:oldorg/research.git",
+        ] {
+            assert_eq!(canonicalize_repo(legacy, &hosts), "https://git.example.com/org/research", "{legacy}");
+            assert_eq!(
+                url(legacy, Some("abc1234"), Some("theories/TH-1")).as_deref(),
+                Some("https://git.example.com/org/research/src/commit/abc1234/theories/TH-1"),
+                "{legacy}"
+            );
+        }
         assert_eq!(url("kim/lab", Some("abc"), Some("../x")), None);
         assert_eq!(url("kim/lab", Some("a b"), None), None);
     }
@@ -488,5 +722,83 @@ mod tests {
         assert_eq!(encode_project_path("a/b.c/d_e-f"), "a%2Fb.c%2Fd_e-f");
         assert!(path_ok("jdoe/research") && path_ok("a/b/c"));
         assert!(!path_ok("research") && !path_ok("a//b") && !path_ok("a/b c"));
+    }
+
+    #[test]
+    fn forgejo_env_base_emits_forgejo_urls_even_without_code_hosts_entry() {
+        let base = Some("https://git.theorycraft.gigamind.io");
+        assert_eq!(
+            code_url_with_forgejo_base(
+                "https://git.theorycraft.gigamind.io/theorycraft/research",
+                Some("deadbeef"),
+                Some("theories/TH-01"),
+                &[],
+                base
+            )
+            .as_deref(),
+            Some("https://git.theorycraft.gigamind.io/theorycraft/research/src/commit/deadbeef/theories/TH-01")
+        );
+        assert_eq!(
+            code_url_with_forgejo_base(
+                "https://git.theorycraft.gigamind.io/theorycraft/research",
+                Some("deadbeef"),
+                None,
+                &[],
+                base
+            )
+            .as_deref(),
+            Some("https://git.theorycraft.gigamind.io/theorycraft/research/commit/deadbeef")
+        );
+        // Even if code_hosts lists the host with default GitLab kind, matching THEORYCRAFT_FORGEJO_URL still emits Forgejo URLs.
+        let misconfigured = [NamedCodeHost {
+            label: "GitLab git.theorycraft.gigamind.io".into(),
+            kind: CodeHostKind::GitLab,
+            aliases: vec!["git.theorycraft.gigamind.io".into()],
+            web: "https://git.theorycraft.gigamind.io".into(),
+            repo_aliases: vec![],
+            host: std::sync::Arc::new(Unchecked),
+        }];
+        assert_eq!(
+            code_url_with_forgejo_base(
+                "https://git.theorycraft.gigamind.io/theorycraft/research",
+                Some("deadbeef"),
+                Some("theories/TH-01"),
+                &misconfigured,
+                base
+            )
+            .as_deref(),
+            Some("https://git.theorycraft.gigamind.io/theorycraft/research/src/commit/deadbeef/theories/TH-01")
+        );
+    }
+
+    #[test]
+    fn forgejo_code_host_config_parses_kind_and_repo_aliases() {
+        let cfg: crate::v2::CodeHostConfig = serde_json::from_value(serde_json::json!({
+            "kind": "forgejo",
+            "url": "https://git.theorycraft.gigamind.io",
+            "token_env": "THEORYCRAFT_TEST_UNSET_FORGEJO_TOKEN",
+            "repo_aliases": {
+                "legacy:8929/oldorg/research": "theorycraft/research"
+            }
+        }))
+        .unwrap();
+        let h = cfg.build().unwrap().unwrap();
+        assert_eq!(h.kind, CodeHostKind::Forgejo);
+        assert_eq!(h.label, "Forgejo git.theorycraft.gigamind.io");
+        assert_eq!(h.web, "https://git.theorycraft.gigamind.io");
+        assert_eq!(h.repo_aliases.len(), 1);
+        assert_eq!(
+            code_url("git@legacy:oldorg/research.git", Some("abc1234"), Some("q/run.py"), &[h.clone()]).as_deref(),
+            Some("https://git.theorycraft.gigamind.io/theorycraft/research/src/commit/abc1234/q/run.py")
+        );
+
+        let gitea_cfg: crate::v2::CodeHostConfig = serde_json::from_value(serde_json::json!({
+            "kind": "gitea",
+            "url": "https://git.example.com/api/v1"
+        }))
+        .unwrap();
+        let gh = gitea_cfg.build().unwrap().unwrap();
+        assert_eq!(gh.kind, CodeHostKind::Forgejo);
+        assert_eq!(gh.web, "https://git.example.com");
     }
 }
