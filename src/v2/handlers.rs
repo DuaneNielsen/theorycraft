@@ -797,7 +797,7 @@ impl Handler for ForgejoPushToken {
     type Input = crate::forgejo_push::ForgejoPushTokenReq;
     type Output = crate::forgejo_push::ForgejoPushTokenResp;
     const NAME: &'static str = "forgejo_push_token";
-    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal research repository fork (<username>/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts OAuth JWT or Theorycraft API token; fails closed if unauthenticated. Never grants write access to upstream theorycraft/research.";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") and OAuth JWT or Theorycraft API token; fails closed if unauthenticated. Never grants write access to upstream repositories.";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -847,19 +847,23 @@ impl Handler for ForgejoPushToken {
             full_name,
         };
 
-        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(|e| match e {
+        let map_err = |e: crate::forgejo_push::ForgejoPushError| match e {
             crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
-            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m) => AppError::invalid_input(m),
-            crate::forgejo_push::ForgejoPushError::Upstream(m) => AppError::internal(crate::models::LedgerError::Internal(m)),
-        })?;
-        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg)
-            .map_err(|e| AppError::internal(crate::models::LedgerError::Internal(e.to_string())))?;
+            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m)
+            | crate::forgejo_push::ForgejoPushError::InvalidInput(m) => {
+                AppError::domain(emcp::ErrorCode::new("INVALID_INPUT"), m)
+                    .with_http_status(StatusCode::BAD_REQUEST)
+            }
+            crate::forgejo_push::ForgejoPushError::NotFound(m) => AppError::not_found(m),
+            crate::forgejo_push::ForgejoPushError::Upstream(m) => {
+                AppError::internal(crate::models::LedgerError::Internal(m))
+            }
+        };
 
-        provisioner.mint_push_token(&caller, &input).await.map_err(|e| match e {
-            crate::forgejo_push::ForgejoPushError::NotConfigured(m) => AppError::unavailable(m),
-            crate::forgejo_push::ForgejoPushError::InvalidIdentity(m) => AppError::invalid_input(m),
-            crate::forgejo_push::ForgejoPushError::Upstream(m) => AppError::internal(crate::models::LedgerError::Internal(m)),
-        })
+        let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_err)?;
+        let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_err)?;
+
+        provisioner.mint_push_token(&caller, &input).await.map_err(map_err)
     }
 }
 

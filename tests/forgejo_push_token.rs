@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use emcp_ledger::forgejo_push::{
-    CallerIdentity, ForgejoPushConfig, ForgejoPushProvisioner, ForgejoPushTokenReq,
+    CallerIdentity, ForgejoPushConfig, ForgejoPushError, ForgejoPushProvisioner, ForgejoPushTokenReq,
 };
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -99,7 +99,7 @@ async fn reuses_existing_user_by_email_revokes_previous_push_tokens_and_never_lo
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6) })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None })
         .await
         .unwrap();
 
@@ -163,7 +163,7 @@ async fn creates_oidc_user_adds_read_only_team_forks_upstream_and_clamps_ttl() {
 
     // Request ttl_hours=99 -> clamped to 12
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(99) })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(99), upstream_repo: None })
         .await
         .unwrap();
 
@@ -219,7 +219,7 @@ async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
 
     // Request ttl_hours=0 -> clamped to 1
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(0) })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(0), upstream_repo: None })
         .await
         .unwrap();
 
@@ -233,4 +233,105 @@ async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
         .requests
         .iter()
         .any(|r| r.method == "POST" && r.path == "/api/v1/user/repos" && r.sudo.as_deref() == Some("carol")));
+}
+
+#[tokio::test]
+async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_errors() {
+    let mock = ForgejoMock::start(Some("token admin-tok".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.repos.insert("theorycraft/Q4".into());
+        st.repos.insert("duane/theory-yield-q4".into());
+    }
+
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: None,
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let caller = CallerIdentity {
+        subject: "dave-sub".into(),
+        email: Some("dave@example.com".into()),
+        preferred_username: None,
+        full_name: Some("Dave".into()),
+    };
+
+    // 1. Fork question repo (theorycraft/Q4 -> dave/Q4) and verify audit log includes upstream_repo
+    let logs = LogBuf::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(logs.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let q4 = prov
+        .mint_push_token(
+            &caller,
+            &ForgejoPushTokenReq {
+                ttl_hours: Some(2),
+                upstream_repo: Some("theorycraft/Q4".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(q4.username, "dave");
+    assert_eq!(q4.repo_url, format!("{}/dave/Q4.git", mock.url));
+    assert_eq!(q4.upstream_url, format!("{}/theorycraft/Q4.git", mock.url));
+    let log_text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(log_text.contains("upstream_repo=theorycraft/Q4"), "{log_text}");
+    assert!(!log_text.contains(&q4.token), "token leaked to logs!");
+
+    // 2. Fork benchmark repo owned by another user (duane/theory-yield-q4 -> dave/theory-yield-q4)
+    let bm = prov
+        .mint_push_token(
+            &caller,
+            &ForgejoPushTokenReq {
+                ttl_hours: Some(2),
+                upstream_repo: Some("duane/theory-yield-q4".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(bm.repo_url, format!("{}/dave/theory-yield-q4.git", mock.url));
+    assert_eq!(bm.upstream_url, format!("{}/duane/theory-yield-q4.git", mock.url));
+
+    // 3. Reject malformed upstream_repo with InvalidInput
+    for bad in ["../bad", "a/b/c", "org/repo?x=1"] {
+        let err = prov
+            .mint_push_token(
+                &caller,
+                &ForgejoPushTokenReq {
+                    ttl_hours: None,
+                    upstream_repo: Some(bad.into()),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ForgejoPushError::InvalidInput(_)), "bad={bad}: {err}");
+    }
+
+    // 4. Explicit missing upstream_repo returns NotFound and does NOT create an empty repo
+    let err = prov
+        .mint_push_token(
+            &caller,
+            &ForgejoPushTokenReq {
+                ttl_hours: None,
+                upstream_repo: Some("theorycraft/missing-repo".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ForgejoPushError::NotFound(_)), "expected NotFound, got: {err}");
+
+    let st = mock.state.lock().unwrap();
+    assert!(st.repos.contains("dave/Q4"));
+    assert!(st.repos.contains("dave/theory-yield-q4"));
+    assert!(!st.repos.contains("dave/missing-repo"), "must not silently create empty repo for explicit missing upstream");
+    assert!(st.teams.is_empty(), "must never create write teams on upstream");
 }
