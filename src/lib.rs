@@ -20,3 +20,4 @@ pub mod stats;
 pub mod token_usage;
 pub mod ui;
 pub mod v2;
+pub mod web_auth;

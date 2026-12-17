@@ -223,6 +223,8 @@ struct SharedInner {
     openapi: OnceLock<serde_json::Value>,
     /// Compact JSON route index (~3-4 KB) served at `GET /api/v1`.
     route_index: OnceLock<serde_json::Value>,
+    /// Confidential BFF browser auth helper (initialized when the HTTP router is built).
+    web_auth: OnceLock<crate::web_auth::WebAuth>,
 }
 
 impl Shared {
@@ -274,6 +276,14 @@ impl Shared {
 
     pub(crate) fn set_route_index(&self, doc: serde_json::Value) {
         let _ = self.0.route_index.set(doc);
+    }
+
+    pub fn web_auth(&self) -> Option<crate::web_auth::WebAuth> {
+        self.0.web_auth.get().cloned()
+    }
+
+    pub(crate) fn set_web_auth(&self, wa: crate::web_auth::WebAuth) {
+        let _ = self.0.web_auth.set(wa);
     }
 }
 
@@ -495,6 +505,16 @@ pub fn build_app_with(shared: Shared) -> App {
     let (registered, writes) = handlers::register(b, &shared);
     // Runner tokens (auth.api_tokens): an API-token caller may read, submit runs and gate its minter's work (handlers.rs).
     b = registered.authorizer(handlers::runner_token_policy(writes));
+    let cookie_shared = shared.clone();
+    b = b.rest_authenticator(move |method, _uri, headers| {
+        let shared = cookie_shared.clone();
+        async move {
+            let Some(wa) = shared.web_auth() else {
+                return emcp::RestAuthOutcome::Anonymous;
+            };
+            wa.authenticate_rest(&shared, &method, &headers).await
+        }
+    });
     b = b.marketplace(configure_marketplace()).skills_over_mcp();
     for name in crate::skills::SKILL_NAMES {
         let (summary, body) = get_skill_body(name).expect("built-in skill");
@@ -510,10 +530,33 @@ pub fn build_app_with(shared: Shared) -> App {
             if flags.0.multi_user.set(multi_user).is_ok() && multi_user {
                 tracing::info!("multi-user: auth is on; writes need a bearer token");
             }
+            let auth_cfg = &ctx.config().framework.auth;
+            let subject_claim = auth_cfg
+                .gateway
+                .enabled
+                .then(|| auth_cfg.gateway.subject_claim.clone())
+                .filter(|s| !s.is_empty());
+            let identity_issuer = if auth_cfg.gateway.enabled && !auth_cfg.gateway.identity_issuer.is_empty() {
+                Some(auth_cfg.gateway.identity_issuer.clone())
+            } else if !auth_cfg.issuer.is_empty() {
+                Some(auth_cfg.issuer.clone())
+            } else {
+                None
+            };
+            let public_origin = ctx.app_config::<LedgerConfig>().public_origin.as_deref();
+            let auth_issuer = (!auth_cfg.issuer.is_empty()).then_some(auth_cfg.issuer.as_str());
+            let web_auth = crate::web_auth::WebAuth::new(crate::web_auth::WebAuthConfig::from_env(
+                public_origin,
+                auth_issuer,
+                subject_claim,
+                identity_issuer,
+            ));
+            flags.set_web_auth(web_auth.clone());
             let ui_dir = std::path::PathBuf::from(&ctx.app_config::<LedgerConfig>().ui_dir);
             let idx_v1 = flags.clone();
             let idx_v1_slash = flags.clone();
             let oapi_alias = flags.clone();
+            let auth_shared = flags.clone();
             Router::new()
                 .route("/api/v1/events", get(events_sse))
                 .with_state(ctx)
@@ -529,6 +572,7 @@ pub fn build_app_with(shared: Shared) -> App {
                     let body = oapi_alias.openapi();
                     async move { emcp::axum::Json(body) }
                 }))
+                .merge(crate::web_auth::web_auth_router(auth_shared, web_auth))
                 .merge(crate::ui::ui_router(ui_dir))
         })
         .build()
