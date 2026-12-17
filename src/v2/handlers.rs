@@ -794,11 +794,11 @@ sync_handler!(write AnswerPlanDecision, "answer_plan_decision", "Question owner 
 
 async_handler!(SearchQuestions, "search_questions", "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research.", OK, crate::collab::SearchQuestionsReq,
     |s, i| s.search_questions(i.query.as_deref()));
-sync_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, and branches.", OK, QuestionIdIn,
+async_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count).", OK, QuestionIdIn,
     |s, i| s.get_question_repo(&i.question_id));
-sync_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, showing linked_theory_id.", OK, crate::collab::SearchPapersReq,
+async_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id.", OK, crate::collab::SearchPapersReq,
     |s, i| s.search_question_papers(&i));
-sync_handler!(FetchPaper, "fetch_paper", "Fetch full paper metadata, summary, methods, full text, and citation graph (cites / cited_by) from a question's Forgejo paper dump.", OK, crate::collab::FetchPaperReq,
+async_handler!(FetchPaper, "fetch_paper", "Fetch full paper metadata, summary, methods, full text, provenance (main or fork), and citation graph (cites / cited_by) from a question's Forgejo paper dump or its unmerged forks.", OK, crate::collab::FetchPaperReq,
     |s, i| s.fetch_paper(&i.question_id, &i.paper_id));
 async_handler!(write AddPapersToDump, "add_papers_to_dump", "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha.", CREATED, QuestionOf<crate::collab::AddPapersReq>,
     |s, c, i| s.add_papers_to_dump(&i.question_id, i.req, c));

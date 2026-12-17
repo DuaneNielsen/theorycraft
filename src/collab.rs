@@ -155,7 +155,75 @@ struct PaperRow {
     added_by: Option<String>,
     added_at: String,
     commit_sha: Option<String>,
+    source: String,
+    fork_owner: Option<String>,
+    repo_url: String,
+    default_branch: String,
+    path: Option<String>,
+    url: String,
 }
+
+/// Summary metadata for a Forgejo fork of a question repository.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForkSummary {
+    pub owner: String,
+    pub repo_url: String,
+    pub default_branch: String,
+    pub commit: Option<String>,
+    pub updated_at: Option<String>,
+    pub extra_files_count: usize,
+}
+
+/// A new or modified research file discovered in a Forgejo fork (never duplicating unchanged main files).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForkFileEntry {
+    pub path: String,
+    pub sha: String,
+    /// `"added"` if absent from main, or `"modified"` if the git blob SHA differs from main.
+    pub status: String,
+    pub source: String,
+    pub fork_owner: String,
+    pub repo_url: String,
+    pub default_branch: String,
+    pub commit: Option<String>,
+    pub url: String,
+}
+
+/// A paper or research note parsed from a new or modified file in a Forgejo fork.
+#[derive(Debug, Clone)]
+pub struct ForkPaperRow {
+    pub paper_id: String,
+    pub title: String,
+    pub arxiv_url: Option<String>,
+    pub summary: String,
+    pub methods: String,
+    pub full_text: String,
+    pub cites: Vec<String>,
+    pub linked_theory_id: Option<String>,
+    pub added_by: Option<String>,
+    pub added_at: String,
+    pub commit_sha: Option<String>,
+    pub fork_owner: String,
+    pub repo_url: String,
+    pub default_branch: String,
+    pub path: String,
+    pub blob_sha: String,
+    pub url: String,
+}
+
+/// Aggregated result of querying Forgejo for forks of a question repository.
+#[derive(Debug, Clone, Default)]
+pub struct ForkDiscovery {
+    pub forks: Vec<ForkSummary>,
+    pub fork_files: Vec<ForkFileEntry>,
+    pub fork_papers: Vec<ForkPaperRow>,
+}
+
+const FORGEJO_FORKS_PAGE_LIMIT: usize = 50;
+const FORGEJO_HTTP_TIMEOUT_SECS: u64 = 5;
+const MAX_FORK_FILE_BYTES: usize = 256 * 1024;
+const MAX_FORK_FILES_PER_FORK: usize = 100;
+const MAX_FORK_FULL_TEXT_BYTES: usize = 64 * 1024;
 
 fn tokenize(text: &str) -> Vec<String> {
     let all: Vec<String> = text
@@ -235,6 +303,539 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() {
+        return Some(Vec::new());
+    }
+    if clean.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])? as u32;
+        let b = val(chunk[1])? as u32;
+        let c_pad = chunk[2] == b'=';
+        let d_pad = chunk[3] == b'=';
+        let c = if c_pad { 0 } else { val(chunk[2])? as u32 };
+        let d = if d_pad { 0 } else { val(chunk[3])? as u32 };
+        let triple = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((triple >> 16) & 0xff) as u8);
+        if !c_pad {
+            out.push(((triple >> 8) & 0xff) as u8);
+        }
+        if !d_pad {
+            out.push((triple & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn encode_url_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for b in seg.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn encode_url_path(path: &str) -> String {
+    path.split('/').map(encode_url_segment).collect::<Vec<_>>().join("/")
+}
+
+fn configured_forgejo_base() -> Option<String> {
+    std::env::var("THEORYCRAFT_FORGEJO_URL")
+        .or_else(|_| std::env::var("FORGEJO_BASE_URL"))
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .map(|s| s.strip_suffix("/api/v1").unwrap_or(&s).trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn configured_forgejo_token() -> Option<String> {
+    std::env::var("THEORYCRAFT_FORGEJO_TOKEN")
+        .or_else(|_| std::env::var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Parses `{base}/{owner}/{repo}[.git]` against `configured_base`, returning `Some((owner, repo))`
+/// when `repo_url` points at that Forgejo instance.
+pub fn parse_forgejo_repo_url(repo_url: &str, configured_base: &str) -> Option<(String, String)> {
+    let base = configured_base.trim().trim_end_matches('/');
+    let url = repo_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return None;
+    }
+    let rest = url.strip_prefix(base)?.strip_prefix('/')?;
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let mut parts = rest.split('/');
+    let owner = parts.next()?.trim();
+    let repo = parts.next()?.trim();
+    if parts.next().is_some() || owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    if owner.contains("..")
+        || repo.contains("..")
+        || owner.contains('?')
+        || repo.contains('?')
+        || owner.contains('#')
+        || repo.contains('#')
+    {
+        return None;
+    }
+    Some((owner.to_string(), repo.to_string()))
+}
+
+fn is_hidden_path(path: &str) -> bool {
+    path.split('/').any(|seg| seg.is_empty() || seg.starts_with('.'))
+}
+
+fn is_paper_or_research_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with("papers/") || lower.starts_with("research/") || lower.starts_with("notes/") {
+        return true;
+    }
+    lower.ends_with(".json") || lower.ends_with(".md") || lower.ends_with(".txt") || lower.ends_with(".rst") || lower.ends_with(".pdf")
+}
+
+fn is_text_research_ext(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".json") || lower.ends_with(".md") || lower.ends_with(".txt") || lower.ends_with(".rst")
+}
+
+async fn forgejo_get_json(client: &reqwest::Client, url: &str, token: Option<&str>) -> Option<Value> {
+    let mut req = client.get(url);
+    if let Some(tok) = token {
+        req = req.header("Authorization", format!("token {tok}"));
+    }
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(url = %url, error = %e, "Forgejo fork-aware GET failed; falling back gracefully");
+            return None;
+        }
+    };
+    if !resp.status().is_success() {
+        if resp.status() != reqwest::StatusCode::NOT_FOUND {
+            tracing::warn!(url = %url, status = %resp.status(), "Forgejo fork-aware GET returned non-success");
+        }
+        return None;
+    }
+    resp.json::<Value>().await.ok()
+}
+
+struct TreeBlob {
+    path: String,
+    sha: String,
+    size: usize,
+}
+
+async fn fetch_repo_tree(
+    client: &reqwest::Client,
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    branch: &str,
+    token: Option<&str>,
+) -> (Option<String>, Vec<TreeBlob>) {
+    let url = format!(
+        "{}/api/v1/repos/{}/{}/git/trees/{}?recursive=1",
+        base_url.trim_end_matches('/'),
+        encode_url_segment(owner),
+        encode_url_segment(repo),
+        encode_url_segment(branch),
+    );
+    let Some(body) = forgejo_get_json(client, &url, token).await else {
+        return (None, Vec::new());
+    };
+    let commit_sha = body["sha"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let mut blobs = Vec::new();
+    if let Some(entries) = body["tree"].as_array() {
+        for entry in entries {
+            let kind = entry["type"].as_str().unwrap_or("blob");
+            if kind != "blob" {
+                continue;
+            }
+            let Some(path) = entry["path"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if is_hidden_path(path) {
+                continue;
+            }
+            let Some(sha) = entry["sha"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let size = entry["size"].as_u64().unwrap_or(0) as usize;
+            blobs.push(TreeBlob {
+                path: path.to_string(),
+                sha: sha.to_string(),
+                size,
+            });
+        }
+    }
+    (commit_sha, blobs)
+}
+
+async fn fetch_file_text(
+    client: &reqwest::Client,
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    branch: &str,
+    path: &str,
+    token: Option<&str>,
+) -> Option<String> {
+    let url = format!(
+        "{}/api/v1/repos/{}/{}/contents/{}?ref={}",
+        base_url.trim_end_matches('/'),
+        encode_url_segment(owner),
+        encode_url_segment(repo),
+        encode_url_path(path),
+        encode_url_segment(branch),
+    );
+    let body = forgejo_get_json(client, &url, token).await?;
+    let content_raw = body["content"].as_str()?;
+    let encoding = body["encoding"].as_str().unwrap_or("base64");
+    let bytes = if encoding.eq_ignore_ascii_case("base64") {
+        base64_decode(content_raw)?
+    } else {
+        content_raw.as_bytes().to_vec()
+    };
+    if bytes.len() > MAX_FORK_FILE_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn stem_title(path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    stem.replace(['-', '_'], " ").trim().to_string()
+}
+
+fn parse_fork_file_papers(
+    fork_owner: &str,
+    repo_url: &str,
+    default_branch: &str,
+    commit_sha: Option<&str>,
+    updated_at: Option<&str>,
+    path: &str,
+    blob_sha: &str,
+    file_url: &str,
+    text: Option<&str>,
+) -> Vec<ForkPaperRow> {
+    let added_at = updated_at.unwrap_or("").to_string();
+    let make_from_input = |p: PaperInput| ForkPaperRow {
+        paper_id: p.paper_id.trim().to_string(),
+        title: p.title,
+        arxiv_url: p.arxiv_url,
+        summary: p.summary.unwrap_or_default(),
+        methods: p.methods.unwrap_or_default(),
+        full_text: p.full_text.unwrap_or_default(),
+        cites: p.cites,
+        linked_theory_id: p.linked_theory_id,
+        added_by: Some(fork_owner.to_string()),
+        added_at: added_at.clone(),
+        commit_sha: commit_sha.map(String::from),
+        fork_owner: fork_owner.to_string(),
+        repo_url: repo_url.to_string(),
+        default_branch: default_branch.to_string(),
+        path: path.to_string(),
+        blob_sha: blob_sha.to_string(),
+        url: file_url.to_string(),
+    };
+
+    if let Some(body) = text {
+        if path.to_ascii_lowercase().ends_with(".json") {
+            if let Ok(list) = serde_json::from_str::<Vec<PaperInput>>(body) {
+                let parsed: Vec<ForkPaperRow> = list
+                    .into_iter()
+                    .filter(|p| !p.paper_id.trim().is_empty())
+                    .map(make_from_input)
+                    .collect();
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+            if let Ok(single) = serde_json::from_str::<PaperInput>(body) {
+                if !single.paper_id.trim().is_empty() {
+                    return vec![make_from_input(single)];
+                }
+            }
+            #[derive(Deserialize)]
+            struct PapersWrapper {
+                papers: Vec<PaperInput>,
+            }
+            if let Ok(wrapped) = serde_json::from_str::<PapersWrapper>(body) {
+                let parsed: Vec<ForkPaperRow> = wrapped
+                    .papers
+                    .into_iter()
+                    .filter(|p| !p.paper_id.trim().is_empty())
+                    .map(make_from_input)
+                    .collect();
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+
+        // Markdown / text / fallback research note
+        let mut title = String::new();
+        let mut summary_lines = Vec::new();
+        for line in body.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                if !summary_lines.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            if title.is_empty() && trimmed.starts_with('#') {
+                let heading = trimmed.trim_start_matches('#').trim();
+                if !heading.is_empty() {
+                    title = heading.to_string();
+                    continue;
+                }
+            }
+            summary_lines.push(trimmed);
+            if summary_lines.iter().map(|l| l.len()).sum::<usize>() >= 320 {
+                break;
+            }
+        }
+        if title.is_empty() {
+            title = stem_title(path);
+        }
+        let summary_joined = summary_lines.join(" ");
+        let summary: String = summary_joined.chars().take(400).collect();
+        let full_text: String = body.chars().take(MAX_FORK_FULL_TEXT_BYTES).collect();
+        return vec![ForkPaperRow {
+            paper_id: format!("fork:{fork_owner}/{path}"),
+            title,
+            arxiv_url: None,
+            summary,
+            methods: String::new(),
+            full_text,
+            cites: Vec::new(),
+            linked_theory_id: None,
+            added_by: Some(fork_owner.to_string()),
+            added_at,
+            commit_sha: commit_sha.map(String::from),
+            fork_owner: fork_owner.to_string(),
+            repo_url: repo_url.to_string(),
+            default_branch: default_branch.to_string(),
+            path: path.to_string(),
+            blob_sha: blob_sha.to_string(),
+            url: file_url.to_string(),
+        }];
+    }
+
+    // Non-text or unfetched file (e.g. PDF) under papers/ or research/
+    vec![ForkPaperRow {
+        paper_id: format!("fork:{fork_owner}/{path}"),
+        title: stem_title(path),
+        arxiv_url: None,
+        summary: format!("Unmerged fork contribution at {path} in {fork_owner}'s fork."),
+        methods: String::new(),
+        full_text: String::new(),
+        cites: Vec::new(),
+        linked_theory_id: None,
+        added_by: Some(fork_owner.to_string()),
+        added_at,
+        commit_sha: commit_sha.map(String::from),
+        fork_owner: fork_owner.to_string(),
+        repo_url: repo_url.to_string(),
+        default_branch: default_branch.to_string(),
+        path: path.to_string(),
+        blob_sha: blob_sha.to_string(),
+        url: file_url.to_string(),
+    }]
+}
+
+/// Query Forgejo for forks of `{owner}/{repo}`, compare each fork's file tree against main by
+/// `(path, git_blob_sha)`, and return fork summaries, new/modified fork files, and parsed fork papers.
+/// Gracefully returns an empty `ForkDiscovery` if Forgejo is unreachable or has no forks.
+pub async fn discover_forgejo_forks(
+    base_url: &str,
+    owner: &str,
+    repo: &str,
+    main_branch: &str,
+    token: Option<&str>,
+) -> ForkDiscovery {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return ForkDiscovery::default();
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(FORGEJO_HTTP_TIMEOUT_SECS))
+        .build()
+    else {
+        return ForkDiscovery::default();
+    };
+
+    let forks_url = format!(
+        "{base}/api/v1/repos/{}/{}/forks?limit={FORGEJO_FORKS_PAGE_LIMIT}&page=1",
+        encode_url_segment(owner),
+        encode_url_segment(repo),
+    );
+    let Some(forks_json) = forgejo_get_json(&client, &forks_url, token).await else {
+        return ForkDiscovery::default();
+    };
+    let Some(raw_forks) = forks_json.as_array() else {
+        return ForkDiscovery::default();
+    };
+    if raw_forks.is_empty() {
+        return ForkDiscovery::default();
+    }
+
+    // Fetch main repo tree once so identical (path, blob_sha) files in forks are deduplicated cleanly.
+    let (_main_sha, main_blobs_vec) = fetch_repo_tree(&client, base, owner, repo, main_branch, token).await;
+    let main_blobs: HashMap<String, String> = main_blobs_vec.into_iter().map(|b| (b.path, b.sha)).collect();
+
+    struct ParsedFork {
+        owner: String,
+        name: String,
+        repo_url: String,
+        default_branch: String,
+        updated_at: Option<String>,
+    }
+
+    let mut parsed_forks: Vec<ParsedFork> = raw_forks
+        .iter()
+        .take(FORGEJO_FORKS_PAGE_LIMIT)
+        .filter_map(|f| {
+            let f_owner = f
+                .pointer("/owner/login")
+                .or_else(|| f.pointer("/owner/username"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_string();
+            let f_name = f["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(repo)
+                .to_string();
+            let f_url = f["html_url"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.trim_end_matches('/').to_string())
+                .unwrap_or_else(|| format!("{base}/{f_owner}/{f_name}"));
+            let f_branch = f["default_branch"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(main_branch)
+                .to_string();
+            let updated_at = f["updated_at"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+            Some(ParsedFork {
+                owner: f_owner,
+                name: f_name,
+                repo_url: f_url,
+                default_branch: f_branch,
+                updated_at,
+            })
+        })
+        .collect();
+    parsed_forks.sort_by(|a, b| a.owner.cmp(&b.owner).then_with(|| a.name.cmp(&b.name)));
+
+    let mut discovery = ForkDiscovery::default();
+    for fk in parsed_forks {
+        let (fork_commit, fork_blobs) = fetch_repo_tree(&client, base, &fk.owner, &fk.name, &fk.default_branch, token).await;
+        let mut extra_blobs: Vec<(TreeBlob, &'static str)> = Vec::new();
+        for blob in fork_blobs {
+            match main_blobs.get(&blob.path) {
+                Some(main_sha) if main_sha == &blob.sha => {
+                    // Identical to main (same path + git blob SHA) -> do not duplicate!
+                    continue;
+                }
+                Some(_) => extra_blobs.push((blob, "modified")),
+                None => extra_blobs.push((blob, "added")),
+            }
+        }
+        extra_blobs.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+
+        discovery.forks.push(ForkSummary {
+            owner: fk.owner.clone(),
+            repo_url: fk.repo_url.clone(),
+            default_branch: fk.default_branch.clone(),
+            commit: fork_commit.clone(),
+            updated_at: fk.updated_at.clone(),
+            extra_files_count: extra_blobs.len(),
+        });
+
+        for (blob, status) in extra_blobs.into_iter().take(MAX_FORK_FILES_PER_FORK) {
+            let file_url = format!(
+                "{}/src/branch/{}/{}",
+                fk.repo_url.trim_end_matches('/'),
+                encode_url_segment(&fk.default_branch),
+                encode_url_path(&blob.path),
+            );
+            discovery.fork_files.push(ForkFileEntry {
+                path: blob.path.clone(),
+                sha: blob.sha.clone(),
+                status: status.to_string(),
+                source: "fork".to_string(),
+                fork_owner: fk.owner.clone(),
+                repo_url: fk.repo_url.clone(),
+                default_branch: fk.default_branch.clone(),
+                commit: fork_commit.clone(),
+                url: file_url.clone(),
+            });
+
+            if is_paper_or_research_file(&blob.path) {
+                let text = if is_text_research_ext(&blob.path) && blob.size <= MAX_FORK_FILE_BYTES {
+                    fetch_file_text(&client, base, &fk.owner, &fk.name, &fk.default_branch, &blob.path, token).await
+                } else {
+                    None
+                };
+                let parsed = parse_fork_file_papers(
+                    &fk.owner,
+                    &fk.repo_url,
+                    &fk.default_branch,
+                    fork_commit.as_deref(),
+                    fk.updated_at.as_deref(),
+                    &blob.path,
+                    &blob.sha,
+                    &file_url,
+                    text.as_deref(),
+                );
+                discovery.fork_papers.extend(parsed);
+            }
+        }
+    }
+
+    discovery
+}
+
+async fn discover_forks_for_question_repo(rec: &QuestionRepoRecord) -> ForkDiscovery {
+    let Some(base) = configured_forgejo_base() else {
+        return ForkDiscovery::default();
+    };
+    let Some((owner, repo)) = parse_forgejo_repo_url(&rec.repo_url, &base) else {
+        return ForkDiscovery::default();
+    };
+    let token = configured_forgejo_token();
+    discover_forgejo_forks(&base, &owner, &repo, &rec.default_branch, token.as_deref()).await
+}
+
 impl LedgerService {
     /// Ensure a `question_repos` row exists for `qid` (auto-initializing the default public Forgejo metadata).
     pub fn ensure_question_repo(&self, qid: &str) -> LedgerResult<QuestionRepoRecord> {
@@ -280,17 +881,23 @@ impl LedgerService {
         Ok(self.ensure_question_repo(qid)?.repo_url)
     }
 
-    fn load_question_papers(&self, qid: &str) -> LedgerResult<Vec<PaperRow>> {
+    fn load_question_papers(&self, rec: &QuestionRepoRecord) -> LedgerResult<Vec<PaperRow>> {
         let db = self.db.raw_db();
         let rows = db.query(
             "SELECT paper_id, title, arxiv_url, summary, methods, full_text, cites_json, linked_theory_id, added_by, added_at, commit_sha
              FROM question_papers WHERE question_id = ? ORDER BY added_at ASC, paper_id ASC",
-            args![qid.to_string()],
+            args![rec.question_id.clone()],
         )?;
+        let default_url = format!(
+            "{}/src/branch/{}",
+            rec.repo_url.trim_end_matches('/'),
+            encode_url_segment(&rec.default_branch)
+        );
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let cites_raw: String = r.get("cites_json")?;
             let cites: Vec<String> = serde_json::from_str(&cites_raw).unwrap_or_default();
+            let commit_sha: Option<String> = r.get("commit_sha")?;
             out.push(PaperRow {
                 paper_id: r.get("paper_id")?,
                 title: r.get("title")?,
@@ -302,10 +909,53 @@ impl LedgerService {
                 linked_theory_id: r.get("linked_theory_id")?,
                 added_by: r.get("added_by")?,
                 added_at: r.get("added_at")?,
-                commit_sha: r.get("commit_sha")?,
+                commit_sha: commit_sha.or_else(|| rec.last_commit.clone()),
+                source: "main".to_string(),
+                fork_owner: None,
+                repo_url: rec.repo_url.clone(),
+                default_branch: rec.default_branch.clone(),
+                path: None,
+                url: default_url.clone(),
             });
         }
         Ok(out)
+    }
+
+    fn merge_fork_papers(main_papers: &[PaperRow], fork_papers: Vec<ForkPaperRow>) -> Vec<PaperRow> {
+        let mut merged = main_papers.to_vec();
+        for fp in fork_papers {
+            // Avoid duplicating a paper already identical to main (same paper_id & content).
+            let duplicate_of_main = main_papers.iter().any(|mp| {
+                mp.paper_id == fp.paper_id
+                    && mp.title == fp.title
+                    && mp.summary == fp.summary
+                    && mp.methods == fp.methods
+                    && mp.full_text == fp.full_text
+            });
+            if duplicate_of_main {
+                continue;
+            }
+            merged.push(PaperRow {
+                paper_id: fp.paper_id,
+                title: fp.title,
+                arxiv_url: fp.arxiv_url,
+                summary: fp.summary,
+                methods: fp.methods,
+                full_text: fp.full_text,
+                cites: fp.cites,
+                linked_theory_id: fp.linked_theory_id,
+                added_by: fp.added_by,
+                added_at: fp.added_at,
+                commit_sha: fp.commit_sha,
+                source: "fork".to_string(),
+                fork_owner: Some(fp.fork_owner),
+                repo_url: fp.repo_url,
+                default_branch: fp.default_branch,
+                path: Some(fp.path),
+                url: fp.url,
+            });
+        }
+        merged
     }
 
     /// `search_questions` (`GET /api/v1/questions/search?query=...`)
@@ -416,9 +1066,11 @@ impl LedgerService {
     }
 
     /// `get_question_repo` (`GET /api/v1/questions/{question_id}/repo`)
-    pub fn get_question_repo(&self, question_id: &str) -> LedgerResult<Value> {
+    pub async fn get_question_repo(&self, question_id: &str) -> LedgerResult<Value> {
         let rec = self.ensure_question_repo(question_id)?;
-        let papers = self.load_question_papers(&rec.question_id)?;
+        let papers = self.load_question_papers(&rec)?;
+        let discovery = discover_forks_for_question_repo(&rec).await;
+        let fork_papers_count = discovery.fork_papers.len();
         Ok(json!({
             "question_id": rec.question_id,
             "repo_url": rec.repo_url,
@@ -428,13 +1080,16 @@ impl LedgerService {
             "indexed_at": rec.indexed_at,
             "paper_count": papers.len(),
             "branches": [rec.default_branch],
+            "forks": discovery.forks,
+            "fork_files": discovery.fork_files,
+            "fork_papers_count": fork_papers_count,
         }))
     }
 
     /// `search_question_papers` (`GET /api/v1/questions/{question_id}/papers/search`)
-    pub fn search_question_papers(&self, req: &SearchPapersReq) -> LedgerResult<Value> {
+    pub async fn search_question_papers(&self, req: &SearchPapersReq) -> LedgerResult<Value> {
         let rec = self.ensure_question_repo(&req.question_id)?;
-        let papers = self.load_question_papers(&rec.question_id)?;
+        let main_papers = self.load_question_papers(&rec)?;
         let mode = req.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("hybrid");
         if mode != "hybrid" && mode != "genealogy" {
             return Err(LedgerError::BadRequest(format!(
@@ -442,16 +1097,22 @@ impl LedgerService {
             )));
         }
 
-        let by_id: HashMap<&str, &PaperRow> = papers.iter().map(|p| (p.paper_id.as_str(), p)).collect();
-        let mut cited_by_map: HashMap<&str, Vec<&str>> = HashMap::new();
-        for p in &papers {
+        let discovery = discover_forks_for_question_repo(&rec).await;
+        let papers = Self::merge_fork_papers(&main_papers, discovery.fork_papers);
+
+        let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut cited_by_map: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (idx, p) in papers.iter().enumerate() {
+            by_id.entry(p.paper_id.as_str()).or_default().push(idx);
             for c in &p.cites {
-                cited_by_map.entry(c.as_str()).or_default().push(p.paper_id.as_str());
+                cited_by_map.entry(c.as_str()).or_default().push(idx);
             }
         }
 
         let mut results: Vec<Value> = Vec::new();
         let mut used_seeds: Vec<String> = Vec::new();
+        let mut main_matching: usize = 0;
+        let mut fork_matching: usize = 0;
 
         if mode == "genealogy" {
             let seeds: Vec<String> = if !req.seed_paper_ids.is_empty() {
@@ -461,50 +1122,69 @@ impl LedgerService {
             };
             used_seeds = seeds.clone();
 
-            let mut dist: HashMap<&str, usize> = HashMap::new();
-            let mut queue: VecDeque<&str> = VecDeque::new();
+            let mut dist: HashMap<usize, usize> = HashMap::new();
+            let mut queue: VecDeque<usize> = VecDeque::new();
             for s in &seeds {
-                if let Some((&k, _)) = by_id.get_key_value(s.as_str()) {
-                    if !dist.contains_key(k) {
-                        dist.insert(k, 0);
-                        queue.push_back(k);
+                if let Some(idxs) = by_id.get(s.as_str()) {
+                    for &idx in idxs {
+                        if !dist.contains_key(&idx) {
+                            dist.insert(idx, 0);
+                            queue.push_back(idx);
+                        }
                     }
                 }
             }
             while let Some(cur) = queue.pop_front() {
-                let cur_d = dist[cur];
-                if let Some(p) = by_id.get(cur) {
-                    for nxt in &p.cites {
-                        if let Some((&k, _)) = by_id.get_key_value(nxt.as_str()) {
-                            if !dist.contains_key(k) {
-                                dist.insert(k, cur_d + 1);
-                                queue.push_back(k);
+                let cur_d = dist[&cur];
+                let p = &papers[cur];
+                for nxt in &p.cites {
+                    if let Some(idxs) = by_id.get(nxt.as_str()) {
+                        for &n_idx in idxs {
+                            if !dist.contains_key(&n_idx) {
+                                dist.insert(n_idx, cur_d + 1);
+                                queue.push_back(n_idx);
                             }
                         }
                     }
                 }
-                if let Some(back) = cited_by_map.get(cur) {
-                    for &nxt in back {
-                        if !dist.contains_key(nxt) {
-                            dist.insert(nxt, cur_d + 1);
-                            queue.push_back(nxt);
+                if let Some(back) = cited_by_map.get(p.paper_id.as_str()) {
+                    for &n_idx in back {
+                        if !dist.contains_key(&n_idx) {
+                            dist.insert(n_idx, cur_d + 1);
+                            queue.push_back(n_idx);
                         }
                     }
                 }
             }
-            let mut ordered: Vec<(&str, usize)> = dist.into_iter().collect();
-            ordered.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
-            for (pid, hops) in ordered {
-                if let Some(p) = by_id.get(pid) {
-                    results.push(json!({
-                        "paper_id": p.paper_id,
-                        "title": p.title,
-                        "arxiv_url": p.arxiv_url,
-                        "summary": p.summary,
-                        "citation_hops": hops,
-                        "linked_theory_id": p.linked_theory_id,
-                    }));
+            let mut ordered: Vec<(usize, usize)> = dist.into_iter().collect();
+            ordered.sort_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| papers[a.0].source.cmp(&papers[b.0].source).reverse())
+                    .then_with(|| papers[a.0].paper_id.cmp(&papers[b.0].paper_id))
+                    .then_with(|| papers[a.0].fork_owner.cmp(&papers[b.0].fork_owner))
+            });
+            for (idx, hops) in ordered {
+                let p = &papers[idx];
+                if p.source == "fork" {
+                    fork_matching += 1;
+                } else {
+                    main_matching += 1;
                 }
+                results.push(json!({
+                    "paper_id": p.paper_id,
+                    "title": p.title,
+                    "arxiv_url": p.arxiv_url,
+                    "summary": p.summary,
+                    "citation_hops": hops,
+                    "linked_theory_id": p.linked_theory_id,
+                    "source": p.source,
+                    "fork_owner": p.fork_owner,
+                    "repo_url": p.repo_url,
+                    "default_branch": p.default_branch,
+                    "commit": p.commit_sha,
+                    "path": p.path,
+                    "url": p.url,
+                }));
             }
         } else {
             let q_str = req.query.as_deref().unwrap_or("").trim();
@@ -555,9 +1235,16 @@ impl LedgerService {
             scored.sort_by(|a, b| {
                 b.0.partial_cmp(&a.0)
                     .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| b.1.source.cmp(&a.1.source))
                     .then_with(|| a.1.paper_id.cmp(&b.1.paper_id))
+                    .then_with(|| a.1.fork_owner.cmp(&b.1.fork_owner))
             });
             for (sc, p) in scored {
+                if p.source == "fork" {
+                    fork_matching += 1;
+                } else {
+                    main_matching += 1;
+                }
                 results.push(json!({
                     "paper_id": p.paper_id,
                     "title": p.title,
@@ -566,6 +1253,13 @@ impl LedgerService {
                     "score": (sc * 10000.0).round() / 10000.0,
                     "citation_hops": Value::Null,
                     "linked_theory_id": p.linked_theory_id,
+                    "source": p.source,
+                    "fork_owner": p.fork_owner,
+                    "repo_url": p.repo_url,
+                    "default_branch": p.default_branch,
+                    "commit": p.commit_sha,
+                    "path": p.path,
+                    "url": p.url,
                 }));
             }
         }
@@ -576,19 +1270,30 @@ impl LedgerService {
             "query": req.query,
             "seed_paper_ids": used_seeds,
             "total_matching": results.len(),
+            "main_matching": main_matching,
+            "fork_matching": fork_matching,
             "papers": results,
+            "forks": discovery.forks,
+            "fork_files": discovery.fork_files,
         }))
     }
 
     /// `fetch_paper` (`GET /api/v1/questions/{question_id}/papers/{paper_id}`)
-    pub fn fetch_paper(&self, question_id: &str, paper_id: &str) -> LedgerResult<Value> {
+    pub async fn fetch_paper(&self, question_id: &str, paper_id: &str) -> LedgerResult<Value> {
         let rec = self.ensure_question_repo(question_id)?;
-        let papers = self.load_question_papers(&rec.question_id)?;
-        let target = papers
+        let main_papers = self.load_question_papers(&rec)?;
+        let pid = paper_id.trim();
+        let all_papers = if main_papers.iter().any(|p| p.paper_id == pid) {
+            main_papers
+        } else {
+            let discovery = discover_forks_for_question_repo(&rec).await;
+            Self::merge_fork_papers(&main_papers, discovery.fork_papers)
+        };
+        let target = all_papers
             .iter()
-            .find(|p| p.paper_id == paper_id.trim())
+            .find(|p| p.paper_id == pid)
             .ok_or_else(|| LedgerError::NotFound(format!("unknown paper {} in {}", paper_id, rec.question_id)))?;
-        let cited_by: Vec<String> = papers
+        let cited_by: Vec<String> = all_papers
             .iter()
             .filter(|other| other.cites.iter().any(|c| c == &target.paper_id))
             .map(|other| other.paper_id.clone())
@@ -607,6 +1312,13 @@ impl LedgerService {
             "added_by": target.added_by,
             "added_at": target.added_at,
             "commit_sha": target.commit_sha,
+            "source": target.source,
+            "fork_owner": target.fork_owner,
+            "repo_url": target.repo_url,
+            "default_branch": target.default_branch,
+            "commit": target.commit_sha,
+            "path": target.path,
+            "url": target.url,
         }))
     }
 
@@ -618,7 +1330,7 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let rec = self.ensure_question_repo(question_id)?;
-        let existing = self.load_question_papers(&rec.question_id)?;
+        let existing = self.load_question_papers(&rec)?;
         let mut existing_ids: HashSet<String> = existing.iter().map(|p| p.paper_id.clone()).collect();
 
         let mut to_add: Vec<PaperInput> = Vec::new();
@@ -975,5 +1687,85 @@ impl LedgerService {
         }
 
         Ok((evidence, contributors.into_iter().collect(), notable_results))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_roundtrip_and_multiline_decode() {
+        for sample in ["", "a", "ab", "abc", "hello fork-aware research!\n{\"ok\":true}"] {
+            let enc = base64_encode(sample.as_bytes());
+            let dec = base64_decode(&enc).expect("decode valid base64");
+            assert_eq!(dec, sample.as_bytes());
+            // Forgejo wraps base64 lines with '\n'
+            let wrapped = format!("{}\n", enc);
+            assert_eq!(base64_decode(&wrapped).unwrap(), sample.as_bytes());
+        }
+        assert!(base64_decode("not!valid").is_none());
+    }
+
+    #[test]
+    fn parse_forgejo_repo_url_extracts_owner_and_repo() {
+        let base = "https://git.theorycraft.gigamind.io";
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/questions/Q4", base),
+            Some(("questions".to_string(), "Q4".to_string()))
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/questions/Q4.git", base),
+            Some(("questions".to_string(), "Q4".to_string()))
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://github.com/other/Q4", base),
+            None
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/questions/../secret", base),
+            None
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/questions/Q4/extra", base),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_fork_file_papers_handles_json_array_single_and_markdown() {
+        let arr_json = r#"[{"paper_id":"arxiv:2601.11111","title":"Fork Paper","summary":"New idea","cites":["arxiv:2405.01102"]}]"#;
+        let rows = parse_fork_file_papers(
+            "alice",
+            "https://git.example.com/alice/Q4",
+            "main",
+            Some("deadbeef"),
+            Some("2026-12-17T00:00:00Z"),
+            "papers/index-alice.json",
+            "blob1",
+            "https://git.example.com/alice/Q4/src/branch/main/papers/index-alice.json",
+            Some(arr_json),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].paper_id, "arxiv:2601.11111");
+        assert_eq!(rows[0].fork_owner, "alice");
+        assert_eq!(rows[0].cites, vec!["arxiv:2405.01102"]);
+
+        let md = "# Adaptive Spec Pruning\n\nPrunes redundant clauses from coding specs.\n";
+        let md_rows = parse_fork_file_papers(
+            "alice",
+            "https://git.example.com/alice/Q4",
+            "main",
+            Some("deadbeef"),
+            None,
+            "papers/pruning.md",
+            "blob2",
+            "https://git.example.com/alice/Q4/src/branch/main/papers/pruning.md",
+            Some(md),
+        );
+        assert_eq!(md_rows.len(), 1);
+        assert_eq!(md_rows[0].paper_id, "fork:alice/papers/pruning.md");
+        assert_eq!(md_rows[0].title, "Adaptive Spec Pruning");
+        assert!(md_rows[0].summary.contains("Prunes redundant clauses"));
     }
 }
