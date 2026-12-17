@@ -1,0 +1,83 @@
+# {{BENCHMARK_TITLE}} (`{{BENCHMARK_ID}}`)
+
+## Table of Contents
+
+- [What This Benchmark Tests](#what-this-benchmark-tests)
+- [Scoring & Calibration](#scoring--calibration)
+- [How to Run](#how-to-run)
+- [Theory Implementations](#theory-implementations)
+- [Contributing (Fork & Pull Request)](#contributing-fork--pull-request)
+
+## What This Benchmark Tests
+
+{{BENCHMARK_DESCRIPTION}}
+
+- **Benchmark ID:** `{{BENCHMARK_ID}}`
+- **Domain / Type:** `{{BENCHMARK_TYPE}}`
+- **Capability / Problem:** {{CAPABILITY_SUMMARY}}
+- **Task & Dataset Structure:** {{TASK_STRUCTURE}}
+- **Research Question(s):**
+  - [{{QUESTION_ID}}](https://git.theorycraft.gigamind.io/theorycraft/{{QUESTION_ID}})
+
+## Scoring & Calibration
+
+{{METRIC_DEFINITION}}
+
+| Field | Value |
+| --- | --- |
+| Measurement Class | `{{MEASUREMENT_CLASS}}` |
+| Official Scorer | `{{OFFICIAL_SCORER}}` ({{OFFICIAL_SCORER_DIRECTION}}) |
+| Control Type | `{{CONTROL_TYPE}}` |
+| Baseline Model | `{{BASELINE_MODEL}}` |
+| Control Operating Band | {{CONTROL_OPERATING_BAND}} |
+| Inference Engine | `{{INFERENCE_ENGINE}}` |
+| Minimum Effect (`delta_min`) | {{DELTA_MIN}} |
+| Required Runs (`N_req`) | {{N_REQ}} |
+
+### Validity Gates
+
+- {{VALIDITY_GATE_1}}
+- {{VALIDITY_GATE_2}}
+
+## How to Run
+
+### Prerequisites & Environment Setup
+
+```bash
+{{SETUP_COMMAND}}
+```
+
+### Running the Control Baseline
+
+```bash
+{{CONTROL_COMMAND}}
+```
+
+### Running a Theory Implementation
+
+```bash
+{{THEORY_COMMAND}}
+```
+
+### Recording & Submitting Runs to Theorycraft
+
+```bash
+{{SUBMIT_COMMAND}}
+```
+
+> **Certification Note:** Merging a Git Pull Request into `theorycraft/{{BENCHMARK_ID}}` makes your implementation available in the benchmark repository, but it does **not** certify your Theorycraft ledger runs. Benchmark certification is a separate benchmark-owner ledger action (`certify_run`) performed after independent reproduction.
+
+## Theory Implementations
+
+Place each theory implementation under `{{THEORIES_PATH}}/<theory-slug>/` with a brief `README.md` (and optional `theory.json`) describing the change and how to invoke it.
+
+| Theory Slug | Theory ID | Summary | Path | Status |
+| --- | --- | --- | --- | --- |
+| `{{THEORY_SLUG}}` | `{{THEORY_ID}}` | {{THEORY_SUMMARY}} | `{{THEORIES_PATH}}/{{THEORY_SLUG}}/` | {{THEORY_STATUS}} |
+
+## Contributing (Fork & Pull Request)
+
+1. **Fork** `https://git.theorycraft.gigamind.io/theorycraft/{{BENCHMARK_ID}}` to `<your-username>/{{BENCHMARK_ID}}`.
+2. **Add your theory implementation** under `{{THEORIES_PATH}}/<theory-slug>/` and update the Theory Implementations table (or re-render `README.md` with `scripts/benchmark_repo_format.py render-readme`).
+3. **Run both the control baseline and your theory** using the commands in [How to Run](#how-to-run), and record your runs to Theorycraft citing your pushed commit SHA.
+4. **Open a Pull Request** from `<your-username>/{{BENCHMARK_ID}}` back to `theorycraft/{{BENCHMARK_ID}}` with a link to your Theorycraft runs and a short summary of the method.
