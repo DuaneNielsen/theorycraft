@@ -101,6 +101,12 @@ name = "v2_issues"
 path = "tests/v2_issues.rs"
 test = false
 
+# Clarity / jargon-rejecter gate on submit_theory backed by TypeSafe System One (Jev); one process per test.
+[[test]]
+name = "v2_clarity_gate"
+path = "tests/v2_clarity_gate.rs"
+test = false
+
 # `db copy` of a pre-journal SQLite ledger into PostgreSQL: needs the nextest pg profile's container, so it is not part of
 # plain `cargo test`; run it with `cargo nextest run --profile pg --test ledger_pg_copy`.
 [[test]]
