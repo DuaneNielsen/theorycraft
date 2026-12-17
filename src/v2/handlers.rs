@@ -639,8 +639,76 @@ impl Handler for SubmitTheory {
                 return Err(runner_submit_theory_refusal(minter, &qid));
             }
         }
+        if !input.name.trim().is_empty() || !input.hypothesis.trim().is_empty() {
+            let judge = self.0.clarity_judge();
+            if judge.is_active() {
+                let rate_key = caller.as_deref().unwrap_or("anonymous");
+                if let Err(exceeded) = self.0.clarity_rate_limiter().check_and_record(rate_key) {
+                    return Err(clarity_rate_limited_error(&exceeded));
+                }
+                let clarity_input = crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
+                let verdict = judge.evaluate(&clarity_input).await;
+                if !verdict.clear {
+                    return Err(jargon_rejected_error(&verdict));
+                }
+            }
+        }
         lift(svc.submit_theory_as(input, caller.as_deref()).await)
     }
+}
+
+/// Error code returned when `submit_theory` exceeds the per-user clarity-judge rate limit (HTTP 429).
+pub const RATE_LIMITED: &str = "RATE_LIMITED";
+
+fn clarity_rate_limited_error(exceeded: &crate::clarity::RateLimitExceeded) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RATE_LIMITED),
+        format!(
+            "Theory submission clarity check rate limit exceeded (limits: {}/min, {}/hour). Retry after {}s.",
+            exceeded.limit_per_min, exceeded.limit_per_hour, exceeded.retry_after_secs
+        ),
+    )
+    .with_details(json!({
+        "retry_after_secs": exceeded.retry_after_secs,
+        "limit_per_min": exceeded.limit_per_min,
+        "limit_per_hour": exceeded.limit_per_hour,
+    }))
+    .with_http_status(StatusCode::TOO_MANY_REQUESTS)
+}
+
+/// Error code returned when `submit_theory` is rejected by the clarity/jargon gate (HTTP 422).
+pub const JARGON_REJECTED: &str = "JARGON_REJECTED";
+
+fn jargon_rejected_error(verdict: &crate::clarity::ClarityVerdict) -> AppError {
+    let guidance = if verdict.rewrite_guidance.trim().is_empty() {
+        crate::clarity::DEFAULT_REWRITE_GUIDANCE
+    } else {
+        verdict.rewrite_guidance.trim()
+    };
+    let failed = if verdict.failed_checks.is_empty() {
+        "clarity".to_string()
+    } else {
+        verdict.failed_checks.join(", ")
+    };
+    let scores = verdict.scores.map(|s| {
+        json!({
+            "self_contained": s.self_contained,
+            "free_of_internal_jargon": s.free_of_internal_jargon,
+        })
+    });
+    AppError::domain(
+        emcp::ErrorCode::new(JARGON_REJECTED),
+        format!(
+            "Theory submission rejected by clarity gate (failed checks: {failed}). {guidance}"
+        ),
+    )
+    .with_details(json!({
+        "scores": scores,
+        "threshold": verdict.threshold,
+        "failed_checks": verdict.failed_checks,
+        "rewrite_guidance": guidance,
+    }))
+    .with_http_status(StatusCode::UNPROCESSABLE_ENTITY)
 }
 
 /// The `RUNNER_TOKEN_FORBIDDEN` refusal for a runner token's `submit_theory` on a question its minter does not own.

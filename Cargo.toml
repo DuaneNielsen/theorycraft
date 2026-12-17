@@ -101,6 +101,12 @@ name = "v2_issues"
 path = "tests/v2_issues.rs"
 test = false
 
+# Clarity / jargon-rejecter gate on submit_theory backed by TypeSafe System One (Jev); one process per test.
+[[test]]
+name = "v2_clarity_gate"
+path = "tests/v2_clarity_gate.rs"
+test = false
+
 # Confidential BFF browser sign-in (/auth/login, /auth/callback, /auth/logout, cookie auth + CSRF); one process per test.
 [[test]]
 name = "v2_browser_auth"
