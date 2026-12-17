@@ -132,7 +132,9 @@ pub enum ForgejoPushError {
     InvalidIdentity(String),
     InvalidInput(String),
     AccountNotLinked(String),
+    Forbidden(String),
     NotFound(String),
+    Conflict(String),
     Upstream(String),
 }
 
@@ -143,7 +145,9 @@ impl fmt::Display for ForgejoPushError {
             | Self::InvalidIdentity(m)
             | Self::InvalidInput(m)
             | Self::AccountNotLinked(m)
+            | Self::Forbidden(m)
             | Self::NotFound(m)
+            | Self::Conflict(m)
             | Self::Upstream(m) => f.write_str(m),
         }
     }
@@ -268,6 +272,189 @@ pub fn parse_upstream_repo(
     Ok((owner.to_string(), repo.to_string(), true))
 }
 
+/// Validates a pair of Forgejo path segments (`owner`, `repo`).
+pub fn validate_repo_owner_name(owner: &str, repo: &str) -> Result<(String, String), ForgejoPushError> {
+    let owner = owner.trim();
+    let repo = repo.trim();
+    if !valid_repo_segment(owner) || !valid_repo_segment(repo) {
+        return Err(ForgejoPushError::InvalidInput(format!(
+            "invalid repository {owner:?}/{repo:?}: owner and repo must be non-empty alphanumeric/'-'/'_'/'.' without '..'"
+        )));
+    }
+    Ok((owner.to_string(), repo.to_string()))
+}
+
+/// Extracts `(owner, repo)` from a Forgejo repository URL when its host matches `forgejo_host`.
+/// Supports `https://host/owner/repo[.git]`, `http://host/owner/repo[.git]`, `ssh://git@host/owner/repo[.git]`,
+/// and SCP-style `git@host:owner/repo[.git]`. Returns `None` for other hosts (e.g. GitHub) or malformed URLs.
+pub fn parse_forgejo_repo_url(raw: &str, forgejo_host: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let want_host = forgejo_host.trim().to_ascii_lowercase();
+    if want_host.is_empty() {
+        return None;
+    }
+    let want_host_no_port = want_host.split_once(':').map_or(want_host.as_str(), |(h, _)| h);
+
+    let (host, path) = if let Some((_, rest)) = trimmed.split_once("://") {
+        let (authority, path) = rest.split_once('/')?;
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase();
+        (host, path)
+    } else if let Some((left, path)) = trimmed.split_once(':') {
+        if left.contains('/') {
+            return None;
+        }
+        let host = left.rsplit_once('@').map_or(left, |(_, h)| h).to_ascii_lowercase();
+        (host, path)
+    } else {
+        return None;
+    };
+
+    let host_no_port = host.split_once(':').map_or(host.as_str(), |(h, _)| h);
+    if host != want_host && !(host_no_port == want_host_no_port && (host == host_no_port || want_host == want_host_no_port)) {
+        return None;
+    }
+
+    let clean_path = path.trim_matches('/');
+    let clean_path = clean_path.strip_suffix(".git").unwrap_or(clean_path);
+    let mut parts = clean_path.split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !valid_repo_segment(owner) || !valid_repo_segment(repo) {
+        return None;
+    }
+    Some((owner.to_string(), repo.to_string()))
+}
+
+/// Input for `list_repo_pull_requests` / `GET /api/v1/profile/pull-requests`.
+#[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
+pub struct ListRepoPullRequestsReq {
+    /// Optional repository filter (`"<owner>/<repo>"` or bare `"<repo>"`, which defaults owner to
+    /// `THEORYCRAFT_FORGEJO_ORG`). Must be a repo owned by the authenticated caller.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// Include draft pull requests (`draft == true`). Defaults to `false` (drafts excluded from both
+    /// `pull_requests` and `count`).
+    #[serde(default)]
+    pub include_drafts: Option<bool>,
+}
+
+/// One open pull request awaiting review on a caller-owned Forgejo repository.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RepoPullRequestSummary {
+    pub repo: String,
+    pub repo_kind: String,
+    pub entity_id: String,
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub state: String,
+    pub draft: bool,
+    pub head_repo: String,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub url: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Output of `list_repo_pull_requests` / `GET /api/v1/profile/pull-requests`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListRepoPullRequestsResp {
+    pub username: String,
+    pub count: usize,
+    pub pull_requests: Vec<RepoPullRequestSummary>,
+}
+
+/// Input for `get_pull_request` / `GET /api/v1/forgejo/pulls/{owner}/{repo}/{number}`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct GetPullRequestReq {
+    /// Forgejo repository owner/org (e.g. `"theorycraft"` or `"duane"`).
+    pub owner: String,
+    /// Forgejo repository name (e.g. `"Q4"` or `"theory-yield-q4"`).
+    pub repo: String,
+    /// Pull request number (>= 1).
+    pub number: u64,
+}
+
+/// One changed file in a Forgejo pull request.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PullRequestChangedFile {
+    pub filename: String,
+    pub status: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_filename: Option<String>,
+}
+
+/// Output of `get_pull_request` / `GET /api/v1/forgejo/pulls/{owner}/{repo}/{number}`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PullRequestDetailResp {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub state: String,
+    pub draft: bool,
+    pub mergeable: bool,
+    pub head_repo: String,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub url: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
+    pub files: Vec<PullRequestChangedFile>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Input for `merge_pull_request` / `POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct MergePullRequestReq {
+    /// Forgejo repository owner/org (e.g. `"theorycraft"` or `"duane"`).
+    pub owner: String,
+    /// Forgejo repository name (e.g. `"Q4"` or `"theory-yield-q4"`).
+    pub repo: String,
+    /// Pull request number (>= 1).
+    pub number: u64,
+    /// Merge strategy: `"merge"` (default), `"squash"`, or `"rebase"`.
+    #[serde(default)]
+    pub method: Option<String>,
+    /// Delete the head branch after merge (default `false`).
+    #[serde(default)]
+    pub delete_branch_after_merge: Option<bool>,
+}
+
+/// Output of `merge_pull_request` / `POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MergePullRequestResp {
+    pub merged: bool,
+    pub repo: String,
+    pub number: u64,
+    pub method: String,
+    pub merged_by: String,
+    pub delete_branch_after_merge: bool,
+    pub note: String,
+}
+
+/// A caller-owned Forgejo repository paired with its ledger entity metadata.
+#[derive(Debug, Clone)]
+pub struct OwnedRepoTarget {
+    pub owner: String,
+    pub repo: String,
+    pub repo_kind: String,
+    pub entity_id: String,
+}
+
 #[derive(Deserialize)]
 struct ForgejoUser {
     login: String,
@@ -294,6 +481,81 @@ struct ForgejoToken {
     sha1: String,
 }
 
+#[derive(Deserialize, Default)]
+struct ForgejoPrUser {
+    #[serde(default)]
+    login: String,
+}
+
+#[derive(Deserialize, Default)]
+struct ForgejoPrRepoRef {
+    #[serde(default)]
+    full_name: String,
+}
+
+#[derive(Deserialize, Default)]
+struct ForgejoPrBranch {
+    #[serde(rename = "ref", default)]
+    ref_name: String,
+    #[serde(default)]
+    repo: Option<ForgejoPrRepoRef>,
+}
+
+#[derive(Deserialize)]
+struct ForgejoPullRequest {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    mergeable: bool,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    user: ForgejoPrUser,
+    #[serde(default)]
+    head: ForgejoPrBranch,
+    #[serde(default)]
+    base: ForgejoPrBranch,
+    #[serde(default)]
+    additions: Option<u64>,
+    #[serde(default)]
+    deletions: Option<u64>,
+    #[serde(default)]
+    changed_files: Option<u64>,
+    #[serde(default)]
+    created_at: String,
+    #[serde(default)]
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct ForgejoChangedFile {
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    additions: u64,
+    #[serde(default)]
+    deletions: u64,
+    #[serde(default)]
+    changes: u64,
+    #[serde(default)]
+    previous_filename: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ForgejoApiErrorBody {
+    #[serde(default)]
+    message: String,
+}
+
 pub struct ForgejoPushProvisioner {
     client: reqwest::Client,
     cfg: ForgejoPushConfig,
@@ -307,6 +569,10 @@ impl ForgejoPushProvisioner {
             .build()
             .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo HTTP client init failed: {e}")))?;
         Ok(Self { client, cfg })
+    }
+
+    pub fn config(&self) -> &ForgejoPushConfig {
+        &self.cfg
     }
 
     fn apply_admin_auth(&self, req: RequestBuilder) -> RequestBuilder {
@@ -666,6 +932,264 @@ impl ForgejoPushProvisioner {
         }
         Ok(minted)
     }
+
+    /// Resolves the caller's existing Forgejo username strictly via OIDC link or verified email,
+    /// without ever creating a new Forgejo user.
+    pub async fn resolve_existing_username(&self, caller: &CallerIdentity) -> Result<String, ForgejoPushError> {
+        if caller.subject.trim().is_empty() {
+            return Err(ForgejoPushError::InvalidIdentity("authenticated caller has an empty subject".into()));
+        }
+        self.resolve_user(caller).await
+    }
+
+    /// Resolves the caller's linked Forgejo user account and returns its login (for `Sudo` writes).
+    pub async fn ensure_username(&self, caller: &CallerIdentity) -> Result<String, ForgejoPushError> {
+        self.resolve_existing_username(caller).await
+    }
+
+    /// Lists open pull requests across `targets`, excluding drafts unless `include_drafts` is true.
+    pub async fn list_open_pull_requests(
+        &self,
+        username: &str,
+        targets: &[OwnedRepoTarget],
+        include_drafts: bool,
+    ) -> Result<ListRepoPullRequestsResp, ForgejoPushError> {
+        let mut pull_requests = Vec::new();
+        for target in targets {
+            let owner_enc = encode_project_path(&target.owner);
+            let repo_enc = encode_project_path(&target.repo);
+            let url = format!(
+                "{}/api/v1/repos/{owner_enc}/{repo_enc}/pulls?state=open&limit=50",
+                self.cfg.base_url
+            );
+            let resp = self
+                .apply_admin_auth(self.client.get(url))
+                .send()
+                .await
+                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list PRs failed: {}", e.without_url())))?;
+            let status = resp.status().as_u16();
+            if status == 404 {
+                // Repo not created on Forgejo yet — skip silently.
+                continue;
+            }
+            if status != 200 {
+                return Err(ForgejoPushError::Upstream(format!(
+                    "Forgejo list PRs for {}/{} answered HTTP {status}",
+                    target.owner, target.repo
+                )));
+            }
+            let prs: Vec<ForgejoPullRequest> = resp
+                .json()
+                .await
+                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo list PRs decode failed: {e}")))?;
+
+            let repo_full = format!("{}/{}", target.owner, target.repo);
+            for pr in prs {
+                if !include_drafts && pr.draft {
+                    continue;
+                }
+                let pr_url = if pr.html_url.trim().is_empty() {
+                    format!("{}/{}/pulls/{}", self.cfg.base_url, repo_full, pr.number)
+                } else {
+                    pr.html_url
+                };
+                pull_requests.push(RepoPullRequestSummary {
+                    repo: repo_full.clone(),
+                    repo_kind: target.repo_kind.clone(),
+                    entity_id: target.entity_id.clone(),
+                    number: pr.number,
+                    title: pr.title,
+                    author: pr.user.login,
+                    state: pr.state,
+                    draft: pr.draft,
+                    head_repo: pr.head.repo.map(|r| r.full_name).unwrap_or_default(),
+                    head_branch: pr.head.ref_name,
+                    base_branch: pr.base.ref_name,
+                    url: pr_url,
+                    created_at: pr.created_at,
+                    updated_at: pr.updated_at,
+                });
+            }
+        }
+
+        pull_requests.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.repo.cmp(&b.repo))
+                .then_with(|| b.number.cmp(&a.number))
+        });
+
+        Ok(ListRepoPullRequestsResp {
+            username: username.to_string(),
+            count: pull_requests.len(),
+            pull_requests,
+        })
+    }
+
+    /// Fetches PR metadata and changed files for `{owner}/{repo}#{number}`.
+    pub async fn get_pull_request(&self, req: &GetPullRequestReq) -> Result<PullRequestDetailResp, ForgejoPushError> {
+        let (owner, repo) = validate_repo_owner_name(&req.owner, &req.repo)?;
+        if req.number == 0 {
+            return Err(ForgejoPushError::InvalidInput("pull request number must be >= 1".into()));
+        }
+
+        let owner_enc = encode_project_path(&owner);
+        let repo_enc = encode_project_path(&repo);
+        let pr_url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/pulls/{}", self.cfg.base_url, req.number);
+        let resp = self
+            .apply_admin_auth(self.client.get(pr_url))
+            .send()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR failed: {}", e.without_url())))?;
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Err(ForgejoPushError::NotFound(format!("pull request {owner}/{repo}#{} was not found", req.number)));
+        }
+        if status != 200 {
+            return Err(ForgejoPushError::Upstream(format!("Forgejo get PR answered HTTP {status}")));
+        }
+        let pr: ForgejoPullRequest = resp
+            .json()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR decode failed: {e}")))?;
+
+        let files_url = format!(
+            "{}/api/v1/repos/{owner_enc}/{repo_enc}/pulls/{}/files",
+            self.cfg.base_url, req.number
+        );
+        let files_resp = self
+            .apply_admin_auth(self.client.get(files_url))
+            .send()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR files failed: {}", e.without_url())))?;
+        let files_status = files_resp.status().as_u16();
+        let raw_files: Vec<ForgejoChangedFile> = match files_status {
+            200 => files_resp
+                .json()
+                .await
+                .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo get PR files decode failed: {e}")))?,
+            404 => Vec::new(),
+            s => return Err(ForgejoPushError::Upstream(format!("Forgejo get PR files answered HTTP {s}"))),
+        };
+
+        let files: Vec<PullRequestChangedFile> = raw_files
+            .into_iter()
+            .map(|f| PullRequestChangedFile {
+                filename: f.filename,
+                status: f.status,
+                additions: f.additions,
+                deletions: f.deletions,
+                changes: f.changes,
+                previous_filename: f.previous_filename.filter(|s| !s.is_empty()),
+            })
+            .collect();
+
+        let additions = pr.additions.unwrap_or_else(|| files.iter().map(|f| f.additions).sum());
+        let deletions = pr.deletions.unwrap_or_else(|| files.iter().map(|f| f.deletions).sum());
+        let changed_files = pr.changed_files.unwrap_or(files.len() as u64);
+        let repo_full = format!("{owner}/{repo}");
+        let html_url = if pr.html_url.trim().is_empty() {
+            format!("{}/{}/pulls/{}", self.cfg.base_url, repo_full, pr.number)
+        } else {
+            pr.html_url
+        };
+
+        Ok(PullRequestDetailResp {
+            repo: repo_full,
+            number: pr.number,
+            title: pr.title,
+            body: pr.body,
+            author: pr.user.login,
+            state: pr.state,
+            draft: pr.draft,
+            mergeable: pr.mergeable,
+            head_repo: pr.head.repo.map(|r| r.full_name).unwrap_or_default(),
+            head_branch: pr.head.ref_name,
+            base_branch: pr.base.ref_name,
+            url: html_url,
+            additions,
+            deletions,
+            changed_files,
+            files,
+            created_at: pr.created_at,
+            updated_at: pr.updated_at,
+        })
+    }
+
+    /// Merges `{owner}/{repo}#{number}` via Forgejo `POST /api/v1/repos/{owner}/{repo}/pulls/{number}/merge`
+    /// using `Sudo: <caller_username>` and emits a single `tracing::info!` audit line (never logging tokens).
+    /// Caller ownership MUST already be verified before calling this method.
+    pub async fn merge_pull_request(
+        &self,
+        caller_username: &str,
+        req: &MergePullRequestReq,
+    ) -> Result<MergePullRequestResp, ForgejoPushError> {
+        let (owner, repo) = validate_repo_owner_name(&req.owner, &req.repo)?;
+        if req.number == 0 {
+            return Err(ForgejoPushError::InvalidInput("pull request number must be >= 1".into()));
+        }
+        let method = req.method.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("merge");
+        if !matches!(method, "merge" | "squash" | "rebase") {
+            return Err(ForgejoPushError::InvalidInput(format!(
+                "invalid merge method {method:?}: expected one of \"merge\", \"squash\", \"rebase\""
+            )));
+        }
+        let delete_branch_after_merge = req.delete_branch_after_merge.unwrap_or(false);
+
+        let owner_enc = encode_project_path(&owner);
+        let repo_enc = encode_project_path(&repo);
+        let url = format!(
+            "{}/api/v1/repos/{owner_enc}/{repo_enc}/pulls/{}/merge",
+            self.cfg.base_url, req.number
+        );
+        let body = serde_json::json!({
+            "Do": method,
+            "delete_branch_after_merge": delete_branch_after_merge,
+        });
+        let resp = self
+            .apply_sudo_auth(self.client.post(url).json(&body), caller_username)
+            .send()
+            .await
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo merge PR failed: {}", e.without_url())))?;
+        let status = resp.status().as_u16();
+        let repo_full = format!("{owner}/{repo}");
+        match status {
+            200 | 201 | 204 => {
+                // Single audit log line — NEVER logs credentials or tokens.
+                tracing::info!(
+                    user = %caller_username,
+                    repo = %repo_full,
+                    pr_number = req.number,
+                    method = %method,
+                    "merged forgejo pull request"
+                );
+                Ok(MergePullRequestResp {
+                    merged: true,
+                    repo: repo_full,
+                    number: req.number,
+                    method: method.to_string(),
+                    merged_by: caller_username.to_string(),
+                    delete_branch_after_merge,
+                    note: "PR merged. Merging a pull request does NOT certify any runs; certify runs separately via certify_run.".into(),
+                })
+            }
+            404 => Err(ForgejoPushError::NotFound(format!(
+                "pull request {repo_full}#{} was not found",
+                req.number
+            ))),
+            405 | 409 | 422 => {
+                let msg = resp
+                    .json::<ForgejoApiErrorBody>()
+                    .await
+                    .ok()
+                    .map(|b| b.message)
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or_else(|| format!("pull request {repo_full}#{} cannot be merged (HTTP {status})", req.number));
+                Err(ForgejoPushError::Conflict(msg))
+            }
+            s => Err(ForgejoPushError::Upstream(format!("Forgejo merge PR answered HTTP {s}"))),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -721,5 +1245,38 @@ mod tests {
                 "expected InvalidInput for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_forgejo_repo_urls_and_ignores_other_hosts() {
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/theorycraft/Q4", "git.theorycraft.gigamind.io"),
+            Some(("theorycraft".into(), "Q4".into()))
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/duane/theory-yield-q4.git", "git.theorycraft.gigamind.io"),
+            Some(("duane".into(), "theory-yield-q4".into()))
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("git@git.theorycraft.gigamind.io:duane/theory-yield-q4.git", "git.theorycraft.gigamind.io"),
+            Some(("duane".into(), "theory-yield-q4".into()))
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("http://127.0.0.1:12345/duane/bm1", "127.0.0.1:12345"),
+            Some(("duane".into(), "bm1".into()))
+        );
+        // Non-Forgejo hosts or bare GitHub slugs must return None
+        assert_eq!(
+            parse_forgejo_repo_url("https://github.com/DuaneNielsen/theorycraft", "git.theorycraft.gigamind.io"),
+            None
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("DuaneNielsen/theorycraft", "git.theorycraft.gigamind.io"),
+            None
+        );
+        assert_eq!(
+            parse_forgejo_repo_url("https://git.theorycraft.gigamind.io/a/b/c", "git.theorycraft.gigamind.io"),
+            None
+        );
     }
 }
