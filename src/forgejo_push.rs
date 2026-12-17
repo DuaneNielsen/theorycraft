@@ -2,17 +2,19 @@
 //!
 //! Security model (per-user fork / personal repo):
 //! - Never grants write access to `{org}/{repo}` (e.g. `theorycraft/research`).
-//! - Resolves the authenticated caller's identity (OAuth JWT or Theorycraft API token) and reuses or
-//!   creates their Forgejo user `<username>` (bound to Keycloak OIDC when `THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID`
-//!   is configured).
+//! - Resolves the authenticated caller's existing Forgejo user strictly via:
+//!   1. Authoritative OIDC link (`source_id == oidc_source_id && login_name == oidc_sub`), else
+//!   2. Verified email fallback (`email_verified == true` and case-insensitive email match).
+//!   Refuses with `FORGEJO_ACCOUNT_NOT_LINKED` if no matching Forgejo account exists — NEVER auto-creates
+//!   a Forgejo user from a bare WorkOS ID (`user_*`) or synthetic `@users.theorycraft.local` email.
 //! - Optionally adds `<username>` to a read-only team (`THEORYCRAFT_FORGEJO_READ_TEAM`, `permission: "read"`)
 //!   on `{org}/{repo}` when configured so they can fork a private upstream repo.
-//! - Ensures personal repo `<username>/{repo}` exists by forking `{org}/{repo}` into `<username>`'s
-//!   namespace (falling back to creating `<username>/{repo}` if upstream is absent).
+//! - Ensures personal repo `<username>/{repo}` exists by forking `{upstream_owner}/{upstream_repo}` into
+//!   `<username>`'s namespace.
 //! - Revokes all previous `tc-push-*` tokens for `<username>` so at most one push token is active per user.
 //! - Mints a short-lived token scoped strictly to `["write:repository"]` (default 4h, clamped 1..=12h)
-//!   and emits exactly one `tracing::info!` audit line (`user`, `repo`, `expires_at`, `token_id`) —
-//!   never logging admin credentials or minted token values.
+//!   and emits exactly one `tracing::info!` audit line (`user`, `repo`, `upstream_repo`, `expires_at`,
+//!   `token_id`) — never logging admin credentials or minted token values.
 
 use std::fmt;
 use std::time::Duration;
@@ -21,7 +23,6 @@ use chrono::{SecondsFormat, Utc};
 use reqwest::RequestBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::github::encode_project_path;
@@ -84,13 +85,17 @@ impl fmt::Debug for ForgejoPushTokenResp {
     }
 }
 
-/// Authenticated caller identity extracted from OAuth JWT claims and/or the ledger `users` table.
+/// Authenticated caller identity extracted from live OAuth JWT claims or the persisted `users` link.
 #[derive(Debug, Clone)]
 pub struct CallerIdentity {
+    /// Authenticated Theorycraft user id (`principal.subject`, e.g. WorkOS `user_...`).
     pub subject: String,
+    /// Authoritative OIDC subject (`claims["sub"]`, e.g. Keycloak UUID) when known.
+    pub oidc_sub: Option<String>,
+    /// Caller's email address when known.
     pub email: Option<String>,
-    pub preferred_username: Option<String>,
-    pub full_name: Option<String>,
+    /// True ONLY when `email_verified` was explicitly `true` in OAuth JWT claims.
+    pub email_verified: bool,
 }
 
 /// Server-side Forgejo admin provisioning configuration (loaded from environment variables).
@@ -126,6 +131,7 @@ pub enum ForgejoPushError {
     NotConfigured(String),
     InvalidIdentity(String),
     InvalidInput(String),
+    AccountNotLinked(String),
     NotFound(String),
     Upstream(String),
 }
@@ -136,6 +142,7 @@ impl fmt::Display for ForgejoPushError {
             Self::NotConfigured(m)
             | Self::InvalidIdentity(m)
             | Self::InvalidInput(m)
+            | Self::AccountNotLinked(m)
             | Self::NotFound(m)
             | Self::Upstream(m) => f.write_str(m),
         }
@@ -261,79 +268,6 @@ pub fn parse_upstream_repo(
     Ok((owner.to_string(), repo.to_string(), true))
 }
 
-/// Derives a clean, deterministic, Forgejo-compatible username from a caller identity.
-pub fn derive_username(id: &CallerIdentity) -> String {
-    let email_local = id
-        .email
-        .as_deref()
-        .and_then(|e| e.trim().split_once('@').map(|(local, _)| local))
-        .filter(|s| !s.trim().is_empty());
-
-    let seed = email_local
-        .or_else(|| id.preferred_username.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| id.subject.trim());
-
-    let sanitized = sanitize_forgejo_username(seed);
-    if sanitized.is_empty() || is_reserved_username(&sanitized) {
-        let digest = Sha256::digest(id.subject.trim().as_bytes());
-        let short = hex::encode(&digest[..6]);
-        format!("u-{short}")
-    } else {
-        sanitized
-    }
-}
-
-fn sanitize_forgejo_username(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(40));
-    let mut last_punct = false;
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            last_punct = false;
-        } else if matches!(ch, '-' | '_' | '.') {
-            if !out.is_empty() && !last_punct {
-                out.push('-');
-                last_punct = true;
-            }
-        } else if !out.is_empty() && !last_punct {
-            out.push('-');
-            last_punct = true;
-        }
-        if out.len() >= 40 {
-            break;
-        }
-    }
-    while out.ends_with('-') || out.ends_with('_') || out.ends_with('.') {
-        out.pop();
-    }
-    out
-}
-
-fn is_reserved_username(name: &str) -> bool {
-    matches!(
-        name,
-        "admin"
-            | "api"
-            | "assets"
-            | "attachments"
-            | "avatars"
-            | "explore"
-            | "login"
-            | "logout"
-            | "metrics"
-            | "org"
-            | "orgs"
-            | "register"
-            | "repo"
-            | "repos"
-            | "root"
-            | "user"
-            | "users"
-            | "v1"
-            | "v2"
-    )
-}
-
 #[derive(Deserialize)]
 struct ForgejoUser {
     login: String,
@@ -413,8 +347,8 @@ impl ForgejoPushProvisioner {
         let (upstream_owner, upstream_repo, explicit_upstream) =
             parse_upstream_repo(req.upstream_repo.as_deref(), &self.cfg.org, &self.cfg.repo)?;
 
-        // 1. Resolve existing Forgejo user or auto-create (bound to Keycloak OIDC when configured).
-        let username = self.ensure_user(caller).await?;
+        // 1. Strictly resolve existing Forgejo user (OIDC link first, then verified email; never auto-create).
+        let username = self.resolve_user(caller).await?;
 
         // 2. Optional read-only team membership on `{org}/{repo}` (NEVER write).
         if let Some(read_team) = self.cfg.read_team.as_deref()
@@ -465,100 +399,52 @@ impl ForgejoPushProvisioner {
         })
     }
 
-    async fn ensure_user(&self, caller: &CallerIdentity) -> Result<String, ForgejoPushError> {
-        let derived = derive_username(caller);
+    /// Strictly resolves an existing Forgejo user:
+    /// 1. Authoritative OIDC link (`source_id == oidc_source_id && login_name == oidc_sub`, or
+    ///    `source_id > 0 && login_name == oidc_sub` when `oidc_source_id` is unset).
+    /// 2. Verified email fallback ONLY (`email_verified == true` and case-insensitive email match).
+    /// Refuses with `ForgejoPushError::AccountNotLinked` if no match exists — NEVER auto-creates
+    /// a Forgejo user or synthesizes a `@users.theorycraft.local` address.
+    async fn resolve_user(&self, caller: &CallerIdentity) -> Result<String, ForgejoPushError> {
+        let oidc_sub = caller.oidc_sub.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let verified_email = caller
+            .email_verified
+            .then(|| caller.email.as_deref().map(str::trim).filter(|e| !e.is_empty()))
+            .flatten();
+
+        if oidc_sub.is_none() && verified_email.is_none() {
+            return Err(ForgejoPushError::AccountNotLinked(format!(
+                "No Forgejo account linked to your identity; sign in once at {} via Keycloak and authenticate once via OAuth so your identity link is recorded",
+                self.cfg.base_url
+            )));
+        }
+
         let users = self.list_admin_users().await?;
 
-        // Priority 1: exact email match (case-insensitive)
-        if let Some(email) = caller.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        // Priority 1: authoritative OIDC link (source_id + login_name == oidc_sub)
+        if let Some(sub) = oidc_sub {
+            if let Some(u) = users.iter().find(|u| {
+                let source_ok = match self.cfg.oidc_source_id {
+                    Some(sid) => u.source_id == sid,
+                    None => u.source_id > 0,
+                };
+                source_ok && !u.login_name.is_empty() && u.login_name == sub
+            }) {
+                return Ok(u.login.clone());
+            }
+        }
+
+        // Priority 2: verified email fallback ONLY
+        if let Some(email) = verified_email {
             if let Some(u) = users.iter().find(|u| !u.email.is_empty() && u.email.eq_ignore_ascii_case(email)) {
                 return Ok(u.login.clone());
             }
         }
 
-        // Priority 2: exact login_name match on subject (preferring configured OIDC source_id)
-        if let Some(sid) = self.cfg.oidc_source_id {
-            if let Some(u) = users
-                .iter()
-                .find(|u| u.source_id == sid && !u.login_name.is_empty() && u.login_name == caller.subject)
-            {
-                return Ok(u.login.clone());
-            }
-        }
-        if let Some(u) = users.iter().find(|u| !u.login_name.is_empty() && u.login_name == caller.subject) {
-            return Ok(u.login.clone());
-        }
-
-        // Priority 3: exact username match on derived username
-        if let Some(u) = users.iter().find(|u| u.login.eq_ignore_ascii_case(&derived)) {
-            return Ok(u.login.clone());
-        }
-
-        // Not found: create new Forgejo user
-        let email = caller
-            .email
-            .as_deref()
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| format!("{derived}@users.theorycraft.local"));
-        let full_name = caller
-            .full_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .unwrap_or(&derived);
-        let random_pw = format!("Tc!{}#{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-
-        let mut body = serde_json::json!({
-            "username": derived,
-            "email": email,
-            "full_name": full_name,
-            "password": random_pw,
-            "must_change_password": false,
-            "send_notify": false,
-        });
-        if let Some(sid) = self.cfg.oidc_source_id {
-            body["source_id"] = serde_json::json!(sid);
-            body["login_name"] = serde_json::json!(caller.subject);
-        }
-
-        let url = format!("{}/api/v1/admin/users", self.cfg.base_url);
-        let resp = self
-            .apply_admin_auth(self.client.post(url).json(&body))
-            .send()
-            .await
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create user failed: {}", e.without_url())))?;
-
-        let status = resp.status().as_u16();
-        match status {
-            200 | 201 => {
-                let created: ForgejoUser = resp
-                    .json()
-                    .await
-                    .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo create user decode failed: {e}")))?;
-                Ok(created.login)
-            }
-            422 => {
-                // Concurrent creation race: verify user exists and reuse.
-                let check_url = format!("{}/api/v1/users/{}", self.cfg.base_url, encode_project_path(&derived));
-                let check = self
-                    .apply_admin_auth(self.client.get(check_url))
-                    .send()
-                    .await
-                    .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo lookup user failed: {}", e.without_url())))?;
-                if check.status().is_success() {
-                    let existing: ForgejoUser = check
-                        .json()
-                        .await
-                        .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo lookup user decode failed: {e}")))?;
-                    Ok(existing.login)
-                } else {
-                    Err(ForgejoPushError::Upstream("Forgejo create user returned HTTP 422".into()))
-                }
-            }
-            s => Err(ForgejoPushError::Upstream(format!("Forgejo create user answered HTTP {s}"))),
-        }
+        Err(ForgejoPushError::AccountNotLinked(format!(
+            "No Forgejo account linked to your identity; sign in once at {} via Keycloak and authenticate once via OAuth so your identity link is recorded",
+            self.cfg.base_url
+        )))
     }
 
     async fn list_admin_users(&self) -> Result<Vec<ForgejoUser>, ForgejoPushError> {
@@ -785,35 +671,6 @@ impl ForgejoPushProvisioner {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn derives_clean_deterministic_usernames() {
-        let id = CallerIdentity {
-            subject: "sub-123".into(),
-            email: Some("Duane.Nielsen+dev@example.com".into()),
-            preferred_username: Some("dnielsen".into()),
-            full_name: Some("Duane Nielsen".into()),
-        };
-        assert_eq!(derive_username(&id), "duane-nielsen-dev");
-
-        let no_email = CallerIdentity {
-            subject: "keycloak-sub-abc".into(),
-            email: None,
-            preferred_username: Some("alice_researcher".into()),
-            full_name: None,
-        };
-        assert_eq!(derive_username(&no_email), "alice-researcher");
-
-        let reserved = CallerIdentity {
-            subject: "sub-admin-1".into(),
-            email: Some("admin@example.com".into()),
-            preferred_username: None,
-            full_name: None,
-        };
-        let u = derive_username(&reserved);
-        assert!(u.starts_with("u-"), "reserved name must be prefixed/hashed: {u}");
-        assert_eq!(u, derive_username(&reserved), "must be deterministic");
-    }
 
     #[test]
     fn debug_redacts_secrets() {

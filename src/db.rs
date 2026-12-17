@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 14] = [
+pub static MIGRATIONS: [Migration; 15] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -65,7 +65,18 @@ pub static MIGRATIONS: [Migration; 14] = [
     Migration::new(12, "backfill_owner_question_links", backfill_owner_question_links),
     Migration::new(13, "experiment_planner_tables", experiment_planner_tables),
     Migration::new(14, "collaboration_tables", collaboration_tables),
+    Migration::new(15, "user_identity_links", user_identity_links),
 ];
+
+/// Migration 15: persists OAuth JWT identity links (`oidc_sub`, `email`, `email_verified`) on `users`
+/// so API-token callers (`emcp_pat_*`, which carry only `user_id` and no JWT claims) inherit their
+/// authoritative Keycloak OIDC link for Forgejo push token provisioning.
+fn user_identity_links(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("users", "oidc_sub", "TEXT")?;
+    tx.add_column_if_missing("users", "email", "TEXT")?;
+    tx.add_column_if_missing("users", "email_verified", "INTEGER")?;
+    Ok(())
+}
 
 /// Migration 14: multi-user collaboration tables (`question_repos`, `question_papers`),
 /// contributor/activity tracking on `plan_nodes`, and immutable `owner` on `theories`.
@@ -963,6 +974,14 @@ fn before_validity_cutoff(created_at: &str) -> bool {
 /// The ledger's data layer on the framework's portable database (SQLite or PostgreSQL, by storage.backend). Every
 /// read-modify-write is one `Db::transaction` (IMMEDIATE on SQLite, SERIALIZABLE and retried on PostgreSQL), so two
 /// colours writing one ledger see each other's commits whole.
+#[derive(Debug, Clone, Default)]
+pub struct UserIdentityRecord {
+    pub display_name: Option<String>,
+    pub oidc_sub: Option<String>,
+    pub email: Option<String>,
+    pub email_verified: bool,
+}
+
 pub struct LedgerDb {
     db: Db,
     backend: &'static str,
@@ -1162,6 +1181,76 @@ impl LedgerDb {
     /// The recorded display name for one user id, if any.
     pub fn user_display_name(&self, user_id: &str) -> LedgerResult<Option<String>> {
         self.one("SELECT display_name FROM users WHERE user_id = ?", args![user_id], |r| r.get(0))
+    }
+
+    /// Persists a signed-in caller's OAuth identity link (`oidc_sub`, `email`, `email_verified`) alongside
+    /// `display_name`, preserving any previously recorded fields when a field is `None`.
+    pub fn record_user_identity(
+        &self,
+        user_id: &str,
+        display_name: Option<&str>,
+        oidc_sub: Option<&str>,
+        email: Option<&str>,
+        email_verified: Option<bool>,
+    ) -> LedgerResult<()> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let existing = tx.query_optional(
+                "SELECT display_name, oidc_sub, email, email_verified FROM users WHERE user_id = ?",
+                args![user_id],
+            )?;
+            let (prev_display, prev_sub, prev_email, prev_verified): (Option<String>, Option<String>, Option<String>, Option<i64>) = match existing {
+                Some(r) => (Some(r.get(0)?), r.get(1)?, r.get(2)?, r.get(3)?),
+                None => (None, None, None, None),
+            };
+            let final_display = display_name
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(prev_display)
+                .unwrap_or_else(|| user_id.to_string());
+            let final_sub = oidc_sub
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(prev_sub);
+            let final_email = email
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(prev_email);
+            let final_verified = email_verified
+                .map(|b| if b { 1i64 } else { 0i64 })
+                .or(prev_verified);
+            tx.upsert(
+                "users",
+                &["user_id", "display_name", "updated_at", "oidc_sub", "email", "email_verified"],
+                args![user_id, &final_display, &now, final_sub, final_email, final_verified],
+                &["user_id"],
+                &["display_name", "updated_at", "oidc_sub", "email", "email_verified"],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads the persisted identity link for `user_id`, if any.
+    pub fn user_identity(&self, user_id: &str) -> LedgerResult<Option<UserIdentityRecord>> {
+        self.one(
+            "SELECT display_name, oidc_sub, email, email_verified FROM users WHERE user_id = ?",
+            args![user_id],
+            |r| {
+                let display_name: Option<String> = r.get(0)?;
+                let oidc_sub: Option<String> = r.get(1)?;
+                let email: Option<String> = r.get(2)?;
+                let email_verified: Option<i64> = r.get(3)?;
+                Ok(UserIdentityRecord {
+                    display_name,
+                    oidc_sub,
+                    email,
+                    email_verified: email_verified == Some(1),
+                })
+            },
+        )
     }
 
     /// The owner of a benchmark: None when there is no such benchmark, Some(None) for one with no owner on record.
@@ -3067,7 +3156,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
