@@ -85,8 +85,8 @@ async fn tools_list_names_and_schemas() {
         "list_notable_results",
         "contributor_leaderboard",
     ]);
-    // per-user Forgejo push token provisioning
-    want.push("forgejo_push_token");
+    // per-user Forgejo push token provisioning & owner-gated PR review/merge
+    want.extend(["forgejo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request"]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {
