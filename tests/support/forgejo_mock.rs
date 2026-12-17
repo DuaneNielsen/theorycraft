@@ -48,8 +48,29 @@ pub struct RecordedRequest {
     pub sudo: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MockFork {
+    pub owner: String,
+    pub name: String,
+    pub default_branch: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MockFile {
+    pub sha: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MockTree {
+    pub commit_sha: String,
+    pub files: BTreeMap<String, MockFile>,
+}
+
 #[derive(Default)]
 pub struct MockState {
+    pub base_url: String,
     pub expected_admin_auth: Option<String>,
     pub upstream_exists: bool,
     pub next_id: i64,
@@ -57,6 +78,8 @@ pub struct MockState {
     pub teams: Vec<MockTeam>,
     pub repos: BTreeSet<String>, // "owner/name"
     pub tokens: BTreeMap<String, Vec<MockToken>>, // username -> tokens
+    pub forks_of: BTreeMap<String, Vec<MockFork>>, // "owner/repo" -> forks
+    pub repo_trees: BTreeMap<String, MockTree>, // "owner/repo" -> tree
     pub requests: Vec<RecordedRequest>,
 }
 
@@ -91,7 +114,9 @@ impl ForgejoMock {
             .route("/api/v1/teams/{id}/repos/{org}/{repo}", put(add_team_repo))
             .route("/api/v1/teams/{id}/members/{username}", put(add_team_member))
             .route("/api/v1/repos/{owner}/{repo}", get(get_repo))
-            .route("/api/v1/repos/{org}/{repo}/forks", post(fork_repo))
+            .route("/api/v1/repos/{org}/{repo}/forks", get(list_forks).post(fork_repo))
+            .route("/api/v1/repos/{owner}/{repo}/git/trees/{sha}", get(get_git_tree))
+            .route("/api/v1/repos/{owner}/{repo}/contents/{*path}", get(get_file_contents))
             .route("/api/v1/user/repos", post(create_personal_repo))
             .route("/api/v1/users/{username}/tokens", get(list_tokens).post(create_token))
             .route("/api/v1/users/{username}/tokens/{id}", delete(delete_token))
@@ -99,10 +124,54 @@ impl ForgejoMock {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        state.lock().unwrap().base_url = url.clone();
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
         Self { url, state }
+    }
+
+    pub fn set_repo_tree(&self, owner: &str, repo: &str, commit_sha: &str, files: Vec<(&str, &str, &str)>) {
+        let mut s = self.state.lock().unwrap();
+        let full = format!("{owner}/{repo}");
+        s.repos.insert(full.clone());
+        let mut map = BTreeMap::new();
+        for (path, sha, content) in files {
+            map.insert(
+                path.to_string(),
+                MockFile {
+                    sha: sha.to_string(),
+                    content: content.to_string(),
+                },
+            );
+        }
+        s.repo_trees.insert(
+            full,
+            MockTree {
+                commit_sha: commit_sha.to_string(),
+                files: map,
+            },
+        );
+    }
+
+    pub fn add_fork(
+        &self,
+        upstream_owner: &str,
+        upstream_repo: &str,
+        fork_owner: &str,
+        fork_name: &str,
+        default_branch: &str,
+        updated_at: &str,
+    ) {
+        let mut s = self.state.lock().unwrap();
+        let key = format!("{upstream_owner}/{upstream_repo}");
+        s.repos.insert(format!("{fork_owner}/{fork_name}"));
+        s.forks_of.entry(key).or_default().push(MockFork {
+            owner: fork_owner.to_string(),
+            name: fork_name.to_string(),
+            default_branch: default_branch.to_string(),
+            updated_at: updated_at.to_string(),
+        });
     }
 }
 
@@ -273,6 +342,101 @@ async fn get_repo(
     } else {
         Err(StatusCode::NOT_FOUND)
     }
+}
+
+async fn list_forks(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((org, repo)): Path<(String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{org}/{repo}/forks"))?;
+    let key = format!("{org}/{repo}");
+    let base_url = s.base_url.clone();
+    let list: Vec<Value> = s
+        .forks_of
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            json!({
+                "name": f.name,
+                "full_name": format!("{}/{}", f.owner, f.name),
+                "owner": { "login": f.owner, "username": f.owner },
+                "html_url": format!("{base_url}/{}/{}", f.owner, f.name),
+                "default_branch": f.default_branch,
+                "updated_at": f.updated_at,
+                "fork": true,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(list)))
+}
+
+async fn get_git_tree(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, sha)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}/git/trees/{sha}"))?;
+    let key = format!("{owner}/{repo}");
+    let tree = s.repo_trees.get(&key).ok_or(StatusCode::NOT_FOUND)?;
+    let entries: Vec<Value> = tree
+        .files
+        .iter()
+        .map(|(path, f)| {
+            json!({
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "size": f.content.len(),
+                "sha": f.sha,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "sha": tree.commit_sha,
+        "tree": entries,
+        "truncated": false,
+    })))
+}
+
+fn mock_base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
+    }
+    out
+}
+
+async fn get_file_contents(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, path)): Path<(String, String, String)>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    let clean_path = path.trim_start_matches('/');
+    check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}/contents/{clean_path}"))?;
+    let key = format!("{owner}/{repo}");
+    let tree = s.repo_trees.get(&key).ok_or(StatusCode::NOT_FOUND)?;
+    let file = tree.files.get(clean_path).ok_or(StatusCode::NOT_FOUND)?;
+    let encoded = mock_base64_encode(file.content.as_bytes());
+    Ok(Json(json!({
+        "name": clean_path.rsplit('/').next().unwrap_or(clean_path),
+        "path": clean_path,
+        "sha": file.sha,
+        "encoding": "base64",
+        "content": encoded,
+    })))
 }
 
 async fn fork_repo(
