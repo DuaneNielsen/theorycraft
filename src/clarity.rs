@@ -346,7 +346,8 @@ pub fn build_jev_request(model: &str, input: &ClarityInput) -> Value {
 
 /// Extracts `ClarityScores` from a Jev `/v1/systemone` JSON response.
 ///
-/// Accepts each answer as `{ "p": 0.92, ... }`, `{ "probability": 0.92, ... }`, or a bare float `0.92`.
+/// Accepts each answer as `{ "type": "noul", "noul": 0.94 }` (live Jev wire format),
+/// `{ "p": 0.92, ... }`, `{ "probability": 0.92, ... }`, or a bare float `0.92`.
 pub fn parse_jev_scores(payload: &Value) -> Result<ClarityScores, String> {
     let answers = payload
         .get("answers")
@@ -367,6 +368,7 @@ fn extract_prob(val: Option<&Value>, key: &str) -> Result<f64, String> {
     let v = val.ok_or_else(|| format!("Jev response missing answer '{key}'"))?;
     let p = v
         .as_f64()
+        .or_else(|| v.get("noul").and_then(Value::as_f64))
         .or_else(|| v.get("p").and_then(Value::as_f64))
         .or_else(|| v.get("probability").and_then(Value::as_f64))
         .ok_or_else(|| format!("Jev answer '{key}' missing numeric probability"))?;
@@ -493,10 +495,15 @@ impl ClarityJudge for JevClarityJudge {
             match self.evaluate_inner(input).await {
                 Ok(verdict) => verdict,
                 Err(err) => {
+                    let reason = if self.api_key.is_empty() {
+                        err
+                    } else {
+                        err.replace(&self.api_key, "[REDACTED]")
+                    };
                     tracing::warn!(
                         endpoint = %self.endpoint,
                         model = %self.model,
-                        error = %err,
+                        reason = %reason,
                         "Jev clarity judge failed open"
                     );
                     ClarityVerdict::pass()
@@ -595,7 +602,30 @@ mod tests {
     }
 
     #[test]
-    fn parse_jev_scores_handles_p_probability_and_bare_float() {
+    fn parse_jev_scores_handles_noul_p_probability_and_bare_float() {
+        let live_noul_reject = json!({
+            "model": "jev-1.14.0",
+            "answers": {
+                "self_contained": {"type": "noul", "noul": 0.23},
+                "free_of_internal_jargon": {"type": "noul", "noul": 0.02}
+            },
+            "usage": {"input_tokens": 471, "output_tokens": 43}
+        });
+        let s = parse_jev_scores(&live_noul_reject).expect("live noul reject shape");
+        assert_eq!(s.self_contained, 0.23);
+        assert_eq!(s.free_of_internal_jargon, 0.02);
+
+        let live_noul_accept = json!({
+            "model": "jev-1.14.0",
+            "answers": {
+                "self_contained": {"type": "noul", "noul": 0.94},
+                "free_of_internal_jargon": {"type": "noul", "noul": 0.94}
+            }
+        });
+        let s = parse_jev_scores(&live_noul_accept).expect("live noul accept shape");
+        assert_eq!(s.self_contained, 0.94);
+        assert_eq!(s.free_of_internal_jargon, 0.94);
+
         let p_shape = json!({
             "model": "jev-latest",
             "answers": {
