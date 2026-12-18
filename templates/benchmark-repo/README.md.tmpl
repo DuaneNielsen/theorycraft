@@ -49,6 +49,8 @@
 
 ### Running the Control Baseline
 
+`CONTROL` evaluates the agent out of the box in its native harness — full default toolset and capabilities with only a simple, naive prompt stating the task and minimal steering. Do not artificially restrict default tools or introduce a custom "control tool" as `CONTROL`; put any restricted-tool or custom-baseline comparison under `{{THEORIES_PATH}}/` as a separate ablation / competing treatment arm.
+
 ```bash
 {{CONTROL_COMMAND}}
 ```
