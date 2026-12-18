@@ -77,6 +77,12 @@ name = "v2_planner"
 path = "tests/v2_planner.rs"
 test = false
 
+# Experiment planner redesign acceptance suite (reconciliation, structured evidence, outcomes, replace guards); one process per test.
+[[test]]
+name = "v2_planner_redesign"
+path = "tests/v2_planner_redesign.rs"
+test = false
+
 # Multi-user collaboration backend (paper dump, shared plan freshness+agency, notable results, contributor leaderboard); one process per test.
 [[test]]
 name = "v2_collab"

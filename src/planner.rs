@@ -55,6 +55,70 @@ fn is_retrospective_calibration(kind: &str, spec: &Value) -> bool {
     kind == "calibration" && spec.get("retrospective").and_then(Value::as_bool) == Some(true)
 }
 
+fn spec_source_run_ids(spec: &Value) -> Vec<String> {
+    spec.get("source_run_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn derive_stage(kind: &str) -> String {
+    match kind {
+        "frame" => "frame",
+        "prereg" => "prereg",
+        "calibration" => "calibration",
+        "smoke" => "smoke",
+        "scored_wave" => "scored_wave",
+        "analysis" => "analysis",
+        "verdict" => "verdict",
+        other => other,
+    }
+    .to_string()
+}
+
+fn is_terminal_status(status: &str) -> bool {
+    matches!(status, "done" | "failed" | "skipped" | "cancelled")
+}
+
+fn newer_timestamp<'a>(a: Option<&'a str>, b: Option<&'a str>) -> Option<&'a str> {
+    match (a.filter(|s| !s.trim().is_empty()), b.filter(|s| !s.trim().is_empty())) {
+        (Some(sa), Some(sb)) => match (chrono::DateTime::parse_from_rfc3339(sa), chrono::DateTime::parse_from_rfc3339(sb)) {
+            (Ok(da), Ok(db)) => if db > da { Some(sb) } else { Some(sa) },
+            (Ok(_), Err(_)) => Some(sa),
+            (Err(_), Ok(_)) => Some(sb),
+            (Err(_), Err(_)) => if sb > sa { Some(sb) } else { Some(sa) },
+        },
+        (Some(sa), None) => Some(sa),
+        (None, Some(sb)) => Some(sb),
+        (None, None) => None,
+    }
+}
+
+pub fn compute_freshness_for_status(
+    status: &str,
+    last_activity_at: Option<&str>,
+    latest_run_at: Option<&str>,
+) -> (String, Option<f64>) {
+    if is_terminal_status(status) {
+        return ("complete".into(), None);
+    }
+    let effective = newer_timestamp(last_activity_at, latest_run_at);
+    compute_freshness(effective)
+}
+
+fn default_outcome() -> String {
+    "passed".into()
+}
+
+pub const VALID_OUTCOMES: &[&str] = &["passed", "failed", "inconclusive"];
+
 fn validate_node_spec(spec: &Value) -> LedgerResult<()> {
     let Some(obj) = spec.as_object() else {
         return Ok(());
@@ -239,6 +303,12 @@ pub struct CreatePlanReq {
     /// Replace an existing plan for this question if true; otherwise refuse `already_exists`.
     #[serde(default)]
     pub replace: bool,
+    /// Required with `replace: true` when the existing plan has completed (`done`/`failed`) steps.
+    #[serde(default)]
+    pub force: bool,
+    /// Required when `force: true`.
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 fn default_playbook() -> String {
@@ -268,10 +338,42 @@ pub struct UpdateStepReq {
     pub add_run_targets: Vec<RunTargetInput>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct EvidenceCodeRef {
+    pub repo: String,
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StepEvidence {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_ref: Option<EvidenceCodeRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub theory_log_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_ok: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CompleteStepReq {
     /// Summary of what was done and evidence (commit SHA, PREREG/RESULTS paths, theory log IDs).
     pub outcome_note: String,
+    /// Structured step outcome: `"passed"` (default), `"failed"`, or `"inconclusive"`.
+    #[serde(default = "default_outcome")]
+    pub outcome: String,
+    /// Optional verified structured evidence (run_ids, code_ref, gate_ids, theory_log_ids, n, band_ok).
+    #[serde(default)]
+    pub evidence: Option<StepEvidence>,
     /// Optional override when run targets or gates are intentionally incomplete (e.g. stop-rule triggered).
     #[serde(default)]
     pub force: bool,
@@ -347,6 +449,59 @@ pub struct GateProgress {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchedRunSummary {
+    pub run_id: String,
+    pub status: String,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingLink {
+    pub kind: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UntestedTheory {
+    pub theory_id: String,
+    pub name: String,
+    pub run_count: i64,
+    pub has_plan_target: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodePlanned {
+    pub target_count: usize,
+    pub total_planned_runs: i64,
+    pub theories: Vec<String>,
+    pub benchmarks: Vec<String>,
+    pub stages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeObserved {
+    pub ok_runs: i64,
+    pub running_runs: i64,
+    pub failed_runs: i64,
+    pub invalid_runs: i64,
+    pub remediated_runs: i64,
+    pub gates_passed: usize,
+    pub gates_failed: usize,
+    pub gates_missing: usize,
+    pub unsatisfied_deps: Vec<String>,
+    pub missing_links: Vec<MissingLink>,
+    pub latest_run_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunTargetView {
     pub target_id: String,
     pub node_id: String,
@@ -362,7 +517,14 @@ pub struct RunTargetView {
     pub requires_smoke_gate: bool,
     pub requires_canary_gate: bool,
     pub observed: ObservedRuns,
+    pub observed_ok: i64,
+    pub observed_running: i64,
+    pub observed_failed: i64,
+    pub observed_invalid: i64,
+    pub matched_run_ids: Vec<String>,
+    pub matched_runs: Vec<MatchedRunSummary>,
     pub gates: GateProgress,
+    pub missing_link: bool,
     pub ready_to_complete: bool,
 }
 
@@ -388,10 +550,18 @@ pub struct PlanNodeView {
     pub question_id: String,
     pub wave: Option<String>,
     pub kind: String,
+    pub stage: String,
     pub title: String,
     pub instructions: Option<String>,
     pub status: String,
+    pub declared_status: String,
+    pub evidence_state: String,
+    pub approval_state: String,
     pub spec: Value,
+    pub planned: NodePlanned,
+    pub observed: NodeObserved,
+    pub outcome: Option<String>,
+    pub evidence: Option<StepEvidence>,
     pub outcome_note: Option<String>,
     pub completed_by: Option<String>,
     pub completed_at: Option<String>,
@@ -418,6 +588,9 @@ pub struct PlanView {
     pub nodes: Vec<PlanNodeView>,
     pub edges: Vec<PlanEdgeInput>,
     pub decisions: Vec<PlanDecisionView>,
+    pub untested_theories: Vec<UntestedTheory>,
+    pub missing_links: Vec<MissingLink>,
+    pub warnings: Vec<String>,
     pub summary: Value,
 }
 
@@ -870,6 +1043,27 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
         if !req.replace {
             return Err(LedgerError::Conflict(format!("experiment plan already exists for question {qid}")));
         }
+        let completed_rows = db.query(
+            "SELECT node_id FROM plan_nodes WHERE question_id = ? AND status IN ('done', 'failed') ORDER BY node_id ASC",
+            args![qid.to_string()],
+        )?;
+        let completed: Vec<String> = completed_rows
+            .into_iter()
+            .filter_map(|r| r.get::<String>("node_id").ok())
+            .collect();
+        if !completed.is_empty() {
+            if !req.force {
+                return Err(LedgerError::Conflict(format!(
+                    "cannot replace plan for {qid}: {} completed step(s) exist ({}); pass force=true with override_reason to replace",
+                    completed.len(),
+                    completed.join(", ")
+                )));
+            }
+            let reason = req.override_reason.as_deref().map(str::trim).unwrap_or("");
+            if reason.is_empty() {
+                return Err(LedgerError::BadRequest("force=true requires a non-empty override_reason".into()));
+            }
+        }
         // Cleanly replace prior plan rows for this question.
         db.execute("DELETE FROM plan_run_targets WHERE node_id IN (SELECT node_id FROM plan_nodes WHERE question_id = ?)", args![qid.to_string()])?;
         db.execute("DELETE FROM plan_decisions WHERE question_id = ?", args![qid.to_string()])?;
@@ -889,23 +1083,148 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
     read_plan(ledger_db, qid, None)
 }
 
-fn compute_target_progress(db: &Db, all_gates: &[GateRecord], t: &RunTargetInput, wave: Option<&str>) -> LedgerResult<(ObservedRuns, GateProgress, bool)> {
+fn verified_run_ids(db: &Db, ids: &[String]) -> LedgerResult<(Vec<String>, Vec<String>)> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let exists = db.query_optional("SELECT run_id FROM runs WHERE run_id = ?", args![id.to_string()])?;
+        if exists.is_some() {
+            found.push(id.to_string());
+        } else {
+            missing.push(id.to_string());
+        }
+    }
+    Ok((found, missing))
+}
+
+fn verified_gate_ids(db: &Db, ids: &[String]) -> LedgerResult<(Vec<String>, Vec<String>)> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let exists = db.query_optional("SELECT gate_id FROM validity_gates WHERE gate_id = ?", args![id.to_string()])?;
+        if exists.is_some() {
+            found.push(id.to_string());
+        } else {
+            missing.push(id.to_string());
+        }
+    }
+    Ok((found, missing))
+}
+
+fn verified_theory_log_ids(db: &Db, ids: &[String]) -> LedgerResult<(Vec<String>, Vec<String>)> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let exists = db.query_optional("SELECT log_id FROM theory_logs WHERE log_id = ?", args![id.to_string()])?;
+        if exists.is_some() {
+            found.push(id.to_string());
+        } else {
+            missing.push(id.to_string());
+        }
+    }
+    Ok((found, missing))
+}
+
+fn derive_approval_state(node_decisions: &[&PlanDecisionView]) -> String {
+    if node_decisions.is_empty() {
+        return "not_required".into();
+    }
+    if node_decisions.iter().any(|d| d.status == "open") {
+        return "pending_human".into();
+    }
+    if let Some(last) = node_decisions.iter().rev().find(|d| d.status == "answered") {
+        if let Some(ref key) = last.answer_key {
+            let k = key.to_ascii_lowercase();
+            if matches!(k.as_str(), "reject" | "rejected" | "no" | "abort" | "stop" | "hold" | "cancel")
+                || k.starts_with("reject")
+            {
+                return "rejected".into();
+            }
+        }
+        return "approved".into();
+    }
+    "not_required".into()
+}
+
+struct TargetProgress {
+    observed: ObservedRuns,
+    gates: GateProgress,
+    matched_runs: Vec<MatchedRunSummary>,
+    remediated_runs: i64,
+    missing_links: Vec<MissingLink>,
+    latest_run_at: Option<String>,
+    ready_to_complete: bool,
+}
+
+fn compute_target_progress(
+    db: &Db,
+    qid: &str,
+    all_gates: &[GateRecord],
+    t: &RunTargetInput,
+    wave: Option<&str>,
+    spec: &Value,
+) -> LedgerResult<TargetProgress> {
     let rows = db.query(
-        "SELECT run_id, status, timed_out, wave, benchmark_rev, tags_json
+        "SELECT run_id, status, timed_out, wave, benchmark_rev, tags_json, created_at, completed_at
          FROM runs
-         WHERE benchmark_id = ? AND model = ? AND arm = ?",
+         WHERE benchmark_id = ? AND model = ? AND arm = ?
+         ORDER BY created_at ASC, run_id ASC",
         args![t.benchmark_id.clone(), t.model.clone(), t.arm.clone()],
     )?;
+    let credit_smoke_to_scored = spec.get("credit_smoke_to_scored").and_then(Value::as_bool) != Some(false);
+    let allow_historical_controls = spec.get("allow_historical_controls").and_then(Value::as_bool) == Some(true);
+    let source_run_set: HashSet<String> = spec_source_run_ids(spec).into_iter().collect();
+
     let mut ok = 0i64;
     let mut running = 0i64;
     let mut failed = 0i64;
     let mut timed_out = 0i64;
     let mut invalidated = 0i64;
-    let mut run_ids = Vec::new();
+    let mut ok_run_ids = Vec::new();
+    let mut matched_runs: Vec<MatchedRunSummary> = Vec::new();
+    let mut seen_run_ids: HashSet<String> = HashSet::new();
+    let mut missing_links: Vec<MissingLink> = Vec::new();
+    let mut latest_run_at: Option<String> = None;
+    let mut failed_created_at: Vec<String> = Vec::new();
+    let mut ok_timestamps: Vec<String> = Vec::new();
+
     for r in rows {
+        let run_id: String = r.get("run_id")?;
+        if !seen_run_ids.insert(run_id.clone()) {
+            continue;
+        }
         let r_wave: Option<String> = r.get("wave")?;
+        let tags_raw: Option<String> = r.get("tags_json")?;
+        let tags: Value = tags_raw.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
+        let r_question = tags
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let is_cited_source = source_run_set.contains(&run_id);
+
         if let Some(w) = wave {
-            if r_wave.as_deref() != Some(w) {
+            let wave_matches = r_wave.as_deref() == Some(w);
+            let hist_ctrl_ok = t.arm.eq_ignore_ascii_case("CONTROL")
+                && t.stage == "scored"
+                && (allow_historical_controls || is_cited_source)
+                && (r_question.is_some_and(|rq| rq.eq_ignore_ascii_case(qid)) || is_cited_source);
+            if !wave_matches && !hist_ctrl_ok {
                 continue;
             }
         }
@@ -915,8 +1234,6 @@ fn compute_target_progress(db: &Db, all_gates: &[GateRecord], t: &RunTargetInput
                 continue;
             }
         }
-        let tags_raw: Option<String> = r.get("tags_json")?;
-        let tags: Value = tags_raw.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
         let r_stage = tags.get("stage").and_then(Value::as_str).unwrap_or("scored");
         if t.stage == "smoke" && r_stage != "smoke" {
             continue;
@@ -924,8 +1241,13 @@ fn compute_target_progress(db: &Db, all_gates: &[GateRecord], t: &RunTargetInput
         if t.stage == "pilot" && r_stage != "pilot" {
             continue;
         }
-        if t.stage == "scored" && (r_stage == "pilot" || r_stage == "screener") {
-            continue;
+        if t.stage == "scored" {
+            if r_stage == "pilot" || r_stage == "screener" {
+                continue;
+            }
+            if r_stage == "smoke" && !credit_smoke_to_scored {
+                continue;
+            }
         }
         if let Some(ref want_inst) = t.instrument {
             if tags.get("instrument").and_then(Value::as_str) != Some(want_inst.as_str()) {
@@ -938,23 +1260,87 @@ fn compute_target_progress(db: &Db, all_gates: &[GateRecord], t: &RunTargetInput
                 continue;
             }
         }
+
+        // Enforce explicit question link: never guess from shared benchmarks, and surface missing tags.question.
+        match r_question {
+            Some(rq) if rq.eq_ignore_ascii_case(qid) => {}
+            Some(_) => {
+                if !is_cited_source {
+                    continue;
+                }
+            }
+            None => {
+                if !is_cited_source {
+                    missing_links.push(MissingLink {
+                        kind: "run".into(),
+                        id: run_id.clone(),
+                        node_id: Some(t.node_id.clone()),
+                        target_id: t.target_id.clone(),
+                        reason: format!(
+                            "unlinked run {run_id} matches {} {} ({}) but is missing tags.question",
+                            t.benchmark_id, t.arm, t.model
+                        ),
+                    });
+                    continue;
+                }
+            }
+        }
+
         let status: String = r.get("status")?;
         let to_flag: i64 = r.get("timed_out")?;
-        let run_id: String = r.get("run_id")?;
-        match status.as_str() {
+        let effective_status = if status == "ok" && to_flag != 0 {
+            "timeout".to_string()
+        } else {
+            status.clone()
+        };
+        let created_at: String = r.get("created_at")?;
+        let completed_at: Option<String> = r.get("completed_at")?;
+        let ts = completed_at.as_deref().unwrap_or(created_at.as_str());
+        if let Some(newer) = newer_timestamp(latest_run_at.as_deref(), Some(ts)) {
+            latest_run_at = Some(newer.to_string());
+        }
+
+        matched_runs.push(MatchedRunSummary {
+            run_id: run_id.clone(),
+            status: effective_status.clone(),
+            created_at: created_at.clone(),
+            completed_at: completed_at.clone(),
+            stage: Some(r_stage.to_string()),
+        });
+
+        match effective_status.as_str() {
             "ok" => {
                 ok += 1;
+                ok_run_ids.push(run_id);
+                ok_timestamps.push(completed_at.unwrap_or(created_at));
+            }
+            "running" => running += 1,
+            "failed" => {
+                failed += 1;
                 if to_flag != 0 {
                     timed_out += 1;
                 }
-                run_ids.push(run_id);
+                failed_created_at.push(created_at);
             }
-            "running" => running += 1,
-            "failed" => failed += 1,
+            "timeout" => {
+                failed += 1;
+                timed_out += 1;
+                failed_created_at.push(created_at);
+            }
             "invalid" => invalidated += 1,
             _ => {}
         }
     }
+
+    let remediated_runs = if ok >= t.target_n {
+        failed_created_at.len() as i64
+    } else {
+        failed_created_at
+            .iter()
+            .filter(|ft| ok_timestamps.iter().any(|ot| newer_timestamp(Some(ft.as_str()), Some(ot.as_str())) == Some(ot.as_str()) && ot.as_str() != ft.as_str()))
+            .count() as i64
+    };
+
     let remaining = (t.target_n - ok).max(0);
 
     let gate_status = |kind: &str, required: bool| -> String {
@@ -989,13 +1375,17 @@ fn compute_target_progress(db: &Db, all_gates: &[GateRecord], t: &RunTargetInput
     let smoke = gate_status("smoke", t.requires_smoke_gate);
     let canary = gate_status("canary", t.requires_canary_gate);
     let gates_ok = (!t.requires_smoke_gate || smoke == "passed") && (!t.requires_canary_gate || canary == "passed");
-    let ready = remaining == 0 && gates_ok;
+    let ready_to_complete = remaining == 0 && gates_ok;
 
-    Ok((
-        ObservedRuns { ok, running, failed, timed_out, invalidated, remaining, run_ids },
-        GateProgress { smoke, canary },
-        ready,
-    ))
+    Ok(TargetProgress {
+        observed: ObservedRuns { ok, running, failed, timed_out, invalidated, remaining, run_ids: ok_run_ids },
+        gates: GateProgress { smoke, canary },
+        matched_runs,
+        remediated_runs,
+        missing_links,
+        latest_run_at,
+        ready_to_complete,
+    })
 }
 
 pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> LedgerResult<PlanView> {
@@ -1007,6 +1397,11 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             args![qid.to_string()],
         )?
         .ok_or_else(|| LedgerError::NotFound(format!("no experiment plan for question {qid}")))?;
+
+    let linked_benches: Vec<String> = ledger_db.list_question_benchmarks(qid).unwrap_or_default();
+    let linked_bench_set: HashSet<&str> = linked_benches.iter().map(String::as_str).collect();
+    let (baseline_cfg, _) = ledger_db.question_config(qid).unwrap_or((None, BTreeMap::new()));
+    let registered_theories: Vec<String> = ledger_db.theories_of_question(qid).unwrap_or_default();
 
     let edge_rows = db.query(
         "SELECT from_node_id, to_node_id, edge_kind FROM plan_edges WHERE question_id = ? ORDER BY from_node_id, to_node_id",
@@ -1055,7 +1450,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
     }
 
     let node_rows = db.query(
-        "SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, contributor, last_activity_at, updated_at
+        "SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, contributor, last_activity_at, updated_at, outcome, evidence_json
          FROM plan_nodes WHERE question_id = ? ORDER BY created_at ASC, node_id ASC",
         args![qid.to_string()],
     )?;
@@ -1079,25 +1474,73 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             nr.get::<Option<String>>("completed_at")?,
             nr.get::<Option<String>>("contributor")?,
             last_act,
+            nr.get::<Option<String>>("outcome")?,
+            nr.get::<Option<String>>("evidence_json")?,
         ));
     }
 
     let mut nodes = Vec::new();
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     let mut ready_ids = Vec::new();
+    let mut plan_missing_links: Vec<MissingLink> = Vec::new();
+    let mut plan_warnings: Vec<String> = Vec::new();
+    let mut planned_theory_set: HashSet<String> = HashSet::new();
+    let mut wave_run_status: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut wave_planned_runs: BTreeMap<String, i64> = BTreeMap::new();
     let all_gates = ledger_db.list_gates()?;
-    for (nid, wave, kind, title, instructions, status, spec_raw, outcome_note, completed_by, completed_at, contributor, last_activity_at) in raw_nodes {
-        if let Some(wf) = wave_filter {
-            if wave.as_deref() != Some(wf) {
-                continue;
+
+    for (nid, wave, kind, title, instructions, status, spec_raw, outcome_note, completed_by, completed_at, contributor, last_activity_at, outcome, evidence_raw) in raw_nodes {
+        let mut spec: Value = serde_json::from_str(&spec_raw).unwrap_or_else(|_| json!({}));
+        // Auto-clear subjects_tbd on frame once benchmarks are linked on the question.
+        if kind == "frame" && spec.get("subjects_tbd").and_then(Value::as_bool) == Some(true) && !linked_benches.is_empty() {
+            if let Some(obj) = spec.as_object_mut() {
+                obj.insert("subjects_tbd".into(), json!(false));
             }
         }
+        let evidence: Option<StepEvidence> = evidence_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+
         let target_rows = db.query(
             "SELECT target_id, node_id, benchmark_id, benchmark_rev, model, arm, theory_id, stage, instrument, task_subset, target_n, requires_smoke_gate, requires_canary_gate
              FROM plan_run_targets WHERE node_id = ? ORDER BY target_id ASC",
             args![nid.clone()],
         )?;
+
+        // Track planned theories across all nodes (even if wave_filter is active) so untested_theories is accurate.
+        for tr in &target_rows {
+            if let Ok(Some(tid)) = tr.get::<Option<String>>("theory_id") {
+                if !tid.trim().is_empty() {
+                    planned_theory_set.insert(tid);
+                }
+            }
+            if let Ok(arm) = tr.get::<String>("arm") {
+                if !arm.eq_ignore_ascii_case("CONTROL") && !arm.trim().is_empty() {
+                    planned_theory_set.insert(arm);
+                }
+            }
+        }
+
+        if let Some(wf) = wave_filter {
+            if wave.as_deref() != Some(wf) {
+                continue;
+            }
+        }
+
         let mut run_targets = Vec::new();
+        let mut node_missing_links: Vec<MissingLink> = Vec::new();
+        let mut node_seen_runs: HashMap<String, String> = HashMap::new();
+        let mut node_remediated = 0i64;
+        let mut node_gates_passed = 0usize;
+        let mut node_gates_failed = 0usize;
+        let mut node_gates_missing = 0usize;
+        let mut node_latest_run_at: Option<String> = None;
+
+        let mut planned_theories: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut planned_benchmarks: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut planned_stages: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut total_planned_runs = 0i64;
+
         for tr in target_rows {
             let input = RunTargetInput {
                 target_id: Some(tr.get("target_id")?),
@@ -1114,7 +1557,63 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 requires_smoke_gate: tr.get::<i64>("requires_smoke_gate")? != 0,
                 requires_canary_gate: tr.get::<i64>("requires_canary_gate")? != 0,
             };
-            let (observed, gates, ready_to_complete) = compute_target_progress(db, &all_gates, &input, wave.as_deref())?;
+            total_planned_runs += input.target_n;
+            planned_benchmarks.insert(input.benchmark_id.clone());
+            planned_stages.insert(input.stage.clone());
+            if let Some(ref tid) = input.theory_id {
+                planned_theories.insert(tid.clone());
+            } else if !input.arm.eq_ignore_ascii_case("CONTROL") {
+                planned_theories.insert(input.arm.clone());
+            }
+
+            if !linked_benches.is_empty() && !linked_bench_set.contains(input.benchmark_id.as_str()) {
+                node_missing_links.push(MissingLink {
+                    kind: "benchmark".into(),
+                    id: input.benchmark_id.clone(),
+                    node_id: Some(nid.clone()),
+                    target_id: input.target_id.clone(),
+                    reason: format!("benchmark {} is targeted on {} but not linked to {}", input.benchmark_id, nid, qid),
+                });
+            }
+
+            let prog = compute_target_progress(db, qid, &all_gates, &input, wave.as_deref(), &spec)?;
+            if let Some(newer) = newer_timestamp(node_latest_run_at.as_deref(), prog.latest_run_at.as_deref()) {
+                node_latest_run_at = Some(newer.to_string());
+            }
+            node_remediated += prog.remediated_runs;
+            for mr in &prog.matched_runs {
+                node_seen_runs.entry(mr.run_id.clone()).or_insert_with(|| mr.status.clone());
+                if let Some(ref w) = wave {
+                    wave_run_status
+                        .entry(w.clone())
+                        .or_default()
+                        .entry(mr.run_id.clone())
+                        .or_insert_with(|| mr.status.clone());
+                }
+            }
+            if input.requires_smoke_gate {
+                match prog.gates.smoke.as_str() {
+                    "passed" => node_gates_passed += 1,
+                    "failed" => node_gates_failed += 1,
+                    _ => node_gates_missing += 1,
+                }
+            }
+            if input.requires_canary_gate {
+                match prog.gates.canary.as_str() {
+                    "passed" => node_gates_passed += 1,
+                    "failed" => node_gates_failed += 1,
+                    _ => node_gates_missing += 1,
+                }
+            }
+            let has_missing_link = !prog.missing_links.is_empty();
+            node_missing_links.extend(prog.missing_links);
+
+            let matched_run_ids: Vec<String> = prog.matched_runs.iter().map(|m| m.run_id.clone()).collect();
+            let observed_ok = prog.observed.ok;
+            let observed_running = prog.observed.running;
+            let observed_failed = prog.observed.failed;
+            let observed_invalid = prog.observed.invalidated;
+
             run_targets.push(RunTargetView {
                 target_id: input.target_id.unwrap(),
                 node_id: input.node_id,
@@ -1129,21 +1628,81 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 target_n: input.target_n,
                 requires_smoke_gate: input.requires_smoke_gate,
                 requires_canary_gate: input.requires_canary_gate,
-                observed,
-                gates,
-                ready_to_complete,
+                observed: prog.observed,
+                observed_ok,
+                observed_running,
+                observed_failed,
+                observed_invalid,
+                matched_run_ids,
+                matched_runs: prog.matched_runs,
+                gates: prog.gates,
+                missing_link: has_missing_link,
+                ready_to_complete: prog.ready_to_complete,
             });
         }
 
-        let spec: Value = serde_json::from_str(&spec_raw).unwrap_or_else(|_| json!({}));
+        if let Some(ref w) = wave {
+            if kind == "scored_wave" {
+                *wave_planned_runs.entry(w.clone()).or_insert(0) += total_planned_runs;
+            }
+        }
+
+        // Populate planned metadata from spec even when run_targets is empty (e.g. 0 runs / prereg / retrospective).
+        if planned_benchmarks.is_empty() {
+            for key in ["benchmarks", "source_benchmarks"] {
+                if let Some(arr) = spec.get(key).and_then(Value::as_array) {
+                    for b in arr.iter().filter_map(Value::as_str) {
+                        planned_benchmarks.insert(b.to_string());
+                    }
+                }
+            }
+        }
+        if planned_theories.is_empty() {
+            if let Some(arr) = spec.get("arms").and_then(Value::as_array) {
+                for a in arr.iter().filter_map(Value::as_str) {
+                    if !a.eq_ignore_ascii_case("CONTROL") {
+                        planned_theories.insert(a.to_string());
+                    }
+                }
+            }
+        }
+        let stage = derive_stage(&kind);
+        if planned_stages.is_empty() && is_run_bearing_kind(&kind) {
+            planned_stages.insert(stage.clone());
+        }
+
+        let planned = NodePlanned {
+            target_count: run_targets.len(),
+            total_planned_runs,
+            theories: planned_theories.into_iter().collect(),
+            benchmarks: planned_benchmarks.into_iter().collect(),
+            stages: planned_stages.into_iter().collect(),
+        };
+
         let depends_on = deps_by_node.get(&nid).cloned().unwrap_or_default();
-        let open_decisions = open_dec_by_node.get(&nid).cloned().unwrap_or_default();
-        let prereqs_met = depends_on
+        let unsatisfied_deps: Vec<String> = depends_on
             .iter()
-            .all(|d| matches!(status_by_id.get(d).map(String::as_str), Some("done" | "skipped")));
+            .filter(|d| !matches!(status_by_id.get(d.as_str()).map(String::as_str), Some("done" | "skipped")))
+            .cloned()
+            .collect();
+        let open_decisions = open_dec_by_node.get(&nid).cloned().unwrap_or_default();
+        let prereqs_met = unsatisfied_deps.is_empty();
+
         let retrospective_calib = is_retrospective_calibration(&kind, &spec);
+        let retro_verified = if retrospective_calib && run_targets.is_empty() {
+            let mut cited = spec_source_run_ids(&spec);
+            if let Some(ref ev) = evidence {
+                cited.extend(ev.run_ids.clone());
+            }
+            let (found, missing) = verified_run_ids(db, &cited)?;
+            let min_n = spec.get("calibration_n").and_then(Value::as_i64).unwrap_or(1).max(1);
+            !found.is_empty() && missing.is_empty() && (found.len() as i64) >= min_n
+        } else {
+            false
+        };
+
         let all_targets_ok = if is_run_bearing_kind(&kind) && run_targets.is_empty() {
-            retrospective_calib
+            retro_verified
         } else {
             run_targets.iter().all(|t| t.ready_to_complete)
         };
@@ -1153,22 +1712,130 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             && ((status == "pending" && prereqs_met)
                 || (status == "in_progress"
                     && prereqs_met
-                    && ((!run_targets.is_empty() && all_targets_ok) || retrospective_calib)));
+                    && ((!run_targets.is_empty() && all_targets_ok) || retro_verified)));
         if ready {
             ready_ids.push(nid.clone());
         }
         *counts.entry(status.clone()).or_insert(0) += 1;
 
-        let (freshness, age_hours) = compute_freshness(last_activity_at.as_deref());
+        let mut ok_runs = 0i64;
+        let mut running_runs = 0i64;
+        let mut failed_runs = 0i64;
+        let mut invalid_runs = 0i64;
+        for st in node_seen_runs.values() {
+            match st.as_str() {
+                "ok" => ok_runs += 1,
+                "running" => running_runs += 1,
+                "failed" | "timeout" => failed_runs += 1,
+                "invalid" => invalid_runs += 1,
+                _ => {}
+            }
+        }
+
+        let node_decisions: Vec<&PlanDecisionView> = decisions.iter().filter(|d| d.node_id == nid).collect();
+        let approval_state = derive_approval_state(&node_decisions);
+
+        let any_dep_failed = depends_on
+            .iter()
+            .any(|d| status_by_id.get(d.as_str()).map(String::as_str) == Some("failed"));
+
+        let evidence_state = if !run_targets.is_empty() {
+            if all_targets_ok {
+                "satisfied"
+            } else if node_gates_failed > 0 {
+                "failed"
+            } else if ok_runs > 0 || running_runs > 0 {
+                "partial"
+            } else if failed_runs > node_remediated {
+                "failed"
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+                "blocked"
+            } else {
+                "not_started"
+            }
+        } else if is_run_bearing_kind(&kind) {
+            if status == "failed" || outcome.as_deref() == Some("failed") {
+                "failed"
+            } else if retro_verified {
+                "satisfied"
+            } else if retrospective_calib && !spec_source_run_ids(&spec).is_empty() {
+                let (found, _) = verified_run_ids(db, &spec_source_run_ids(&spec))?;
+                if !found.is_empty() { "partial" } else { "not_started" }
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+                "blocked"
+            } else {
+                "not_started"
+            }
+        } else {
+            if status == "failed" || outcome.as_deref() == Some("failed") {
+                "failed"
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+                "blocked"
+            } else if status == "done" {
+                "satisfied"
+            } else if status == "in_progress" || evidence.is_some() {
+                "partial"
+            } else {
+                "not_started"
+            }
+        }
+        .to_string();
+
+        // Surface warnings for subjects_tbd / unconfigured run-bearing steps / failed deps.
+        if spec.get("subjects_tbd").and_then(Value::as_bool) == Some(true) && (linked_benches.is_empty() || baseline_cfg.is_none()) {
+            plan_warnings.push(format!(
+                "Node {nid} still has spec.subjects_tbd=true with no linked benchmarks or baseline_model"
+            ));
+        }
+        if is_run_bearing_kind(&kind) && run_targets.is_empty() && !retro_verified && status != "skipped" && status != "cancelled" {
+            plan_warnings.push(format!(
+                "Run-bearing node {nid} ({kind}) has 0 run_targets and no verified source runs"
+            ));
+        }
+        if any_dep_failed && !is_terminal_status(&status) {
+            plan_warnings.push(format!("Node {nid} depends on a failed upstream step"));
+        }
+
+        plan_missing_links.extend(node_missing_links.clone());
+
+        let (freshness, age_hours) = compute_freshness_for_status(
+            &status,
+            last_activity_at.as_deref(),
+            node_latest_run_at.as_deref(),
+        );
+
+        let observed = NodeObserved {
+            ok_runs,
+            running_runs,
+            failed_runs,
+            invalid_runs,
+            remediated_runs: node_remediated,
+            gates_passed: node_gates_passed,
+            gates_failed: node_gates_failed,
+            gates_missing: node_gates_missing,
+            unsatisfied_deps,
+            missing_links: node_missing_links,
+            latest_run_at: node_latest_run_at,
+        };
+
+        let declared_status = status.clone();
         nodes.push(PlanNodeView {
             node_id: nid,
             question_id: qid.to_string(),
             wave,
             kind,
+            stage,
             title,
             instructions,
             status,
+            declared_status,
+            evidence_state,
+            approval_state,
             spec,
+            planned,
+            observed,
+            outcome,
+            evidence,
             outcome_note,
             completed_by,
             completed_at,
@@ -1184,12 +1851,84 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         });
     }
 
+    // Reconcile registered theories on the question against runs and plan targets.
+    let mut untested_theories = Vec::new();
+    for tid in &registered_theories {
+        let name: String = db
+            .query_optional("SELECT name FROM theories WHERE theory_id = ?", args![tid.clone()])?
+            .and_then(|r| r.get::<String>("name").ok())
+            .unwrap_or_else(|| tid.clone());
+        let run_count: i64 = db
+            .query_optional(
+                "SELECT COUNT(*) AS cnt FROM runs WHERE theory_id = ? OR arm = ?",
+                args![tid.clone(), tid.clone()],
+            )?
+            .and_then(|r| r.get::<i64>("cnt").ok())
+            .unwrap_or(0);
+        let has_plan_target = planned_theory_set.contains(tid);
+        if run_count == 0 || !has_plan_target {
+            untested_theories.push(UntestedTheory {
+                theory_id: tid.clone(),
+                name,
+                run_count,
+                has_plan_target,
+            });
+        }
+    }
+    if !untested_theories.is_empty() {
+        let sample: Vec<&str> = untested_theories.iter().map(|t| t.theory_id.as_str()).collect();
+        plan_warnings.push(format!(
+            "{} registered theory/theories on {qid} have 0 runs or no plan target: {}",
+            untested_theories.len(),
+            sample.join(", ")
+        ));
+    }
+    if !plan_missing_links.is_empty() {
+        plan_warnings.push(format!(
+            "{} unlinked run/benchmark reference(s) detected on {qid}; see missing_links",
+            plan_missing_links.len()
+        ));
+    }
+
+    // Build wave-level deduplicated summary.
+    let mut by_wave = serde_json::Map::new();
+    for (w, runs_map) in &wave_run_status {
+        let mut w_ok = 0i64;
+        let mut w_running = 0i64;
+        let mut w_failed = 0i64;
+        let mut w_invalid = 0i64;
+        for st in runs_map.values() {
+            match st.as_str() {
+                "ok" => w_ok += 1,
+                "running" => w_running += 1,
+                "failed" | "timeout" => w_failed += 1,
+                "invalid" => w_invalid += 1,
+                _ => {}
+            }
+        }
+        by_wave.insert(
+            w.clone(),
+            json!({
+                "ok_runs": w_ok,
+                "running_runs": w_running,
+                "failed_runs": w_failed,
+                "invalid_runs": w_invalid,
+                "unique_runs": runs_map.len(),
+                "planned_runs": wave_planned_runs.get(w).copied().unwrap_or(0),
+            }),
+        );
+    }
+
     let open_decision_count = decisions.iter().filter(|d| d.status == "open").count();
     let summary = json!({
         "total_nodes": nodes.len(),
         "by_status": counts,
         "ready_nodes": ready_ids,
         "open_decisions": open_decision_count,
+        "by_wave": by_wave,
+        "untested_theories_count": untested_theories.len(),
+        "missing_links_count": plan_missing_links.len(),
+        "warnings_count": plan_warnings.len(),
     });
 
     Ok(PlanView {
@@ -1203,6 +1942,9 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         nodes,
         edges,
         decisions,
+        untested_theories,
+        missing_links: plan_missing_links,
+        warnings: plan_warnings,
         summary,
     })
 }
@@ -1218,6 +1960,9 @@ pub fn next_steps(ledger_db: &LedgerDb, qid: &str) -> LedgerResult<Value> {
         "ready": ready,
         "in_progress": in_progress,
         "open_decisions": open_decisions,
+        "untested_theories": plan.untested_theories,
+        "missing_links": plan.missing_links,
+        "warnings": plan.warnings,
         "summary": plan.summary,
     }))
 }
@@ -1323,6 +2068,53 @@ pub fn complete_step(
     if req.outcome_note.trim().is_empty() {
         return Err(LedgerError::BadRequest("outcome_note must be non-empty".into()));
     }
+    let outcome = req.outcome.trim().to_ascii_lowercase();
+    if !VALID_OUTCOMES.contains(&outcome.as_str()) {
+        return Err(LedgerError::BadRequest(format!(
+            "outcome must be one of: {}",
+            VALID_OUTCOMES.join(", ")
+        )));
+    }
+
+    let db = ledger_db.raw_db();
+    // Verify all structured evidence references before accepting completion.
+    if let Some(ref ev) = req.evidence {
+        if !ev.run_ids.is_empty() {
+            let (_, missing) = verified_run_ids(db, &ev.run_ids)?;
+            if !missing.is_empty() {
+                return Err(LedgerError::BadRequest(format!(
+                    "evidence.run_ids cites unknown run_id(s): {}",
+                    missing.join(", ")
+                )));
+            }
+        }
+        if !ev.gate_ids.is_empty() {
+            let (_, missing) = verified_gate_ids(db, &ev.gate_ids)?;
+            if !missing.is_empty() {
+                return Err(LedgerError::BadRequest(format!(
+                    "evidence.gate_ids cites unknown gate_id(s): {}",
+                    missing.join(", ")
+                )));
+            }
+        }
+        if !ev.theory_log_ids.is_empty() {
+            let (_, missing) = verified_theory_log_ids(db, &ev.theory_log_ids)?;
+            if !missing.is_empty() {
+                return Err(LedgerError::BadRequest(format!(
+                    "evidence.theory_log_ids cites unknown theory_log_id(s): {}",
+                    missing.join(", ")
+                )));
+            }
+        }
+        if let Some(ref cr) = ev.code_ref {
+            if cr.repo.trim().is_empty() || cr.commit.trim().is_empty() {
+                return Err(LedgerError::BadRequest(
+                    "evidence.code_ref requires non-empty repo and commit".into(),
+                ));
+            }
+        }
+    }
+
     let plan = read_plan(ledger_db, qid, None)?;
     let node = plan
         .nodes
@@ -1344,31 +2136,72 @@ pub fn complete_step(
     if !node.open_decisions.is_empty() {
         unmet.push(format!("open decisions blocking node: {}", node.open_decisions.join(", ")));
     }
-    if is_run_bearing_kind(&node.kind) && node.run_targets.is_empty() && !is_retrospective_calibration(&node.kind, &node.spec) {
-        if node.kind == "calibration" {
-            unmet.push(format!(
-                "calibration node {} has 0 run_targets; schedule CONTROL run_targets or set spec.retrospective=true",
-                node.node_id
-            ));
-        } else {
-            unmet.push(format!(
-                "{} node {} has 0 run_targets; add run_targets before completing",
-                node.kind, node.node_id
-            ));
+
+    if outcome != "failed" {
+        if is_run_bearing_kind(&node.kind) && node.run_targets.is_empty() {
+            if is_retrospective_calibration(&node.kind, &node.spec) {
+                let mut cited = spec_source_run_ids(&node.spec);
+                if let Some(ref ev) = req.evidence {
+                    cited.extend(ev.run_ids.clone());
+                }
+                let (found, missing) = verified_run_ids(db, &cited)?;
+                if !missing.is_empty() {
+                    unmet.push(format!(
+                        "calibration node {} cites nonexistent source_run_ids: {}",
+                        node.node_id,
+                        missing.join(", ")
+                    ));
+                }
+                let min_n = node.spec.get("calibration_n").and_then(Value::as_i64).unwrap_or(1).max(1);
+                if found.is_empty() {
+                    unmet.push(format!(
+                        "calibration node {} has 0 verified source runs in runs; cite existing source_run_ids before completing",
+                        node.node_id
+                    ));
+                } else if (found.len() as i64) < min_n {
+                    unmet.push(format!(
+                        "calibration node {} has {}/{} verified source runs (calibration_n={})",
+                        node.node_id,
+                        found.len(),
+                        min_n,
+                        min_n
+                    ));
+                }
+            } else if node.kind == "calibration" {
+                unmet.push(format!(
+                    "calibration node {} has 0 run_targets; schedule CONTROL run_targets and record runs before completing",
+                    node.node_id
+                ));
+            } else {
+                unmet.push(format!(
+                    "{} node {} has 0 run_targets; add run_targets before completing",
+                    node.kind, node.node_id
+                ));
+            }
         }
-    }
-    for t in &node.run_targets {
-        if t.observed.remaining > 0 {
-            unmet.push(format!(
-                "{} {} ({}): {}/{} ok runs ({} remaining)",
-                t.benchmark_id, t.arm, t.model, t.observed.ok, t.target_n, t.observed.remaining
-            ));
+        for t in &node.run_targets {
+            if t.observed.remaining > 0 {
+                unmet.push(format!(
+                    "{} {} ({}): {}/{} ok runs ({} remaining)",
+                    t.benchmark_id, t.arm, t.model, t.observed.ok, t.target_n, t.observed.remaining
+                ));
+            }
+            if t.requires_smoke_gate && t.gates.smoke != "passed" {
+                unmet.push(format!("{} {}: smoke gate is {}", t.benchmark_id, t.arm, t.gates.smoke));
+            }
+            if t.requires_canary_gate && t.gates.canary != "passed" {
+                unmet.push(format!("{} {}: canary gate is {}", t.benchmark_id, t.arm, t.gates.canary));
+            }
         }
-        if t.requires_smoke_gate && t.gates.smoke != "passed" {
-            unmet.push(format!("{} {}: smoke gate is {}", t.benchmark_id, t.arm, t.gates.smoke));
-        }
-        if t.requires_canary_gate && t.gates.canary != "passed" {
-            unmet.push(format!("{} {}: canary gate is {}", t.benchmark_id, t.arm, t.gates.canary));
+        if node.kind == "calibration" && !node.run_targets.is_empty() {
+            if let Some(min_n) = node.spec.get("calibration_n").and_then(Value::as_i64) {
+                if node.observed.ok_runs < min_n {
+                    unmet.push(format!(
+                        "calibration node {} has {}/{} ok runs (calibration_n={})",
+                        node.node_id, node.observed.ok_runs, min_n, min_n
+                    ));
+                }
+            }
         }
     }
 
@@ -1393,12 +2226,40 @@ pub fn complete_step(
     } else {
         req.outcome_note.trim().to_string()
     };
+    let final_status = if outcome == "failed" { "failed" } else { "done" };
+
+    // Mirror structured outcome (and band_ok if provided) into spec_json for downstream compatibility.
+    let mut updated_spec = node.spec.clone();
+    if let Some(obj) = updated_spec.as_object_mut() {
+        obj.insert("outcome".into(), json!(outcome));
+        if let Some(band_ok) = req.evidence.as_ref().and_then(|e| e.band_ok) {
+            obj.insert("band_ok".into(), json!(band_ok));
+        }
+    }
+    let spec_json = serde_json::to_string(&updated_spec).unwrap_or_else(|_| "{}".into());
+    let evidence_json: Option<String> = req
+        .evidence
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+
     let now = now_iso();
-    let db = ledger_db.raw_db();
     db.execute(
-        "UPDATE plan_nodes SET status = 'done', outcome_note = ?, completed_by = ?, completed_at = ?, updated_at = ?
+        "UPDATE plan_nodes SET status = ?, outcome = ?, evidence_json = ?, spec_json = ?, outcome_note = ?, completed_by = ?, completed_at = ?, updated_at = ?, last_activity_at = ?
          WHERE question_id = ? AND node_id = ?",
-        args![final_note, actor.map(String::from), now.clone(), now.clone(), qid.to_string(), node_id.to_string()],
+        args![
+            final_status.to_string(),
+            outcome.clone(),
+            evidence_json,
+            spec_json,
+            final_note,
+            actor.map(String::from),
+            now.clone(),
+            now.clone(),
+            now.clone(),
+            qid.to_string(),
+            node_id.to_string()
+        ],
     )?;
     db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
 
@@ -1407,7 +2268,9 @@ pub fn complete_step(
         "ok": true,
         "applied": true,
         "node_id": node_id,
-        "status": "done",
+        "status": final_status,
+        "outcome": outcome,
+        "evidence": req.evidence,
         "ready_nodes": updated.summary["ready_nodes"],
     }))
 }
@@ -1702,32 +2565,34 @@ mod tests {
             edges: vec![],
             run_targets: vec![],
             replace: false,
+            force: false,
+            override_reason: None,
         };
         let plan = create_plan(&db, "Q99", &req, Some("alice")).unwrap();
         assert_eq!(plan.nodes.len(), 11);
         assert_eq!(plan.summary["ready_nodes"], json!(["Q99-FRAME"]));
 
         // Complete FRAME -> CALIB becomes ready.
-        let r = complete_step(&db, "Q99", "Q99-FRAME", &CompleteStepReq { outcome_note: "framed".into(), force: false, override_reason: None }, Some("alice")).unwrap();
+        let r = complete_step(&db, "Q99", "Q99-FRAME", &CompleteStepReq { outcome_note: "framed".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None }, Some("alice")).unwrap();
         assert_eq!(r["ok"], json!(true));
         assert_eq!(r["ready_nodes"], json!(["Q99-CALIB"]));
 
         // Attempting to complete CALIB before CONTROL run exists triggers guardrail_failed.
-        let blocked = complete_step(&db, "Q99", "Q99-CALIB", &CompleteStepReq { outcome_note: "premature".into(), force: false, override_reason: None }, Some("alice")).unwrap();
+        let blocked = complete_step(&db, "Q99", "Q99-CALIB", &CompleteStepReq { outcome_note: "premature".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None }, Some("alice")).unwrap();
         assert_eq!(blocked["code"], json!("guardrail_failed"));
 
         // Insert a CONTROL run directly into runs and verify CALIB becomes ready_to_complete and completes cleanly.
         db.raw_db()
             .execute(
                 "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, status, tokens, agent_time_s, tags_json, created_at, completed_at, timed_out)
-                 VALUES ('RUN-TOY-1', 'toy-add', 'v1', 'CONTROL', NULL, 'toy-model', 'ok', 10, 0.1, '{\"stage\":\"scored\",\"task_subset\":\"all\"}', ?, ?, 0)",
+                 VALUES ('RUN-TOY-1', 'toy-add', 'v1', 'CONTROL', NULL, 'toy-model', 'ok', 10, 0.1, '{\"question\":\"Q99\",\"stage\":\"scored\",\"task_subset\":\"all\"}', ?, ?, 0)",
                 args![now_iso(), now_iso()],
             )
             .unwrap();
         let after = read_plan(&db, "Q99", None).unwrap();
         let calib = after.nodes.iter().find(|n| n.node_id == "Q99-CALIB").unwrap();
         assert!(calib.ready_to_complete);
-        let ok = complete_step(&db, "Q99", "Q99-CALIB", &CompleteStepReq { outcome_note: "calibrated".into(), force: false, override_reason: None }, Some("alice")).unwrap();
+        let ok = complete_step(&db, "Q99", "Q99-CALIB", &CompleteStepReq { outcome_note: "calibrated".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None }, Some("alice")).unwrap();
         assert_eq!(ok["ok"], json!(true));
 
         // Decisions block and unblock nodes.
@@ -1789,7 +2654,7 @@ mod tests {
             model: None,
             arms: vec!["CONTROL".into()],
             n: 6,
-            calibration_n: 10,
+            calibration_n: 2,
             instrument: None,
             task_subset: Some("all".into()),
             retrospective_calibration: false,
@@ -1800,6 +2665,8 @@ mod tests {
             edges: vec![],
             run_targets: vec![],
             replace: false,
+            force: false,
+            override_reason: None,
         };
         let plan = create_plan(&db, "Q6", &req, Some("alice")).unwrap();
 
@@ -1829,7 +2696,7 @@ mod tests {
             &db,
             "Q6",
             "Q6-FRAME",
-            &CompleteStepReq { outcome_note: "Framed Q6 with subjects_tbd=true".into(), force: false, override_reason: None },
+            &CompleteStepReq { outcome_note: "Framed Q6 with subjects_tbd=true".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None },
             Some("alice"),
         )
         .unwrap();
@@ -1842,19 +2709,31 @@ mod tests {
         assert!(calib.ready);
         assert!(!calib.ready_to_complete);
 
-        // Attempting to complete non-retrospective CALIB with 0 run_targets is refused with guardrail_failed.
+        // Attempting to complete non-retrospective CALIB with 0 run_targets is refused with guardrail_failed (and does NOT name bypass).
         let blocked = complete_step(
             &db,
             "Q6",
             "Q6-CALIB",
-            &CompleteStepReq { outcome_note: "trying to skip calibration".into(), force: false, override_reason: None },
+            &CompleteStepReq { outcome_note: "trying to skip calibration".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None },
             Some("alice"),
         )
         .unwrap();
         assert_eq!(blocked["ok"], json!(false));
         assert_eq!(blocked["code"], json!("guardrail_failed"));
+        assert!(!blocked.to_string().to_ascii_lowercase().contains("retrospective"));
 
-        // Mark CALIB as retrospective via update_step with source_benchmarks & source_run_ids.
+        // Seed real runs in DB for retrospective calibration.
+        for rid in ["RUN-FCS-1", "RUN-FCS-2"] {
+            db.raw_db()
+                .execute(
+                    "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, status, tokens, agent_time_s, tags_json, created_at, completed_at, timed_out)
+                     VALUES (?, 'fcs-207', 'v1', 'CONTROL', NULL, 'claude-sonnet', 'ok', 10, 0.1, '{\"question\":\"Q6\",\"stage\":\"scored\"}', ?, ?, 0)",
+                    args![rid.to_string(), now_iso(), now_iso()],
+                )
+                .unwrap();
+        }
+
+        // Mark CALIB as retrospective via update_step with real source_run_ids.
         let updated = update_step(
             &db,
             "Q6",
@@ -1881,13 +2760,15 @@ mod tests {
         assert_eq!(updated["ready"], json!(true));
         assert_eq!(updated["ready_to_complete"], json!(true));
 
-        // Now complete_step succeeds cleanly with retrospective evidence.
+        // Now complete_step succeeds cleanly with verified retrospective runs.
         let ok = complete_step(
             &db,
             "Q6",
             "Q6-CALIB",
             &CompleteStepReq {
                 outcome_note: "Retrospective calibration from fcs-207 runs RUN-FCS-1..2".into(),
+                outcome: "passed".into(),
+                evidence: None,
                 force: false,
                 override_reason: None,
             },
@@ -1899,7 +2780,7 @@ mod tests {
     }
 
     #[test]
-    fn retrospective_calibration_via_create_plan_waits_for_upstream_frame() {
+    fn retrospective_calibration_via_create_plan_waits_for_upstream_frame_and_requires_real_runs() {
         let db = LedgerDb::open_in_memory().unwrap();
         let q = QuestionRecord {
             question_id: "Q7".into(),
@@ -1910,6 +2791,15 @@ mod tests {
         };
         db.upsert_question(&q).unwrap();
 
+        // Seed 1 real run in DB.
+        db.raw_db()
+            .execute(
+                "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, status, tokens, agent_time_s, tags_json, created_at, completed_at, timed_out)
+                 VALUES ('RUN-Q7-HIST-1', 'fcs-207', 'v1', 'CONTROL', NULL, 'claude-sonnet', 'ok', 10, 0.1, '{\"question\":\"Q7\",\"stage\":\"scored\"}', ?, ?, 0)",
+                args![now_iso(), now_iso()],
+            )
+            .unwrap();
+
         let req = CreatePlanReq {
             playbook: "calibration-only".into(),
             wave: None,
@@ -1917,17 +2807,19 @@ mod tests {
             model: Some("claude-sonnet".into()),
             arms: vec![],
             n: 6,
-            calibration_n: 10,
+            calibration_n: 1,
             instrument: None,
             task_subset: None,
             retrospective_calibration: true,
             source_benchmarks: vec!["fcs-207".into()],
-            source_run_ids: vec![],
+            source_run_ids: vec!["RUN-Q7-HIST-1".into()],
             subjects_tbd: false,
             nodes: vec![],
             edges: vec![],
             run_targets: vec![],
             replace: false,
+            force: false,
+            override_reason: None,
         };
         let plan = create_plan(&db, "Q7", &req, Some("alice")).unwrap();
         let calib = plan.nodes.iter().find(|n| n.node_id == "Q7-CALIB").unwrap();
@@ -1943,7 +2835,7 @@ mod tests {
             &db,
             "Q7",
             "Q7-CALIB",
-            &CompleteStepReq { outcome_note: "too early".into(), force: false, override_reason: None },
+            &CompleteStepReq { outcome_note: "too early".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None },
             Some("alice"),
         )
         .unwrap();
@@ -1955,7 +2847,7 @@ mod tests {
             &db,
             "Q7",
             "Q7-FRAME",
-            &CompleteStepReq { outcome_note: "framed".into(), force: false, override_reason: None },
+            &CompleteStepReq { outcome_note: "framed".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None },
             Some("alice"),
         )
         .unwrap();
@@ -1970,7 +2862,7 @@ mod tests {
             &db,
             "Q7",
             "Q7-CALIB",
-            &CompleteStepReq { outcome_note: "retrospective calibration complete".into(), force: false, override_reason: None },
+            &CompleteStepReq { outcome_note: "retrospective calibration complete".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None },
             Some("alice"),
         )
         .unwrap();

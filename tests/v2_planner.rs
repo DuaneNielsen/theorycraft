@@ -382,6 +382,7 @@ async fn planner_retrospective_calibration_and_subjects_tbd_framing() {
             "question_id": "Q6",
             "playbook": "standard-research-loop-v1",
             "wave": "q6w1",
+            "calibration_n": 1,
             "subjects_tbd": true
         }),
         None,
@@ -444,7 +445,39 @@ async fn planner_retrospective_calibration_and_subjects_tbd_framing() {
     assert_eq!(refused["ok"], false);
     assert_eq!(refused["code"], "guardrail_failed");
 
-    // 4. Mark Q6-CALIB retrospective with source_benchmarks via update_experiment_step.
+    // Seed a real benchmark and CONTROL run in the ledger so retrospective calibration cites real evidence.
+    let r = http
+        .post(format!("{}/api/v1/benchmarks", s.base_url))
+        .json(&json!({
+            "benchmark_id": "fcs-207",
+            "type": "spec_fidelity",
+            "official_scorer": "jeffreys_net_bits",
+            "official_scorer_direction": "higher",
+            "measurement_class": "binary_battery"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let r = http
+        .post(format!("{}/api/v1/runs", s.base_url))
+        .json(&json!({
+            "run_id": "RUN-FCS-207-CTRL-1",
+            "benchmark_id": "fcs-207",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "model": "claude-sonnet",
+            "status": "ok",
+            "tokens": 100,
+            "agent_time_s": 1.0,
+            "tags": {"question": "Q6", "stage": "scored"}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+
+    // 4. Mark Q6-CALIB retrospective with source_benchmarks & verified source_run_ids via update_experiment_step.
     let (st, body) = mcp_call(
         &s,
         "update_experiment_step",
@@ -487,14 +520,18 @@ async fn planner_retrospective_calibration_and_subjects_tbd_framing() {
     assert_eq!(done["ready_nodes"], json!(["Q6W1-LIT"]));
 
     // 6. Also verify create_experiment_plan with retrospective_calibration=true & source_benchmarks over REST.
+    // Replacing a plan with completed steps requires force=true + override_reason.
     let r = http
         .post(format!("{}/api/v1/questions/Q6/plan", s.base_url))
         .json(&json!({
             "playbook": "calibration-only",
             "replace": true,
+            "force": true,
+            "override_reason": "switching to retrospective calibration-only playbook",
             "subjects_tbd": true,
             "retrospective_calibration": true,
-            "source_benchmarks": ["fcs-207"]
+            "source_benchmarks": ["fcs-207"],
+            "source_run_ids": ["RUN-FCS-207-CTRL-1"]
         }))
         .send()
         .await

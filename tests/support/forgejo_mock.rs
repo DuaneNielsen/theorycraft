@@ -142,6 +142,9 @@ pub struct MockState {
     pub forks_of: BTreeMap<String, Vec<MockFork>>, // "owner/repo" -> forks
     pub repo_trees: BTreeMap<String, MockTree>, // "owner/repo" -> tree
     pub requests: Vec<RecordedRequest>,
+    pub user_lookup_delay: Option<std::time::Duration>,
+    pub label_lookup_delay: Option<std::time::Duration>,
+    pub create_issue_delay: Option<std::time::Duration>,
 }
 
 impl MockState {
@@ -260,6 +263,10 @@ fn check_auth(state: &mut MockState, headers: &HeaderMap, method: &str, path: &s
 }
 
 async fn list_admin_users(State(st): State<Arc<Mutex<MockState>>>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    let delay = st.lock().unwrap().user_lookup_delay;
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
+    }
     let mut s = st.lock().unwrap();
     check_auth(&mut s, &headers, "GET", "/api/v1/admin/users")?;
     let list: Vec<Value> = s
@@ -759,6 +766,10 @@ async fn list_labels(
     headers: HeaderMap,
     Path((owner, repo)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
+    let delay = st.lock().unwrap().label_lookup_delay;
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
+    }
     let mut s = st.lock().unwrap();
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(String::from);
     let sudo = headers.get("sudo").and_then(|v| v.to_str().ok()).map(String::from);
@@ -828,6 +839,10 @@ async fn create_issue(
     Path((owner, repo)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let delay = st.lock().unwrap().create_issue_delay;
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
+    }
     let mut s = st.lock().unwrap();
     let sudo = check_auth(&mut s, &headers, "POST", &format!("/api/v1/repos/{owner}/{repo}/issues"))
         .map_err(|sc| (sc, Json(json!({"message": "unauthorized"}))))?;
