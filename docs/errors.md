@@ -37,9 +37,9 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `THEORY_STATUS_INVALID` | status not in testing, accepted, rejected, inconclusive, retired |
 | `control_type_invalid` | control_type is not stochastic or deterministic |
 | `engine_invalid` | inference_engine is not welch_t, hodges_lehmann, cluster_bootstrap, hodges_lehmann_1sample or cluster_bootstrap_1sample |
-| `class_required` | creating a benchmark requires measurement_class when app.require_benchmark_class is on (default off) |
-| `class_invalid` | measurement_class is not binary_battery, continuous or judge_rubric |
-| `class_scorer_mismatch` | the official scorer is not one the class allows (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval; judge_rubric: lit_discovery_eval) |
+| `class_required` | creating a benchmark requires measurement_class when app.require_benchmark_class is on (default off); `details.allowed_classes` lists each class and its allowed scorers |
+| `class_invalid` | measurement_class is not binary_battery, continuous or judge_rubric; `details.allowed_classes` lists each class and its allowed scorers |
+| `class_scorer_mismatch` | the official scorer is not one the class allows (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval); `details` includes `measurement_class`, `official_scorer`, `allowed_scorers`, and `hint` |
 | `question_required` | tags.question is missing on v2 with app.require_run_question enabled (default) |
 | `unknown_question` | supplied tags.question does not name a row in questions, including during rollout; also set_question_links (authenticated) and configure_question on a missing question (`details.question_id`) |
 | `invalid_stage` | tags.stage is present and is not screener, pilot, smoke or scored |

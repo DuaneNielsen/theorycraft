@@ -256,13 +256,13 @@ fn check_class_value(class: &str) -> LedgerResult<&'static [&'static str]> {
     })
 }
 
-fn check_class_fit(class: &str, scorer: &str) -> LedgerResult<()> {
+pub fn check_class_fit(class: &str, scorer: &str) -> LedgerResult<()> {
     let allowed = check_class_value(class)?;
     if allowed.contains(&scorer) {
         return Ok(());
     }
     Err(LedgerError::BadRequest(format!(
-        "scorer {scorer} does not fit measurement_class {class} (allowed: {})",
+        "scorer {scorer} does not fit measurement_class {class} (allowed official_scorer for {class}: {})",
         allowed.join(", ")
     )))
 }

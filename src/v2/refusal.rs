@@ -132,11 +132,11 @@ pub fn classify(msg: &str) -> (&'static str, Value) {
     } else if msg.starts_with("inference_engine must be one of") {
         return ("engine_invalid", json!({"field": "inference_engine"}));
     } else if msg == "measurement_class is required" {
-        return ("class_required", json!({"field": "measurement_class"}));
+        return ("class_required", json!({"field": "measurement_class", "allowed_classes": allowed_classes_map()}));
     } else if msg.starts_with("measurement_class must be one of") {
-        return ("class_invalid", json!({"field": "measurement_class"}));
+        return ("class_invalid", json!({"field": "measurement_class", "allowed_classes": allowed_classes_map()}));
     } else if msg.contains("does not fit measurement_class") {
-        return ("class_scorer_mismatch", json!({}));
+        return ("class_scorer_mismatch", class_scorer_mismatch_details(msg));
     } else if msg == "owner_question_id is required" {
         return ("owner_required", json!({"field": "owner_question_id"}));
     } else if msg.starts_with("code_ref {") && has(" is required") {
@@ -150,6 +150,47 @@ pub fn classify(msg: &str) -> (&'static str, Value) {
         "REFUSED"
     };
     (code, json!({}))
+}
+
+fn allowed_classes_map() -> Value {
+    let mut map = serde_json::Map::new();
+    for (class, scorers) in crate::service::MEASUREMENT_CLASSES {
+        map.insert((*class).to_string(), json!(scorers));
+    }
+    Value::Object(map)
+}
+
+fn class_scorer_mismatch_details(msg: &str) -> Value {
+    let mut details = serde_json::Map::new();
+    if let Some(rest) = msg.strip_prefix("scorer ")
+        && let Some((scorer, after)) = rest.split_once(" does not fit measurement_class ")
+    {
+        let class = after.split_whitespace().next().unwrap_or("");
+        details.insert("official_scorer".into(), json!(scorer));
+        details.insert("measurement_class".into(), json!(class));
+        if let Some((_, allowed)) = crate::service::MEASUREMENT_CLASSES.iter().find(|(c, _)| *c == class) {
+            details.insert("allowed_scorers".into(), json!(allowed));
+            let matching_classes: Vec<&str> = crate::service::MEASUREMENT_CLASSES
+                .iter()
+                .filter(|(_, scorers)| scorers.contains(&scorer))
+                .map(|(c, _)| *c)
+                .collect();
+            let hint = if matching_classes.is_empty() {
+                format!(
+                    "Pass one of [{}] as official_scorer for measurement_class '{class}' ('{scorer}' is not a valid official_scorer for any measurement_class).",
+                    allowed.join(", ")
+                )
+            } else {
+                format!(
+                    "Pass one of [{}] as official_scorer for measurement_class '{class}', or use measurement_class {} for '{scorer}'.",
+                    allowed.join(", "),
+                    matching_classes.join(" or ")
+                )
+            };
+            details.insert("hint".into(), json!(hint));
+        }
+    }
+    Value::Object(details)
 }
 
 /// The refusal object that validation failures return as a successful tool result.
@@ -279,5 +320,33 @@ mod tests {
         assert!(lift(Err(LedgerError::NotFound("x".into()))).is_err());
         assert!(lift(Err(LedgerError::Conflict("x".into()))).is_err());
         assert!(lift(Err(LedgerError::BadRequest("json error: bad".into()))).is_err());
+    }
+
+    #[test]
+    fn class_scorer_mismatch_includes_allowed_scorers_and_hint() {
+        for (class, allowed) in crate::service::MEASUREMENT_CLASSES {
+            let err = crate::service::check_class_fit(class, "overall_pass_rate").unwrap_err();
+            let msg = err.to_string();
+            for s in *allowed {
+                assert!(msg.contains(s), "reason for {class} must list allowed scorer {s}: {msg}");
+            }
+            let (code, details) = classify(&msg);
+            assert_eq!(code, "class_scorer_mismatch");
+            assert_eq!(details["measurement_class"], json!(class));
+            assert_eq!(details["official_scorer"], json!("overall_pass_rate"));
+            assert_eq!(details["allowed_scorers"], json!(allowed));
+            let hint = details["hint"].as_str().expect("hint must be a string");
+            for s in *allowed {
+                assert!(hint.contains(s), "hint for {class} must list allowed scorer {s}: {hint}");
+            }
+            assert!(hint.contains("not a valid official_scorer for any measurement_class"), "{hint}");
+        }
+        // A scorer valid in another class mentions the valid class(es) in the hint.
+        let err = crate::service::check_class_fit("binary_battery", "lit_discovery_eval").unwrap_err();
+        let (code, details) = classify(&err.to_string());
+        assert_eq!(code, "class_scorer_mismatch");
+        assert_eq!(details["allowed_scorers"], json!(["jeffreys_net_bits"]));
+        let hint = details["hint"].as_str().unwrap();
+        assert!(hint.contains("jeffreys_net_bits") && hint.contains("continuous") && hint.contains("judge_rubric"), "{hint}");
     }
 }

@@ -119,6 +119,70 @@ async fn tools_list_names_and_schemas() {
         skill["inputSchema"]["properties"]["name"]["enum"],
         json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate", "issue"])
     );
+    // create_experiment_plan schema must expose replace, force, and override_reason matching the handler & refusal message
+    let plan = tools.iter().find(|t| t["name"] == "create_experiment_plan").unwrap();
+    let plan_props = &plan["inputSchema"]["properties"];
+    assert_eq!(plan_props["replace"]["type"], "boolean", "{plan}");
+    assert_eq!(plan_props["force"]["type"], "boolean", "{plan}");
+    assert!(
+        plan_props["override_reason"]["type"] == "string"
+            || plan_props["override_reason"]["type"].as_array().is_some_and(|a| a.iter().any(|v| v == "string")),
+        "override_reason must allow string: {plan}"
+    );
+    for field in ["replace", "force", "override_reason"] {
+        assert!(
+            plan_props[field]["description"].as_str().is_some_and(|d| !d.is_empty()),
+            "create_experiment_plan.{field} must have a non-empty description: {plan}"
+        );
+    }
+    // create_benchmark schema must document valid official_scorer values per measurement_class
+    let bench = tools.iter().find(|t| t["name"] == "create_benchmark").unwrap();
+    for field in ["official_scorer", "measurement_class"] {
+        let desc = bench["inputSchema"]["properties"][field]["description"].as_str().unwrap_or("");
+        assert!(desc.contains("jeffreys_net_bits"), "create_benchmark.{field} description lacks valid scorer hint: {desc}");
+    }
+}
+
+#[tokio::test]
+async fn create_experiment_plan_mcp_force_override_round_trip() {
+    let env = Env::start().await;
+    let qid = format!("Q{}", &uniq("")[..6].to_uppercase());
+    env.tool_ok("create_question", json!({
+        "question_id": qid,
+        "title": "Plan force override MCP test",
+        "question": "Does create_experiment_plan accept force and override_reason over MCP?"
+    })).await;
+    env.tool_ok("create_experiment_plan", json!({
+        "question_id": qid,
+        "playbook": "calibration-only",
+        "subjects_tbd": true
+    })).await;
+    let frame_node = format!("{qid}-FRAME");
+    env.tool_ok("complete_experiment_step", json!({
+        "question_id": qid,
+        "node_id": frame_node,
+        "outcome_note": "framed",
+        "outcome": "passed"
+    })).await;
+    // Replacing a plan with completed steps without force=true is refused with a message naming force and override_reason
+    let blocked = env.tool("create_experiment_plan", json!({
+        "question_id": qid,
+        "playbook": "calibration-only",
+        "subjects_tbd": true,
+        "replace": true
+    })).await;
+    assert!(blocked.is_error, "expected conflict replacing plan with completed steps: {}", blocked.text);
+    assert!(blocked.text.contains("force=true") && blocked.text.contains("override_reason"), "{}", blocked.text);
+    // Passing force=true and override_reason succeeds over MCP
+    let replaced = env.tool_ok("create_experiment_plan", json!({
+        "question_id": qid,
+        "playbook": "calibration-only",
+        "subjects_tbd": true,
+        "replace": true,
+        "force": true,
+        "override_reason": "resetting plan after framing revision"
+    })).await;
+    assert_eq!(replaced["question_id"], qid);
 }
 
 #[tokio::test]

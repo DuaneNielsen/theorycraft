@@ -414,15 +414,43 @@ async fn benchmark_class_route_refuses_a_misfit_with_a_stable_code() {
     let (s, _) = start("", "").await;
     let rest = s.rest();
     mk_bench(&rest, "bm-class").await;
-    // overall_pass_rate is no binary_battery scorer: a semantic refusal, HTTP 200
+    // overall_pass_rate is no binary_battery scorer: a semantic refusal, HTTP 200, with actionable allowed_scorers + hint
     let (st, r) = rest.call("PATCH", "/api/v1/benchmarks/bm-class/class", Some(&json!({"measurement_class": "binary_battery"})), &[]).await;
     assert_eq!((st, r["code"].as_str(), r["applied"].clone()), (200, Some("class_scorer_mismatch"), json!(false)), "{r}");
+    assert!(r["reason"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
+    assert_eq!(r["details"]["measurement_class"], "binary_battery", "{r}");
+    assert_eq!(r["details"]["official_scorer"], "overall_pass_rate", "{r}");
+    assert_eq!(r["details"]["allowed_scorers"], json!(["jeffreys_net_bits"]), "{r}");
+    assert!(r["details"]["hint"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
+    // POST /api/v1/benchmarks with invalid (measurement_class, official_scorer) also returns the actionable hint on first refusal
+    let (st, r) = rest.post("/api/v1/benchmarks", &json!({
+        "benchmark_id": "bm-bad-pair",
+        "type": "eval",
+        "measurement_class": "binary_battery",
+        "official_scorer": "overall_pass_rate"
+    }), None).await;
+    assert_eq!((st, r["code"].as_str(), r["applied"].clone()), (200, Some("class_scorer_mismatch"), json!(false)), "{r}");
+    assert_eq!(r["details"]["allowed_scorers"], json!(["jeffreys_net_bits"]), "{r}");
+    assert!(r["details"]["hint"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
     let (_, r) = rest.call("PATCH", "/api/v1/benchmarks/bm-class/class", Some(&json!({"measurement_class": "nope"})), &[]).await;
     assert_eq!(r["code"], "class_invalid", "{r}");
+    assert!(r["details"]["allowed_classes"]["binary_battery"].is_array(), "{r}");
     let (st, _) = rest.call("PATCH", "/api/v1/benchmarks/missing/class", Some(&json!({"measurement_class": "continuous"})), &[]).await;
     assert_eq!(st, 404);
     let (_, list) = rest.get("/api/v1/benchmarks", None).await;
     assert_eq!(list["benchmarks"][0]["measurement_class"], serde_json::Value::Null);
+    // Every (measurement_class, official_scorer) pair in MEASUREMENT_CLASSES is accepted by POST /api/v1/benchmarks.
+    for (idx, (class, allowed)) in emcp_ledger::service::MEASUREMENT_CLASSES.iter().enumerate() {
+        for (j, scorer) in allowed.iter().enumerate() {
+            let (st, r) = rest.post("/api/v1/benchmarks", &json!({
+                "benchmark_id": format!("bm-valid-{idx}-{j}"),
+                "type": "eval",
+                "measurement_class": class,
+                "official_scorer": scorer
+            }), None).await;
+            assert_eq!(st, 201, "expected ({class}, {scorer}) to be accepted: {r}");
+        }
+    }
     s.stop().await;
 }
 

@@ -199,4 +199,45 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn golden_path_docs_match_measurement_class_validator() {
+        let instructions = include_str!("v2/instructions.md");
+        assert!(
+            !instructions.contains("overall_pass_rate"),
+            "src/v2/instructions.md must not recommend overall_pass_rate as an official_scorer"
+        );
+        let (_, cfg_skill) = get_skill_body("configure-benchmark").expect("shipped skill");
+        let errors_doc = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/errors.md"),
+        )
+        .expect("docs/errors.md");
+
+        // Every (measurement_class, official_scorer) allowed by the validator is documented in all three places.
+        for (class, allowed) in crate::service::MEASUREMENT_CLASSES {
+            assert!(instructions.contains(class), "instructions.md missing measurement_class {class}");
+            assert!(cfg_skill.contains(class), "configure-benchmark SKILL.md missing measurement_class {class}");
+            assert!(errors_doc.contains(class), "docs/errors.md missing measurement_class {class}");
+            for scorer in *allowed {
+                assert!(
+                    crate::service::check_class_fit(class, scorer).is_ok(),
+                    "validator rejected ({class}, {scorer})"
+                );
+                assert!(instructions.contains(scorer), "instructions.md missing allowed scorer {scorer} for {class}");
+                assert!(cfg_skill.contains(scorer), "configure-benchmark SKILL.md missing allowed scorer {scorer} for {class}");
+                assert!(errors_doc.contains(scorer), "docs/errors.md missing allowed scorer {scorer} for {class}");
+            }
+        }
+
+        // Parse the create_benchmark(...) example in instructions.md and verify its (measurement_class, official_scorer) pair is valid.
+        let extract = |haystack: &str, key: &str| -> String {
+            let pat = format!("{key}=\"");
+            let rest = haystack.split_once(&pat).unwrap_or_else(|| panic!("missing {pat} in instructions.md")).1;
+            rest.split_once('"').unwrap().0.to_string()
+        };
+        let example_class = extract(instructions, "measurement_class");
+        let example_scorer = extract(instructions, "official_scorer");
+        crate::service::check_class_fit(&example_class, &example_scorer)
+            .unwrap_or_else(|e| panic!("instructions.md example ({example_class}, {example_scorer}) failed validator: {e}"));
+    }
 }

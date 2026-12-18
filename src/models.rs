@@ -83,6 +83,7 @@ pub struct BenchmarkRecord {
     pub status_reason: String,
     #[serde(default)]
     pub description: String,
+    /// Official scorer plugin id; must fit `measurement_class` (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
     pub official_scorer: String,
     pub prior_flawed_version: Option<String>,
     pub created_at: String,
@@ -428,6 +429,7 @@ pub struct CreateBenchmarkReq {
     pub reason: String,
     #[serde(default)]
     pub description: String,
+    /// Official scorer plugin id; must fit `measurement_class` (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
     pub official_scorer: String,
     #[serde(default)]
     pub official_scorer_direction: String,
@@ -443,7 +445,7 @@ pub struct CreateBenchmarkReq {
     pub delta_min_mode: Option<String>,
     #[serde(default)]
     pub delta_min_note: Option<String>,
-    /// binary_battery | continuous | judge_rubric. Decides which scorers may be official.
+    /// binary_battery | continuous | judge_rubric. Decides which scorers may be official (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
     #[serde(default)]
     pub measurement_class: Option<String>,
     /// stochastic (default) | deterministic: the benchmark's control type (as set_control_type).

@@ -442,7 +442,7 @@ sync_handler!(ListBenchmarks, "list_benchmarks", "List benchmarks with version h
     |s, i| s.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref()));
 sync_handler!(GetBenchmark, "get_benchmark", "One benchmark: version history, status, official scorer, measurement class, engine, control type, delta_min, scorers and run count (the list_benchmarks row of one benchmark). An unknown id is 404 NOT_FOUND.", OK, BenchmarkIdIn,
     |s, i| s.get_benchmark(&i.benchmark_id));
-async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found).", CREATED, CreateBenchmarkReq,
+async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval) and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found).", CREATED, CreateBenchmarkReq,
     |s, c, i| s.create_benchmark_as(i, c));
 sync_handler!(write SetBenchmarkStatus, "set_benchmark_status", "Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason). Benchmark owner only (not_owner).", OK, Bench<SetBenchmarkStatusReq>,
     |s, c, i| s.set_benchmark_status_as(&i.benchmark_id, i.req, c));
@@ -470,7 +470,7 @@ sync_handler!(write SetControlType, "set_control_type", "Say whether a benchmark
     |s, c, i| s.set_control_type_as(&i.benchmark_id, i.req, c));
 sync_handler!(write SetInferenceEngine, "set_inference_engine", "Choose the engine that turns a cell's runs into its interval: welch_t (default), hodges_lehmann, cluster_bootstrap, or the 1-sample twins for a deterministic control.", OK, Bench<SetInferenceEngineReq>,
     |s, c, i| s.set_inference_engine_as(&i.benchmark_id, i.req, c));
-sync_handler!(write SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class.", OK, Bench<SetMeasurementClassReq>,
+sync_handler!(write SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).", OK, Bench<SetMeasurementClassReq>,
     |s, c, i| s.set_measurement_class_as(&i.benchmark_id, i.req, c));
 sync_handler!(write SetBenchmarkDeltaMin, "set_delta_min", "Pre-register a benchmark's minimum practically significant effect: delta_min (null clears it), mode absolute (default, in the official scorer's unit) or relative (a fraction of each cell's CONTROL median, 0 < x < 10), and an optional note. Benchmark owner only (not_owner).", OK, Bench<SetDeltaMinReq>,
     |s, c, i| s.set_benchmark_delta_min_as(&i.benchmark_id, i.req, c));
@@ -1051,7 +1051,7 @@ sync_handler!(ReadExperimentPlan, "read_experiment_plan", "Read a question's exp
     |s, i| s.read_experiment_plan(&i.question_id, i.wave.as_deref()));
 sync_handler!(NextExperimentSteps, "next_experiment_steps", "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, open blocking decisions, untested theories, missing links, and warnings.", OK, QuestionIdIn,
     |s, i| s.next_experiment_steps(&i.question_id));
-plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::CreatePlanReq>,
+plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Pass replace=true to replace an existing plan (adding force=true with override_reason if completed steps exist). Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::CreatePlanReq>,
     |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
 plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
     |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
