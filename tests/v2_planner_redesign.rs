@@ -1367,3 +1367,203 @@ async fn calib_band_uses_pass_rate_not_raw_jeffreys_net_bits() {
         "refusal must cite pass_rate 1.000 and raw score ~18.49 against [0.20, 0.75]: {unmet}"
     );
 }
+
+#[tokio::test]
+async fn done_step_not_blocked_by_inconclusive_upstream_while_pending_step_remains_blocked() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+
+    create_bench(&http, base, "q68-sat-bench").await;
+    create_question(&http, base, "Q68", "Done step must not show blocked on inconclusive upstream (#11476)").await;
+    let r = http
+        .put(format!("{base}/api/v1/questions/Q68/links"))
+        .json(&json!({"benchmark_ids": ["q68-sat-bench"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Custom DAG mirroring Q6: CALIB -> LIT, CALIB -> PREREG, LIT -> PREREG.
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q68/plan"))
+        .json(&json!({
+            "playbook": "custom",
+            "nodes": [
+                {
+                    "node_id": "Q68-CALIB",
+                    "kind": "calibration",
+                    "title": "Calibration",
+                    "spec": {"control_band": [0.20, 0.75], "calibration_n": 2}
+                },
+                {
+                    "node_id": "Q68W1-LIT",
+                    "wave": "q68w1",
+                    "kind": "lit_discovery",
+                    "title": "Literature discovery"
+                },
+                {
+                    "node_id": "Q68W1-PREREG",
+                    "wave": "q68w1",
+                    "kind": "prereg",
+                    "title": "Pre-registration"
+                }
+            ],
+            "edges": [
+                {"from_node_id": "Q68-CALIB", "to_node_id": "Q68W1-LIT", "edge_kind": "blocks"},
+                {"from_node_id": "Q68-CALIB", "to_node_id": "Q68W1-PREREG", "edge_kind": "blocks"},
+                {"from_node_id": "Q68W1-LIT", "to_node_id": "Q68W1-PREREG", "edge_kind": "blocks"}
+            ],
+            "run_targets": [
+                {
+                    "node_id": "Q68-CALIB",
+                    "benchmark_id": "q68-sat-bench",
+                    "model": "claude-sonnet",
+                    "arm": "CONTROL",
+                    "stage": "scored",
+                    "target_n": 2
+                }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    // Record 2 saturated CONTROL runs (100% pass rate, outside [0.20, 0.75]) and close CALIB as inconclusive.
+    for i in 1..=2 {
+        let rid = format!("RUN-Q68-SAT-{i}");
+        record_run(
+            &http, base, &rid, "q68-sat-bench", "CONTROL", None, "claude-sonnet", None, "ok",
+            json!({"question": "Q68", "stage": "scored", "task_subset": "all"}),
+        )
+        .await;
+        append_outcomes(&http, base, &rid, 10, 0).await;
+    }
+    let calib_close: Value = http
+        .post(format!("{base}/api/v1/questions/Q68/plan/nodes/Q68-CALIB/complete"))
+        .json(&json!({
+            "outcome_note": "CONTROL saturated at 100%, needs recalibration",
+            "outcome": "inconclusive"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(calib_close["ok"], true);
+    assert_eq!(calib_close["outcome"], "inconclusive");
+
+    // Mark Q68W1-LIT done+passed (simulating already-completed step when CALIB closed inconclusive).
+    let lit_close: Value = http
+        .post(format!("{base}/api/v1/questions/Q68/plan/nodes/Q68W1-LIT/complete"))
+        .json(&json!({
+            "outcome_note": "lit review completed",
+            "outcome": "passed",
+            "force": true,
+            "override_reason": "already completed prior to recalibration"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lit_close["ok"], true);
+    assert_eq!(lit_close["outcome"], "passed");
+
+    // Read plan and verify Q68W1-LIT is satisfied with upstream_warnings (NOT blocked), while Q68W1-PREREG stays blocked.
+    let plan: Value = http
+        .get(format!("{base}/api/v1/questions/Q68/plan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let nodes = plan["nodes"].as_array().unwrap();
+    let lit = nodes.iter().find(|n| n["node_id"] == "Q68W1-LIT").unwrap();
+    assert_eq!(lit["status"], json!("done"));
+    assert_eq!(lit["outcome"], json!("passed"));
+    assert_eq!(lit["evidence_state"], json!("satisfied"), "done+passed step must NOT be marked blocked: {lit}");
+    assert_eq!(lit["observed"]["unsatisfied_deps"], json!([]), "done step must NOT list already-done upstream in unsatisfied_deps: {lit}");
+    assert!(
+        lit["observed"].get("blocked_reasons").is_none(),
+        "done step must NOT carry blocked_reasons: {}",
+        lit["observed"]
+    );
+    assert!(
+        lit["observed"]["upstream_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str() == Some("upstream dependency Q68-CALIB closed with outcome \"inconclusive\"")),
+        "expected upstream_warnings naming Q68-CALIB inconclusive: {}",
+        lit["observed"]
+    );
+
+    let prereg = nodes.iter().find(|n| n["node_id"] == "Q68W1-PREREG").unwrap();
+    assert_eq!(prereg["status"], json!("pending"));
+    assert_eq!(prereg["evidence_state"], json!("blocked"));
+    assert_eq!(prereg["ready"], json!(false));
+    assert_eq!(prereg["observed"]["unsatisfied_deps"], json!(["Q68-CALIB"]));
+    assert!(
+        prereg["observed"]["blocked_reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str() == Some("upstream step Q68-CALIB closed with outcome \"inconclusive\"")),
+        "expected blocked_reasons on pending PREREG: {}",
+        prereg["observed"]
+    );
+    assert!(
+        prereg["observed"].get("upstream_warnings").is_none(),
+        "pending step should use blocked_reasons, not upstream_warnings: {}",
+        prereg["observed"]
+    );
+
+    let plan_warnings = plan["warnings"].as_array().unwrap();
+    assert!(
+        plan_warnings
+            .iter()
+            .any(|w| w.as_str().unwrap_or("").contains("Node Q68W1-LIT completed with upstream warning: upstream dependency Q68-CALIB closed with outcome \"inconclusive\"")),
+        "expected plan warning for Q68W1-LIT upstream warning: {plan_warnings:?}"
+    );
+    assert!(
+        plan_warnings
+            .iter()
+            .any(|w| w.as_str().unwrap_or("").contains("Node Q68W1-PREREG is blocked: upstream step Q68-CALIB closed with outcome \"inconclusive\"")),
+        "expected plan warning for blocked Q68W1-PREREG: {plan_warnings:?}"
+    );
+
+    // next_experiment_steps must NOT surface Q68W1-PREREG as ready.
+    let nxt: Value = http
+        .get(format!("{base}/api/v1/questions/Q68/plan/next"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(nxt["ready"].as_array().unwrap().is_empty(), "PREREG must remain blocked in next_experiment_steps: {nxt}");
+
+    // Attempting to complete Q68W1-PREREG without force must still be refused (#11458).
+    let prereg_refused: Value = http
+        .post(format!("{base}/api/v1/questions/Q68/plan/nodes/Q68W1-PREREG/complete"))
+        .json(&json!({"outcome_note": "trying to bypass inconclusive calib"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(prereg_refused["applied"], false);
+    assert_eq!(prereg_refused["code"], "guardrail_failed");
+    assert!(
+        prereg_refused["unmet"]
+            .to_string()
+            .contains("upstream step Q68-CALIB closed with outcome \\\"inconclusive\\\""),
+        "expected refusal citing inconclusive Q68-CALIB: {prereg_refused}"
+    );
+}
