@@ -343,3 +343,197 @@ async fn report_issue_authenticated_linked_caller_files_via_sudo_with_diagnostic
 
     s.stop().await;
 }
+
+#[tokio::test]
+async fn report_issue_handles_multibyte_utf8_in_title_and_body() {
+    backend::select_testkit_backend();
+    let mock = ForgejoMock::start(Some("token mock-admin-token".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.repos.insert("theorycraft/theorycraft".into());
+        st.labels.insert(
+            "theorycraft/theorycraft".into(),
+            vec![MockLabel { id: 10, name: "bug".into() }],
+        );
+        st.users.push(MockUser {
+            id: 42,
+            login: "alice.researcher".into(),
+            login_name: "user_oidc_alice_42".into(),
+            email: "alice@example.com".into(),
+            full_name: "Alice Researcher".into(),
+            source_id: 1,
+        });
+    }
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_FORGEJO_URL", &mock.url);
+        std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN", "mock-admin-token");
+        std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "1");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ISSUES_REPO");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_USER");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_HTTP_TIMEOUT_MS");
+        std::env::remove_var("THEORYCRAFT_REPORT_ISSUE_TIMEOUT_MS");
+    }
+
+    let iss = Issuer::start().await;
+    let s = start_ledger(Some(&iss)).await;
+    let alice_jwt = iss.token_with(
+        "user_oidc_alice_42",
+        json!({"email": "alice@example.com", "email_verified": true}),
+    );
+    let auth_hdr = format!("Bearer {alice_jwt}");
+
+    // Multi-byte UTF-8 characters ('·' at byte 6..8, '—', '→') previously caused a char-boundary panic in redact_secrets
+    let (st, body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/issues",
+            Some(&json!({
+                "title": "status·ready — planner → ledger",
+                "body": "Wave 1·done — expected status → ready, got blocked. Bearer secret_token_123456",
+                "labels": ["bug"]
+            })),
+            &[("authorization", &auth_hdr)],
+        )
+        .await;
+    assert_eq!(st, 201, "{body}");
+    assert_eq!(body["number"], 1);
+    assert_eq!(body["url"], format!("{}/theorycraft/theorycraft/issues/1", mock.url));
+
+    let (mst, mbody) = mcp_call(
+        &s,
+        "report_issue",
+        json!({
+            "title": "metric·lift — unicode check 🎉",
+            "body": "Second issue with · middle dot and — em-dash."
+        }),
+        Some(&alice_jwt),
+    )
+    .await;
+    assert_eq!(mst, 200, "{mbody}");
+    assert_eq!(mbody["result"]["isError"], false, "{mbody}");
+    assert_eq!(mbody["result"]["structuredContent"]["number"], 2);
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn report_issue_times_out_cleanly_with_failing_step_for_hanging_forgejo() {
+    backend::select_testkit_backend();
+    let mock = ForgejoMock::start(Some("token super-secret-admin-tok".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.repos.insert("theorycraft/theorycraft".into());
+        st.labels.insert(
+            "theorycraft/theorycraft".into(),
+            vec![MockLabel { id: 10, name: "bug".into() }],
+        );
+        st.users.push(MockUser {
+            id: 42,
+            login: "alice.researcher".into(),
+            login_name: "user_oidc_alice_42".into(),
+            email: "alice@example.com".into(),
+            full_name: "Alice Researcher".into(),
+            source_id: 1,
+        });
+    }
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_FORGEJO_URL", &mock.url);
+        std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN", "super-secret-admin-tok");
+        std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "1");
+        std::env::set_var("THEORYCRAFT_FORGEJO_HTTP_TIMEOUT_MS", "250");
+        std::env::set_var("THEORYCRAFT_REPORT_ISSUE_TIMEOUT_MS", "400");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ISSUES_REPO");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_USER");
+        std::env::remove_var("THEORYCRAFT_FORGEJO_ADMIN_PASSWORD");
+    }
+
+    let iss = Issuer::start().await;
+    let s = start_ledger(Some(&iss)).await;
+    let alice_jwt = iss.token_with(
+        "user_oidc_alice_42",
+        json!({"email": "alice@example.com", "email_verified": true}),
+    );
+    let auth_hdr = format!("Bearer {alice_jwt}");
+    let hang = Some(std::time::Duration::from_secs(3));
+
+    // 1. Hanging user_lookup times out quickly and names step "user_lookup" (REST & MCP)
+    mock.state.lock().unwrap().user_lookup_delay = hang;
+    let t0 = std::time::Instant::now();
+    let (st, body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/issues",
+            Some(&json!({"title": "Hang test", "body": "Details", "labels": ["bug"]})),
+            &[("authorization", &auth_hdr)],
+        )
+        .await;
+    assert!(t0.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t0.elapsed());
+    assert_eq!(st, 503, "{body}");
+    assert_eq!(body["error"]["code"], "UNAVAILABLE");
+    assert_eq!(body["error"]["details"]["step"], "user_lookup");
+    assert_eq!(body["error"]["details"]["reason"], "timeout");
+    assert!(!body.to_string().contains("super-secret-admin-tok"), "leaked secret: {body}");
+
+    let t1 = std::time::Instant::now();
+    let (mst, mbody) = mcp_call(
+        &s,
+        "report_issue",
+        json!({"title": "Hang test MCP", "body": "Details", "labels": ["bug"]}),
+        Some(&alice_jwt),
+    )
+    .await;
+    assert!(t1.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t1.elapsed());
+    assert_eq!(mst, 200, "{mbody}");
+    assert_eq!(mbody["result"]["isError"], true, "{mbody}");
+    let mtext = mbody.to_string();
+    assert!(mtext.contains("timed out") && mtext.contains("user_lookup"), "{mbody}");
+    assert!(!mtext.contains("super-secret-admin-tok"), "leaked secret: {mbody}");
+    mock.state.lock().unwrap().user_lookup_delay = None;
+
+    // 2. Hanging label_lookup times out quickly and names step "label_lookup"
+    mock.state.lock().unwrap().label_lookup_delay = hang;
+    let t2 = std::time::Instant::now();
+    let (st, body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/issues",
+            Some(&json!({"title": "Hang label", "body": "Details", "labels": ["bug"]})),
+            &[("authorization", &auth_hdr)],
+        )
+        .await;
+    assert!(t2.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t2.elapsed());
+    assert_eq!(st, 503, "{body}");
+    assert_eq!(body["error"]["code"], "UNAVAILABLE");
+    assert_eq!(body["error"]["details"]["step"], "label_lookup");
+    assert_eq!(body["error"]["details"]["reason"], "timeout");
+    assert!(!body.to_string().contains("super-secret-admin-tok"), "leaked secret: {body}");
+    mock.state.lock().unwrap().label_lookup_delay = None;
+
+    // 3. Hanging create_issue times out quickly and names step "create_issue"
+    mock.state.lock().unwrap().create_issue_delay = hang;
+    let t3 = std::time::Instant::now();
+    let (st, body) = s
+        .rest()
+        .call(
+            "POST",
+            "/api/v1/issues",
+            Some(&json!({"title": "Hang create", "body": "Details", "labels": ["bug"]})),
+            &[("authorization", &auth_hdr)],
+        )
+        .await;
+    assert!(t3.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t3.elapsed());
+    assert_eq!(st, 503, "{body}");
+    assert_eq!(body["error"]["code"], "UNAVAILABLE");
+    assert_eq!(body["error"]["details"]["step"], "create_issue");
+    assert_eq!(body["error"]["details"]["reason"], "timeout");
+    assert!(!body.to_string().contains("super-secret-admin-tok"), "leaked secret: {body}");
+    mock.state.lock().unwrap().create_issue_delay = None;
+
+    s.stop().await;
+}
