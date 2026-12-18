@@ -1682,7 +1682,7 @@ mod tests {
             created_at: now_iso(),
         };
         db.upsert_question(&q).unwrap();
-        db.configure_question("Q99", "toy-add", "pass_rate", Some(("CONTROL", "toy-model"))).unwrap();
+        db.configure_question("Q99", Some(("toy-add", "pass_rate")), Some(("CONTROL", "toy-model")), None).unwrap();
 
         let req = CreatePlanReq {
             playbook: "standard-research-loop-v1".into(),

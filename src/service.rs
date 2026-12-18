@@ -2385,10 +2385,17 @@ impl LedgerService {
     // --- Research Questions ---
 
     pub fn list_questions(&self, status: Option<&str>) -> LedgerResult<Value> {
+        self.list_questions_filtered(status, false)
+    }
+
+    pub fn list_questions_filtered(&self, status: Option<&str>, include_archived: bool) -> LedgerResult<Value> {
         let qs = self.db.list_questions(status)?;
         let names = self.db.user_names()?;
         let mut out = Vec::with_capacity(qs.len());
         for q in qs {
+            if status.is_none() && !include_archived && q.status.eq_ignore_ascii_case("archived") {
+                continue;
+            }
             let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
             let theory_ids = self.db.theories_of_question(&q.question_id)?;
             let owner = self.db.question_owner(&q.question_id)?.flatten();
@@ -2405,6 +2412,49 @@ impl LedgerService {
             }));
         }
         Ok(json!({ "questions": out }))
+    }
+
+    /// Reads a single research question by ID (including archived questions). Returns `NotFound` if unknown.
+    pub fn get_question(&self, question_id: &str) -> LedgerResult<Value> {
+        let Some(q) = self.db.get_question(question_id)? else {
+            return Err(LedgerError::NotFound(format!("unknown question: {question_id}")));
+        };
+        let names = self.db.user_names()?;
+        let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
+        let theory_ids = self.db.theories_of_question(&q.question_id)?;
+        let owner = self.db.question_owner(&q.question_id)?.flatten();
+        let (baseline, scoring) = self.db.question_config(&q.question_id)?;
+        Ok(json!({
+            "question_id": q.question_id,
+            "owner": owner,
+            "owner_name": name_of(&names, owner.as_deref()),
+            "title": q.title,
+            "question": q.question,
+            "status": q.status,
+            "created_at": q.created_at,
+            "benchmark_ids": benchmark_ids,
+            "theory_ids": theory_ids,
+            "baseline": baseline,
+            "scoring": scoring,
+        }))
+    }
+
+    /// Updates a question's `title`, `question` statement, and/or `status` (owner check is performed by the caller/handler).
+    pub fn update_question_fields(
+        &self,
+        question_id: &str,
+        title: Option<&str>,
+        question: Option<&str>,
+        status: Option<&str>,
+    ) -> LedgerResult<Value> {
+        if self.db.update_question(question_id, title, question, status)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown question: {question_id}")));
+        }
+        self.emit("ledger.updated", "", json!({ "entity": "question", "id": question_id }));
+        let mut out = self.get_question(question_id)?;
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        Ok(out)
     }
 
     pub fn create_question(&self, req: crate::models::CreateQuestionReq) -> LedgerResult<Value> {
@@ -2520,9 +2570,10 @@ impl LedgerService {
     }
 
     /// The question owner picks the metric one linked benchmark is ranked by for this question and, optionally, the
-    /// question's baseline (control arm and model). Refusals: unknown_question, not_owner (authenticated caller who
-    /// does not own the question), unknown_benchmark (not linked to the question), scorer_not_registered (the metric
-    /// is not registered on the benchmark; its owner registers it). Auth off (None) passes the owner guard.
+    /// question's baseline (control arm and model) and/or lifecycle status (`open`, `answered`, `closed`, `archived`).
+    /// Refusals: unknown_question, not_owner (authenticated caller who does not own the question), unknown_benchmark
+    /// (not linked to the question), scorer_not_registered (the metric is not registered on the benchmark; its owner
+    /// registers it). Auth off (None) passes the owner guard.
     pub fn configure_question(
         &self,
         question_id: &str,
@@ -2532,24 +2583,35 @@ impl LedgerService {
         if let Some(r) = self.question_guard(question_id, caller, "picks its baseline and scoring metric")? {
             return Ok(r);
         }
-        let linked = self.db.list_question_benchmarks(question_id)?;
-        if !linked.iter().any(|b| b == &req.benchmark_id) {
-            return Ok(refused(
-                "unknown_benchmark",
-                format!("{} is not a benchmark of {question_id}", req.benchmark_id),
-                json!({"question_id": question_id, "benchmarks": linked}),
-            ));
-        }
-        let registered: Vec<String> =
-            self.db.list_scorers(&req.benchmark_id)?.into_iter().map(|s| s.scorer_id).collect();
-        if !registered.contains(&req.scorer_id) {
-            let owner = self.db.benchmark_owner(&req.benchmark_id)?.flatten();
-            return Ok(refused(
-                "scorer_not_registered",
-                format!("{} is not registered on {}; its owner registers it", req.scorer_id, req.benchmark_id),
-                json!({"benchmark_id": req.benchmark_id, "owner": owner, "registered": registered}),
-            ));
-        }
+        let bench_scorer = match (req.benchmark_id.as_deref(), req.scorer_id.as_deref()) {
+            (Some(bid), Some(sid)) => {
+                let linked = self.db.list_question_benchmarks(question_id)?;
+                if !linked.iter().any(|b| b == bid) {
+                    return Ok(refused(
+                        "unknown_benchmark",
+                        format!("{bid} is not a benchmark of {question_id}"),
+                        json!({"question_id": question_id, "benchmarks": linked}),
+                    ));
+                }
+                let registered: Vec<String> =
+                    self.db.list_scorers(bid)?.into_iter().map(|s| s.scorer_id).collect();
+                if !registered.iter().any(|s| s == sid) {
+                    let owner = self.db.benchmark_owner(bid)?.flatten();
+                    return Ok(refused(
+                        "scorer_not_registered",
+                        format!("{sid} is not registered on {bid}; its owner registers it"),
+                        json!({"benchmark_id": bid, "owner": owner, "registered": registered}),
+                    ));
+                }
+                Some((bid, sid))
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(LedgerError::BadRequest(
+                    "benchmark_id and scorer_id must be provided together".into(),
+                ));
+            }
+            (None, None) => None,
+        };
         if let Some(b) = req.baseline.as_ref() {
             for (field, v) in [("baseline.arm", &b.arm), ("baseline.model", &b.model)] {
                 if v.trim().is_empty() {
@@ -2557,17 +2619,31 @@ impl LedgerService {
                 }
             }
         }
+        let status = match req.status.as_deref() {
+            Some(s) => Some(crate::models::validate_question_status(s).map_err(LedgerError::BadRequest)?),
+            None => None,
+        };
+        if bench_scorer.is_none() && req.baseline.is_none() && status.is_none() {
+            return Err(LedgerError::BadRequest(
+                "provide at least one of benchmark_id+scorer_id, baseline, or status".into(),
+            ));
+        }
         let baseline = req.baseline.as_ref().map(|b| (b.arm.trim(), b.model.trim()));
-        self.db.configure_question(question_id, &req.benchmark_id, &req.scorer_id, baseline)?;
+        self.db.configure_question(question_id, bench_scorer, baseline, status)?;
+        let q = self.db.get_question(question_id)?;
         let (baseline, scoring) = self.db.question_config(question_id)?;
         self.emit("ledger.updated", "", json!({ "entity": "question_config", "id": question_id }));
-        Ok(json!({
+        let mut out = json!({
             "ok": true,
             "applied": true,
             "question_id": question_id,
             "baseline": baseline,
             "scoring": scoring,
-        }))
+        });
+        if status.is_some() {
+            out["status"] = json!(q.map(|r| r.status));
+        }
+        Ok(out)
     }
 
     pub fn set_question_links(
