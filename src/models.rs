@@ -897,6 +897,47 @@ pub struct RecordRunReq {
     pub code_ref: Option<CodeRef>,
 }
 
+/// A retrospective re-analysis of existing runs attached to a research question.
+/// Stored in `question_reanalyses` and strictly isolated from controlled-wave verdicts and pooled lift.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReanalysisRecord {
+    pub reanalysis_id: String,
+    pub question_id: String,
+    pub theory_id: Option<String>,
+    pub title: String,
+    pub method: String,
+    pub findings: String,
+    pub source_run_ids: Vec<String>,
+    pub code_repo: String,
+    pub code_commit: String,
+    pub code_path: String,
+    pub cost_usd: Option<f64>,
+    pub submitted_by: String,
+    pub created_at: String,
+}
+
+/// Request payload for `POST /api/v1/questions/{question_id}/reanalyses` and MCP `record_reanalysis`.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct RecordReanalysisReq {
+    /// Short descriptive title for the retrospective re-analysis.
+    pub title: String,
+    /// Analysis methodology applied to the existing source runs.
+    pub method: String,
+    /// Summary of findings from the re-analysis (kept separate from controlled-wave verdicts).
+    pub findings: String,
+    /// Existing ledger `run_id`s analyzed (must be non-empty; every ID must exist in `runs`).
+    pub source_run_ids: Vec<String>,
+    /// Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as `submit_run`.
+    #[serde(default)]
+    pub code_ref: Option<CodeRef>,
+    /// Optional compute/API cost in USD incurred by the re-analysis (must be >= 0).
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    /// Optional registered `theory_id` this re-analysis examines (never feeds theory verdicts or pooled lift).
+    #[serde(default)]
+    pub theory_id: Option<String>,
+}
+
 fn default_model() -> String {
     "gemini-4-hydrogen-medium".to_string()
 }

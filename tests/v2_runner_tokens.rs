@@ -41,7 +41,7 @@ async fn ledger(issuer: &Issuer) -> TestServer {
 }
 
 /// The writes a runner token may make.
-const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status"];
+const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status", "record_reanalysis"];
 
 /// Every other ledger write (REST method, path, handler). All of them are refused for a runner token.
 const REFUSED: &[(&str, &str, &str)] = &[
