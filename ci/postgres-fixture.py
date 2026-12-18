@@ -26,6 +26,39 @@ import time
 IMAGE = os.environ.get("THEORYCRAFT_PG_IMAGE", "docker.io/library/postgres:16")
 LOCALE = os.environ.get("THEORYCRAFT_PG_LOCALE", "C")
 
+RUN_TIMEOUT = 120
+READY_TIMEOUT = 60
+EXEC_TIMEOUT = 10
+PORT_TIMEOUT = 30
+RM_TIMEOUT = 30
+
+DETACHED_ENV_PREFIXES = ("TESTQ_", "PUEUE_")
+
+
+def _log_timeout(label, exc):
+    """Emit an immediate diagnostic line to stderr when a podman call times out."""
+    cmd = exc.cmd if isinstance(exc.cmd, str) else " ".join(str(part) for part in exc.cmd)
+    print(
+        f"postgres-fixture: {label} timed out after {exc.timeout}s ({cmd})",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def watcher_env(environ=None):
+    """Return a copy of the environment without testq/pueue job-tracking variables.
+
+    Stripping TESTQ_* and PUEUE_* (notably TESTQ_JOB_TAG) prevents testq's post-job
+    process sweep from killing the detached cleanup watcher or container helpers while
+    they tear down the PostgreSQL container after nextest exits.
+    """
+    source = os.environ if environ is None else environ
+    return {
+        key: value
+        for key, value in source.items()
+        if not key.startswith(DETACHED_ENV_PREFIXES)
+    }
+
 
 def nextest_pid():
     """The nextest runner this script belongs to (its exit ends the container)."""
@@ -46,6 +79,7 @@ def hand_over(url, directory):
     with open(os.environ["NEXTEST_ENV"], "a") as out:
         out.write(f"EMCP_TEST_PG_FILE={config}\n")
         out.write("THEORYCRAFT_TEST_BACKEND=postgres\n")
+        out.flush()
 
 
 def postgres_setup():
@@ -59,25 +93,57 @@ def postgres_setup():
     command = ["podman", "run", "--detach", "--rm", "--publish", "127.0.0.1::5432",
                "--env", "POSTGRES_PASSWORD", "--env", "POSTGRES_INITDB_ARGS",
                IMAGE, "-c", "max_connections=500"]
-    env = {**os.environ, "POSTGRES_PASSWORD": password,
+    detached = watcher_env()
+    env = {**detached, "POSTGRES_PASSWORD": password,
            "POSTGRES_INITDB_ARGS": f"--locale={LOCALE} --encoding=UTF8"}
-    container = subprocess.check_output(command, env=env, text=True).strip()
+    container = None
     try:
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            ready = subprocess.run(["podman", "exec", "-e", "PGPASSWORD", container, "psql", "-h", "127.0.0.1",
-                                    "-U", "postgres", "-Atc", "SELECT 1"], capture_output=True,
-                                   env={**os.environ, "PGPASSWORD": password})
+        try:
+            container = subprocess.check_output(
+                command, env=env, text=True, timeout=RUN_TIMEOUT
+            ).strip()
+        except subprocess.TimeoutExpired as exc:
+            _log_timeout("podman run", exc)
+            raise
+        deadline = time.monotonic() + READY_TIMEOUT
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print(
+                    f"postgres-fixture: PostgreSQL readiness query timed out after {READY_TIMEOUT}s "
+                    f"for container {container}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                raise RuntimeError(f"PostgreSQL readiness query timed out after {READY_TIMEOUT}s")
+            probe_timeout = min(EXEC_TIMEOUT, remaining)
+            try:
+                ready = subprocess.run(
+                    ["podman", "exec", "-e", "PGPASSWORD", container, "psql", "-h", "127.0.0.1",
+                     "-U", "postgres", "-Atc", "SELECT 1"],
+                    capture_output=True,
+                    env={**os.environ, "PGPASSWORD": password},
+                    timeout=probe_timeout,
+                )
+            except subprocess.TimeoutExpired as exc:
+                _log_timeout("podman exec readiness probe", exc)
+                continue
             if ready.returncode == 0 and ready.stdout.strip() == b"1":
                 break
             time.sleep(0.2)
-        else:
-            raise RuntimeError("PostgreSQL readiness query timed out")
-        addr = subprocess.check_output(["podman", "port", container, "5432/tcp"], text=True).strip()
+        try:
+            addr = subprocess.check_output(
+                ["podman", "port", container, "5432/tcp"],
+                text=True,
+                timeout=PORT_TIMEOUT,
+            ).strip()
+        except subprocess.TimeoutExpired as exc:
+            _log_timeout("podman port", exc)
+            raise
         hand_over(f"postgresql://postgres:{password}@{addr}/postgres", directory)
         subprocess.Popen([sys.executable, __file__, str(owner), container, str(directory)], pass_fds=(owner,),
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env=detached)
     except BaseException:
         cleanup(container, directory)
         raise
@@ -87,15 +153,30 @@ def postgres_setup():
 
 def cleanup(container, directory):
     shutil.rmtree(directory, ignore_errors=True)
-    subprocess.run(["podman", "rm", "--force", container], check=True, capture_output=True)
+    if not container:
+        return
+    try:
+        subprocess.run(
+            ["podman", "rm", "--force", container],
+            check=True,
+            capture_output=True,
+            timeout=RM_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        _log_timeout(f"podman rm --force {container}", exc)
+        raise
+
+
+def watch_and_cleanup(owner_fd, container, directory):
+    """Wait for the nextest process to exit, then remove the container."""
+    poll = select.poll()
+    poll.register(owner_fd, select.POLLIN)
+    poll.poll()
+    cleanup(container, directory)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         postgres_setup()
     else:
-        # The watcher: wait for the nextest process to exit, then remove the container.
-        poll = select.poll()
-        poll.register(int(sys.argv[1]), select.POLLIN)
-        poll.poll()
-        cleanup(sys.argv[2], sys.argv[3])
+        watch_and_cleanup(int(sys.argv[1]), sys.argv[2], sys.argv[3])
