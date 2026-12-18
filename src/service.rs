@@ -4276,7 +4276,7 @@ impl LedgerService {
         Ok(res)
     }
 
-    pub fn complete_experiment_step(
+    pub async fn complete_experiment_step(
         &self,
         question_id: &str,
         node_id: &str,
@@ -4287,6 +4287,26 @@ impl LedgerService {
         if let Some(r) = self.question_guard(&qid, caller, "completes steps on its experiment plan")? {
             return Ok(r);
         }
+        if let Some(ref cr) = req.evidence.as_ref().and_then(|e| e.code_ref.as_ref()) {
+            if cr.repo.trim().is_empty() || cr.commit.trim().is_empty() {
+                return Err(LedgerError::BadRequest(
+                    "evidence.code_ref requires non-empty repo and commit".into(),
+                ));
+            }
+            if let Some(refusal) = self
+                .code_refusal(
+                    CodeUse::Run,
+                    cr.repo.trim(),
+                    Some(cr.commit.trim()),
+                    cr.path.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    cr.host.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    (None, None),
+                )
+                .await?
+            {
+                return Ok(refusal);
+            }
+        }
         let res = crate::planner::complete_step(&self.db, &qid, node_id.trim(), &req, caller)?;
         if res.get("ok") == Some(&Value::Bool(true)) {
             self.emit(
@@ -4295,7 +4315,8 @@ impl LedgerService {
                 json!({
                     "question_id": qid,
                     "node_id": node_id.trim(),
-                    "status": "done",
+                    "status": res["status"],
+                    "outcome": res["outcome"],
                     "action": "step_completed",
                     "ready_nodes": res["ready_nodes"],
                 }),
