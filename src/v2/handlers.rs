@@ -980,6 +980,12 @@ fn map_forgejo_err(e: crate::forgejo_push::ForgejoPushError) -> AppError {
             AppError::domain(emcp::ErrorCode::new("CONFLICT"), m)
                 .with_http_status(StatusCode::CONFLICT)
         }
+        crate::forgejo_push::ForgejoPushError::UpstreamTimeout { step, message } => {
+            AppError::unavailable(message).with_details(json!({ "step": step, "reason": "timeout" }))
+        }
+        crate::forgejo_push::ForgejoPushError::UpstreamStep { step, message } => {
+            AppError::unavailable(message).with_details(json!({ "step": step, "reason": "upstream_error" }))
+        }
         crate::forgejo_push::ForgejoPushError::Upstream(m) => {
             AppError::internal(crate::models::LedgerError::Internal(m))
         }
@@ -1289,9 +1295,12 @@ impl Handler for ReportIssue {
         let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
         let (owner, repo) = crate::forgejo_push::issues_repo_from_env(&cfg.org).map_err(map_forgejo_err)?;
         let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
-        let existing_username = provisioner.resolve_existing_username(&caller).await.map_err(map_forgejo_err)?;
+        let total_timeout = crate::forgejo_push::report_issue_timeout_from_env();
 
-        provisioner.report_issue(&existing_username, &owner, &repo, &input).await.map_err(map_forgejo_err)
+        provisioner
+            .report_issue_for_caller(&caller, &owner, &repo, &input, total_timeout)
+            .await
+            .map_err(map_forgejo_err)
     }
 }
 

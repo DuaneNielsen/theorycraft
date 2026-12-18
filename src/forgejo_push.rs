@@ -37,6 +37,8 @@ pub const DEFAULT_TTL_HOURS: u32 = 4;
 pub const MIN_TTL_HOURS: u32 = 1;
 pub const MAX_TTL_HOURS: u32 = 12;
 pub const TOKEN_NAME_PREFIX: &str = "tc-push-";
+pub const DEFAULT_FORGEJO_HTTP_TIMEOUT_SECS: u64 = 10;
+pub const DEFAULT_REPORT_ISSUE_TIMEOUT_SECS: u64 = 15;
 
 /// Input for `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
@@ -138,6 +140,8 @@ pub enum ForgejoPushError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    UpstreamTimeout { step: &'static str, message: String },
+    UpstreamStep { step: &'static str, message: String },
     Upstream(String),
 }
 
@@ -151,6 +155,8 @@ impl fmt::Display for ForgejoPushError {
             | Self::Forbidden(m)
             | Self::NotFound(m)
             | Self::Conflict(m)
+            | Self::UpstreamTimeout { message: m, .. }
+            | Self::UpstreamStep { message: m, .. }
             | Self::Upstream(m) => f.write_str(m),
         }
     }
@@ -160,6 +166,24 @@ impl std::error::Error for ForgejoPushError {}
 
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Per-request Forgejo HTTP timeout (default 10s, overridable via `THEORYCRAFT_FORGEJO_HTTP_TIMEOUT_MS`,
+/// clamped to 100..=30_000 ms).
+pub fn forgejo_http_timeout_from_env() -> Duration {
+    non_empty_env("THEORYCRAFT_FORGEJO_HTTP_TIMEOUT_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(100, 30_000)))
+        .unwrap_or_else(|| Duration::from_secs(DEFAULT_FORGEJO_HTTP_TIMEOUT_SECS))
+}
+
+/// Total server-side timeout for `report_issue` across `user_lookup`, `label_lookup`, and `create_issue`
+/// (default 15s, overridable via `THEORYCRAFT_REPORT_ISSUE_TIMEOUT_MS`, clamped to 100..=45_000 ms).
+pub fn report_issue_timeout_from_env() -> Duration {
+    non_empty_env("THEORYCRAFT_REPORT_ISSUE_TIMEOUT_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(100, 45_000)))
+        .unwrap_or_else(|| Duration::from_secs(DEFAULT_REPORT_ISSUE_TIMEOUT_SECS))
 }
 
 impl ForgejoPushConfig {
@@ -682,16 +706,16 @@ fn looks_like_jwt(tok: &str) -> bool {
 /// Forgejo `Authorization: token ...` headers, and JWTs from issue text before filing.
 pub fn redact_secrets(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut chars = input.char_indices().peekable();
     let bytes = input.as_bytes();
     let len = input.len();
     let mut i = 0;
 
     while i < len {
         let rest = &input[i..];
+        let rest_bytes = rest.as_bytes();
 
-        // Redact "Bearer <token>" (case-insensitive)
-        if rest.len() > 7 && rest[..7].eq_ignore_ascii_case("bearer ") {
+        // Redact "Bearer <token>" (case-insensitive; compare raw bytes so multi-byte UTF-8 never panics)
+        if rest_bytes.len() > 7 && rest_bytes[..7].eq_ignore_ascii_case(b"bearer ") {
             let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
             if prev_ok {
                 let after = &rest[7..];
@@ -707,8 +731,8 @@ pub fn redact_secrets(input: &str) -> String {
             }
         }
 
-        // Redact "Authorization: token <token>" or "token <hex/pat>"
-        if rest.len() > 6 && rest[..6].eq_ignore_ascii_case("token ") {
+        // Redact "Authorization: token <token>" or "token <hex/pat>" (byte comparison is UTF-8 boundary safe)
+        if rest_bytes.len() > 6 && rest_bytes[..6].eq_ignore_ascii_case(b"token ") {
             let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
             if prev_ok {
                 let after = &rest[6..];
@@ -748,7 +772,6 @@ pub fn redact_secrets(input: &str) -> String {
             break;
         }
     }
-    let _ = &mut chars;
     out
 }
 
@@ -779,11 +802,16 @@ pub struct ForgejoPushProvisioner {
 
 impl ForgejoPushProvisioner {
     pub fn new(cfg: ForgejoPushConfig) -> Result<Self, ForgejoPushError> {
+        Self::with_timeout(cfg, forgejo_http_timeout_from_env())
+    }
+
+    pub fn with_timeout(cfg: ForgejoPushConfig, http_timeout: Duration) -> Result<Self, ForgejoPushError> {
         let client = reqwest::Client::builder()
             .user_agent(concat!("emcp-ledger/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(15))
+            .connect_timeout(http_timeout.min(Duration::from_secs(5)))
+            .timeout(http_timeout)
             .build()
-            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo HTTP client init failed: {e}")))?;
+            .map_err(|e| ForgejoPushError::Upstream(format!("Forgejo HTTP client init failed: {}", e.without_url())))?;
         Ok(Self { client, cfg })
     }
 
@@ -953,6 +981,40 @@ impl ForgejoPushProvisioner {
         ForgejoPushError::Upstream(format!("{op} decode failed: {e}"))
     }
 
+    fn forgejo_step_send_err(step: &'static str, op: &str, e: reqwest::Error) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(
+            crate::metrics::UpstreamService::Forgejo,
+            crate::metrics::classify_reqwest_error(&e),
+        );
+        let is_timeout = e.is_timeout();
+        let detail = e.without_url();
+        if is_timeout {
+            ForgejoPushError::UpstreamTimeout {
+                step,
+                message: format!("{op} timed out at step '{step}': {detail}"),
+            }
+        } else {
+            ForgejoPushError::UpstreamStep {
+                step,
+                message: format!("{op} failed at step '{step}': {detail}"),
+            }
+        }
+    }
+
+    fn forgejo_deadline_err(step: &'static str, total_timeout: Duration) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(
+            crate::metrics::UpstreamService::Forgejo,
+            crate::metrics::UpstreamErrorReason::Timeout,
+        );
+        ForgejoPushError::UpstreamTimeout {
+            step,
+            message: format!(
+                "Forgejo report_issue timed out at step '{step}' after {}ms",
+                total_timeout.as_millis()
+            ),
+        }
+    }
+
     async fn list_admin_users(&self) -> Result<Vec<ForgejoUser>, ForgejoPushError> {
         let mut all = Vec::new();
         for page in 1..=20 {
@@ -961,7 +1023,7 @@ impl ForgejoPushProvisioner {
                 .apply_admin_auth(self.client.get(url))
                 .send()
                 .await
-                .map_err(|e| Self::forgejo_send_err("Forgejo list users", e))?;
+                .map_err(|e| Self::forgejo_step_send_err("user_lookup", "Forgejo list users", e))?;
             let status = resp.status().as_u16();
             if status != 200 {
                 return Err(Self::forgejo_status_err("Forgejo list users", status));
@@ -1518,30 +1580,78 @@ impl ForgejoPushProvisioner {
         })
     }
 
-    async fn resolve_label_ids(&self, owner_enc: &str, repo_enc: &str, wanted: &[String]) -> Vec<i64> {
+    async fn resolve_label_ids_checked(
+        &self,
+        owner_enc: &str,
+        repo_enc: &str,
+        wanted: &[String],
+    ) -> Result<Vec<i64>, ForgejoPushError> {
         let wanted_clean: Vec<String> = wanted
             .iter()
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
         if wanted_clean.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/labels", self.cfg.base_url);
-        let Ok(resp) = self.apply_admin_auth(self.client.get(url)).send().await else {
-            return Vec::new();
-        };
+        let resp = self
+            .apply_admin_auth(self.client.get(url))
+            .send()
+            .await
+            .map_err(|e| Self::forgejo_step_send_err("label_lookup", "Forgejo report_issue", e))?;
         if resp.status().as_u16() != 200 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let Ok(repo_labels) = resp.json::<Vec<ForgejoLabel>>().await else {
-            return Vec::new();
+        let repo_labels: Vec<ForgejoLabel> = match resp.json().await {
+            Ok(labels) => labels,
+            Err(e) if e.is_timeout() => {
+                return Err(Self::forgejo_step_send_err("label_lookup", "Forgejo report_issue", e));
+            }
+            Err(_) => return Ok(Vec::new()),
         };
-        repo_labels
+        Ok(repo_labels
             .into_iter()
             .filter(|l| l.id > 0 && wanted_clean.iter().any(|w| w == &l.name.to_ascii_lowercase()))
             .map(|l| l.id)
-            .collect()
+            .collect())
+    }
+
+    /// Resolves the authenticated caller's linked Forgejo username and files an issue on `{owner}/{repo}`
+    /// under a single bounded server-side deadline covering `user_lookup`, `label_lookup`, and `create_issue`.
+    pub async fn report_issue_for_caller(
+        &self,
+        caller: &CallerIdentity,
+        owner: &str,
+        repo: &str,
+        req: &ReportIssueReq,
+        total_timeout: Duration,
+    ) -> Result<ReportIssueResp, ForgejoPushError> {
+        let (owner, repo) = validate_repo_owner_name(owner, repo)?;
+        let title = redact_secrets(req.title.trim());
+        let raw_body = req.body.trim();
+        if title.is_empty() {
+            return Err(ForgejoPushError::InvalidInput("issue title must not be empty".into()));
+        }
+        if raw_body.is_empty() {
+            return Err(ForgejoPushError::InvalidInput("issue body must not be empty".into()));
+        }
+
+        let deadline = tokio::time::Instant::now() + total_timeout;
+        let caller_username = match tokio::time::timeout_at(deadline, self.resolve_existing_username(caller)).await {
+            Ok(Ok(username)) => username,
+            Ok(Err(ForgejoPushError::Upstream(msg))) => {
+                return Err(ForgejoPushError::UpstreamStep {
+                    step: "user_lookup",
+                    message: format!("Forgejo report_issue failed at step 'user_lookup': {msg}"),
+                });
+            }
+            Ok(Err(other)) => return Err(other),
+            Err(_) => return Err(Self::forgejo_deadline_err("user_lookup", total_timeout)),
+        };
+
+        self.report_issue_with_deadline(&caller_username, &owner, &repo, title, raw_body, req, deadline, total_timeout)
+            .await
     }
 
     /// Files an issue on `{owner}/{repo}` via Forgejo `POST /api/v1/repos/{owner}/{repo}/issues`
@@ -1563,7 +1673,24 @@ impl ForgejoPushProvisioner {
         if raw_body.is_empty() {
             return Err(ForgejoPushError::InvalidInput("issue body must not be empty".into()));
         }
+        let total_timeout = report_issue_timeout_from_env();
+        let deadline = tokio::time::Instant::now() + total_timeout;
+        self.report_issue_with_deadline(caller_username, &owner, &repo, title, raw_body, req, deadline, total_timeout)
+            .await
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn report_issue_with_deadline(
+        &self,
+        caller_username: &str,
+        owner: &str,
+        repo: &str,
+        title: String,
+        raw_body: &str,
+        req: &ReportIssueReq,
+        deadline: tokio::time::Instant,
+        total_timeout: Duration,
+    ) -> Result<ReportIssueResp, ForgejoPushError> {
         let formatted_body = format_issue_body(
             raw_body,
             caller_username,
@@ -1571,10 +1698,16 @@ impl ForgejoPushProvisioner {
             req.request_id.as_deref(),
         );
 
-        let owner_enc = encode_project_path(&owner);
-        let repo_enc = encode_project_path(&repo);
+        let owner_enc = encode_project_path(owner);
+        let repo_enc = encode_project_path(repo);
         let label_ids = match req.labels.as_deref() {
-            Some(labels) if !labels.is_empty() => self.resolve_label_ids(&owner_enc, &repo_enc, labels).await,
+            Some(labels) if !labels.is_empty() => {
+                match tokio::time::timeout_at(deadline, self.resolve_label_ids_checked(&owner_enc, &repo_enc, labels)).await {
+                    Ok(Ok(ids)) => ids,
+                    Ok(Err(e)) => return Err(e),
+                    Err(_) => return Err(Self::forgejo_deadline_err("label_lookup", total_timeout)),
+                }
+            }
             _ => Vec::new(),
         };
 
@@ -1587,11 +1720,17 @@ impl ForgejoPushProvisioner {
         }
 
         let url = format!("{}/api/v1/repos/{owner_enc}/{repo_enc}/issues", self.cfg.base_url);
-        let resp = self
-            .apply_sudo_auth(self.client.post(url).json(&payload), caller_username)
-            .send()
-            .await
-            .map_err(|e| Self::forgejo_send_err("Forgejo create issue", e))?;
+        let resp = match tokio::time::timeout_at(
+            deadline,
+            self.apply_sudo_auth(self.client.post(url).json(&payload), caller_username).send(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return Err(Self::forgejo_step_send_err("create_issue", "Forgejo report_issue", e)),
+            Err(_) => return Err(Self::forgejo_deadline_err("create_issue", total_timeout)),
+        };
+
         let status = resp.status().as_u16();
         let repo_full = format!("{owner}/{repo}");
         if status == 404 {
@@ -1602,20 +1741,36 @@ impl ForgejoPushProvisioner {
                 crate::metrics::UpstreamService::Forgejo,
                 crate::metrics::classify_http_status(status),
             );
-            let msg = resp
-                .json::<ForgejoApiErrorBody>()
+            let msg = tokio::time::timeout_at(deadline, resp.json::<ForgejoApiErrorBody>())
                 .await
                 .ok()
+                .and_then(Result::ok)
                 .map(|b| b.message)
                 .filter(|m| !m.trim().is_empty())
                 .unwrap_or_else(|| format!("Forgejo create issue answered HTTP {status}"));
-            return Err(ForgejoPushError::Upstream(msg));
+            return Err(ForgejoPushError::UpstreamStep {
+                step: "create_issue",
+                message: format!("Forgejo report_issue failed at step 'create_issue': {msg}"),
+            });
         }
 
-        let created: ForgejoIssue = resp
-            .json()
-            .await
-            .map_err(|e| Self::forgejo_decode_err("Forgejo create issue", e))?;
+        let created: ForgejoIssue = match tokio::time::timeout_at(deadline, resp.json::<ForgejoIssue>()).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) if e.is_timeout() => {
+                return Err(Self::forgejo_step_send_err("create_issue", "Forgejo report_issue", e));
+            }
+            Ok(Err(e)) => {
+                crate::metrics::record_upstream_error(
+                    crate::metrics::UpstreamService::Forgejo,
+                    crate::metrics::UpstreamErrorReason::InvalidResponse,
+                );
+                return Err(ForgejoPushError::UpstreamStep {
+                    step: "create_issue",
+                    message: format!("Forgejo report_issue failed at step 'create_issue': decode failed: {e}"),
+                });
+            }
+            Err(_) => return Err(Self::forgejo_deadline_err("create_issue", total_timeout)),
+        };
 
         let issue_url = if created.html_url.trim().is_empty() {
             format!("{}/{}/issues/{}", self.cfg.base_url, repo_full, created.number)
@@ -1760,5 +1915,28 @@ mod tests {
         assert!(body.contains("Caller: `alice`"));
         assert!(body.contains("Tool/Route: `POST /api/v1/runs`"));
         assert!(body.contains("Request ID: `req-42`"));
+    }
+
+    #[test]
+    fn redact_secrets_handles_multibyte_utf8_at_every_offset() {
+        // Regression test for UTF-8 char-boundary panic when multi-byte characters straddle
+        // byte index 6 or 7 of `rest` (e.g. '·' = 2 bytes, '—' / '→' = 3 bytes, '🎉' = 4 bytes).
+        for pad in 0..=10 {
+            let prefix = "a".repeat(pad);
+            for ch in ["·", "—", "→", "“", "🎉", "中"] {
+                let sample = format!(
+                    "{prefix}{ch} Planner · details — Bearer super_secret_tok_999 and emcp_pat_leak_1234567890"
+                );
+                let out = redact_secrets(&sample);
+                assert!(out.contains(ch), "expected {ch} preserved in {out:?}");
+                assert!(out.contains("Bearer <redacted>"), "expected bearer redacted in {out:?}");
+                assert!(!out.contains("super_secret_tok_999"), "bearer leaked in {out:?}");
+                assert!(!out.contains("emcp_pat_leak_1234567890"), "pat leaked in {out:?}");
+            }
+        }
+        // Exact production trigger pattern: 6 ASCII bytes followed by '·' (bytes 6..8)
+        let prod_like = "status·ready — token deadbeef0123456789abcdef";
+        let out = redact_secrets(prod_like);
+        assert!(out.starts_with("status·ready — token <redacted>"), "got: {out:?}");
     }
 }
