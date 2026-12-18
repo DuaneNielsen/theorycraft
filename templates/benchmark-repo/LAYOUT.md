@@ -8,7 +8,7 @@ Every per-benchmark Forgejo repository (`theorycraft/<benchmark-id>`, and contri
 <benchmark-id>/
 ├── README.md                    # Rendered from README.md.tmpl; validated by benchmark_repo_format.py
 ├── benchmark.json               # Machine-readable metadata: ID, scorer, calibration, runner commands, questions
-├── control/                     # Baseline control implementation and evaluation runner
+├── control/                     # Native-harness CONTROL runner (default tools + simple naive prompt)
 ├── dataset/                     # Public evaluation cases/items (hidden splits stay outside public forks if applicable)
 └── theories/
     └── <theory-slug>/
@@ -42,6 +42,10 @@ python3 scripts/benchmark_repo_format.py render-readme \
 # Validate an existing benchmark README.md
 python3 scripts/benchmark_repo_format.py validate-readme README.md
 ```
+
+## Control Baseline Design
+
+`control/` must evaluate the agent **out of the box in its native harness** — using its full default toolset and capabilities with only a simple, naive prompt stating the goal with minimal steering. Do **not** artificially restrict default tools or build a custom "control tool" as `CONTROL` (beating a crippled or bespoke baseline confounds lift over out-of-the-box usage). If you want to compare against a restricted toolset or custom baseline tool, place it under `theories/<theory-slug>/` and run it as a separate ablation / competing treatment arm, never as `CONTROL`. If out-of-the-box `CONTROL` is near ceiling or floor, adjust the task pool, hidden split, or grading rubric — never strip native tools to manufacture headroom.
 
 ## Git Pull Requests vs. Ledger Certification
 

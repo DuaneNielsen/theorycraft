@@ -240,4 +240,42 @@ mod tests {
         crate::service::check_class_fit(&example_class, &example_scorer)
             .unwrap_or_else(|e| panic!("instructions.md example ({example_class}, {example_scorer}) failed validator: {e}"));
     }
+
+    #[test]
+    fn native_harness_control_rule_is_codified_across_skills_and_instructions() {
+        for name in ["configure-benchmark", "benchmark-calibration", "question"] {
+            let (_, body) = get_skill_body(name).expect("shipped skill");
+            for needle in [
+                "out of the box in its native harness",
+                "default toolset",
+                "naive prompt",
+                "control tool",
+                "ablation",
+            ] {
+                assert!(
+                    body.contains(needle),
+                    "skill {name} must codify native-harness CONTROL rule (missing: {needle})"
+                );
+            }
+        }
+        let (_, calib_body) = get_skill_body("benchmark-calibration").expect("shipped skill");
+        assert!(
+            calib_body.contains("strip or restrict the agent's native tools to manufacture headroom"),
+            "benchmark-calibration must forbid stripping native tools to manufacture headroom"
+        );
+
+        let instructions = include_str!("v2/instructions.md");
+        for needle in [
+            "out of the box in its native harness",
+            "default toolset",
+            "naive prompt",
+            "control tool",
+            "ablation",
+        ] {
+            assert!(
+                instructions.contains(needle),
+                "src/v2/instructions.md must codify native-harness CONTROL rule (missing: {needle})"
+            );
+        }
+    }
 }

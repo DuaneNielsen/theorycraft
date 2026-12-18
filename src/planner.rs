@@ -856,7 +856,7 @@ fn build_playbook_graph(
         let calib_instructions = if req.retrospective_calibration {
             "Perform retrospective calibration using existing CONTROL runs from spec.source_benchmarks / spec.source_run_ids, verify operating band and engine, and record calibration evidence."
         } else {
-            "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic), verify 20-75% operating band, calibrate cross-family judge if rubric-scored, pick non-parametric engine (hodges_lehmann/cluster_bootstrap), verify log_gap_score, and pre-register delta_min + n_req."
+            "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic) using the agent out of the box in its native harness (full default toolset + simple naive prompt; never restrict native tools or use a custom control tool as CONTROL — run restricted-tool baselines as separate ablation arms). Verify 20-75% operating band (adjust task pool, hidden split, or rubric for headroom, never strip native tools), calibrate cross-family judge if rubric-scored, pick non-parametric engine (hodges_lehmann/cluster_bootstrap), verify log_gap_score, and pre-register delta_min + n_req."
         };
         nodes.push(PlanNodeInput {
             node_id: calib_id.clone(),
@@ -2571,6 +2571,10 @@ mod tests {
         let plan = create_plan(&db, "Q99", &req, Some("alice")).unwrap();
         assert_eq!(plan.nodes.len(), 11);
         assert_eq!(plan.summary["ready_nodes"], json!(["Q99-FRAME"]));
+        let calib_init = plan.nodes.iter().find(|n| n.node_id == "Q99-CALIB").unwrap();
+        let calib_instr = calib_init.instructions.as_deref().unwrap_or("");
+        assert!(calib_instr.contains("out of the box in its native harness"));
+        assert!(calib_instr.contains("never restrict native tools"));
 
         // Complete FRAME -> CALIB becomes ready.
         let r = complete_step(&db, "Q99", "Q99-FRAME", &CompleteStepReq { outcome_note: "framed".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None }, Some("alice")).unwrap();
