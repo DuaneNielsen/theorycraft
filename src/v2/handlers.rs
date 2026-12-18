@@ -1295,6 +1295,11 @@ impl Handler for ReportIssue {
     }
 }
 
+async_handler!(write RecordReanalysis, "record_reanalysis", "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as submit_run and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift.", CREATED, QuestionOf<RecordReanalysisReq>,
+    |s, c, i| s.record_reanalysis_as(&i.question_id, i.req, c));
+sync_handler!(ListReanalyses, "list_reanalyses", "List retrospective re-analyses recorded on a question, ordered newest-first (public read). Includes source_run_ids, resolved code_ref.url, cost_usd, submitted_by, and created_at.", OK, QuestionIdIn,
+    |s, i| s.list_reanalyses(&i.question_id));
+
 // ---- skills ----
 
 pub struct GetSkill;
@@ -1394,6 +1399,8 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
         .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
         .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")
+        .both(ListReanalyses(s()), Method::GET, "/api/v1/questions/{question_id}/reanalyses")
+        .both(RecordReanalysis(s()), Method::POST, "/api/v1/questions/{question_id}/reanalyses")
         // experiment planner
         .both(CreateExperimentPlan(s()), Method::POST, "/api/v1/questions/{question_id}/plan")
         .both(ReadExperimentPlan(s()), Method::GET, "/api/v1/questions/{question_id}/plan")
@@ -1462,9 +1469,9 @@ impl Reg {
     }
 }
 
-/// The writes an API-token (runner) caller may make (Duane 2026-12-11): submitting runs. Every read is open to it too.
+/// The writes an API-token (runner) caller may make (Duane 2026-12-11): submitting runs and recording retrospective re-analyses. Every read is open to it too.
 pub const RUNNER_WRITES: &[&str] =
-    &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status"];
+    &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status", "record_reanalysis"];
 
 /// The writes a runner token may make on its minter's own work only (allow-owned):
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the

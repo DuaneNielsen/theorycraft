@@ -13,7 +13,7 @@ use crate::models::{
     CreateBenchmarkVersionReq, CreateTheoryReq, LedgerError, LedgerResult, OutcomeRecord,
     RankedTheoryRow, RecordRunReq, RegisterScorerReq, RunRecord, ScorerRecord,
     SetBenchmarkStatusReq, SetOfficialScorerReq, SseEvent, TheoryLogRecord, TheoryRecord,
-    SetRunEvidenceReq, UpdateRunStatusReq, CodeRef,
+    SetRunEvidenceReq, UpdateRunStatusReq, CodeRef, ReanalysisRecord, RecordReanalysisReq,
 };
 use crate::github::{code_path_ok, code_url, host_matches, parse_repo_with, path_ok, CodeHost, NamedCodeHost, RepoRef, Unchecked};
 use crate::scorers::ScorerEngine;
@@ -4437,6 +4437,155 @@ impl LedgerService {
     /// A benchmark's code as `code_json`, null when it has none on record.
     fn benchmark_code_json(&self, benchmark_id: &str) -> LedgerResult<Value> {
         Ok(self.db.benchmark_code_ref(benchmark_id)?.map_or(Value::Null, |c| self.code_json(&c)))
+    }
+
+    fn reanalysis_json(&self, rec: &ReanalysisRecord) -> Value {
+        let code = CodeRef {
+            repo: rec.code_repo.clone(),
+            commit: rec.code_commit.clone(),
+            path: (!rec.code_path.trim().is_empty()).then(|| rec.code_path.clone()),
+            host: None,
+        };
+        json!({
+            "reanalysis_id": rec.reanalysis_id,
+            "question_id": rec.question_id,
+            "theory_id": rec.theory_id,
+            "title": rec.title,
+            "method": rec.method,
+            "findings": rec.findings,
+            "source_run_ids": rec.source_run_ids,
+            "code_ref": self.code_json(&code),
+            "cost_usd": rec.cost_usd,
+            "submitted_by": rec.submitted_by,
+            "created_at": rec.created_at,
+        })
+    }
+
+    /// Record a retrospective re-analysis of existing runs on a question (`POST /api/v1/questions/{question_id}/reanalyses`
+    /// and MCP `record_reanalysis`). Verifies `code_ref` through the exact same `CodeHosts` verifier as `submit_run`.
+    /// Stored strictly separately in `question_reanalyses` and never feeds controlled-wave verdicts or pooled lift.
+    pub async fn record_reanalysis_as(
+        &self,
+        question_id: &str,
+        req: RecordReanalysisReq,
+        caller: Option<&str>,
+    ) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if self.db.get_question(&qid)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown question: {question_id}")));
+        }
+
+        let theory_id = match req.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tid) => {
+                let norm = crate::db::normalize_id_case(tid, "TH-");
+                if self.db.get_theory(&norm)?.is_none() {
+                    return Err(LedgerError::NotFound(format!("unknown theory: {tid}")));
+                }
+                Some(norm)
+            }
+            None => None,
+        };
+
+        let title = req.title.trim().to_string();
+        if title.is_empty() {
+            return Err(LedgerError::BadRequest("title is required".into()));
+        }
+        let method = req.method.trim().to_string();
+        if method.is_empty() {
+            return Err(LedgerError::BadRequest("method is required".into()));
+        }
+        let findings = req.findings.trim().to_string();
+        if findings.is_empty() {
+            return Err(LedgerError::BadRequest("findings is required".into()));
+        }
+
+        let mut source_run_ids: Vec<String> = Vec::new();
+        let mut seen_runs: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for raw in req.source_run_ids {
+            let rid = raw.trim().to_string();
+            if !rid.is_empty() && seen_runs.insert(rid.clone()) {
+                source_run_ids.push(rid);
+            }
+        }
+        if source_run_ids.is_empty() {
+            return Err(LedgerError::BadRequest("source_run_ids is required".into()));
+        }
+        for rid in &source_run_ids {
+            if self.db.get_run(rid)?.is_none() {
+                return Err(LedgerError::NotFound(format!("unknown source_run_id: {rid}")));
+            }
+        }
+
+        if let Some(cost) = req.cost_usd {
+            if !cost.is_finite() || cost < 0.0 {
+                return Err(LedgerError::BadRequest("cost_usd must be a finite number >= 0".into()));
+            }
+        }
+
+        let code = req
+            .code_ref
+            .as_ref()
+            .map(|c| self.normalize_code_ref(c.qualified()))
+            .filter(|c| c.repo_commit().is_some());
+        let Some(c) = code else {
+            return Ok(self.code_required(
+                CodeUse::Run,
+                "code_ref {repo, commit}",
+                "it is the analysis code that produced the re-analysis",
+                None,
+                theory_id.as_deref(),
+            ));
+        };
+        if caller.is_some() {
+            let host_hint = req.code_ref.as_ref().and_then(|raw| raw.host.as_deref());
+            if let Some(refusal) = self
+                .code_refusal(
+                    CodeUse::Run,
+                    &c.repo,
+                    Some(&c.commit),
+                    c.path.as_deref(),
+                    host_hint,
+                    (None, theory_id.as_deref()),
+                )
+                .await?
+            {
+                return Ok(refusal);
+            }
+        }
+
+        let mut rec = ReanalysisRecord {
+            reanalysis_id: String::new(),
+            question_id: qid,
+            theory_id,
+            title,
+            method,
+            findings,
+            source_run_ids,
+            code_repo: c.repo,
+            code_commit: c.commit,
+            code_path: c.path.unwrap_or_default(),
+            cost_usd: req.cost_usd,
+            submitted_by: caller.unwrap_or("local").to_string(),
+            created_at: now_iso8601(),
+        };
+        self.db.insert_reanalysis(&mut rec)?;
+        Ok(self.reanalysis_json(&rec))
+    }
+
+    /// List retrospective re-analyses for a question (`GET /api/v1/questions/{question_id}/reanalyses`
+    /// and MCP `list_reanalyses`), ordered newest-first.
+    pub fn list_reanalyses(&self, question_id: &str) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if self.db.get_question(&qid)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown question: {question_id}")));
+        }
+        let rows = self.db.list_reanalyses(&qid)?;
+        let reanalyses: Vec<Value> = rows.iter().map(|r| self.reanalysis_json(r)).collect();
+        Ok(json!({
+            "question_id": qid,
+            "count": reanalyses.len(),
+            "reanalyses": reanalyses,
+        }))
     }
 
     /// GET /api/v1/runs and the MCP tool `list_runs`: one page of the matching runs in the requested fields,

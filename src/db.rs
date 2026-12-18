@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 17] = [
+pub static MIGRATIONS: [Migration; 18] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -68,7 +68,36 @@ pub static MIGRATIONS: [Migration; 17] = [
     Migration::new(15, "user_identity_links", user_identity_links),
     Migration::new(16, "web_auth_tables", web_auth_tables),
     Migration::new(17, "onboarding_funnel_columns", onboarding_funnel_columns),
+    Migration::new(18, "question_reanalyses", question_reanalyses_table),
 ];
+
+/// Migration 18: retrospective re-analyses of existing runs (`question_reanalyses`).
+/// Portable SQLite + PostgreSQL DDL. Strictly isolated from `runs`, `run_scores`, and pooled lift.
+fn question_reanalyses_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS question_reanalyses (
+            reanalysis_id TEXT PRIMARY KEY,
+            question_id TEXT NOT NULL,
+            theory_id TEXT,
+            title TEXT NOT NULL,
+            method TEXT NOT NULL,
+            findings TEXT NOT NULL,
+            source_run_ids_json TEXT NOT NULL,
+            code_repo TEXT NOT NULL,
+            code_commit TEXT NOT NULL,
+            code_path TEXT NOT NULL DEFAULT '',
+            cost_usd REAL,
+            submitted_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_question_reanalyses_question ON question_reanalyses(question_id, created_at)",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 17: onboarding funnel columns on `users` and `web_sessions`.
 /// Portable SQLite + PostgreSQL DDL (`INTEGER NOT NULL DEFAULT 0` for booleans, matching Migration 15/16).
@@ -3477,6 +3506,92 @@ impl LedgerDb {
             Ok(())
         })
     }
+
+    // --- Retrospective Re-analyses ---
+
+    /// Atomically allocates the next `RA-001`, `RA-002`, ... ID via `id_sequences` and inserts a
+    /// retrospective re-analysis record into `question_reanalyses`.
+    pub fn insert_reanalysis(&self, rec: &mut crate::models::ReanalysisRecord) -> LedgerResult<String> {
+        let source_run_ids_json = serde_json::to_string(&rec.source_run_ids)?;
+        let r = &*rec;
+        let id = self.tx(|tx| {
+            let id = emcp_ids::portable::resolve_id(
+                tx,
+                &emcp_ids::portable::SequenceTable::default(),
+                &reanalysis_entity(),
+                &emcp_ids::IdRequest::from_wire(None),
+                "",
+                &emcp_ids::portable::Collision::Overwrite,
+            )?;
+            tx.execute(
+                "INSERT INTO question_reanalyses (
+                    reanalysis_id, question_id, theory_id, title, method, findings,
+                    source_run_ids_json, code_repo, code_commit, code_path,
+                    cost_usd, submitted_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                args![
+                    &id,
+                    &r.question_id,
+                    r.theory_id.as_deref(),
+                    &r.title,
+                    &r.method,
+                    &r.findings,
+                    &source_run_ids_json,
+                    &r.code_repo,
+                    &r.code_commit,
+                    &r.code_path,
+                    r.cost_usd,
+                    &r.submitted_by,
+                    &r.created_at,
+                ],
+            )?;
+            Ok(id)
+        })?;
+        rec.reanalysis_id = id.clone();
+        Ok(id)
+    }
+
+    /// Lists retrospective re-analyses for a question, ordered newest-first.
+    pub fn list_reanalyses(&self, question_id: &str) -> LedgerResult<Vec<crate::models::ReanalysisRecord>> {
+        self.all(
+            "SELECT reanalysis_id, question_id, theory_id, title, method, findings,
+                    source_run_ids_json, code_repo, code_commit, code_path,
+                    cost_usd, submitted_by, created_at
+             FROM question_reanalyses
+             WHERE question_id = ?
+             ORDER BY created_at DESC, reanalysis_id DESC",
+            args![question_id],
+            |r| {
+                let ids_json: String = r.get(6)?;
+                let source_run_ids: Vec<String> = serde_json::from_str(&ids_json).unwrap_or_default();
+                Ok(crate::models::ReanalysisRecord {
+                    reanalysis_id: r.get(0)?,
+                    question_id: r.get(1)?,
+                    theory_id: r.get(2)?,
+                    title: r.get(3)?,
+                    method: r.get(4)?,
+                    findings: r.get(5)?,
+                    source_run_ids,
+                    code_repo: r.get(7)?,
+                    code_commit: r.get(8)?,
+                    code_path: r.get(9)?,
+                    cost_usd: r.get(10)?,
+                    submitted_by: r.get(11)?,
+                    created_at: r.get(12)?,
+                })
+            },
+        )
+    }
+}
+
+fn reanalysis_entity() -> emcp_ids::portable::Entity<'static> {
+    emcp_ids::portable::Entity {
+        sequence: "reanalysis",
+        format: emcp_ids::IdFormat::new("RA-").width(3),
+        collection: "reanalysis",
+        lookup_sql: "SELECT reanalysis_id FROM question_reanalyses WHERE reanalysis_id = ?",
+        ids_sql: "SELECT reanalysis_id FROM question_reanalyses",
+    }
 }
 
 fn question_entity() -> emcp_ids::portable::Entity<'static> {
@@ -3603,7 +3718,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();

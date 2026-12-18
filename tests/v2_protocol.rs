@@ -165,12 +165,14 @@ async fn legacy_paths_and_verbs_are_the_registered_routes() {
         ("POST", "/api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge"),
         ("GET", "/api/v1/issues"),
         ("POST", "/api/v1/issues"),
+        ("GET", "/api/v1/questions/{question_id}/reanalyses"),
+        ("POST", "/api/v1/questions/{question_id}/reanalyses"),
     ] {
         assert!(routes.contains(&(m.to_string(), p.to_string())), "{m} {p} not registered: {routes:?}");
     }
-    // MCP: exactly the ledger's 69 tools (48 prior + 8 experiment planner + 7 collaboration tools + 1 forgejo_push_token + 3 PR review/merge tools + 2 issue reporting tools), no framework webhook tools.
+    // MCP: exactly the ledger's 71 tools (69 prior + 2 re-analysis tools), no framework webhook tools.
     let tools = s.mcp(None).await.list_tools().await;
-    assert_eq!(tools.len(), 69, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
+    assert_eq!(tools.len(), 71, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
     s.stop().await;
 }
 

@@ -94,6 +94,11 @@ async fn tools_list_names_and_schemas() {
         "list_issues",
         "report_issue",
     ]);
+    // retrospective re-analyses of existing runs (strictly separate from controlled-wave verdicts)
+    want.extend([
+        "list_reanalyses",
+        "record_reanalysis",
+    ]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {
