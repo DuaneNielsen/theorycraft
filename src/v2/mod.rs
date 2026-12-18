@@ -254,6 +254,8 @@ struct SharedInner {
     web_auth: OnceLock<crate::web_auth::WebAuth>,
     /// Privacy-safe onboarding funnel OTLP counters + process-local snapshot mirrors.
     onboarding_metrics: crate::onboarding::OnboardingMetrics,
+    /// Configured canonical HTTPS origin (`app.public_origin`), trimmed of trailing slashes.
+    public_origin: OnceLock<String>,
 }
 
 impl Shared {
@@ -318,6 +320,25 @@ impl Shared {
     /// Onboarding funnel OTLP metrics recorder.
     pub fn onboarding_metrics(&self) -> &crate::onboarding::OnboardingMetrics {
         &self.0.onboarding_metrics
+    }
+
+    /// Configured canonical public origin (e.g. `https://theorycraft.gigamind.io`), if set.
+    pub fn public_origin(&self) -> Option<&str> {
+        self.0
+            .public_origin
+            .get()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn set_public_origin(&self, origin: Option<&str>) {
+        if let Some(clean) = origin
+            .map(str::trim)
+            .map(|s| s.trim_end_matches('/'))
+            .filter(|s| !s.is_empty())
+        {
+            let _ = self.0.public_origin.set(clean.to_string());
+        }
     }
 }
 
@@ -395,6 +416,7 @@ impl AppLifecycle for Lifecycle {
             .clarity_rate_limiter
             .set(Arc::new(crate::clarity::ClarityRateLimiter::from_env()));
         let _ = self.shared.0.svc.set(svc);
+        self.shared.set_public_origin(cfg.public_origin.as_deref());
         self.shared.onboarding_metrics().attach_metrics(sc.context().metrics().clone());
         crate::metrics::attach_metrics(sc.context().metrics().clone());
         Ok(())
@@ -609,6 +631,7 @@ pub fn build_app_with(shared: Shared) -> App {
                 None
             };
             let public_origin = ctx.app_config::<LedgerConfig>().public_origin.as_deref();
+            flags.set_public_origin(public_origin);
             let auth_issuer = (!auth_cfg.issuer.is_empty()).then_some(auth_cfg.issuer.as_str());
             let web_auth = crate::web_auth::WebAuth::new(crate::web_auth::WebAuthConfig::from_env(
                 public_origin,
@@ -638,7 +661,7 @@ pub fn build_app_with(shared: Shared) -> App {
                     async move { emcp::axum::Json(body) }
                 }))
                 .merge(crate::web_auth::web_auth_router(auth_shared, web_auth))
-                .merge(crate::ui::ui_router(ui_dir))
+                .merge(crate::ui::ui_router(ui_dir, flags.clone()))
         })
         .build()
         .expect("valid registry")

@@ -17,6 +17,7 @@ mod question_answer;
 mod saturation;
 pub mod scorers;
 pub mod service;
+pub mod share;
 pub mod skills;
 pub mod stats;
 pub mod token_usage;

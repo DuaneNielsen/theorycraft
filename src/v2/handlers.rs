@@ -142,6 +142,17 @@ pub struct QuestionAnswerIn {
     pub question_id: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+pub struct ShareTheoryIn {
+    pub theory_id: String,
+    /// Optional linked question ID. Returns 404 if the theory is not linked to this question.
+    pub question_id: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct ShareQuestionTheoryIn {
+    pub question_id: String,
+    pub theory_id: String,
+}
+#[derive(Deserialize, JsonSchema)]
 pub struct TokenUsageIn {
     /// Filter by question ID (e.g. Q1, Q2, Q3, Q4).
     pub question: Option<String>,
@@ -786,6 +797,66 @@ impl Handler for DeleteQuestion {
 }
 async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
     |s, i| s.question_answer(i.question_id.as_deref()));
+async_handler!(GetQuestionAnswer, "get_question_answer", "The current answer to one research question, mirroring the question_answer MCP tool: leading theory, runners-up, pooled logit lift, gated Hedges g verdict, control baseline, benchmarks, cells, and honest caveats. Returns 404 NOT_FOUND for an unknown question_id.", OK, QuestionIdIn,
+    |s, i| s.question_answer(Some(&i.question_id)));
+
+pub struct ShareQuestion(pub Shared);
+impl Handler for ShareQuestion {
+    type Input = QuestionIdIn;
+    type Output = Value;
+    const NAME: &'static str = "share_question";
+    const DESCRIPTION: &'static str = "Anonymous read-only colleague sharing projection for a research question: canonical URL, OpenGraph metadata, plain-English verdict, lead & evidence (null when no scored data), caveats, and copyable Markdown summary. Returns 404 NOT_FOUND for an unknown question_id.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = false;
+
+    async fn call(&self, _ctx: &RequestContext, input: QuestionIdIn) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let origin = self.0.public_origin().map(String::from);
+        let summary = svc.share_question(&input.question_id, origin.as_deref()).await;
+        lift(summary.and_then(|s| serde_json::to_value(s).map_err(|e| LedgerError::Internal(e.to_string()))))
+    }
+}
+
+pub struct ShareTheory(pub Shared);
+impl Handler for ShareTheory {
+    type Input = ShareTheoryIn;
+    type Output = Value;
+    const NAME: &'static str = "share_theory";
+    const DESCRIPTION: &'static str = "Anonymous read-only colleague sharing projection for a theory (optionally scoped to ?question_id=): canonical URL, OpenGraph metadata, plain-English verdict, lead & evidence (null when no scored data), caveats, and copyable Markdown summary. Returns 404 NOT_FOUND on unknown theory or when ?question_id= is not linked to the theory.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = false;
+
+    async fn call(&self, _ctx: &RequestContext, input: ShareTheoryIn) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let origin = self.0.public_origin().map(String::from);
+        let summary = svc
+            .share_theory(&input.theory_id, input.question_id.as_deref(), origin.as_deref())
+            .await;
+        lift(summary.and_then(|s| serde_json::to_value(s).map_err(|e| LedgerError::Internal(e.to_string()))))
+    }
+}
+
+pub struct ShareQuestionTheory(pub Shared);
+impl Handler for ShareQuestionTheory {
+    type Input = ShareQuestionTheoryIn;
+    type Output = Value;
+    const NAME: &'static str = "share_question_theory";
+    const DESCRIPTION: &'static str = "Anonymous read-only colleague sharing projection for a theory in the context of a specific linked question. Returns 404 NOT_FOUND on unknown question, unknown theory, or mismatched (question_id, theory_id) pair.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
+    const REQUIRES_AUTH: bool = false;
+
+    async fn call(&self, _ctx: &RequestContext, input: ShareQuestionTheoryIn) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let origin = self.0.public_origin().map(String::from);
+        let summary = svc
+            .share_theory(&input.theory_id, Some(&input.question_id), origin.as_deref())
+            .await;
+        lift(summary.and_then(|s| serde_json::to_value(s).map_err(|e| LedgerError::Internal(e.to_string()))))
+    }
+}
 async_handler!(QuestionPooledLift, "question_pooled_lift", "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift.", OK, QuestionPooledLiftIn,
     |s, i| s.question_pooled_lift(&i.question_id, i.certified_only == Some(true)));
 async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters.", OK, TokenUsageIn,
@@ -1624,6 +1695,10 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
         .both(SearchQuestions(s()), Method::GET, "/api/v1/questions/search")
         .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
+        .rest(GetQuestionAnswer(s()), Method::GET, "/api/v1/questions/{question_id}/answer")
+        .rest(ShareQuestion(s()), Method::GET, "/api/v1/share/questions/{question_id}")
+        .rest(ShareTheory(s()), Method::GET, "/api/v1/share/theories/{theory_id}")
+        .rest(ShareQuestionTheory(s()), Method::GET, "/api/v1/share/questions/{question_id}/theories/{theory_id}")
         .both(GetQuestion(s()), Method::GET, "/api/v1/questions/{question_id}")
         .both(UpdateQuestion(s()), Method::PATCH, "/api/v1/questions/{question_id}")
         .both(DeleteQuestion(s()), Method::DELETE, "/api/v1/questions/{question_id}")
