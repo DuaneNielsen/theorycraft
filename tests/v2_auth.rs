@@ -78,6 +78,8 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("PATCH", "/api/v1/runs/r1/status", "update_run_status"),
     ("PATCH", "/api/v1/runs/r1/evidence", "set_run_evidence"),
     ("POST", "/api/v1/questions", "create_question"),
+    ("PATCH", "/api/v1/questions/Q1", "update_question"),
+    ("DELETE", "/api/v1/questions/Q1", "delete_question"),
     ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
     ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
     ("POST", "/api/v1/questions/Q1/reanalyses", "record_reanalysis"),
@@ -103,7 +105,7 @@ const WRITES: &[(&str, &str, &str)] = &[
 const WRITE_TOOLS: &[&str] = &[
     "create_benchmark", "set_benchmark_status", "create_benchmark_version", "register_scorer", "set_official_scorer",
     "set_delta_min", "set_inference_engine", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run",
-    "create_question", "set_question_links", "configure_question", "record_reanalysis",
+    "create_question", "update_question", "delete_question", "set_question_links", "configure_question", "record_reanalysis",
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
     "add_papers_to_dump",
     "submit_theory", "set_theory_benchmarks", "attach_theory_log",

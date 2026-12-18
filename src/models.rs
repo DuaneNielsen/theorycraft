@@ -162,6 +162,10 @@ pub struct ListRunsReq {
     /// CONTROL or a theory id.
     pub arm: Option<String>,
     pub theory_id: Option<String>,
+    /// Filter strictly by `tags.question` (case-insensitive, e.g. `Q6` or `q6`). Does not infer from shared benchmarks.
+    pub question: Option<String>,
+    /// Alias for `question`.
+    pub question_id: Option<String>,
     /// running, ok, invalid or timeout.
     pub status: Option<String>,
     pub wave: Option<String>,
@@ -173,6 +177,30 @@ pub struct ListRunsReq {
     pub fields: Option<String>,
     #[schemars(transform = emcp::paging::order_schema)]
     pub order: Option<String>,
+    /// Captures any unrecognized query/tool parameters so the handler rejects them with HTTP 400 `INVALID_QUERY_PARAM`.
+    #[serde(flatten, default)]
+    #[schemars(skip)]
+    pub unknown_params: std::collections::BTreeMap<String, Value>,
+}
+
+impl ListRunsReq {
+    /// Resolves and normalizes `question` / `question_id` (trimmed, uppercased).
+    /// Returns an error if both are provided with conflicting normalized values.
+    pub fn resolved_question(&self) -> Result<Option<String>, String> {
+        let norm = |opt: &Option<String>| {
+            opt.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_uppercase)
+        };
+        match (norm(&self.question), norm(&self.question_id)) {
+            (Some(a), Some(b)) if a != b => Err(format!(
+                "list_runs: conflicting question ({a}) and question_id ({b}) filters"
+            )),
+            (Some(a), _) | (None, Some(a)) => Ok(Some(a)),
+            (None, None) => Ok(None),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -803,15 +831,54 @@ pub struct QuestionBaseline {
     pub model: String,
 }
 
+/// Allowed lifecycle statuses for a research question.
+pub const QUESTION_STATUSES: &[&str] = &["open", "answered", "closed", "archived"];
+
+/// Validates and normalizes a question lifecycle status (`open`, `answered`, `closed`, `archived`).
+pub fn validate_question_status(status: &str) -> Result<&'static str, String> {
+    let norm = status.trim().to_ascii_lowercase();
+    QUESTION_STATUSES
+        .iter()
+        .copied()
+        .find(|&s| s == norm)
+        .ok_or_else(|| {
+            format!(
+                "question status '{}' is not one of {}",
+                status,
+                QUESTION_STATUSES.join(", ")
+            )
+        })
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct UpdateQuestionReq {
+    /// Updated short title for the question; absent leaves it unchanged.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Updated question statement; absent leaves it unchanged.
+    #[serde(default)]
+    pub question: Option<String>,
+    /// Updated lifecycle status: `open`, `answered`, `closed`, or `archived`; absent leaves it unchanged.
+    #[serde(default)]
+    #[schemars(extend("enum" = ["open", "answered", "closed", "archived"]))]
+    pub status: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct ConfigureQuestionReq {
-    /// A benchmark linked to the question.
-    pub benchmark_id: String,
+    /// A benchmark linked to the question. Required together with `scorer_id` when configuring per-benchmark scoring; optional when only updating `baseline` or `status`.
+    #[serde(default)]
+    pub benchmark_id: Option<String>,
     /// The scoring metric the question ranks this benchmark by; it must be registered on the benchmark.
-    pub scorer_id: String,
+    #[serde(default)]
+    pub scorer_id: Option<String>,
     /// The question's baseline (control arm and model); absent leaves it unchanged.
     #[serde(default)]
     pub baseline: Option<QuestionBaseline>,
+    /// Question lifecycle status: `open`, `answered`, `closed`, or `archived`. Absent leaves it unchanged.
+    #[serde(default)]
+    #[schemars(extend("enum" = ["open", "answered", "closed", "archived"]))]
+    pub status: Option<String>,
 }
 
 /// A semantic refusal decided by the service itself (ownership and link checks), in the shape the v2 layer answers
