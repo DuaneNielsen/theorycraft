@@ -4,8 +4,8 @@
 //! Uses `emcp-testkit` (one process per test): run with `cargo nextest run --test v2_clarity_gate`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -75,20 +75,27 @@ struct MockJev {
     status: StatusCode,
     response: Value,
     calls: Arc<AtomicUsize>,
+    last_body: Arc<Mutex<Option<Value>>>,
 }
 
-async fn spawn_mock_jev(status: StatusCode, response: Value) -> (String, Arc<AtomicUsize>) {
+async fn spawn_mock_jev(
+    status: StatusCode,
+    response: Value,
+) -> (String, Arc<AtomicUsize>, Arc<Mutex<Option<Value>>>) {
     let calls = Arc::new(AtomicUsize::new(0));
+    let last_body = Arc::new(Mutex::new(None));
     let state = MockJev {
         status,
         response,
         calls: calls.clone(),
+        last_body: last_body.clone(),
     };
     let app = Router::new()
         .route(
             "/v1/systemone",
-            post(|State(st): State<MockJev>, Json(_body): Json<Value>| async move {
+            post(|State(st): State<MockJev>, Json(body): Json<Value>| async move {
                 st.calls.fetch_add(1, Ordering::SeqCst);
+                *st.last_body.lock().unwrap() = Some(body);
                 (st.status, Json(st.response.clone()))
             }),
         )
@@ -98,7 +105,7 @@ async fn spawn_mock_jev(status: StatusCode, response: Value) -> (String, Arc<Ato
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (format!("http://{addr}"), calls)
+    (format!("http://{addr}"), calls, last_body)
 }
 
 #[tokio::test]
@@ -138,7 +145,7 @@ async fn unconfigured_clarity_judge_passes_through() {
 #[tokio::test]
 async fn jev_clear_verdict_persists_theory() {
     backend::select_testkit_backend();
-    let (base_url, calls) = spawn_mock_jev(
+    let (base_url, calls, last_body) = spawn_mock_jev(
         StatusCode::OK,
         json!({
             "model": "jev-1.14.0",
@@ -176,6 +183,16 @@ async fn jev_clear_verdict_persists_theory() {
     assert_eq!(body["ok"], true);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
+    let sent = last_body
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("Jev should have received request body");
+    assert_eq!(
+        sent["state"]["context"],
+        "Research question (Q1): How to improve code-generation accuracy?"
+    );
+
     let (lst, list_body) = s.rest().get("/api/v1/theories", None).await;
     assert_eq!(lst, 200);
     let theories = list_body["theories"].as_array().expect("theories array");
@@ -185,7 +202,7 @@ async fn jev_clear_verdict_persists_theory() {
 #[tokio::test]
 async fn jev_jargon_verdict_rejects_422_and_does_not_persist() {
     backend::select_testkit_backend();
-    let (base_url, calls) = spawn_mock_jev(
+    let (base_url, calls, _last_body) = spawn_mock_jev(
         StatusCode::OK,
         json!({
             "model": "jev-1.14.0",
@@ -272,7 +289,7 @@ async fn jev_jargon_verdict_rejects_422_and_does_not_persist() {
 #[tokio::test]
 async fn jev_503_fails_open_gracefully() {
     backend::select_testkit_backend();
-    let (base_url, calls) = spawn_mock_jev(
+    let (base_url, calls, _last_body) = spawn_mock_jev(
         StatusCode::SERVICE_UNAVAILABLE,
         json!({"error": "service unavailable"}),
     )
@@ -312,7 +329,7 @@ async fn jev_503_fails_open_gracefully() {
 #[tokio::test]
 async fn jev_rate_limit_returns_429_without_calling_jev_or_persisting() {
     backend::select_testkit_backend();
-    let (base_url, calls) = spawn_mock_jev(
+    let (base_url, calls, _last_body) = spawn_mock_jev(
         StatusCode::OK,
         json!({
             "model": "jev-1.14.0",

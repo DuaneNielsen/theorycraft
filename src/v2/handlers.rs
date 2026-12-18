@@ -817,7 +817,29 @@ impl Handler for SubmitTheory {
                 if let Err(exceeded) = self.0.clarity_rate_limiter().check_and_record(rate_key) {
                     return Err(clarity_rate_limited_error(&exceeded));
                 }
-                let clarity_input = crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
+                let qid = crate::db::normalize_id_case(input.question_id.trim(), "Q");
+                let question_context = svc
+                    .db
+                    .get_question(&qid)
+                    .ok()
+                    .flatten()
+                    .and_then(|q| {
+                        let title = q.title.trim();
+                        let body = q.question.trim();
+                        match (title.is_empty(), body.is_empty()) {
+                            (false, false) if title != body => {
+                                Some(format!("Research question ({qid}): {title} — {body}"))
+                            }
+                            (false, _) => Some(format!("Research question ({qid}): {title}")),
+                            (true, false) => Some(format!("Research question ({qid}): {body}")),
+                            (true, true) => None,
+                        }
+                    });
+                let mut clarity_input =
+                    crate::clarity::ClarityInput::new(&input.name, &input.hypothesis);
+                if let Some(context) = question_context {
+                    clarity_input = clarity_input.with_context(context);
+                }
                 let verdict = judge.evaluate(&clarity_input).await;
                 if !verdict.clear {
                     return Err(jargon_rejected_error(&verdict));
