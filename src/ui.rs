@@ -78,19 +78,19 @@ fn request_origin(shared: &Shared, headers: &HeaderMap) -> String {
     if let Some(po) = shared.public_origin() {
         return normalize_origin(Some(po));
     }
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let proto = headers
+    if let (Some(proto), Some(host)) = (
+        headers
             .get("x-forwarded-proto")
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.split(',').next())
             .map(str::trim)
-            .filter(|s| *s == "http" || *s == "https")
-            .unwrap_or("http");
+            .filter(|s| *s == "http" || *s == "https"),
+        headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) {
         return format!("{proto}://{host}");
     }
     DEFAULT_PUBLIC_ORIGIN.to_string()

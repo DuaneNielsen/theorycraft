@@ -119,6 +119,12 @@ name = "v2_browser_auth"
 path = "tests/v2_browser_auth.rs"
 test = false
 
+# Per-question answer route, colleague result-sharing endpoints, static OG PNG, and SSR OG HTML; one process per test.
+[[test]]
+name = "v2_share_and_answer"
+path = "tests/v2_share_and_answer.rs"
+test = false
+
 # Onboarding funnel telemetry (signup_new, signin_returning, first_mcp_success, new_account_activated, whoami onboarding); one process per test.
 [[test]]
 name = "v2_onboarding_funnel"
