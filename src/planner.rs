@@ -78,6 +78,16 @@ fn dep_block_reason(dep_id: &str, status: Option<&str>, outcome: Option<&str>) -
     }
 }
 
+fn dep_upstream_warning(dep_id: &str, status: Option<&str>, outcome: Option<&str>) -> Option<String> {
+    if status == Some("failed") || outcome == Some("failed") {
+        Some(format!("upstream dependency {dep_id} closed with outcome \"failed\""))
+    } else if outcome == Some("inconclusive") {
+        Some(format!("upstream dependency {dep_id} closed with outcome \"inconclusive\""))
+    } else {
+        None
+    }
+}
+
 fn parse_control_band(spec: &Value) -> [f64; 2] {
     if let Some(arr) = spec.get("control_band").and_then(Value::as_array) {
         if arr.len() == 2 {
@@ -827,6 +837,8 @@ pub struct NodeObserved {
     pub unsatisfied_deps: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upstream_warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_band: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2161,15 +2173,23 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         };
 
         let depends_on = deps_by_node.get(&nid).cloned().unwrap_or_default();
+        let node_is_terminal = is_terminal_status(&status);
         let mut unsatisfied_deps: Vec<String> = Vec::new();
         let mut blocked_reasons: Vec<String> = Vec::new();
+        let mut upstream_warnings: Vec<String> = Vec::new();
         for d in &depends_on {
             let dep_st = status_by_id.get(d.as_str()).map(String::as_str);
             let dep_out = outcome_by_id.get(d.as_str()).and_then(|o| o.as_deref());
             if !dep_is_satisfied(dep_st, dep_out) {
-                unsatisfied_deps.push(d.clone());
-                if let Some(reason) = dep_block_reason(d, dep_st, dep_out) {
-                    blocked_reasons.push(reason);
+                if node_is_terminal {
+                    if let Some(warning) = dep_upstream_warning(d, dep_st, dep_out) {
+                        upstream_warnings.push(warning);
+                    }
+                } else {
+                    unsatisfied_deps.push(d.clone());
+                    if let Some(reason) = dep_block_reason(d, dep_st, dep_out) {
+                        blocked_reasons.push(reason);
+                    }
                 }
             }
         }
@@ -2253,7 +2273,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         let node_decisions: Vec<&PlanDecisionView> = decisions.iter().filter(|d| d.node_id == nid).collect();
         let approval_state = derive_approval_state(&node_decisions);
 
-        let any_dep_blocked = !blocked_reasons.is_empty();
+        let any_dep_blocked = !node_is_terminal && !blocked_reasons.is_empty();
 
         let evidence_state = if status == "done" && outcome.as_deref() == Some("imported") {
             "satisfied"
@@ -2291,10 +2311,10 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         } else {
             if status == "failed" || outcome.as_deref() == Some("failed") {
                 "failed"
-            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_blocked {
-                "blocked"
             } else if status == "done" {
                 "satisfied"
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_blocked {
+                "blocked"
             } else if status == "in_progress" || evidence.is_some() {
                 "partial"
             } else {
@@ -2314,8 +2334,14 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 "Run-bearing node {nid} ({kind}) has 0 run_targets and no verified source runs"
             ));
         }
-        if any_dep_blocked && !is_terminal_status(&status) {
+        if any_dep_blocked && !node_is_terminal {
             plan_warnings.push(format!("Node {nid} is blocked: {}", blocked_reasons.join("; ")));
+        }
+        if !upstream_warnings.is_empty() {
+            plan_warnings.push(format!(
+                "Node {nid} completed with upstream warning: {}",
+                upstream_warnings.join("; ")
+            ));
         }
         if calib_band_failed {
             if let (Some(prog), Some(band)) = (observed_control_progress, control_band) {
@@ -2356,6 +2382,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             gates_missing: node_gates_missing,
             unsatisfied_deps,
             blocked_reasons,
+            upstream_warnings,
             control_band,
             observed_control_score,
             observed_control_progress,
