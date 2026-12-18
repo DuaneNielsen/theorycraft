@@ -108,7 +108,7 @@ const WRITE_TOOLS: &[&str] = &[
     "create_question", "update_question", "delete_question", "set_question_links", "configure_question", "record_reanalysis",
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
     "add_papers_to_dump",
-    "submit_theory", "set_theory_benchmarks", "attach_theory_log",
+    "submit_theory", "attach_theory_log",
     "forgejo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request", "report_issue",
 ];
 

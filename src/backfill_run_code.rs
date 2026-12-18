@@ -203,7 +203,11 @@ struct LedgerErrorText<'a>(&'a LedgerError);
 impl std::fmt::Display for LedgerErrorText<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.0 {
-            LedgerError::NotFound(m) | LedgerError::BadRequest(m) | LedgerError::Conflict(m) | LedgerError::Internal(m) => f.write_str(m),
+            LedgerError::NotFound(m)
+            | LedgerError::BadRequest(m)
+            | LedgerError::Unprocessable(m)
+            | LedgerError::Conflict(m)
+            | LedgerError::Internal(m) => f.write_str(m),
         }
     }
 }

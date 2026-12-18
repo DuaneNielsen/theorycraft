@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 pub enum LedgerError {
     NotFound(String),
     BadRequest(String),
+    Unprocessable(String),
     Conflict(String),
     Internal(String),
 }
@@ -17,6 +18,7 @@ impl LedgerError {
         match self {
             LedgerError::NotFound(_) => StatusCode::NOT_FOUND,
             LedgerError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            LedgerError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             LedgerError::Conflict(_) => StatusCode::CONFLICT,
             LedgerError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -26,6 +28,7 @@ impl LedgerError {
         match self {
             LedgerError::NotFound(m)
             | LedgerError::BadRequest(m)
+            | LedgerError::Unprocessable(m)
             | LedgerError::Conflict(m)
             | LedgerError::Internal(m) => m,
         }

@@ -231,6 +231,8 @@ pub fn lift_typed<T>(r: LedgerResult<T>) -> AppResult<Answer<T>> {
         Ok(v) => Ok(Answer::Result(v)),
         Err(LedgerError::BadRequest(m)) if m.starts_with("json error") => Err(AppError::invalid_input(m)),
         Err(LedgerError::BadRequest(m)) => Ok(Answer::Refusal(Refusal::new(m))),
+        Err(LedgerError::Unprocessable(m)) => Err(AppError::domain(emcp::ErrorCode::new("UNPROCESSABLE_ENTITY"), m)
+            .with_http_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY)),
         Err(LedgerError::NotFound(m)) => Err(AppError::not_found(m)),
         Err(LedgerError::Conflict(m)) => Err(AppError::conflict(m)),
         Err(e @ LedgerError::Internal(_)) => Err(AppError::internal(e)),
