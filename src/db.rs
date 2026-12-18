@@ -1150,6 +1150,14 @@ pub struct McpActivationOutcome {
     pub first_mcp_connected_at: String,
 }
 
+/// Outcome of attempting to permanently delete a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteQuestionOutcome {
+    Deleted,
+    NotFound,
+    HasRecords { run_count: i64, reanalysis_count: i64 },
+}
+
 pub struct LedgerDb {
     db: Db,
     backend: &'static str,
@@ -2541,26 +2549,121 @@ impl LedgerDb {
         Ok(missing)
     }
 
-    /// Sets the question owner's metric for one linked benchmark and, when given, the question's baseline.
+    /// Outcome of attempting to permanently delete a question.
+    /// Sets the question owner's metric for one linked benchmark, baseline, and/or lifecycle status.
     pub fn configure_question(
         &self,
         question_id: &str,
-        benchmark_id: &str,
-        scorer_id: &str,
+        benchmark_scorer: Option<(&str, &str)>,
         baseline: Option<(&str, &str)>,
+        status: Option<&str>,
     ) -> LedgerResult<()> {
         self.tx(|tx| {
-            tx.execute(
-                "UPDATE question_benchmarks SET scorer_id = ? WHERE question_id = ? AND benchmark_id = ?",
-                args![scorer_id, question_id, benchmark_id],
-            )?;
+            if let Some((benchmark_id, scorer_id)) = benchmark_scorer {
+                tx.execute(
+                    "UPDATE question_benchmarks SET scorer_id = ? WHERE question_id = ? AND benchmark_id = ?",
+                    args![scorer_id, question_id, benchmark_id],
+                )?;
+            }
             if let Some((arm, model)) = baseline {
                 tx.execute(
                     "UPDATE questions SET baseline_arm = ?, baseline_model = ? WHERE question_id = ?",
                     args![arm, model, question_id],
                 )?;
             }
+            if let Some(st) = status {
+                tx.execute(
+                    "UPDATE questions SET status = ? WHERE question_id = ?",
+                    args![st, question_id],
+                )?;
+            }
             Ok(())
+        })
+    }
+
+    /// Updates a question's `title`, `question` statement, and/or `status`. Returns the updated
+    /// `QuestionRecord`, or `None` if `question_id` does not exist.
+    pub fn update_question(
+        &self,
+        question_id: &str,
+        title: Option<&str>,
+        question: Option<&str>,
+        status: Option<&str>,
+    ) -> LedgerResult<Option<crate::models::QuestionRecord>> {
+        self.tx(|tx| {
+            let Some(mut rec) = opt(
+                tx,
+                "SELECT question_id, title, question, status, created_at FROM questions WHERE question_id = ?",
+                args![question_id],
+                question_row,
+            )? else {
+                return Ok(None);
+            };
+            if let Some(t) = title {
+                rec.title = t.to_string();
+            }
+            if let Some(q) = question {
+                rec.question = q.to_string();
+            }
+            if let Some(s) = status {
+                rec.status = s.to_string();
+            }
+            tx.execute(
+                "UPDATE questions SET title = ?, question = ?, status = ? WHERE question_id = ?",
+                args![&rec.title, &rec.question, &rec.status, question_id],
+            )?;
+            Ok(Some(rec))
+        })
+    }
+
+    /// Permanently deletes a question and its empty plan/links/papers/repo metadata in one transaction,
+    /// ONLY when it has 0 runs (matching `tags.question`) and 0 reanalyses.
+    pub fn delete_question_if_empty(&self, question_id: &str) -> LedgerResult<DeleteQuestionOutcome> {
+        let q_norm = question_id.trim().to_ascii_uppercase();
+        self.tx(|tx| {
+            let exists = tx
+                .query_optional("SELECT 1 FROM questions WHERE question_id = ?", args![question_id])?
+                .is_some();
+            if !exists {
+                return Ok(DeleteQuestionOutcome::NotFound);
+            }
+            let tag_rows = tx.query("SELECT tags_json FROM runs", &[])?;
+            let mut run_count: i64 = 0;
+            for r in &tag_rows {
+                let raw: String = r.get("tags_json")?;
+                if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(&raw)
+                    && map
+                        .get("question")
+                        .and_then(Json::as_str)
+                        .is_some_and(|q| q.trim().eq_ignore_ascii_case(&q_norm))
+                {
+                    run_count += 1;
+                }
+            }
+            let reanalysis_count: i64 = opt(
+                tx,
+                "SELECT COUNT(*) FROM question_reanalyses WHERE question_id = ?",
+                args![question_id],
+                |r| r.get(0),
+            )?
+            .unwrap_or(0);
+            if run_count > 0 || reanalysis_count > 0 {
+                return Ok(DeleteQuestionOutcome::HasRecords {
+                    run_count,
+                    reanalysis_count,
+                });
+            }
+            tx.execute("DELETE FROM plan_decisions WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM plan_edges WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM plan_nodes WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM experiment_plans WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM question_papers WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM question_repos WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM question_benchmarks WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
+            tx.execute("UPDATE theories SET owner_question_id = NULL WHERE owner_question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM questions WHERE question_id = ?", args![question_id])?;
+            Ok(DeleteQuestionOutcome::Deleted)
         })
     }
 
@@ -3157,6 +3260,7 @@ impl LedgerDb {
         offset: u64,
         desc: bool,
     ) -> LedgerResult<(Vec<(RunRecord, Option<f64>)>, u64)> {
+        let question = f.resolved_question().map_err(LedgerError::BadRequest)?;
         let filters: Vec<Value> = [&f.benchmark_id, &f.benchmark_rev, &f.model, &f.arm, &f.theory_id, &f.status, &f.wave]
             .into_iter()
             .flat_map(|v| [Value::from(v.as_deref()), Value::from(v.as_deref())])
@@ -3166,8 +3270,7 @@ impl LedgerDb {
         } else {
             "runs.created_at ASC, runs.run_id ASC"
         };
-        let (rows, total) = self.db.query_page(
-            "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+        const BASE_SQL: &str = "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
                     failure_reason, failure_category, tokens, agent_time_s,
                     paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
              runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision,
@@ -3181,7 +3284,67 @@ impl LedgerDb {
                AND (CAST(? AS TEXT) IS NULL OR runs.arm = ?)
                AND (CAST(? AS TEXT) IS NULL OR runs.theory_id = ?)
                AND (CAST(? AS TEXT) IS NULL OR runs.status = ?)
-               AND (CAST(? AS TEXT) IS NULL OR runs.wave = ?)",
+               AND (CAST(? AS TEXT) IS NULL OR runs.wave = ?)";
+        if let Some(q_norm) = question {
+            // Portable strict filter by tags.question (SQLite + PostgreSQL without dialect JSON ops).
+            let sql = if desc {
+                "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                        failure_reason, failure_category, tokens, agent_time_s,
+                        paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
+                 runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision,
+                 (SELECT rs.value FROM run_scores rs JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
+                   WHERE rs.run_id = runs.run_id AND rs.scorer_id = b.official_scorer
+                   ORDER BY rs.computed_at DESC LIMIT 1) AS score
+                 FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
+                 WHERE (CAST(? AS TEXT) IS NULL OR runs.benchmark_id = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.benchmark_rev = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.model = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.arm = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.theory_id = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.status = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.wave = ?)
+                 ORDER BY runs.created_at DESC, runs.run_id DESC"
+            } else {
+                "SELECT run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status,
+                        failure_reason, failure_category, tokens, agent_time_s,
+                        paired_control_run_id, tags_json, created_at, completed_at, evidence_path, cause, analysis_ref, timed_out,
+                 runs.submitted_by, users.display_name AS submitted_by_name, runs.scorer_revision,
+                 (SELECT rs.value FROM run_scores rs JOIN benchmarks b ON b.benchmark_id = runs.benchmark_id
+                   WHERE rs.run_id = runs.run_id AND rs.scorer_id = b.official_scorer
+                   ORDER BY rs.computed_at DESC LIMIT 1) AS score
+                 FROM runs LEFT JOIN users ON users.user_id = runs.submitted_by
+                 WHERE (CAST(? AS TEXT) IS NULL OR runs.benchmark_id = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.benchmark_rev = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.model = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.arm = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.theory_id = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.status = ?)
+                   AND (CAST(? AS TEXT) IS NULL OR runs.wave = ?)
+                 ORDER BY runs.created_at ASC, runs.run_id ASC"
+            };
+            let rows = self.db.query(sql, &filters)?;
+            let matched: Vec<(RunRecord, Option<f64>)> = rows
+                .iter()
+                .map(|r| Ok((map_run_row(r)?, r.get::<Option<f64>>("score")?)))
+                .collect::<DbResult<Vec<_>>>()?
+                .into_iter()
+                .filter(|(run, _)| {
+                    run.tags
+                        .get("question")
+                        .and_then(Json::as_str)
+                        .is_some_and(|q| q.trim().eq_ignore_ascii_case(&q_norm))
+                })
+                .collect();
+            let total = matched.len() as u64;
+            let page = matched
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .collect();
+            return Ok((page, total));
+        }
+        let (rows, total) = self.db.query_page(
+            BASE_SQL,
             order,
             &filters,
             limit,

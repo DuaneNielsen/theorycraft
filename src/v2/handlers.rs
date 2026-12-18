@@ -88,8 +88,12 @@ pub struct ListTheoriesIn {
     pub owner: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
-pub struct StatusIn {
+pub struct ListQuestionsIn {
+    /// Filter by lifecycle status (`open`, `answered`, `closed`, `archived`).
     pub status: Option<String>,
+    /// Include `archived` questions when `status` is omitted (default: false).
+    #[serde(default)]
+    pub include_archived: Option<bool>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct RerunIn {
@@ -537,10 +541,23 @@ impl Handler for ListRuns {
     type Input = ListRunsReq;
     type Output = super::refusal::Answer<emcp::paging::PagedList<crate::service::RunList>>;
     const NAME: &'static str = "list_runs";
-    const DESCRIPTION: &'static str = "List runs one page at a time. Start filtered (benchmark_id, theory_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}.";
+    const DESCRIPTION: &'static str = "List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}.";
     const SESSION: SessionUse = SessionUse::None;
 
     async fn call(&self, _ctx: &RequestContext, input: ListRunsReq) -> AppResult<Self::Output> {
+        if !input.unknown_params.is_empty() {
+            let keys: Vec<&str> = input.unknown_params.keys().map(String::as_str).collect();
+            return Err(AppError::domain(
+                emcp::ErrorCode::new("INVALID_QUERY_PARAM"),
+                format!("list_runs: unknown query parameter(s): {}", keys.join(", ")),
+            )
+            .with_details(json!({"unknown_params": keys}))
+            .with_http_status(StatusCode::BAD_REQUEST));
+        }
+        input.resolved_question().map_err(|m| {
+            AppError::domain(emcp::ErrorCode::new("INVALID_QUERY_PARAM"), m)
+                .with_http_status(StatusCode::BAD_REQUEST)
+        })?;
         let svc = self.0.svc()?;
         let result = tokio::task::spawn_blocking(move || svc.runs_page(&input))
             .await.map_err(AppError::internal)?;
@@ -613,8 +630,135 @@ async_handler!(TopTheories, "top_theories", "Return top N theories improving per
     |s, i| s.top_theories_filtered(i.model.as_deref(), i.limit, i.only_significant, i.question_id.as_deref(), i.benchmark_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(QuestionLeaderboard, "question_leaderboard", "A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model).", OK, QuestionLeaderboardIn,
     |s, i| s.question_leaderboard(&i.question_id, &i.benchmark_id, i.certified_only == Some(true)));
-sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories.", OK, StatusIn,
-    |s, i| s.list_questions(i.status.as_deref()));
+sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories. Hides archived questions by default unless include_archived=true or status=archived is passed.", OK, ListQuestionsIn,
+    |s, i| s.list_questions_filtered(i.status.as_deref(), i.include_archived == Some(true)));
+sync_handler!(GetQuestion, "get_question", "Read one research question by ID (including archived questions), with its linked benchmarks, theories, baseline, and per-benchmark scoring config. Answers 404 if unknown.", OK, QuestionIdIn,
+    |s, i| s.get_question(&i.question_id));
+
+/// Enforces question existence (404) and ownership (403) for single-question lifecycle mutations (`PATCH`/`DELETE`).
+fn ensure_question_owner_403(
+    svc: &LedgerService,
+    question_id: &str,
+    caller: Option<&str>,
+    what: &str,
+) -> AppResult<()> {
+    let Some(owner) = svc.db.question_owner(question_id).map_err(AppError::internal)? else {
+        return Err(AppError::not_found(format!("unknown question: {question_id}")));
+    };
+    if let Some(who) = caller
+        && owner.as_deref() != Some(who)
+    {
+        return Err(AppError::domain(
+            emcp::ErrorCode::new("NOT_OWNER"),
+            format!(
+                "{question_id} is owned by {}; only the owner {what}",
+                owner.as_deref().unwrap_or("nobody")
+            ),
+        )
+        .with_details(json!({"question_id": question_id, "owner": owner, "caller": who}))
+        .with_http_status(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
+pub struct UpdateQuestion(pub Shared);
+impl Handler for UpdateQuestion {
+    type Input = QuestionOf<UpdateQuestionReq>;
+    type Output = Value;
+    const NAME: &'static str = "update_question";
+    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): update a question's title, question statement, and/or lifecycle status (open, answered, closed, archived). Answers 404 if unknown.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: QuestionOf<UpdateQuestionReq>) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let caller = caller_of(ctx);
+        remember_caller(&svc, signed_in_name(ctx));
+        let qid = input.question_id.clone();
+        let req = input.req;
+        tokio::task::spawn_blocking(move || {
+            ensure_question_owner_403(&svc, &qid, caller.as_deref(), "may update it")?;
+            if req.title.is_none() && req.question.is_none() && req.status.is_none() {
+                return Err(AppError::domain(
+                    emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"),
+                    "provide at least one of title, question, or status",
+                )
+                .with_http_status(StatusCode::BAD_REQUEST));
+            }
+            let title = match req.title.as_deref() {
+                Some(t) => {
+                    let trimmed = t.trim();
+                    if trimmed.is_empty() {
+                        return Err(AppError::domain(
+                            emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"),
+                            "title must not be empty",
+                        )
+                        .with_http_status(StatusCode::BAD_REQUEST));
+                    }
+                    Some(trimmed.to_string())
+                }
+                None => None,
+            };
+            let status = match req.status.as_deref() {
+                Some(s) => Some(validate_question_status(s).map_err(|m| {
+                    AppError::domain(emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"), m)
+                        .with_http_status(StatusCode::BAD_REQUEST)
+                })?),
+                None => None,
+            };
+            lift(svc.update_question_fields(&qid, title.as_deref(), req.question.as_deref(), status))
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+}
+
+pub struct DeleteQuestion(pub Shared);
+impl Handler for DeleteQuestion {
+    type Input = QuestionIdIn;
+    type Output = Value;
+    const NAME: &'static str = "delete_question";
+    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its empty plan/links ONLY when it has 0 runs and 0 reanalyses. Refuses with 409 CONFLICT when runs or reanalyses exist (PATCH status to 'archived' instead to preserve records). Answers 404 if unknown.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: QuestionIdIn) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let caller = caller_of(ctx);
+        remember_caller(&svc, signed_in_name(ctx));
+        let qid = input.question_id;
+        tokio::task::spawn_blocking(move || {
+            ensure_question_owner_403(&svc, &qid, caller.as_deref(), "may delete it")?;
+            match svc.db.delete_question_if_empty(&qid).map_err(AppError::internal)? {
+                crate::db::DeleteQuestionOutcome::NotFound => {
+                    Err(AppError::not_found(format!("unknown question: {qid}")))
+                }
+                crate::db::DeleteQuestionOutcome::HasRecords {
+                    run_count,
+                    reanalysis_count,
+                } => Err(AppError::conflict(format!(
+                    "cannot delete {qid}: it has {run_count} run(s) and {reanalysis_count} reanalysis record(s); PATCH /api/v1/questions/{qid} with {{\"status\": \"archived\"}} instead so existing records are preserved"
+                ))
+                .with_details(json!({
+                    "question_id": qid,
+                    "run_count": run_count,
+                    "reanalysis_count": reanalysis_count,
+                    "hint": format!("PATCH /api/v1/questions/{qid} with {{\"status\": \"archived\"}}"),
+                }))),
+                crate::db::DeleteQuestionOutcome::Deleted => {
+                    svc.emit("ledger.updated", "", json!({ "entity": "question", "id": qid, "deleted": true }));
+                    Ok(json!({
+                        "ok": true,
+                        "deleted": true,
+                        "question_id": qid,
+                    }))
+                }
+            }
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+}
 async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
     |s, i| s.question_answer(i.question_id.as_deref()));
 async_handler!(QuestionPooledLift, "question_pooled_lift", "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift.", OK, QuestionPooledLiftIn,
@@ -633,7 +777,7 @@ sync_handler!(write CreateQuestion, "create_question", "Create a research questi
     |s, c, i| s.create_question_as(i, c));
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
     |s, c, i| s.set_question_links_as(&i.question_id, i.req, c));
-sync_handler!(write ConfigureQuestion, "configure_question", "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked) and optionally the baseline {arm, model}.", OK, QuestionOf<ConfigureQuestionReq>,
+sync_handler!(write ConfigureQuestion, "configure_question", "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked), and optionally set the baseline {arm, model} and/or lifecycle status (open, answered, closed, archived).", OK, QuestionOf<ConfigureQuestionReq>,
     |s, c, i| s.configure_question(&i.question_id, i.req, c));
 sync_handler!(ListTheories, "list_theories", "List all theories with coverage and log counts.", OK, ListTheoriesIn,
     |s, i| s.list_theories_by_owner(i.status.as_deref(), i.owner.as_deref()));
@@ -1433,6 +1577,9 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
         .both(SearchQuestions(s()), Method::GET, "/api/v1/questions/search")
         .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
+        .both(GetQuestion(s()), Method::GET, "/api/v1/questions/{question_id}")
+        .both(UpdateQuestion(s()), Method::PATCH, "/api/v1/questions/{question_id}")
+        .both(DeleteQuestion(s()), Method::DELETE, "/api/v1/questions/{question_id}")
         .both(QuestionPooledLift(s()), Method::GET, "/api/v1/questions/{question_id}/pooled-lift")
         .both(GetQuestionRepo(s()), Method::GET, "/api/v1/questions/{question_id}/repo")
         .both(SearchQuestionPapers(s()), Method::GET, "/api/v1/questions/{question_id}/papers/search")

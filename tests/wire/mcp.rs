@@ -99,6 +99,12 @@ async fn tools_list_names_and_schemas() {
         "list_reanalyses",
         "record_reanalysis",
     ]);
+    // single-question resource read & lifecycle (GET/PATCH/DELETE /api/v1/questions/{question_id})
+    want.extend([
+        "get_question",
+        "update_question",
+        "delete_question",
+    ]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {
