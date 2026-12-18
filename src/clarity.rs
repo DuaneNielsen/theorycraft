@@ -53,13 +53,23 @@ pub const CHECK_SELF_CONTAINED: &str = "self_contained";
 pub const CHECK_FREE_OF_INTERNAL_JARGON: &str = "free_of_internal_jargon";
 
 pub const INSTRUCTIONS_SELF_CONTAINED: &str = "\
+This is a research theory evaluating AI/LLM models, prompts, or agent workflows. \
 Can an engineer who has never seen the author's private experiment notes understand what \
-this method actually does just from reading the title and method?";
+this method actually does just from reading the title and method (and any provided context)? \
+AI model names, provider names, and benchmark or dataset names (e.g., Claude, Sonnet, Opus, \
+Haiku, Fable, Neon, Astra, Gemini, GPT, o1/o3, Llama, Qwen, DeepSeek, Mistral) are ordinary \
+external names — do NOT penalize model names, provider names, or benchmark names as \
+unexplained references.";
 
 pub const INSTRUCTIONS_FREE_OF_INTERNAL_JARGON: &str = "\
-Is the title and method free of undefined internal shorthand, opaque lab codes, or \
-unexplained references (such as undefined Phase 3a/3b, v2/v5, wave labels, or bare \
-'Ablation of TH-###' without explaining what the method does)?";
+This is a research theory evaluating AI/LLM models, prompts, or agent workflows. \
+Is the title and method free of unexplained internal lab shorthand, opaque phase/version \
+codes, or bare references (such as undefined Phase 3a/Phase 3b, v2/v5, wave labels, or \
+bare 'Ablation of TH-###' without explaining what the method does)? \
+AI model names, provider names, and benchmark or dataset names (e.g., Claude, Sonnet, Opus, \
+Haiku, Fable, Neon, Astra, Gemini, GPT, o1/o3, Llama, Qwen, DeepSeek, Mistral) are ordinary \
+external names — do NOT penalize model names, provider names, or benchmark names as \
+internal jargon or unexplained references.";
 
 pub const DEFAULT_REWRITE_GUIDANCE: &str = "\
 Rewrite the title and method in plain, self-contained English so a reader who has never \
@@ -75,6 +85,8 @@ pub struct ClarityInput {
     pub title: String,
     #[serde(default)]
     pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl ClarityInput {
@@ -82,7 +94,15 @@ impl ClarityInput {
         Self {
             title: title.into(),
             method: method.into(),
+            context: None,
         }
+    }
+
+    pub fn with_context(mut self, context: impl Into<String>) -> Self {
+        let context = context.into();
+        let trimmed = context.trim();
+        self.context = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -325,12 +345,20 @@ pub fn normalize_endpoint(base_url: &str) -> String {
 
 /// Builds the TypeSafe System One (Jev) request body for a theory submission.
 pub fn build_jev_request(model: &str, input: &ClarityInput) -> Value {
+    let mut state = serde_json::Map::new();
+    state.insert("title".to_string(), json!(input.title.trim()));
+    state.insert("method".to_string(), json!(input.method.trim()));
+    if let Some(ctx) = input
+        .context
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        state.insert("context".to_string(), json!(ctx));
+    }
     json!({
         "model": model,
-        "state": {
-            "title": input.title.trim(),
-            "method": input.method.trim(),
-        },
+        "state": Value::Object(state),
         "questions": {
             CHECK_SELF_CONTAINED: {
                 "type": "noul",
@@ -912,6 +940,62 @@ mod tests {
         // After 1 hour expires from t0, User A's oldest entry drops off and a new call succeeds.
         let t2 = t0 + Duration::from_secs(3601);
         assert!(limiter.check_and_record_at("alice", t2).is_ok());
+    }
+
+    #[test]
+    fn build_jev_request_allows_ai_model_names_and_optional_context() {
+        let bare = ClarityInput::new(
+            "Stock Fable baseline",
+            "Evaluate stock Fable with default system prompt and no tool changes.",
+        );
+        let req_bare = build_jev_request("jev-latest", &bare);
+        assert_eq!(req_bare["state"]["title"], "Stock Fable baseline");
+        assert!(
+            req_bare["state"].get("context").is_none(),
+            "context must be omitted when None"
+        );
+
+        let blank_ctx = bare.clone().with_context("   ");
+        assert!(blank_ctx.context.is_none());
+        assert!(build_jev_request("jev-latest", &blank_ctx)["state"]
+            .get("context")
+            .is_none());
+
+        let with_ctx = bare.with_context("  Research question (Q4): Compare coding models  ");
+        let req_ctx = build_jev_request("jev-latest", &with_ctx);
+        assert_eq!(
+            req_ctx["state"]["context"],
+            "Research question (Q4): Compare coding models"
+        );
+
+        // Both check instructions must explain the AI/LLM research domain and explicitly
+        // allow external model names (including Fable, Neon, Astra, Sonnet, Claude).
+        for check in [CHECK_SELF_CONTAINED, CHECK_FREE_OF_INTERNAL_JARGON] {
+            let instr = req_ctx["questions"][check]["instructions"]
+                .as_str()
+                .expect("instructions string");
+            assert!(
+                instr.contains("AI/LLM"),
+                "{check} instructions should state AI/LLM research domain"
+            );
+            for name in ["Fable", "Neon", "Astra", "Sonnet", "Claude"] {
+                assert!(
+                    instr.contains(name),
+                    "{check} instructions should allow model name {name}"
+                );
+            }
+            assert!(
+                instr.contains("do NOT penalize"),
+                "{check} instructions should instruct not to penalize model/benchmark names"
+            );
+        }
+
+        // Backwards-compatible JSON deserialization when `context` is omitted.
+        let parsed: ClarityInput =
+            serde_json::from_value(json!({"title": "T", "method": "M"})).unwrap();
+        assert_eq!(parsed.context, None);
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert!(serialized.get("context").is_none());
     }
 
     #[test]
