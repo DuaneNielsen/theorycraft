@@ -868,15 +868,50 @@ macro_rules! plan_owned_handler {
     };
 }
 
+macro_rules! plan_owned_async_handler {
+    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident| $body:expr) => {
+        pub struct $name(pub Shared);
+        impl Handler for $name {
+            type Input = $input;
+            type Output = Value;
+            const NAME: &'static str = $tool;
+            const DESCRIPTION: &'static str = $desc;
+            const SESSION: SessionUse = SessionUse::None;
+            const REST_SUCCESS_STATUS: StatusCode = StatusCode::$status;
+            const REQUIRES_AUTH: bool = true;
+            fn rest_status(&self, out: &Value) -> StatusCode {
+                if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::$status }
+            }
+            async fn call(&self, ctx: &RequestContext, $i: $input) -> AppResult<Value> {
+                let $s = self.0.svc()?;
+                let p = ctx.principal();
+                let caller = p.authenticated.then(|| p.subject.clone());
+                let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+                let named = signed_in_name(ctx);
+                remember_caller(&$s, named);
+                if let Some(minter) = &token_minter {
+                    let qid = crate::db::normalize_id_case($i.question_id.trim(), "Q");
+                    let owner = $s.db.question_owner(&qid).map_err(AppError::internal)?.flatten();
+                    if owner.as_deref() != Some(minter.as_str()) {
+                        return Err(runner_plan_refusal($tool, minter, &qid));
+                    }
+                }
+                let $c = caller.as_deref();
+                lift($body.await)
+            }
+        }
+    };
+}
+
 sync_handler!(ReadExperimentPlan, "read_experiment_plan", "Read a question's experiment plan DAG reconciled live against runs and validity gates. Optional wave filter.", OK, ReadPlanIn,
     |s, i| s.read_experiment_plan(&i.question_id, i.wave.as_deref()));
-sync_handler!(NextExperimentSteps, "next_experiment_steps", "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, and open blocking decisions.", OK, QuestionIdIn,
+sync_handler!(NextExperimentSteps, "next_experiment_steps", "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, open blocking decisions, untested theories, missing links, and warnings.", OK, QuestionIdIn,
     |s, i| s.next_experiment_steps(&i.question_id));
 plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::CreatePlanReq>,
     |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
 plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
     |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
-plan_owned_handler!(CompleteExperimentStep, "complete_experiment_step", "Mark an experiment plan step done with an outcome_note. Checks live run targets and smoke/canary/calibration/verdict guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
+plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive), and optional verified evidence (run_ids, code_ref, gate_ids, theory_log_ids). Checks live run targets and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
     |s, c, i| s.complete_experiment_step(&i.question_id, &i.node_id, i.req, c));
 plan_owned_handler!(AmendExperimentPlan, "amend_experiment_plan", "Amend an active experiment plan: append a new wave sub-playbook or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions.", OK, QuestionOf<crate::planner::AmendPlanReq>,
     |s, c, i| s.amend_experiment_plan(&i.question_id, i.req, c));

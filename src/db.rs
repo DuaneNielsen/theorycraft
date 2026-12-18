@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 18] = [
+pub static MIGRATIONS: [Migration; 19] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -69,7 +69,16 @@ pub static MIGRATIONS: [Migration; 18] = [
     Migration::new(16, "web_auth_tables", web_auth_tables),
     Migration::new(17, "onboarding_funnel_columns", onboarding_funnel_columns),
     Migration::new(18, "question_reanalyses", question_reanalyses_table),
+    Migration::new(19, "planner_node_evidence_and_outcome", planner_node_evidence_and_outcome),
 ];
+
+/// Migration 19: structured `outcome` and verified `evidence_json` columns on `plan_nodes`.
+/// Portable SQLite + PostgreSQL DDL.
+fn planner_node_evidence_and_outcome(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("plan_nodes", "outcome", "TEXT")?;
+    tx.add_column_if_missing("plan_nodes", "evidence_json", "TEXT")?;
+    Ok(())
+}
 
 /// Migration 18: retrospective re-analyses of existing runs (`question_reanalyses`).
 /// Portable SQLite + PostgreSQL DDL. Strictly isolated from `runs`, `run_scores`, and pooled lift.
@@ -3718,7 +3727,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
