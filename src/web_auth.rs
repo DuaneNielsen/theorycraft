@@ -39,6 +39,10 @@ pub const DEFAULT_WEB_ISSUER: &str = "https://auth.theorycraft.gigamind.io/realm
 /// Default Keycloak `kc_idp_hint` alias when `THEORYCRAFT_WEB_IDP_HINT` is unset.
 pub const DEFAULT_WEB_IDP_HINT: &str = "workos";
 
+/// Default OIDC claim used to resolve `user_id` when `THEORYCRAFT_WEB_SUBJECT_CLAIM` and
+/// `auth.gateway.subject_claim` are unset.
+pub const DEFAULT_WEB_SUBJECT_CLAIM: &str = "workos_id";
+
 /// Lifetime of a single-use PKCE `web_auth_states` row (10 minutes).
 pub const STATE_TTL_SECS: i64 = 600;
 
@@ -135,6 +139,9 @@ impl WebAuthConfig {
         if let Some(po) = public_origin.and_then(origin_of) {
             origins.insert(po);
         }
+        let subject_claim = env_nonempty("THEORYCRAFT_WEB_SUBJECT_CLAIM")
+            .or_else(|| subject_claim.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+            .or_else(|| Some(DEFAULT_WEB_SUBJECT_CLAIM.to_string()));
         let identity_issuer = identity_issuer
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -149,7 +156,7 @@ impl WebAuthConfig {
             token_endpoint,
             userinfo_endpoint,
             cookie_secure,
-            subject_claim: subject_claim.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            subject_claim,
             identity_issuer,
             allowed_origins: origins.into_iter().collect(),
             idp_hint,
@@ -595,11 +602,39 @@ fn claim_nonempty(claims: &Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+fn is_empty_claim(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn merge_missing_claims(dst: &mut Value, src: &Value) {
+    let (Some(dst_obj), Some(src_obj)) = (dst.as_object_mut(), src.as_object()) else {
+        return;
+    };
+    for (k, v) in src_obj {
+        if is_empty_claim(v) {
+            continue;
+        }
+        let should_insert = match dst_obj.get(k) {
+            None => true,
+            Some(existing) => is_empty_claim(existing),
+        };
+        if should_insert {
+            dst_obj.insert(k.clone(), v.clone());
+        }
+    }
+}
+
 fn extract_identity(claims: &Value, subject_claim: Option<&str>) -> Option<ExtractedIdentity> {
     let oidc_sub = claim_nonempty(claims, "sub");
     let user_id = subject_claim
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .and_then(|k| claim_nonempty(claims, k))
-        .or_else(|| claim_nonempty(claims, "workos_id"))
+        .or_else(|| claim_nonempty(claims, DEFAULT_WEB_SUBJECT_CLAIM))
         .or_else(|| oidc_sub.clone())?;
     let email = claim_nonempty(claims, "email");
     let email_verified = claims.get("email_verified").and_then(Value::as_bool);
@@ -831,22 +866,27 @@ async fn auth_callback(
         }
     };
 
-    let mut claims = tokens
-        .id_token
-        .as_deref()
-        .and_then(decode_jwt_payload)
-        .or_else(|| decode_jwt_payload(&tokens.access_token))
-        .unwrap_or_else(|| json!({}));
+    let mut claims = json!({});
+    if let Some(id_claims) = tokens.id_token.as_deref().and_then(decode_jwt_payload) {
+        merge_missing_claims(&mut claims, &id_claims);
+    }
+    if let Some(at_claims) = decode_jwt_payload(&tokens.access_token) {
+        merge_missing_claims(&mut claims, &at_claims);
+    }
 
+    let subject_claim_key = cfg
+        .subject_claim
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_WEB_SUBJECT_CLAIM);
     let needs_userinfo = claim_nonempty(&claims, "sub").is_none()
+        || claim_nonempty(&claims, subject_claim_key).is_none()
         || claim_nonempty(&claims, "email").is_none();
     if needs_userinfo
         && let Some(ui) = st.web_auth.fetch_userinfo(&tokens.access_token).await
-        && let (Some(dst), Some(src)) = (claims.as_object_mut(), ui.as_object())
     {
-        for (k, v) in src {
-            dst.entry(k.clone()).or_insert_with(|| v.clone());
-        }
+        merge_missing_claims(&mut claims, &ui);
     }
 
     let Some(ident) = extract_identity(&claims, cfg.subject_claim.as_deref()) else {
@@ -1195,13 +1235,82 @@ mod tests {
         let cfg_set = WebAuthConfig::from_env(None, None, None, None).unwrap();
         assert_eq!(cfg_set.idp_hint.as_deref(), Some("workos-prod"));
 
+        unsafe {
+            std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+        }
+        let cfg_sub_default = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_sub_default.subject_claim.as_deref(), Some(DEFAULT_WEB_SUBJECT_CLAIM));
+
+        let cfg_sub_gateway = WebAuthConfig::from_env(None, None, Some("gateway_uid".into()), None).unwrap();
+        assert_eq!(cfg_sub_gateway.subject_claim.as_deref(), Some("gateway_uid"));
+
+        unsafe {
+            std::env::set_var("THEORYCRAFT_WEB_SUBJECT_CLAIM", "  custom_sub  ");
+        }
+        let cfg_sub_env = WebAuthConfig::from_env(None, None, Some("gateway_uid".into()), None).unwrap();
+        assert_eq!(cfg_sub_env.subject_claim.as_deref(), Some("custom_sub"));
+
         for key in [
             "THEORYCRAFT_WEB_CLIENT_ID",
             "THEORYCRAFT_WEB_CLIENT_SECRET",
             "THEORYCRAFT_WEB_REDIRECT_URI",
             "THEORYCRAFT_WEB_IDP_HINT",
+            "THEORYCRAFT_WEB_SUBJECT_CLAIM",
         ] {
             unsafe { std::env::remove_var(key) };
         }
+    }
+
+    #[test]
+    fn merge_missing_claims_respects_precedence_and_skips_empty_values() {
+        let mut claims = json!({});
+        // ID token has sub + blank workos_id
+        merge_missing_claims(&mut claims, &json!({
+            "sub": "69b6ec7c-0000-0000-0000-000000000001",
+            "workos_id": "   ",
+            "email": "id@example.org",
+        }));
+        // Access token supplies workos_id and tries to overwrite sub/email
+        merge_missing_claims(&mut claims, &json!({
+            "sub": "different-sub",
+            "workos_id": "user_01MA3ZP27WSFBPSQFMD5BJAQ89",
+            "email": "at@example.org",
+        }));
+        // Userinfo supplies name and tries to overwrite workos_id
+        merge_missing_claims(&mut claims, &json!({
+            "workos_id": "user_from_userinfo",
+            "name": "Alice",
+        }));
+        assert_eq!(claims["sub"], "69b6ec7c-0000-0000-0000-000000000001");
+        assert_eq!(claims["workos_id"], "user_01MA3ZP27WSFBPSQFMD5BJAQ89");
+        assert_eq!(claims["email"], "id@example.org");
+        assert_eq!(claims["name"], "Alice");
+    }
+
+    #[test]
+    fn extract_identity_resolves_workos_id_and_falls_back_to_sub() {
+        let both = json!({
+            "sub": "69b6ec7c-1111-2222-3333-444444444444",
+            "workos_id": "user_01MA3ZP27WSFBPSQFMD5BJAQ89",
+            "email": "alice@example.org",
+        });
+        let id = extract_identity(&both, None).unwrap();
+        assert_eq!(id.user_id, "user_01MA3ZP27WSFBPSQFMD5BJAQ89");
+        assert_eq!(id.oidc_sub.as_deref(), Some("69b6ec7c-1111-2222-3333-444444444444"));
+
+        // Explicit sub override selects sub while preserving oidc_sub.
+        let id_sub = extract_identity(&both, Some("sub")).unwrap();
+        assert_eq!(id_sub.user_id, "69b6ec7c-1111-2222-3333-444444444444");
+        assert_eq!(id_sub.oidc_sub.as_deref(), Some("69b6ec7c-1111-2222-3333-444444444444"));
+
+        // Missing or blank workos_id falls back cleanly to sub.
+        let no_workos = json!({
+            "sub": "69b6ec7c-1111-2222-3333-444444444444",
+            "workos_id": "   ",
+            "email": "alice@example.org",
+        });
+        let id_fb = extract_identity(&no_workos, Some("workos_id")).unwrap();
+        assert_eq!(id_fb.user_id, "69b6ec7c-1111-2222-3333-444444444444");
+        assert_eq!(id_fb.oidc_sub.as_deref(), Some("69b6ec7c-1111-2222-3333-444444444444"));
     }
 }

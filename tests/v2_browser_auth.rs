@@ -18,6 +18,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use emcp_ledger::v2::Shared;
 use emcp_ledger::web_auth::pkce_s256_challenge;
 use emcp_testkit::{TestConfig, TestServer};
 use serde_json::{Value, json};
@@ -55,6 +56,8 @@ struct MockOidcState {
     expected_client_secret: String,
     expected_challenge: Arc<Mutex<Option<String>>>,
     id_claims: Value,
+    access_claims: Option<Value>,
+    userinfo_claims: Option<Value>,
 }
 
 struct MockOidc {
@@ -64,6 +67,16 @@ struct MockOidc {
 
 impl MockOidc {
     async fn start(client_id: &str, client_secret: &str, id_claims: Value) -> Self {
+        Self::start_with_tokens(client_id, client_secret, id_claims, None, None).await
+    }
+
+    async fn start_with_tokens(
+        client_id: &str,
+        client_secret: &str,
+        id_claims: Value,
+        access_claims: Option<Value>,
+        userinfo_claims: Option<Value>,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let state = MockOidcState {
@@ -71,6 +84,8 @@ impl MockOidc {
             expected_client_secret: client_secret.to_string(),
             expected_challenge: Arc::new(Mutex::new(None)),
             id_claims,
+            access_claims,
+            userinfo_claims,
         };
         let disc_url = url.clone();
         let routes = Router::new()
@@ -86,6 +101,15 @@ impl MockOidc {
                             "userinfo_endpoint": format!("{u}/userinfo"),
                             "jwks_uri": format!("{u}/jwks.json"),
                         }))
+                    }
+                }),
+            )
+            .route(
+                "/userinfo",
+                get(|State(st): State<MockOidcState>| async move {
+                    match st.userinfo_claims {
+                        Some(ui) => (StatusCode::OK, Json(ui)).into_response(),
+                        None => (StatusCode::NOT_FOUND, Json(json!({"error": "not_found"}))).into_response(),
                     }
                 }),
             )
@@ -117,10 +141,15 @@ impl MockOidc {
                                 }
                             }
                             let id_token = fake_jwt(&st.id_claims);
+                            let access_token = st
+                                .access_claims
+                                .as_ref()
+                                .map(fake_jwt)
+                                .unwrap_or_else(|| "mock-access-token".to_string());
                             (
                                 StatusCode::OK,
                                 Json(json!({
-                                    "access_token": "mock-access-token",
+                                    "access_token": access_token,
                                     "id_token": id_token,
                                     "refresh_token": "mock-refresh-token",
                                     "token_type": "Bearer",
@@ -506,4 +535,304 @@ async fn login_omits_kc_idp_hint_when_empty_or_none() {
         );
         s.stop().await;
     }
+}
+
+async fn bff_signin_with_hop(base: &str, oidc: &MockOidc, hop: Option<&str>) -> String {
+    let client = no_redirect_client();
+    let mut login_req = client.get(format!("{base}/auth/login?return_to=/"));
+    if let Some(h) = hop {
+        login_req = login_req.header("x-emcp-gateway-hop", h);
+    }
+    let login_resp = login_req.send().await.unwrap();
+    assert_eq!(login_resp.status(), 302);
+    let loc = login_resp.headers().get("location").unwrap().to_str().unwrap();
+    let params = parse_query_params(loc);
+    let state = params.get("state").unwrap().clone();
+    let challenge = params.get("code_challenge").unwrap().clone();
+    oidc.set_expected_challenge(challenge);
+
+    let mut cb_req = client.get(format!("{base}/auth/callback?code=good-code&state={state}"));
+    if let Some(h) = hop {
+        cb_req = cb_req.header("x-emcp-gateway-hop", h);
+    }
+    let cb_resp = cb_req.send().await.unwrap();
+    assert_eq!(cb_resp.status(), 302);
+    let set_cookie = cb_resp.headers().get("set-cookie").unwrap().to_str().unwrap();
+    extract_cookie_pair(set_cookie)
+}
+
+#[tokio::test]
+async fn workos_id_unifies_bff_and_gateway_identity_and_preserves_oidc_sub() {
+    backend::select_testkit_backend();
+    let kc_sub = "69b6ec7c-1111-2222-3333-444444444444";
+    let workos_id = "user_01MA3ZP27WSFBPSQFMD5BJAQ89";
+
+    let oidc = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": kc_sub,
+            "workos_id": workos_id,
+            "email": "duane@example.org",
+            "email_verified": true,
+            "name": "Duane"
+        }),
+    )
+    .await;
+
+    let forgejo = ForgejoMock::start(Some("token fj-admin-secret".into()), true).await;
+    forgejo.state.lock().unwrap().users.push(MockUser {
+        id: 42,
+        login: "duane".into(),
+        login_name: kc_sub.into(),
+        email: "duane@example.org".into(),
+        full_name: "Duane".into(),
+        source_id: 1,
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let hop = "0".repeat(64);
+    let hop = hop.as_str();
+    let hop_path = tmp.path().join("hop_token");
+    let rev_path = tmp.path().join("revocations.json");
+    std::fs::write(&hop_path, format!("{hop}\n")).unwrap();
+    std::fs::write(&rev_path, r#"{"subjects":[],"session_ids":[]}"#).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hop_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&rev_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+        std::env::set_var("THEORYCRAFT_FORGEJO_URL", &forgejo.url);
+        std::env::set_var("THEORYCRAFT_FORGEJO_ADMIN_TOKEN", "fj-admin-secret");
+        std::env::set_var("THEORYCRAFT_FORGEJO_OIDC_SOURCE_ID", "1");
+    }
+
+    let iss = Issuer::start().await;
+    let shared = Shared::default();
+    let yaml = format!(
+        concat!(
+            "server: {{mcp: {{session_mode: stateless}}}}\n",
+            "app: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n",
+            "auth:\n",
+            "  enabled: true\n",
+            "  mode: optional\n",
+            "  protect: [mcp, rest]\n",
+            "  issuer: {}\n",
+            "  audience: [{RESOURCE}]\n",
+            "  resource: {RESOURCE}\n",
+            "  gateway:\n",
+            "    enabled: true\n",
+            "    hop_token_file: \"{}\"\n",
+            "    subject_claim: workos_id\n",
+            "    identity_issuer: \"{}\"\n",
+            "    revocations_file: \"{}\"\n",
+        ),
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        iss.url,
+        hop_path.display(),
+        oidc.url,
+        rev_path.display(),
+        RESOURCE = RESOURCE,
+    );
+    let s = TestServer::start(
+        emcp_ledger::v2::build_app_with(shared.clone()),
+        TestConfig::default().yaml(&yaml),
+    )
+    .await;
+    let base = s.base_url.trim_end_matches('/');
+    let http = reqwest::Client::new();
+
+    // 1. Authenticate via MCP/gateway Bearer JWT with sub=kc_sub and workos_id=workos_id.
+    let jwt = iss.token_with(
+        kc_sub,
+        json!({"workos_id": workos_id, "email": "duane@example.org", "email_verified": true, "name": "Duane"}),
+    );
+    let gw_who: Value = http
+        .get(format!("{base}/api/v1/whoami"))
+        .header("x-emcp-gateway-hop", hop)
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(gw_who["authenticated"], true);
+    assert_eq!(gw_who["identity"], workos_id);
+
+    let create_q = http
+        .post(format!("{base}/api/v1/questions"))
+        .header("x-emcp-gateway-hop", hop)
+        .bearer_auth(&jwt)
+        .json(&json!({"question_id": "Q-WORKOS-UNIFIED", "title": "Gateway-created question"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_q.status(), 201);
+
+    // 2. Sign in via BFF /auth/callback with the same Keycloak user.
+    let cookie_hdr = bff_signin_with_hop(base, &oidc, Some(hop)).await;
+
+    // 3. GET /api/v1/whoami with BFF cookie returns the EXACT same user_id and ownership.
+    let bff_who: Value = http
+        .get(format!("{base}/api/v1/whoami"))
+        .header("x-emcp-gateway-hop", hop)
+        .header("cookie", &cookie_hdr)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bff_who["authenticated"], true);
+    assert_eq!(bff_who["identity"], workos_id);
+    assert_eq!(bff_who["identity"], gw_who["identity"]);
+    let owned_qs = bff_who["owns"]["questions"].as_array().expect("owns.questions array");
+    assert!(
+        owned_qs.iter().any(|v| v.as_str() == Some("Q-WORKOS-UNIFIED")),
+        "BFF session should own gateway-created question, got {bff_who}"
+    );
+
+    // 4. Verify users table has user_id=workos_id with oidc_sub=kc_sub, and NO duplicate row under kc_sub.
+    let svc = shared.svc().unwrap();
+    let unified = svc
+        .db
+        .user_identity(workos_id)
+        .unwrap()
+        .expect("users row under workos_id");
+    assert_eq!(unified.oidc_sub.as_deref(), Some(kc_sub));
+    assert!(
+        svc.db.user_identity(kc_sub).unwrap().is_none(),
+        "must not create a duplicate users row keyed by Keycloak sub"
+    );
+
+    // 5. Forgejo OIDC linking (source_id=1 && login_name == oidc_sub) continues working via oidc_sub.
+    let prs_resp = http
+        .get(format!("{base}/api/v1/profile/pull-requests"))
+        .header("x-emcp-gateway-hop", hop)
+        .header("cookie", &cookie_hdr)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prs_resp.status(), 200);
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn workos_id_resolved_from_access_token_or_userinfo_and_falls_back_to_sub() {
+    backend::select_testkit_backend();
+    let iss = Issuer::start().await;
+
+    // Case A: workos_id only in access_token JWT (not in id_token).
+    let workos_id = "user_01MA3ZP27WSFBPSQFMD5BJAQ89";
+    let oidc_at = MockOidc::start_with_tokens(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({"sub": "69b6ec7c-at", "email": "at@example.org", "email_verified": true}),
+        Some(json!({"sub": "69b6ec7c-at", "workos_id": workos_id})),
+        None,
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_at.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+    }
+    let shared_at = Shared::default();
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\n\
+         app: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n\
+         auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}}}\n",
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        iss.url,
+    );
+    let s_at = TestServer::start(
+        emcp_ledger::v2::build_app_with(shared_at.clone()),
+        TestConfig::default().yaml(&yaml),
+    )
+    .await;
+    let cookie_at = bff_signin_with_hop(s_at.base_url.trim_end_matches('/'), &oidc_at, None).await;
+    let (st, who_at) = s_at
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_at.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_at["identity"], workos_id);
+    let db_at = shared_at.svc().unwrap().db.user_identity(workos_id).unwrap().unwrap();
+    assert_eq!(db_at.oidc_sub.as_deref(), Some("69b6ec7c-at"));
+    s_at.stop().await;
+
+    // Case B: workos_id only in /userinfo (id_token has sub+email, access_token is opaque).
+    let oidc_ui = MockOidc::start_with_tokens(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({"sub": "69b6ec7c-ui", "email": "ui@example.org", "email_verified": true}),
+        None,
+        Some(json!({"sub": "69b6ec7c-ui", "workos_id": workos_id})),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_ui.url);
+    }
+    let shared_ui = Shared::default();
+    let s_ui = TestServer::start(
+        emcp_ledger::v2::build_app_with(shared_ui.clone()),
+        TestConfig::default().yaml(&yaml),
+    )
+    .await;
+    let cookie_ui = bff_signin_with_hop(s_ui.base_url.trim_end_matches('/'), &oidc_ui, None).await;
+    let (st, who_ui) = s_ui
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_ui.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_ui["identity"], workos_id);
+    let db_ui = shared_ui.svc().unwrap().db.user_identity(workos_id).unwrap().unwrap();
+    assert_eq!(db_ui.oidc_sub.as_deref(), Some("69b6ec7c-ui"));
+    s_ui.stop().await;
+
+    // Case C: workos_id absent everywhere -> falls back cleanly to Keycloak sub.
+    let fallback_sub = "69b6ec7c-fallback-only";
+    let oidc_fb = MockOidc::start_with_tokens(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({"sub": fallback_sub, "email": "fb@example.org", "email_verified": true}),
+        None,
+        Some(json!({"sub": fallback_sub, "email": "fb@example.org"})),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_fb.url);
+    }
+    let shared_fb = Shared::default();
+    let s_fb = TestServer::start(
+        emcp_ledger::v2::build_app_with(shared_fb.clone()),
+        TestConfig::default().yaml(&yaml),
+    )
+    .await;
+    let cookie_fb = bff_signin_with_hop(s_fb.base_url.trim_end_matches('/'), &oidc_fb, None).await;
+    let (st, who_fb) = s_fb
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_fb.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_fb["identity"], fallback_sub);
+    let db_fb = shared_fb.svc().unwrap().db.user_identity(fallback_sub).unwrap().unwrap();
+    assert_eq!(db_fb.oidc_sub.as_deref(), Some(fallback_sub));
+    s_fb.stop().await;
 }
