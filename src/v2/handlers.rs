@@ -1055,7 +1055,7 @@ plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a qu
     |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
 plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
     |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
-plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive), and optional verified evidence (run_ids, code_ref, gate_ids, theory_log_ids). Checks live run targets and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
+plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive/imported), and optional verified evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids). Checks live run targets, derived calibration band, and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
     |s, c, i| s.complete_experiment_step(&i.question_id, &i.node_id, i.req, c));
 plan_owned_handler!(AmendExperimentPlan, "amend_experiment_plan", "Amend an active experiment plan: append a new wave sub-playbook or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions.", OK, QuestionOf<crate::planner::AmendPlanReq>,
     |s, c, i| s.amend_experiment_plan(&i.question_id, i.req, c));
@@ -1604,7 +1604,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(ListTheories(s()), Method::GET, "/api/v1/theories")
         .rest(CreateTheory(s()), Method::POST, "/api/v1/theories")
         .both(SubmitTheory(s()), Method::POST, "/api/v1/theories/submit")
-        .both(SetTheoryBenchmarks(s()), Method::PUT, "/api/v1/theories/{theory_id}/benchmarks")
+        .rest(SetTheoryBenchmarks(s()), Method::PUT, "/api/v1/theories/{theory_id}/benchmarks")
         .both(CheckTheoryConfidence(s()), Method::GET, "/api/v1/theories/{theory_id}/confidence")
         .both(AttachTheoryLog(s()), Method::POST, "/api/v1/theories/{theory_id}/logs")
         .both(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")

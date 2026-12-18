@@ -29,6 +29,7 @@ pub const VALID_NODE_KINDS: &[&str] = &[
     "review",
     "smoke",
     "pilot_gate",
+    "gate",
     "scored_wave",
     "analysis",
     "verdict",
@@ -49,6 +50,173 @@ pub const VALID_NODE_STATUSES: &[&str] = &[
 
 fn is_run_bearing_kind(kind: &str) -> bool {
     matches!(kind, "calibration" | "scored_wave" | "smoke")
+}
+
+fn is_pre_batch_gate_kind(kind: &str) -> bool {
+    matches!(kind, "prereg" | "prep" | "smoke" | "pilot_gate" | "gate")
+}
+
+fn is_theories_step(node_id: &str, kind: &str) -> bool {
+    matches!(kind, "theory_gen" | "theories") || node_id.to_ascii_uppercase().ends_with("-THEORIES")
+}
+
+fn dep_is_satisfied(status: Option<&str>, outcome: Option<&str>) -> bool {
+    match status {
+        Some("skipped") => true,
+        Some("done") => !matches!(outcome, Some("failed") | Some("inconclusive")),
+        _ => false,
+    }
+}
+
+fn dep_block_reason(dep_id: &str, status: Option<&str>, outcome: Option<&str>) -> Option<String> {
+    if status == Some("failed") || outcome == Some("failed") {
+        Some(format!("upstream step {dep_id} closed with outcome \"failed\""))
+    } else if outcome == Some("inconclusive") {
+        Some(format!("upstream step {dep_id} closed with outcome \"inconclusive\""))
+    } else {
+        None
+    }
+}
+
+fn parse_control_band(spec: &Value) -> [f64; 2] {
+    if let Some(arr) = spec.get("control_band").and_then(Value::as_array) {
+        if arr.len() == 2 {
+            if let (Some(lo), Some(hi)) = (arr[0].as_f64(), arr[1].as_f64()) {
+                if lo.is_finite() && hi.is_finite() && lo <= hi {
+                    return [lo, hi];
+                }
+            }
+        }
+    }
+    [0.20, 0.75]
+}
+
+fn spec_arm_theories(spec: &Value) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(obj) = spec.get("arm_theories").and_then(Value::as_object) {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                let arm = k.trim();
+                let tid = s.trim();
+                if !arm.is_empty() && !tid.is_empty() {
+                    out.insert(arm.to_string(), tid.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn validate_arm_theories(
+    ledger_db: &LedgerDb,
+    qid: &str,
+    arm_theories: &BTreeMap<String, String>,
+) -> LedgerResult<()> {
+    if arm_theories.is_empty() {
+        return Ok(());
+    }
+    let q_theories: HashSet<String> = ledger_db.theories_of_question(qid)?.into_iter().collect();
+    for (arm, tid) in arm_theories {
+        let arm = arm.trim();
+        let tid = tid.trim();
+        if arm.is_empty() || tid.is_empty() {
+            return Err(LedgerError::BadRequest(
+                "arm_theories keys and values must be non-empty strings".into(),
+            ));
+        }
+        if !q_theories.contains(tid) {
+            return Err(LedgerError::BadRequest(format!(
+                "arm_theories maps arm '{arm}' to theory '{tid}', which is not registered on question {qid}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn upstream_ancestors(start: &str, deps_by_node: &HashMap<String, Vec<String>>) -> Vec<String> {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut out = Vec::new();
+    if let Some(direct) = deps_by_node.get(start) {
+        for d in direct {
+            if visited.insert(d.clone()) {
+                queue.push_back(d.clone());
+            }
+        }
+    }
+    while let Some(cur) = queue.pop_front() {
+        out.push(cur.clone());
+        if let Some(parents) = deps_by_node.get(&cur) {
+            for p in parents {
+                if visited.insert(p.clone()) {
+                    queue.push_back(p.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn run_score_for_band(ledger_db: &LedgerDb, run_id: &str) -> LedgerResult<Option<f64>> {
+    if let Some(score) = ledger_db.cached_official_score(run_id)? {
+        if score.is_finite() {
+            return Ok(Some(score));
+        }
+    }
+    let db = ledger_db.raw_db();
+    let rows = db.query(
+        "SELECT status, numeric_value, split FROM outcomes WHERE run_id = ?",
+        args![run_id.to_string()],
+    )?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let eval_rows: Vec<_> = rows
+        .iter()
+        .filter(|r| r.get::<String>("split").map(|s| s != "canary").unwrap_or(true))
+        .collect();
+    let use_rows: Vec<_> = if eval_rows.is_empty() { rows.iter().collect() } else { eval_rows };
+    let mut numeric_vals = Vec::new();
+    let mut pass_count = 0usize;
+    for r in &use_rows {
+        if let Ok(Some(v)) = r.get::<Option<f64>>("numeric_value") {
+            if v.is_finite() {
+                numeric_vals.push(v);
+            }
+        }
+        if r.get::<String>("status").map(|s| s.eq_ignore_ascii_case("pass")).unwrap_or(false) {
+            pass_count += 1;
+        }
+    }
+    if !numeric_vals.is_empty() {
+        let mean = numeric_vals.iter().sum::<f64>() / (numeric_vals.len() as f64);
+        Ok(Some(mean))
+    } else {
+        Ok(Some((pass_count as f64) / (use_rows.len() as f64)))
+    }
+}
+
+fn compute_control_band_eval(
+    ledger_db: &LedgerDb,
+    run_ids: &[String],
+    band: [f64; 2],
+) -> LedgerResult<(Option<f64>, Option<bool>)> {
+    let mut seen = HashSet::new();
+    let mut scores = Vec::new();
+    for rid in run_ids {
+        if !seen.insert(rid.as_str()) {
+            continue;
+        }
+        if let Some(s) = run_score_for_band(ledger_db, rid)? {
+            scores.push(s);
+        }
+    }
+    if scores.is_empty() {
+        return Ok((None, None));
+    }
+    let obs = crate::stats::median(&scores);
+    let ok = obs >= band[0] && obs <= band[1];
+    Ok((Some(obs), Some(ok)))
 }
 
 fn is_retrospective_calibration(kind: &str, spec: &Value) -> bool {
@@ -117,7 +285,7 @@ fn default_outcome() -> String {
     "passed".into()
 }
 
-pub const VALID_OUTCOMES: &[&str] = &["passed", "failed", "inconclusive"];
+pub const VALID_OUTCOMES: &[&str] = &["passed", "failed", "inconclusive", "imported"];
 
 fn validate_node_spec(spec: &Value) -> LedgerResult<()> {
     let Some(obj) = spec.as_object() else {
@@ -267,6 +435,9 @@ pub struct CreatePlanReq {
     /// Arms to schedule (e.g. `["CONTROL", "TH-001"]`). Defaults to `["CONTROL"]`.
     #[serde(default)]
     pub arms: Vec<String>,
+    /// Optional mapping from arm name to registered theory_id (e.g. `{"H1": "TH-167"}`).
+    #[serde(default)]
+    pub arm_theories: BTreeMap<String, String>,
     /// Target N per arm for the scored wave (default: 6).
     #[serde(default = "default_wave_n")]
     pub n: i64,
@@ -352,6 +523,14 @@ pub struct EvidenceCodeRef {
 pub struct StepEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_ref: Option<EvidenceCodeRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -368,10 +547,10 @@ pub struct StepEvidence {
 pub struct CompleteStepReq {
     /// Summary of what was done and evidence (commit SHA, PREREG/RESULTS paths, theory log IDs).
     pub outcome_note: String,
-    /// Structured step outcome: `"passed"` (default), `"failed"`, or `"inconclusive"`.
+    /// Structured step outcome: `"passed"` (default), `"failed"`, `"inconclusive"`, or `"imported"` (pre-batch gate steps only, with verified `source_run_ids`, `approval_ref`, and `reason`/`note`).
     #[serde(default = "default_outcome")]
     pub outcome: String,
-    /// Optional verified structured evidence (run_ids, code_ref, gate_ids, theory_log_ids, n, band_ok).
+    /// Optional verified structured evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids, n, band_ok).
     #[serde(default)]
     pub evidence: Option<StepEvidence>,
     /// Optional override when run targets or gates are intentionally incomplete (e.g. stop-rule triggered).
@@ -399,6 +578,10 @@ pub struct AmendPlanReq {
     pub model: Option<String>,
     #[serde(default)]
     pub arms: Vec<String>,
+    /// Optional mapping from arm name to registered theory_id (e.g. `{"H1": "TH-167"}`).
+    /// Applied to newly added waves and also updates matching arms on existing plan targets.
+    #[serde(default)]
+    pub arm_theories: BTreeMap<String, String>,
     #[serde(default = "default_wave_n")]
     pub n: i64,
     #[serde(default)]
@@ -497,6 +680,22 @@ pub struct NodeObserved {
     pub gates_failed: usize,
     pub gates_missing: usize,
     pub unsatisfied_deps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_band: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_control_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_ok: Option<bool>,
+    #[serde(default)]
+    pub ahead_of_gate_runs: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ahead_of_gate_run_ids: Vec<String>,
+    #[serde(default)]
+    pub imported_run_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_origin: Option<String>,
     pub missing_links: Vec<MissingLink>,
     pub latest_run_at: Option<String>,
 }
@@ -521,6 +720,10 @@ pub struct RunTargetView {
     pub observed_running: i64,
     pub observed_failed: i64,
     pub observed_invalid: i64,
+    #[serde(default)]
+    pub ahead_of_gate_runs: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ahead_of_gate_run_ids: Vec<String>,
     pub matched_run_ids: Vec<String>,
     pub matched_runs: Vec<MatchedRunSummary>,
     pub gates: GateProgress,
@@ -628,11 +831,24 @@ fn build_wave_nodes(
     benchmarks: &[String],
     model: Option<&str>,
     arms: &[String],
+    arm_theories: &BTreeMap<String, String>,
     n: i64,
     instrument: Option<&str>,
     task_subset: Option<&str>,
 ) -> (Vec<PlanNodeInput>, Vec<PlanEdgeInput>, Vec<RunTargetInput>) {
     let p = wave.to_ascii_uppercase();
+    let mut theories_spec = serde_json::Map::new();
+    let mut prereg_spec = serde_json::Map::new();
+    prereg_spec.insert("n".into(), json!(n));
+    prereg_spec.insert("arms".into(), json!(arms));
+    prereg_spec.insert("benchmarks".into(), json!(benchmarks));
+    let mut batch_spec = serde_json::Map::new();
+    batch_spec.insert("n".into(), json!(n));
+    if !arm_theories.is_empty() {
+        theories_spec.insert("arm_theories".into(), json!(arm_theories));
+        prereg_spec.insert("arm_theories".into(), json!(arm_theories));
+        batch_spec.insert("arm_theories".into(), json!(arm_theories));
+    }
     let nodes = vec![
         PlanNodeInput {
             node_id: format!("{p}-LIT"),
@@ -652,7 +868,7 @@ fn build_wave_nodes(
             kind: "theory_gen".into(),
             title: format!("{wave}: Register competing theories & scope"),
             instructions: Some("Submit competing theories via submit_theory(question_id=...) with falsifiable hypotheses, scope, and a compute-matched BoN-k baseline when spending >= 1.5x CONTROL.".into()),
-            spec: Some(json!({})),
+            spec: Some(Value::Object(theories_spec)),
             contributor: None,
             status: None,
             last_activity_at: None,
@@ -664,7 +880,7 @@ fn build_wave_nodes(
             kind: "prereg".into(),
             title: format!("{wave}: Pre-register arms, N, delta_min, gates & stop rules"),
             instructions: Some("Freeze PREREG.md before any scored run: arms, benchmarks, benchmark_rev, model, N from n_req, delta_min, inference engine, hard smoke/canary gates, and explicit stop rules.".into()),
-            spec: Some(json!({"n": n, "arms": arms, "benchmarks": benchmarks})),
+            spec: Some(Value::Object(prereg_spec)),
             contributor: None,
             status: None,
             last_activity_at: None,
@@ -712,7 +928,7 @@ fn build_wave_nodes(
             kind: "scored_wave".into(),
             title: format!("{wave}: Scored interleaved wave (N={n}/arm)"),
             instructions: Some("Run interleaved CONTROL and treatment arms to target N with code_ref, tags.question, tags.instrument, tags.task_subset, and tags.stage=scored.".into()),
-            spec: Some(json!({"n": n})),
+            spec: Some(Value::Object(batch_spec)),
             contributor: None,
             status: None,
             last_activity_at: None,
@@ -756,7 +972,13 @@ fn build_wave_nodes(
         let arm_list: Vec<String> = if arms.is_empty() { vec!["CONTROL".into()] } else { arms.to_vec() };
         for bench in benchmarks {
             for arm in &arm_list {
-                let tid = if arm.eq_ignore_ascii_case("CONTROL") { None } else { Some(arm.clone()) };
+                let tid = if arm.eq_ignore_ascii_case("CONTROL") {
+                    None
+                } else if let Some(mapped) = arm_theories.get(arm) {
+                    Some(mapped.clone())
+                } else {
+                    Some(arm.clone())
+                };
                 let slug = format!("{}-{}-{}", bench, arm, m).replace(['/', ' ', ':'], "_");
                 targets.push(RunTargetInput {
                     target_id: Some(format!("{p}-SMOKE-{slug}")),
@@ -894,7 +1116,7 @@ fn build_playbook_graph(
             }
         }
         if req.playbook == "standard-research-loop-v1" {
-            let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
+            let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
             if let Some(first) = wn.first() {
                 edges.push(PlanEdgeInput { from_node_id: calib_id, to_node_id: first.node_id.clone(), edge_kind: "blocks".into() });
             }
@@ -903,7 +1125,7 @@ fn build_playbook_graph(
             targets.extend(wt);
         }
     } else if req.playbook == "wave-only" {
-        let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
+        let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
         nodes.extend(wn);
         edges.extend(we);
         targets.extend(wt);
@@ -1034,6 +1256,7 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
     let _q = ledger_db
         .get_question(qid)?
         .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {qid}")))?;
+    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
     let linked_benches = ledger_db.list_question_benchmarks(qid)?;
     let (baseline, _) = ledger_db.question_config(qid)?;
     let baseline_model = baseline.map(|b| b.model);
@@ -1166,6 +1389,8 @@ struct TargetProgress {
     gates: GateProgress,
     matched_runs: Vec<MatchedRunSummary>,
     remediated_runs: i64,
+    ahead_of_gate_run_ids: Vec<String>,
+    imported_ok_run_ids: Vec<String>,
     missing_links: Vec<MissingLink>,
     latest_run_at: Option<String>,
     ready_to_complete: bool,
@@ -1178,6 +1403,9 @@ fn compute_target_progress(
     t: &RunTargetInput,
     wave: Option<&str>,
     spec: &Value,
+    gates_blocked: bool,
+    imported_source_run_ids: &HashSet<String>,
+    has_imported_smoke_gate: bool,
 ) -> LedgerResult<TargetProgress> {
     let rows = db.query(
         "SELECT run_id, status, timed_out, wave, benchmark_rev, tags_json, created_at, completed_at
@@ -1196,6 +1424,8 @@ fn compute_target_progress(
     let mut timed_out = 0i64;
     let mut invalidated = 0i64;
     let mut ok_run_ids = Vec::new();
+    let mut ahead_of_gate_run_ids = Vec::new();
+    let mut imported_ok_run_ids = Vec::new();
     let mut matched_runs: Vec<MatchedRunSummary> = Vec::new();
     let mut seen_run_ids: HashSet<String> = HashSet::new();
     let mut missing_links: Vec<MissingLink> = Vec::new();
@@ -1216,7 +1446,8 @@ fn compute_target_progress(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let is_cited_source = source_run_set.contains(&run_id);
+        let is_imported_source = imported_source_run_ids.contains(&run_id);
+        let is_cited_source = source_run_set.contains(&run_id) || is_imported_source;
 
         if let Some(w) = wave {
             let wave_matches = r_wave.as_deref() == Some(w);
@@ -1224,7 +1455,7 @@ fn compute_target_progress(
                 && t.stage == "scored"
                 && (allow_historical_controls || is_cited_source)
                 && (r_question.is_some_and(|rq| rq.eq_ignore_ascii_case(qid)) || is_cited_source);
-            if !wave_matches && !hist_ctrl_ok {
+            if !wave_matches && !hist_ctrl_ok && !is_imported_source {
                 continue;
             }
         }
@@ -1310,9 +1541,16 @@ fn compute_target_progress(
 
         match effective_status.as_str() {
             "ok" => {
-                ok += 1;
-                ok_run_ids.push(run_id);
-                ok_timestamps.push(completed_at.unwrap_or(created_at));
+                if gates_blocked {
+                    ahead_of_gate_run_ids.push(run_id);
+                } else {
+                    ok += 1;
+                    ok_run_ids.push(run_id.clone());
+                    if is_imported_source {
+                        imported_ok_run_ids.push(run_id);
+                    }
+                    ok_timestamps.push(completed_at.unwrap_or(created_at));
+                }
             }
             "running" => running += 1,
             "failed" => {
@@ -1372,16 +1610,22 @@ fn compute_target_progress(
         if saw_failed { "failed".into() } else { "missing".into() }
     };
 
-    let smoke = gate_status("smoke", t.requires_smoke_gate);
+    let mut smoke = gate_status("smoke", t.requires_smoke_gate);
+    if t.requires_smoke_gate && smoke == "missing" && has_imported_smoke_gate && !gates_blocked {
+        smoke = "imported".into();
+    }
     let canary = gate_status("canary", t.requires_canary_gate);
-    let gates_ok = (!t.requires_smoke_gate || smoke == "passed") && (!t.requires_canary_gate || canary == "passed");
-    let ready_to_complete = remaining == 0 && gates_ok;
+    let gates_ok = (!t.requires_smoke_gate || smoke == "passed" || smoke == "imported")
+        && (!t.requires_canary_gate || canary == "passed");
+    let ready_to_complete = !gates_blocked && remaining == 0 && gates_ok;
 
     Ok(TargetProgress {
         observed: ObservedRuns { ok, running, failed, timed_out, invalidated, remaining, run_ids: ok_run_ids },
         gates: GateProgress { smoke, canary },
         matched_runs,
         remediated_runs,
+        ahead_of_gate_run_ids,
+        imported_ok_run_ids,
         missing_links,
         latest_run_at,
         ready_to_complete,
@@ -1455,16 +1699,28 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         args![qid.to_string()],
     )?;
     let mut status_by_id: HashMap<String, String> = HashMap::new();
+    let mut outcome_by_id: HashMap<String, Option<String>> = HashMap::new();
+    let mut kind_by_id: HashMap<String, String> = HashMap::new();
+    let mut evidence_by_id: HashMap<String, Option<StepEvidence>> = HashMap::new();
     let mut raw_nodes = Vec::new();
     for nr in node_rows {
         let nid: String = nr.get("node_id")?;
         let st: String = nr.get("status")?;
+        let kind: String = nr.get("kind")?;
+        let outcome: Option<String> = nr.get("outcome")?;
+        let evidence_raw: Option<String> = nr.get("evidence_json")?;
+        let evidence_parsed: Option<StepEvidence> = evidence_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
         status_by_id.insert(nid.clone(), st.clone());
+        outcome_by_id.insert(nid.clone(), outcome.clone());
+        kind_by_id.insert(nid.clone(), kind.clone());
+        evidence_by_id.insert(nid.clone(), evidence_parsed);
         let last_act: Option<String> = nr.get::<Option<String>>("last_activity_at")?.or(nr.get::<Option<String>>("updated_at")?);
         raw_nodes.push((
             nid,
             nr.get::<Option<String>>("wave")?,
-            nr.get::<String>("kind")?,
+            kind,
             nr.get::<String>("title")?,
             nr.get::<Option<String>>("instructions")?,
             st,
@@ -1474,8 +1730,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             nr.get::<Option<String>>("completed_at")?,
             nr.get::<Option<String>>("contributor")?,
             last_act,
-            nr.get::<Option<String>>("outcome")?,
-            nr.get::<Option<String>>("evidence_json")?,
+            outcome,
+            evidence_raw,
         ));
     }
 
@@ -1485,6 +1741,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
     let mut plan_missing_links: Vec<MissingLink> = Vec::new();
     let mut plan_warnings: Vec<String> = Vec::new();
     let mut planned_theory_set: HashSet<String> = HashSet::new();
+    let mut arms_for_theory: HashMap<String, HashSet<String>> = HashMap::new();
     let mut wave_run_status: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut wave_planned_runs: BTreeMap<String, i64> = BTreeMap::new();
     let all_gates = ledger_db.list_gates()?;
@@ -1507,16 +1764,23 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             args![nid.clone()],
         )?;
 
-        // Track planned theories across all nodes (even if wave_filter is active) so untested_theories is accurate.
+        // Track planned theories and arm->theory bindings across all nodes (even if wave_filter is active) so untested_theories is accurate.
+        for (arm, tid) in spec_arm_theories(&spec) {
+            planned_theory_set.insert(tid.clone());
+            arms_for_theory.entry(tid).or_default().insert(arm);
+        }
         for tr in &target_rows {
-            if let Ok(Some(tid)) = tr.get::<Option<String>>("theory_id") {
-                if !tid.trim().is_empty() {
-                    planned_theory_set.insert(tid);
+            let tr_tid = tr.get::<Option<String>>("theory_id").ok().flatten().filter(|s| !s.trim().is_empty());
+            let tr_arm = tr.get::<String>("arm").ok().filter(|s| !s.trim().is_empty());
+            if let Some(ref tid) = tr_tid {
+                planned_theory_set.insert(tid.clone());
+                if let Some(ref arm) = tr_arm {
+                    arms_for_theory.entry(tid.clone()).or_default().insert(arm.clone());
                 }
             }
-            if let Ok(arm) = tr.get::<String>("arm") {
-                if !arm.eq_ignore_ascii_case("CONTROL") && !arm.trim().is_empty() {
-                    planned_theory_set.insert(arm);
+            if let Some(ref arm) = tr_arm {
+                if !arm.eq_ignore_ascii_case("CONTROL") {
+                    planned_theory_set.insert(arm.clone());
                 }
             }
         }
@@ -1527,9 +1791,43 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             }
         }
 
+        // For scored_wave (BATCH) nodes, check whether all transitive upstream pre-batch gate steps
+        // (prereg, prep, smoke, pilot_gate, gate) are satisfied (closed with outcome in ["passed", "imported"]).
+        let mut unsatisfied_gate_deps: Vec<String> = Vec::new();
+        let mut imported_source_run_ids: HashSet<String> = HashSet::new();
+        let mut has_imported_smoke_gate = false;
+        if kind == "scored_wave" {
+            for anc in upstream_ancestors(&nid, &deps_by_node) {
+                let anc_kind = kind_by_id.get(&anc).map(String::as_str).unwrap_or("");
+                if !is_pre_batch_gate_kind(anc_kind) {
+                    continue;
+                }
+                let anc_status = status_by_id.get(&anc).map(String::as_str);
+                let anc_outcome = outcome_by_id.get(&anc).and_then(|o| o.as_deref());
+                if !dep_is_satisfied(anc_status, anc_outcome) {
+                    unsatisfied_gate_deps.push(anc.clone());
+                } else if anc_outcome == Some("imported") {
+                    has_imported_smoke_gate = true;
+                    if let Some(Some(ev)) = evidence_by_id.get(&anc) {
+                        for rid in &ev.source_run_ids {
+                            let trimmed = rid.trim();
+                            if !trimmed.is_empty() {
+                                imported_source_run_ids.insert(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let batch_gates_satisfied = unsatisfied_gate_deps.is_empty();
+        let gates_blocked = kind == "scored_wave" && !batch_gates_satisfied;
+
         let mut run_targets = Vec::new();
         let mut node_missing_links: Vec<MissingLink> = Vec::new();
         let mut node_seen_runs: HashMap<String, String> = HashMap::new();
+        let mut node_ahead_of_gate_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut node_imported_run_set: HashSet<String> = HashSet::new();
+        let mut calib_control_ok_run_ids: Vec<String> = Vec::new();
         let mut node_remediated = 0i64;
         let mut node_gates_passed = 0usize;
         let mut node_gates_failed = 0usize;
@@ -1576,12 +1874,35 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 });
             }
 
-            let prog = compute_target_progress(db, qid, &all_gates, &input, wave.as_deref(), &spec)?;
+            let prog = compute_target_progress(
+                db,
+                qid,
+                &all_gates,
+                &input,
+                wave.as_deref(),
+                &spec,
+                gates_blocked,
+                &imported_source_run_ids,
+                has_imported_smoke_gate,
+            )?;
             if let Some(newer) = newer_timestamp(node_latest_run_at.as_deref(), prog.latest_run_at.as_deref()) {
                 node_latest_run_at = Some(newer.to_string());
             }
             node_remediated += prog.remediated_runs;
+            let ahead_set: HashSet<&str> = prog.ahead_of_gate_run_ids.iter().map(String::as_str).collect();
+            for rid in &prog.ahead_of_gate_run_ids {
+                node_ahead_of_gate_set.insert(rid.clone());
+            }
+            for rid in &prog.imported_ok_run_ids {
+                node_imported_run_set.insert(rid.clone());
+            }
+            if kind == "calibration" && input.arm.eq_ignore_ascii_case("CONTROL") {
+                calib_control_ok_run_ids.extend(prog.observed.run_ids.iter().cloned());
+            }
             for mr in &prog.matched_runs {
+                if ahead_set.contains(mr.run_id.as_str()) {
+                    continue;
+                }
                 node_seen_runs.entry(mr.run_id.clone()).or_insert_with(|| mr.status.clone());
                 if let Some(ref w) = wave {
                     wave_run_status
@@ -1593,7 +1914,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             }
             if input.requires_smoke_gate {
                 match prog.gates.smoke.as_str() {
-                    "passed" => node_gates_passed += 1,
+                    "passed" | "imported" => node_gates_passed += 1,
                     "failed" => node_gates_failed += 1,
                     _ => node_gates_missing += 1,
                 }
@@ -1613,6 +1934,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             let observed_running = prog.observed.running;
             let observed_failed = prog.observed.failed;
             let observed_invalid = prog.observed.invalidated;
+            let ahead_of_gate_runs = prog.ahead_of_gate_run_ids.len() as i64;
 
             run_targets.push(RunTargetView {
                 target_id: input.target_id.unwrap(),
@@ -1633,6 +1955,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 observed_running,
                 observed_failed,
                 observed_invalid,
+                ahead_of_gate_runs,
+                ahead_of_gate_run_ids: prog.ahead_of_gate_run_ids,
                 matched_run_ids,
                 matched_runs: prog.matched_runs,
                 gates: prog.gates,
@@ -1658,10 +1982,18 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             }
         }
         if planned_theories.is_empty() {
+            let mapped = spec_arm_theories(&spec);
+            for tid in mapped.values() {
+                planned_theories.insert(tid.clone());
+            }
             if let Some(arr) = spec.get("arms").and_then(Value::as_array) {
                 for a in arr.iter().filter_map(Value::as_str) {
                     if !a.eq_ignore_ascii_case("CONTROL") {
-                        planned_theories.insert(a.to_string());
+                        if let Some(tid) = mapped.get(a) {
+                            planned_theories.insert(tid.clone());
+                        } else {
+                            planned_theories.insert(a.to_string());
+                        }
                     }
                 }
             }
@@ -1680,31 +2012,55 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         };
 
         let depends_on = deps_by_node.get(&nid).cloned().unwrap_or_default();
-        let unsatisfied_deps: Vec<String> = depends_on
-            .iter()
-            .filter(|d| !matches!(status_by_id.get(d.as_str()).map(String::as_str), Some("done" | "skipped")))
-            .cloned()
-            .collect();
+        let mut unsatisfied_deps: Vec<String> = Vec::new();
+        let mut blocked_reasons: Vec<String> = Vec::new();
+        for d in &depends_on {
+            let dep_st = status_by_id.get(d.as_str()).map(String::as_str);
+            let dep_out = outcome_by_id.get(d.as_str()).and_then(|o| o.as_deref());
+            if !dep_is_satisfied(dep_st, dep_out) {
+                unsatisfied_deps.push(d.clone());
+                if let Some(reason) = dep_block_reason(d, dep_st, dep_out) {
+                    blocked_reasons.push(reason);
+                }
+            }
+        }
         let open_decisions = open_dec_by_node.get(&nid).cloned().unwrap_or_default();
         let prereqs_met = unsatisfied_deps.is_empty();
 
         let retrospective_calib = is_retrospective_calibration(&kind, &spec);
+        let mut retro_found_runs: Vec<String> = Vec::new();
         let retro_verified = if retrospective_calib && run_targets.is_empty() {
             let mut cited = spec_source_run_ids(&spec);
             if let Some(ref ev) = evidence {
                 cited.extend(ev.run_ids.clone());
             }
             let (found, missing) = verified_run_ids(db, &cited)?;
+            retro_found_runs = found.clone();
             let min_n = spec.get("calibration_n").and_then(Value::as_i64).unwrap_or(1).max(1);
             !found.is_empty() && missing.is_empty() && (found.len() as i64) >= min_n
         } else {
             false
         };
 
-        let all_targets_ok = if is_run_bearing_kind(&kind) && run_targets.is_empty() {
-            retro_verified
+        // Derive control_band, observed_control_score, and band_ok live from matched CONTROL runs on CALIB steps.
+        let (control_band, observed_control_score, band_ok) = if kind == "calibration" {
+            let band = parse_control_band(&spec);
+            let run_ids_for_band = if !run_targets.is_empty() {
+                &calib_control_ok_run_ids
+            } else {
+                &retro_found_runs
+            };
+            let (obs_score, ok) = compute_control_band_eval(ledger_db, run_ids_for_band, band)?;
+            (Some(band), obs_score, ok)
         } else {
-            run_targets.iter().all(|t| t.ready_to_complete)
+            (None, None, None)
+        };
+        let calib_band_failed = kind == "calibration" && band_ok == Some(false);
+
+        let all_targets_ok = if is_run_bearing_kind(&kind) && run_targets.is_empty() {
+            retro_verified && !calib_band_failed
+        } else {
+            !gates_blocked && !calib_band_failed && run_targets.iter().all(|t| t.ready_to_complete)
         };
         let active_status = matches!(status.as_str(), "pending" | "in_progress");
         let ready_to_complete = active_status && prereqs_met && open_decisions.is_empty() && all_targets_ok;
@@ -1712,7 +2068,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             && ((status == "pending" && prereqs_met)
                 || (status == "in_progress"
                     && prereqs_met
-                    && ((!run_targets.is_empty() && all_targets_ok) || retro_verified)));
+                    && ((!run_targets.is_empty() && all_targets_ok) || (retro_verified && !calib_band_failed))));
         if ready {
             ready_ids.push(nid.clone());
         }
@@ -1731,16 +2087,32 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 _ => {}
             }
         }
+        let ahead_of_gate_run_ids: Vec<String> = node_ahead_of_gate_set.into_iter().collect();
+        let ahead_of_gate_runs = ahead_of_gate_run_ids.len() as i64;
+        let imported_run_count = node_imported_run_set.len() as i64;
+        let data_origin = if imported_run_count > 0 {
+            if ok_runs > imported_run_count {
+                Some("mixed".into())
+            } else {
+                Some("imported".into())
+            }
+        } else {
+            None
+        };
 
         let node_decisions: Vec<&PlanDecisionView> = decisions.iter().filter(|d| d.node_id == nid).collect();
         let approval_state = derive_approval_state(&node_decisions);
 
-        let any_dep_failed = depends_on
-            .iter()
-            .any(|d| status_by_id.get(d.as_str()).map(String::as_str) == Some("failed"));
+        let any_dep_blocked = !blocked_reasons.is_empty();
 
-        let evidence_state = if !run_targets.is_empty() {
-            if all_targets_ok {
+        let evidence_state = if status == "done" && outcome.as_deref() == Some("imported") {
+            "satisfied"
+        } else if !run_targets.is_empty() {
+            if gates_blocked && ahead_of_gate_runs > 0 {
+                "blocked"
+            } else if calib_band_failed {
+                "failed"
+            } else if all_targets_ok {
                 "satisfied"
             } else if node_gates_failed > 0 {
                 "failed"
@@ -1748,20 +2120,20 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 "partial"
             } else if failed_runs > node_remediated {
                 "failed"
-            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_blocked {
                 "blocked"
             } else {
                 "not_started"
             }
         } else if is_run_bearing_kind(&kind) {
-            if status == "failed" || outcome.as_deref() == Some("failed") {
+            if status == "failed" || outcome.as_deref() == Some("failed") || calib_band_failed {
                 "failed"
             } else if retro_verified {
                 "satisfied"
             } else if retrospective_calib && !spec_source_run_ids(&spec).is_empty() {
                 let (found, _) = verified_run_ids(db, &spec_source_run_ids(&spec))?;
                 if !found.is_empty() { "partial" } else { "not_started" }
-            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_blocked {
                 "blocked"
             } else {
                 "not_started"
@@ -1769,7 +2141,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         } else {
             if status == "failed" || outcome.as_deref() == Some("failed") {
                 "failed"
-            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_failed {
+            } else if !open_decisions.is_empty() || status == "blocked" || any_dep_blocked {
                 "blocked"
             } else if status == "done" {
                 "satisfied"
@@ -1781,19 +2153,34 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         }
         .to_string();
 
-        // Surface warnings for subjects_tbd / unconfigured run-bearing steps / failed deps.
+        // Surface warnings for subjects_tbd / unconfigured run-bearing steps / blocked deps / band / ahead-of-gate.
         if spec.get("subjects_tbd").and_then(Value::as_bool) == Some(true) && (linked_benches.is_empty() || baseline_cfg.is_none()) {
             plan_warnings.push(format!(
                 "Node {nid} still has spec.subjects_tbd=true with no linked benchmarks or baseline_model"
             ));
         }
-        if is_run_bearing_kind(&kind) && run_targets.is_empty() && !retro_verified && status != "skipped" && status != "cancelled" {
+        if is_run_bearing_kind(&kind) && run_targets.is_empty() && !retro_verified && status != "skipped" && status != "cancelled" && outcome.as_deref() != Some("imported") {
             plan_warnings.push(format!(
                 "Run-bearing node {nid} ({kind}) has 0 run_targets and no verified source runs"
             ));
         }
-        if any_dep_failed && !is_terminal_status(&status) {
-            plan_warnings.push(format!("Node {nid} depends on a failed upstream step"));
+        if any_dep_blocked && !is_terminal_status(&status) {
+            plan_warnings.push(format!("Node {nid} is blocked: {}", blocked_reasons.join("; ")));
+        }
+        if calib_band_failed {
+            if let (Some(obs), Some(band)) = (observed_control_score, control_band) {
+                plan_warnings.push(format!(
+                    "Calibration node {nid} observed CONTROL score {obs:.3} is outside control_band [{:.2}, {:.2}] (band_ok=false)",
+                    band[0], band[1]
+                ));
+            }
+        }
+        if ahead_of_gate_runs > 0 {
+            plan_warnings.push(format!(
+                "Node {nid} has {ahead_of_gate_runs} ahead-of-gate run(s) not credited while prerequisite gate(s) are unsatisfied ({}): {}",
+                unsatisfied_gate_deps.join(", "),
+                ahead_of_gate_run_ids.join(", ")
+            ));
         }
 
         plan_missing_links.extend(node_missing_links.clone());
@@ -1814,6 +2201,14 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             gates_failed: node_gates_failed,
             gates_missing: node_gates_missing,
             unsatisfied_deps,
+            blocked_reasons,
+            control_band,
+            observed_control_score,
+            band_ok,
+            ahead_of_gate_runs,
+            ahead_of_gate_run_ids,
+            imported_run_count,
+            data_origin,
             missing_links: node_missing_links,
             latest_run_at: node_latest_run_at,
         };
@@ -1851,20 +2246,53 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         });
     }
 
-    // Reconcile registered theories on the question against runs and plan targets.
+    // Reconcile registered theories on the question against runs and plan targets (including arm_theories bindings).
     let mut untested_theories = Vec::new();
     for tid in &registered_theories {
         let name: String = db
             .query_optional("SELECT name FROM theories WHERE theory_id = ?", args![tid.clone()])?
             .and_then(|r| r.get::<String>("name").ok())
             .unwrap_or_else(|| tid.clone());
-        let run_count: i64 = db
-            .query_optional(
-                "SELECT COUNT(*) AS cnt FROM runs WHERE theory_id = ? OR arm = ?",
-                args![tid.clone(), tid.clone()],
-            )?
-            .and_then(|r| r.get::<i64>("cnt").ok())
-            .unwrap_or(0);
+        let mut matched_run_ids: HashSet<String> = HashSet::new();
+        let direct_rows = db.query(
+            "SELECT run_id FROM runs WHERE theory_id = ? OR arm = ?",
+            args![tid.clone(), tid.clone()],
+        )?;
+        for r in direct_rows {
+            if let Ok(rid) = r.get::<String>("run_id") {
+                matched_run_ids.insert(rid);
+            }
+        }
+        if let Some(mapped_arms) = arms_for_theory.get(tid) {
+            for arm in mapped_arms {
+                let arm_rows = db.query(
+                    "SELECT run_id, benchmark_id, tags_json FROM runs WHERE arm = ?",
+                    args![arm.clone()],
+                )?;
+                for r in arm_rows {
+                    let Ok(rid) = r.get::<String>("run_id") else { continue };
+                    let b_id = r.get::<String>("benchmark_id").unwrap_or_default();
+                    let tags_raw = r.get::<Option<String>>("tags_json").ok().flatten();
+                    let tags: Value = tags_raw
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str(s).ok())
+                        .unwrap_or_else(|| json!({}));
+                    let q_match = tags
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .map(|q| q.trim().eq_ignore_ascii_case(qid));
+                    let belongs = match q_match {
+                        Some(true) => true,
+                        Some(false) => false,
+                        None => linked_bench_set.contains(b_id.as_str()),
+                    };
+                    if belongs {
+                        matched_run_ids.insert(rid);
+                    }
+                }
+            }
+        }
+        let run_count = matched_run_ids.len() as i64;
         let has_plan_target = planned_theory_set.contains(tid);
         if run_count == 0 || !has_plan_target {
             untested_theories.push(UntestedTheory {
@@ -2122,83 +2550,198 @@ pub fn complete_step(
         .find(|n| n.node_id == node_id)
         .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id} on {qid}")))?;
 
+    // Strict guardrails for outcome="imported" (cannot be bypassed with force=true).
+    if outcome == "imported" {
+        if !is_pre_batch_gate_kind(&node.kind) {
+            return Err(LedgerError::Unprocessable(format!(
+                "outcome \"imported\" is only allowed on pre-batch gate steps (prereg, prep, smoke, pilot_gate, gate), not {} ({})",
+                node.node_id, node.kind
+            )));
+        }
+        let Some(ref ev) = req.evidence else {
+            return Err(LedgerError::Unprocessable(
+                "outcome \"imported\" requires structured evidence with source_run_ids, approval_ref, and reason (or note)".into(),
+            ));
+        };
+        let raw_source_ids: Vec<String> = ev
+            .source_run_ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        if raw_source_ids.is_empty() {
+            return Err(LedgerError::Unprocessable(
+                "outcome \"imported\" requires non-empty evidence.source_run_ids citing existing runs on linked benchmarks".into(),
+            ));
+        }
+        let (found_runs, missing_runs) = verified_run_ids(db, &raw_source_ids)?;
+        if !missing_runs.is_empty() {
+            return Err(LedgerError::Unprocessable(format!(
+                "evidence.source_run_ids cites unknown run_id(s): {}",
+                missing_runs.join(", ")
+            )));
+        }
+        let linked_benches: HashSet<String> = ledger_db.list_question_benchmarks(qid)?.into_iter().collect();
+        let mut unlinked_runs = Vec::new();
+        for rid in &found_runs {
+            let b_id: Option<String> = db
+                .query_optional("SELECT benchmark_id FROM runs WHERE run_id = ?", args![rid.clone()])?
+                .and_then(|r| r.get::<String>("benchmark_id").ok());
+            match b_id {
+                Some(ref b) if linked_benches.contains(b) => {}
+                Some(b) => unlinked_runs.push(format!("{rid} ({b})")),
+                None => unlinked_runs.push(rid.clone()),
+            }
+        }
+        if !unlinked_runs.is_empty() {
+            return Err(LedgerError::Unprocessable(format!(
+                "evidence.source_run_ids cites run(s) not belonging to a benchmark linked to {qid}: {}",
+                unlinked_runs.join(", ")
+            )));
+        }
+        let approval_ref = ev.approval_ref.as_deref().map(str::trim).unwrap_or("");
+        if approval_ref.is_empty() {
+            return Err(LedgerError::Unprocessable(
+                "outcome \"imported\" requires non-empty evidence.approval_ref identifying human/principal approval".into(),
+            ));
+        }
+        let import_reason = ev
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| ev.note.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("");
+        if import_reason.is_empty() {
+            return Err(LedgerError::Unprocessable(
+                "outcome \"imported\" requires non-empty evidence.reason (or evidence.note) explaining why the data was already paid prior to the plan".into(),
+            ));
+        }
+    }
+
     let status_by_id: HashMap<&str, &str> = plan.nodes.iter().map(|n| (n.node_id.as_str(), n.status.as_str())).collect();
+    let outcome_by_id: HashMap<&str, Option<&str>> = plan.nodes.iter().map(|n| (n.node_id.as_str(), n.outcome.as_deref())).collect();
     let mut unmet = Vec::new();
-    let unmet_deps: Vec<&str> = node
-        .depends_on
-        .iter()
-        .filter(|d| !matches!(status_by_id.get(d.as_str()).copied(), Some("done" | "skipped")))
-        .map(String::as_str)
-        .collect();
-    if !unmet_deps.is_empty() {
-        unmet.push(format!("upstream dependencies not satisfied: {}", unmet_deps.join(", ")));
+    let mut pending_deps = Vec::new();
+    for d in &node.depends_on {
+        let dep_st = status_by_id.get(d.as_str()).copied();
+        let dep_out = outcome_by_id.get(d.as_str()).copied().flatten();
+        if !dep_is_satisfied(dep_st, dep_out) {
+            if let Some(reason) = dep_block_reason(d, dep_st, dep_out) {
+                unmet.push(reason);
+            } else {
+                pending_deps.push(d.as_str());
+            }
+        }
+    }
+    if !pending_deps.is_empty() {
+        unmet.push(format!("upstream dependencies not satisfied: {}", pending_deps.join(", ")));
     }
     if !node.open_decisions.is_empty() {
         unmet.push(format!("open decisions blocking node: {}", node.open_decisions.join(", ")));
     }
 
-    if outcome != "failed" {
-        if is_run_bearing_kind(&node.kind) && node.run_targets.is_empty() {
-            if is_retrospective_calibration(&node.kind, &node.spec) {
-                let mut cited = spec_source_run_ids(&node.spec);
-                if let Some(ref ev) = req.evidence {
-                    cited.extend(ev.run_ids.clone());
-                }
-                let (found, missing) = verified_run_ids(db, &cited)?;
-                if !missing.is_empty() {
+    if outcome != "failed" && outcome != "imported" {
+        let calib_inconclusive_out_of_band =
+            node.kind == "calibration" && outcome == "inconclusive" && node.observed.band_ok == Some(false);
+        if !calib_inconclusive_out_of_band {
+            if is_run_bearing_kind(&node.kind) && node.run_targets.is_empty() {
+                if is_retrospective_calibration(&node.kind, &node.spec) {
+                    let mut cited = spec_source_run_ids(&node.spec);
+                    if let Some(ref ev) = req.evidence {
+                        cited.extend(ev.run_ids.clone());
+                    }
+                    let (found, missing) = verified_run_ids(db, &cited)?;
+                    if !missing.is_empty() {
+                        unmet.push(format!(
+                            "calibration node {} cites nonexistent source_run_ids: {}",
+                            node.node_id,
+                            missing.join(", ")
+                        ));
+                    }
+                    let min_n = node.spec.get("calibration_n").and_then(Value::as_i64).unwrap_or(1).max(1);
+                    if found.is_empty() {
+                        unmet.push(format!(
+                            "calibration node {} has 0 verified source runs in runs; cite existing source_run_ids before completing",
+                            node.node_id
+                        ));
+                    } else if (found.len() as i64) < min_n {
+                        unmet.push(format!(
+                            "calibration node {} has {}/{} verified source runs (calibration_n={})",
+                            node.node_id,
+                            found.len(),
+                            min_n,
+                            min_n
+                        ));
+                    }
+                } else if node.kind == "calibration" {
                     unmet.push(format!(
-                        "calibration node {} cites nonexistent source_run_ids: {}",
-                        node.node_id,
-                        missing.join(", ")
-                    ));
-                }
-                let min_n = node.spec.get("calibration_n").and_then(Value::as_i64).unwrap_or(1).max(1);
-                if found.is_empty() {
-                    unmet.push(format!(
-                        "calibration node {} has 0 verified source runs in runs; cite existing source_run_ids before completing",
+                        "calibration node {} has 0 run_targets; schedule CONTROL run_targets and record runs before completing",
                         node.node_id
                     ));
-                } else if (found.len() as i64) < min_n {
+                } else {
                     unmet.push(format!(
-                        "calibration node {} has {}/{} verified source runs (calibration_n={})",
-                        node.node_id,
-                        found.len(),
-                        min_n,
-                        min_n
+                        "{} node {} has 0 run_targets; add run_targets before completing",
+                        node.kind, node.node_id
                     ));
                 }
-            } else if node.kind == "calibration" {
-                unmet.push(format!(
-                    "calibration node {} has 0 run_targets; schedule CONTROL run_targets and record runs before completing",
-                    node.node_id
-                ));
-            } else {
-                unmet.push(format!(
-                    "{} node {} has 0 run_targets; add run_targets before completing",
-                    node.kind, node.node_id
-                ));
             }
-        }
-        for t in &node.run_targets {
-            if t.observed.remaining > 0 {
-                unmet.push(format!(
-                    "{} {} ({}): {}/{} ok runs ({} remaining)",
-                    t.benchmark_id, t.arm, t.model, t.observed.ok, t.target_n, t.observed.remaining
-                ));
-            }
-            if t.requires_smoke_gate && t.gates.smoke != "passed" {
-                unmet.push(format!("{} {}: smoke gate is {}", t.benchmark_id, t.arm, t.gates.smoke));
-            }
-            if t.requires_canary_gate && t.gates.canary != "passed" {
-                unmet.push(format!("{} {}: canary gate is {}", t.benchmark_id, t.arm, t.gates.canary));
-            }
-        }
-        if node.kind == "calibration" && !node.run_targets.is_empty() {
-            if let Some(min_n) = node.spec.get("calibration_n").and_then(Value::as_i64) {
-                if node.observed.ok_runs < min_n {
+            for t in &node.run_targets {
+                if t.observed.remaining > 0 {
                     unmet.push(format!(
-                        "calibration node {} has {}/{} ok runs (calibration_n={})",
-                        node.node_id, node.observed.ok_runs, min_n, min_n
+                        "{} {} ({}): {}/{} ok runs ({} remaining)",
+                        t.benchmark_id, t.arm, t.model, t.observed.ok, t.target_n, t.observed.remaining
+                    ));
+                }
+                if t.requires_smoke_gate && t.gates.smoke != "passed" && t.gates.smoke != "imported" {
+                    unmet.push(format!("{} {}: smoke gate is {}", t.benchmark_id, t.arm, t.gates.smoke));
+                }
+                if t.requires_canary_gate && t.gates.canary != "passed" {
+                    unmet.push(format!("{} {}: canary gate is {}", t.benchmark_id, t.arm, t.gates.canary));
+                }
+            }
+            if node.kind == "calibration" && !node.run_targets.is_empty() {
+                if let Some(min_n) = node.spec.get("calibration_n").and_then(Value::as_i64) {
+                    if node.observed.ok_runs < min_n {
+                        unmet.push(format!(
+                            "calibration node {} has {}/{} ok runs (calibration_n={})",
+                            node.node_id, node.observed.ok_runs, min_n, min_n
+                        ));
+                    }
+                }
+            }
+        }
+        // Derive CALIB band_ok from observed CONTROL runs; never allow outcome="passed" when band_ok == false.
+        if node.kind == "calibration" && outcome == "passed" && node.observed.band_ok == Some(false) {
+            let band = node.observed.control_band.unwrap_or([0.20, 0.75]);
+            let obs = node.observed.observed_control_score.unwrap_or(f64::NAN);
+            unmet.push(format!(
+                "calibration node {} observed CONTROL score {:.3} is outside control_band [{:.2}, {:.2}] (band_ok=false); cannot close with outcome \"passed\" (close with outcome \"inconclusive\" or \"failed\" instead)",
+                node.node_id, obs, band[0], band[1]
+            ));
+        }
+        // THEORIES step coverage check: refuse outcome="passed" when registered theories exist and 0 have runs or a plan arm target.
+        if outcome == "passed" && is_theories_step(&node.node_id, &node.kind) {
+            let registered_theories = ledger_db.theories_of_question(qid)?;
+            if !registered_theories.is_empty() {
+                let untested_map: HashMap<&str, &UntestedTheory> = plan
+                    .untested_theories
+                    .iter()
+                    .map(|u| (u.theory_id.as_str(), u))
+                    .collect();
+                let any_covered = registered_theories.iter().any(|tid| {
+                    match untested_map.get(tid.as_str()) {
+                        None => true,
+                        Some(u) => u.run_count > 0 || u.has_plan_target,
+                    }
+                });
+                if !any_covered {
+                    unmet.push(format!(
+                        "THEORIES step {} cannot pass: question {qid} has {} registered theory/theories ({}), and 0 of them have runs or a plan arm target; bind arms via arm_theories (on create_experiment_plan or amend_experiment_plan) or target registered theory IDs in the wave",
+                        node.node_id,
+                        registered_theories.len(),
+                        registered_theories.join(", ")
                     ));
                 }
             }
@@ -2228,11 +2771,17 @@ pub fn complete_step(
     };
     let final_status = if outcome == "failed" { "failed" } else { "done" };
 
-    // Mirror structured outcome (and band_ok if provided) into spec_json for downstream compatibility.
+    // Mirror structured outcome (and derived band_ok for calibration nodes; never trust free-typed band_ok on calibration).
     let mut updated_spec = node.spec.clone();
     if let Some(obj) = updated_spec.as_object_mut() {
         obj.insert("outcome".into(), json!(outcome));
-        if let Some(band_ok) = req.evidence.as_ref().and_then(|e| e.band_ok) {
+        if node.kind == "calibration" {
+            if let Some(derived_band_ok) = node.observed.band_ok {
+                obj.insert("band_ok".into(), json!(derived_band_ok));
+            } else if outcome != "passed" && req.evidence.as_ref().and_then(|e| e.band_ok) == Some(false) {
+                obj.insert("band_ok".into(), json!(false));
+            }
+        } else if let Some(band_ok) = req.evidence.as_ref().and_then(|e| e.band_ok) {
             obj.insert("band_ok".into(), json!(band_ok));
         }
     }
@@ -2281,13 +2830,14 @@ pub fn amend_plan(
     req: &AmendPlanReq,
     actor: Option<&str>,
 ) -> LedgerResult<(PlanView, Vec<String>)> {
-    if req.reason.trim().is_empty() && req.add_nodes.is_empty() && req.add_wave.is_none() {
+    if req.reason.trim().is_empty() && req.add_nodes.is_empty() && req.add_wave.is_none() && req.arm_theories.is_empty() {
         return Err(LedgerError::BadRequest("amendment reason must be non-empty".into()));
     }
     let existing = read_plan(ledger_db, qid, None)?;
     let _q = ledger_db
         .get_question(qid)?
         .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {qid}")))?;
+    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
     let linked_benches = ledger_db.list_question_benchmarks(qid)?;
     let (baseline, _) = ledger_db.question_config(qid)?;
     let baseline_model = baseline.map(|b| b.model);
@@ -2299,7 +2849,7 @@ pub fn amend_plan(
     if let Some(ref wave) = req.add_wave {
         let benches = if req.benchmarks.is_empty() { linked_benches } else { req.benchmarks.clone() };
         let model = req.model.as_deref().or(baseline_model.as_deref());
-        let (wn, we, wt) = build_wave_nodes(qid, wave, &benches, model, &req.arms, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
+        let (wn, we, wt) = build_wave_nodes(qid, wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
         if let Some(first) = wn.first() {
             let parents: Vec<String> = if !req.after_nodes.is_empty() {
                 req.after_nodes.clone()
@@ -2351,6 +2901,38 @@ pub fn amend_plan(
     let now = now_iso();
     let db = ledger_db.raw_db();
     insert_nodes_edges_targets(db, qid, &new_nodes, &new_edges, &new_targets, &now, actor)?;
+    if !req.arm_theories.is_empty() {
+        // Apply arm -> theory_id bindings to existing plan_run_targets and wave node specs for this question.
+        for (arm, tid) in &req.arm_theories {
+            db.execute(
+                "UPDATE plan_run_targets SET theory_id = ?
+                 WHERE arm = ? AND node_id IN (SELECT node_id FROM plan_nodes WHERE question_id = ?)",
+                args![tid.clone(), arm.clone(), qid.to_string()],
+            )?;
+        }
+        let spec_rows = db.query(
+            "SELECT node_id, spec_json FROM plan_nodes
+             WHERE question_id = ? AND kind IN ('theory_gen', 'prereg', 'scored_wave')",
+            args![qid.to_string()],
+        )?;
+        for sr in spec_rows {
+            let nid: String = sr.get("node_id")?;
+            let raw: String = sr.get("spec_json")?;
+            let mut spec_val: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = spec_val.as_object_mut() {
+                let mut merged = spec_arm_theories(&Value::Object(obj.clone()));
+                for (arm, tid) in &req.arm_theories {
+                    merged.insert(arm.clone(), tid.clone());
+                }
+                obj.insert("arm_theories".into(), json!(merged));
+            }
+            let updated_json = serde_json::to_string(&spec_val).unwrap_or_else(|_| "{}".into());
+            db.execute(
+                "UPDATE plan_nodes SET spec_json = ?, updated_at = ? WHERE question_id = ? AND node_id = ?",
+                args![updated_json, now.clone(), qid.to_string(), nid],
+            )?;
+        }
+    }
     db.execute(
         "UPDATE experiment_plans SET revision = revision + 1, updated_at = ? WHERE question_id = ?",
         args![now, qid.to_string()],
@@ -2553,6 +3135,7 @@ mod tests {
             benchmarks: vec!["toy-add".into()],
             model: Some("toy-model".into()),
             arms: vec!["CONTROL".into(), "TH-001".into()],
+            arm_theories: BTreeMap::new(),
             n: 2,
             calibration_n: 1,
             instrument: None,
@@ -2657,6 +3240,7 @@ mod tests {
             benchmarks: vec![],
             model: None,
             arms: vec!["CONTROL".into()],
+            arm_theories: BTreeMap::new(),
             n: 6,
             calibration_n: 2,
             instrument: None,
@@ -2810,6 +3394,7 @@ mod tests {
             benchmarks: vec!["fcs-207".into()],
             model: Some("claude-sonnet".into()),
             arms: vec![],
+            arm_theories: BTreeMap::new(),
             n: 6,
             calibration_n: 1,
             instrument: None,

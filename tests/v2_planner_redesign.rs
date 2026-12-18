@@ -253,16 +253,39 @@ async fn q5_q5w4_smoke_credit_dedup_historical_controls_and_th159_remediation() 
         }
     }
 
-    // After S1: SMOKE is satisfied (10 ok), BATCH credits the 10 S1 smoke runs -> partial (10/40), wave deduped = 10!
+    // After S1: SMOKE is satisfied (10 ok), while BATCH is still behind unsatisfied pre-batch gates (PREREG/PREP/SMOKE/PILOT-GATE),
+    // so the 10 S1 runs are classified as ahead_of_gate_runs until the pre-batch gates close (#11459).
     let after_s1: Value = http.get(format!("{base}/api/v1/questions/Q5/plan")).send().await.unwrap().json().await.unwrap();
     let smoke_s1 = after_s1["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q5W4-SMOKE").unwrap();
-    let batch_s1 = after_s1["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q5W4-BATCH").unwrap();
+    let batch_s1_blocked = after_s1["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q5W4-BATCH").unwrap();
     assert_eq!(smoke_s1["evidence_state"], "satisfied");
     assert_eq!(smoke_s1["approval_state"], "not_required");
     assert_eq!(smoke_s1["observed"]["ok_runs"], 10);
+    assert_eq!(batch_s1_blocked["observed"]["ok_runs"], 0, "BATCH must not credit runs while pre-batch gates are unsatisfied");
+    assert_eq!(batch_s1_blocked["observed"]["ahead_of_gate_runs"], 10);
+    assert_eq!(batch_s1_blocked["evidence_state"], "blocked");
+    assert_eq!(after_s1["summary"]["by_wave"]["q5w4"]["ok_runs"], 10, "smoke runs must be deduped by run_id at wave level");
+
+    // Close the pre-batch wave steps in order: LIT -> THEORIES -> PREREG -> PREP -> SMOKE -> PILOT-GATE.
+    for nid in ["Q5W4-LIT", "Q5W4-THEORIES", "Q5W4-PREREG", "Q5W4-PREP", "Q5W4-SMOKE", "Q5W4-PILOT-GATE"] {
+        let cr = http
+            .post(format!("{base}/api/v1/questions/Q5/plan/nodes/{nid}/complete"))
+            .json(&json!({"outcome_note": format!("{nid} passed"), "outcome": "passed"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cr.status(), 200, "complete {nid}");
+        let cb: Value = cr.json().await.unwrap();
+        assert_eq!(cb["ok"], true, "complete {nid}: {cb}");
+    }
+
+    // Once pre-batch gates pass, BATCH credits the 10 S1 smoke runs -> partial (10/40), wave deduped = 10!
+    let after_gates: Value = http.get(format!("{base}/api/v1/questions/Q5/plan")).send().await.unwrap().json().await.unwrap();
+    let batch_s1 = after_gates["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q5W4-BATCH").unwrap();
     assert_eq!(batch_s1["evidence_state"], "partial");
     assert_eq!(batch_s1["observed"]["ok_runs"], 10);
-    assert_eq!(after_s1["summary"]["by_wave"]["q5w4"]["ok_runs"], 10, "smoke runs must be deduped by run_id at wave level");
+    assert_eq!(batch_s1["observed"]["ahead_of_gate_runs"], 0);
+    assert_eq!(after_gates["summary"]["by_wave"]["q5w4"]["ok_runs"], 10, "smoke runs must be deduped by run_id at wave level");
 
     // Record a timed-out TH-159 run before S2, then record all 30 S2 scored runs (including TH-159 remediation).
     record_run(
@@ -674,4 +697,472 @@ async fn replace_plan_safety_guard_and_list_questions_shape() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
+}
+
+async fn append_outcomes(http: &reqwest::Client, base: &str, run_id: &str, pass_count: usize, fail_count: usize) {
+    let mut outcomes = Vec::new();
+    for i in 0..pass_count {
+        outcomes.push(json!({"item_id": format!("item-p-{i}"), "status": "pass"}));
+    }
+    for i in 0..fail_count {
+        outcomes.push(json!({"item_id": format!("item-f-{i}"), "status": "fail"}));
+    }
+    let r = http
+        .post(format!("{base}/api/v1/runs/{run_id}/outcomes"))
+        .json(&json!({"outcomes": outcomes}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "append_outcomes {run_id}: {}", r.text().await.unwrap());
+}
+
+#[tokio::test]
+async fn q6_calib_band_ok_derived_and_downstream_blocked_on_inconclusive_or_failed() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+
+    create_bench(&http, base, "q6-sat-bench").await;
+    create_question(&http, base, "Q61", "Q6 CALIB band derivation (#11458)").await;
+    let r = http
+        .put(format!("{base}/api/v1/questions/Q61/links"))
+        .json(&json!({"benchmark_ids": ["q6-sat-bench"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Create standard-research-loop-v1 plan with calibration_n=3 and default control_band [0.20, 0.75].
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q61/plan"))
+        .json(&json!({
+            "playbook": "standard-research-loop-v1",
+            "wave": "q61w1",
+            "benchmarks": ["q6-sat-bench"],
+            "model": "claude-sonnet",
+            "arms": ["CONTROL"],
+            "calibration_n": 3,
+            "n": 2
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+
+    // Complete FRAME.
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q61/plan/nodes/Q61-FRAME/complete"))
+        .json(&json!({"outcome_note": "framed"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Record 3 CONTROL runs at 100% pass rate (saturated above [0.20, 0.75]).
+    for i in 1..=3 {
+        let rid = format!("RUN-Q61-SAT-{i}");
+        record_run(
+            &http, base, &rid, "q6-sat-bench", "CONTROL", None, "claude-sonnet", None, "ok",
+            json!({"question": "Q61", "stage": "scored", "task_subset": "all"}),
+        ).await;
+        append_outcomes(&http, base, &rid, 10, 0).await;
+    }
+
+    // Derived control_band, observed_control_score=1.0, band_ok=false; CALIB must NOT be ready_to_complete!
+    let plan: Value = http.get(format!("{base}/api/v1/questions/Q61/plan")).send().await.unwrap().json().await.unwrap();
+    let calib = plan["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q61-CALIB").unwrap();
+    assert_eq!(calib["observed"]["control_band"], json!([0.20, 0.75]));
+    assert_eq!(calib["observed"]["observed_control_score"], json!(1.0));
+    assert_eq!(calib["observed"]["band_ok"], json!(false));
+    assert_eq!(calib["ready_to_complete"], json!(false));
+    assert_eq!(calib["evidence_state"], json!("failed"));
+
+    // Refuses outcome="passed" even if caller tries to spoof evidence.band_ok=true!
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q61/plan/nodes/Q61-CALIB/complete"))
+        .json(&json!({
+            "outcome_note": "trying to pass saturated control",
+            "outcome": "passed",
+            "evidence": {"band_ok": true}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let refused: Value = r.json().await.unwrap();
+    assert_eq!(refused["applied"], false);
+    assert_eq!(refused["code"], "guardrail_failed");
+    assert!(
+        refused["unmet"].to_string().contains("outside control_band"),
+        "expected outside control_band explanation: {refused}"
+    );
+
+    // Closing CALIB with outcome="inconclusive" succeeds and persists derived band_ok=false (ignores spoofed true).
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q61/plan/nodes/Q61-CALIB/complete"))
+        .json(&json!({
+            "outcome_note": "CONTROL saturated at 100%, needs recalibration",
+            "outcome": "inconclusive",
+            "evidence": {"band_ok": true}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let closed: Value = r.json().await.unwrap();
+    assert_eq!(closed["ok"], true);
+    assert_eq!(closed["outcome"], "inconclusive");
+    assert_eq!(closed["ready_nodes"], json!([]), "downstream must NOT unlock after inconclusive CALIB");
+
+    // Verify downstream Q61W1-LIT is blocked in both read_experiment_plan and next_experiment_steps.
+    let plan2: Value = http.get(format!("{base}/api/v1/questions/Q61/plan")).send().await.unwrap().json().await.unwrap();
+    let calib2 = plan2["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q61-CALIB").unwrap();
+    assert_eq!(calib2["spec"]["band_ok"], json!(false), "derived band_ok=false must not be overwritten by spoofed true");
+    let lit = plan2["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q61W1-LIT").unwrap();
+    assert_eq!(lit["ready"], json!(false));
+    assert_eq!(lit["evidence_state"], json!("blocked"));
+    assert!(
+        lit["observed"]["blocked_reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m.as_str().unwrap_or("").contains("Q61-CALIB closed with outcome \"inconclusive\"")),
+        "expected blocked_reasons naming inconclusive upstream: {}",
+        lit["observed"]
+    );
+
+    let nxt: Value = http.get(format!("{base}/api/v1/questions/Q61/plan/next")).send().await.unwrap().json().await.unwrap();
+    assert!(nxt["ready"].as_array().unwrap().is_empty(), "next_experiment_steps.ready must be empty: {nxt}");
+
+    // Attempting to complete Q61W1-LIT while upstream is inconclusive is refused.
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q61/plan/nodes/Q61W1-LIT/complete"))
+        .json(&json!({"outcome_note": "trying to bypass inconclusive calib"}))
+        .send()
+        .await
+        .unwrap();
+    let lit_refused: Value = r.json().await.unwrap();
+    assert_eq!(lit_refused["applied"], false);
+    assert_eq!(lit_refused["code"], "guardrail_failed");
+    assert!(lit_refused["unmet"].to_string().contains("inconclusive"));
+
+    // Positive case: CONTROL at 50% (within [0.20, 0.75]) derives band_ok=true and unlocks downstream!
+    create_question(&http, base, "Q62", "Q62 in-band CALIB").await;
+    http.put(format!("{base}/api/v1/questions/Q62/links")).json(&json!({"benchmark_ids": ["q6-sat-bench"]})).send().await.unwrap();
+    http.post(format!("{base}/api/v1/questions/Q62/plan"))
+        .json(&json!({"playbook": "standard-research-loop-v1", "wave": "q62w1", "benchmarks": ["q6-sat-bench"], "model": "claude-sonnet", "arms": ["CONTROL"], "calibration_n": 2}))
+        .send().await.unwrap();
+    http.post(format!("{base}/api/v1/questions/Q62/plan/nodes/Q62-FRAME/complete")).json(&json!({"outcome_note": "framed"})).send().await.unwrap();
+    for i in 1..=2 {
+        let rid = format!("RUN-Q62-OK-{i}");
+        record_run(&http, base, &rid, "q6-sat-bench", "CONTROL", None, "claude-sonnet", None, "ok", json!({"question": "Q62", "stage": "scored", "task_subset": "all"})).await;
+        append_outcomes(&http, base, &rid, 5, 5).await;
+    }
+    let p62: Value = http.get(format!("{base}/api/v1/questions/Q62/plan")).send().await.unwrap().json().await.unwrap();
+    let c62 = p62["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q62-CALIB").unwrap();
+    assert_eq!(c62["observed"]["observed_control_score"], json!(0.5));
+    assert_eq!(c62["observed"]["band_ok"], json!(true));
+    assert_eq!(c62["ready_to_complete"], json!(true));
+    let done62: Value = http.post(format!("{base}/api/v1/questions/Q62/plan/nodes/Q62-CALIB/complete"))
+        .json(&json!({"outcome_note": "in-band", "outcome": "passed"}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(done62["ok"], true);
+    assert_eq!(done62["ready_nodes"], json!(["Q62W1-LIT"]));
+}
+
+#[tokio::test]
+async fn q6_ahead_of_gate_scored_runs_and_honest_imported_prior_data_route() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+
+    create_bench(&http, base, "q6-judge-bench").await;
+    create_bench(&http, base, "other-unlinked-bench").await;
+    create_question(&http, base, "Q63", "Q6 prior-data import route (#11459)").await;
+    create_theory(&http, base, "TH-167", "Q63", "Rubric Judge Theory One").await;
+    create_theory(&http, base, "TH-168", "Q63", "Rubric Judge Theory Two").await;
+    let r = http
+        .put(format!("{base}/api/v1/questions/Q63/links"))
+        .json(&json!({"benchmark_ids": ["q6-judge-bench"], "theory_ids": ["TH-167", "TH-168"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Record 15 already-paid scored runs (5 CONTROL + 5 TH-167 + 5 TH-168) BEFORE the plan's gates are closed.
+    let mut source_run_ids = Vec::new();
+    for (arm, tid) in [("CONTROL", None), ("TH-167", Some("TH-167")), ("TH-168", Some("TH-168"))] {
+        for i in 1..=5 {
+            let rid = format!("RUN-Q63-PAID-{arm}-{i}");
+            record_run(
+                &http, base, &rid, "q6-judge-bench", arm, tid, "claude-sonnet", Some("q63w1"), "ok",
+                json!({"question": "Q63", "stage": "scored", "task_subset": "all"}),
+            ).await;
+            source_run_ids.push(rid);
+        }
+    }
+    // Also record one run on an unlinked benchmark to test unlinked-benchmark rejection.
+    record_run(
+        &http, base, "RUN-UNLINKED-BENCH-1", "other-unlinked-bench", "CONTROL", None, "claude-sonnet", Some("q63w1"), "ok",
+        json!({"question": "Q63", "stage": "scored", "task_subset": "all"}),
+    ).await;
+
+    // Create wave-only plan targeting 5 runs/arm = 15 runs total.
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q63/plan"))
+        .json(&json!({
+            "playbook": "wave-only",
+            "wave": "q63w1",
+            "benchmarks": ["q6-judge-bench"],
+            "model": "claude-sonnet",
+            "arms": ["CONTROL", "TH-167", "TH-168"],
+            "n": 5
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let plan0: Value = r.json().await.unwrap();
+
+    // Before pre-batch gates close, all 15 scored runs MUST be classified as ahead_of_gate_runs, NOT credited to BATCH!
+    let batch0 = plan0["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q63W1-BATCH").unwrap();
+    assert_eq!(batch0["observed"]["ok_runs"], 0);
+    assert_eq!(batch0["observed"]["ahead_of_gate_runs"], 15);
+    assert_eq!(batch0["observed"]["ahead_of_gate_run_ids"].as_array().unwrap().len(), 15);
+    assert_eq!(batch0["evidence_state"], "blocked");
+    assert_eq!(batch0["ready_to_complete"], false);
+    assert!(
+        plan0["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap_or("").contains("ahead-of-gate")),
+        "expected ahead-of-gate warning: {}",
+        plan0["warnings"]
+    );
+
+    // Complete LIT and THEORIES normally.
+    for nid in ["Q63W1-LIT", "Q63W1-THEORIES"] {
+        let cr = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/{nid}/complete"))
+            .json(&json!({"outcome_note": format!("{nid} done"), "outcome": "passed"}))
+            .send().await.unwrap();
+        assert_eq!(cr.status(), 200);
+        assert_eq!(cr.json::<Value>().await.unwrap()["ok"], true);
+    }
+
+    let valid_import_ev = json!({
+        "source_run_ids": source_run_ids,
+        "approval_ref": "Q6-ASK-IMPORT-JUDGE-RUNS-R2",
+        "reason": "15 judge runs were already paid prior to creating the experiment plan"
+    });
+
+    // Guardrail 1: outcome="imported" is rejected (422) on non-gate steps (BATCH, ANALYSE, WRITEUP).
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-BATCH/complete"))
+        .json(&json!({"outcome_note": "cannot import batch", "outcome": "imported", "evidence": valid_import_ev}))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "outcome=imported on BATCH must return 422");
+
+    // Guardrail 2: empty source_run_ids -> 422.
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-PREREG/complete"))
+        .json(&json!({"outcome_note": "empty runs", "outcome": "imported", "evidence": {"source_run_ids": [], "approval_ref": "Q6-ASK", "reason": "paid"}}))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "empty source_run_ids must return 422");
+
+    // Guardrail 3: bogus/nonexistent source_run_ids -> 422 (even with force=true!).
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-PREREG/complete"))
+        .json(&json!({
+            "outcome_note": "bogus runs",
+            "outcome": "imported",
+            "force": true,
+            "override_reason": "trying to bypass",
+            "evidence": {"source_run_ids": ["RUN-FAKE-999"], "approval_ref": "Q6-ASK", "reason": "paid"}
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "bogus source_run_ids must return 422 even with force=true");
+
+    // Guardrail 4: run on benchmark NOT linked to Q63 -> 422.
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-PREREG/complete"))
+        .json(&json!({
+            "outcome_note": "unlinked bench",
+            "outcome": "imported",
+            "evidence": {"source_run_ids": ["RUN-UNLINKED-BENCH-1"], "approval_ref": "Q6-ASK", "reason": "paid"}
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "unlinked benchmark run must return 422");
+
+    // Guardrail 5: missing approval_ref -> 422.
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-PREREG/complete"))
+        .json(&json!({
+            "outcome_note": "no approval",
+            "outcome": "imported",
+            "evidence": {"source_run_ids": source_run_ids, "reason": "paid"}
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "missing approval_ref must return 422");
+
+    // Guardrail 6: missing reason and note -> 422.
+    let r = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-PREREG/complete"))
+        .json(&json!({
+            "outcome_note": "no reason",
+            "outcome": "imported",
+            "evidence": {"source_run_ids": source_run_ids, "approval_ref": "Q6-ASK-IMPORT-JUDGE-RUNS-R2"}
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 422, "missing reason/note must return 422");
+
+    // Honest route: close PREREG -> PREP -> SMOKE -> PILOT-GATE with outcome="imported" and valid evidence.
+    for nid in ["Q63W1-PREREG", "Q63W1-PREP", "Q63W1-SMOKE", "Q63W1-PILOT-GATE"] {
+        let cr = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/{nid}/complete"))
+            .json(&json!({
+                "outcome_note": format!("{nid} closed as imported prior data"),
+                "outcome": "imported",
+                "evidence": valid_import_ev
+            }))
+            .send().await.unwrap();
+        assert_eq!(cr.status(), 200, "import {nid}");
+        let body: Value = cr.json().await.unwrap();
+        assert_eq!(body["ok"], true, "import {nid}: {body}");
+        assert_eq!(body["outcome"], "imported");
+    }
+
+    // Verify read_experiment_plan preserves outcome="imported" on gates AND credits all 15 runs to BATCH!
+    let plan_after: Value = http.get(format!("{base}/api/v1/questions/Q63/plan")).send().await.unwrap().json().await.unwrap();
+    for nid in ["Q63W1-PREREG", "Q63W1-PREP", "Q63W1-SMOKE", "Q63W1-PILOT-GATE"] {
+        let g = plan_after["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == nid).unwrap();
+        assert_eq!(g["outcome"], "imported");
+        assert_eq!(g["status"], "done");
+        assert_eq!(g["evidence_state"], "satisfied");
+    }
+    let batch_after = plan_after["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q63W1-BATCH").unwrap();
+    assert_eq!(batch_after["observed"]["ahead_of_gate_runs"], 0);
+    assert_eq!(batch_after["observed"]["ok_runs"], 15);
+    assert_eq!(batch_after["observed"]["imported_run_count"], 15);
+    assert_eq!(batch_after["observed"]["data_origin"], "imported");
+    assert_eq!(batch_after["evidence_state"], "satisfied");
+    assert_eq!(batch_after["ready_to_complete"], true);
+
+    // BATCH now completes cleanly with outcome="passed"!
+    let batch_done: Value = http.post(format!("{base}/api/v1/questions/Q63/plan/nodes/Q63W1-BATCH/complete"))
+        .json(&json!({"outcome_note": "15 imported runs reconciled", "outcome": "passed"}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(batch_done["ok"], true);
+    assert_eq!(batch_done["ready_nodes"], json!(["Q63W1-ANALYSE"]));
+}
+
+#[tokio::test]
+async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_benchmarks() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+
+    create_bench(&http, base, "q64-bench").await;
+    create_question(&http, base, "Q64", "Q64 arm_theories & THEORIES coverage (#11460)").await;
+    create_theory(&http, base, "TH-167", "Q64", "Structured Hypothesis H1").await;
+    http.put(format!("{base}/api/v1/questions/Q64/links"))
+        .json(&json!({"benchmark_ids": ["q64-bench"], "theory_ids": ["TH-167"]}))
+        .send().await.unwrap();
+
+    // 1. Verify set_theory_benchmarks is absent from MCP tools/list, while REST still returns deprecation notice.
+    let mcp_list_resp = http
+        .post(&s.mcp_url)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25")
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mcp_list_resp.status(), 200);
+    let text = mcp_list_resp.text().await.unwrap();
+    let body: Value = serde_json::from_str(&text)
+        .or_else(|_| text.lines().find_map(|l| l.strip_prefix("data: ")).ok_or(()).and_then(|d| serde_json::from_str(d).map_err(|_| ())))
+        .unwrap();
+    let tool_names: Vec<&str> = body["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(!tool_names.contains(&"set_theory_benchmarks"), "set_theory_benchmarks must be hidden from MCP tools/list");
+
+    let legacy_rest = http.put(format!("{base}/api/v1/theories/TH-167/benchmarks"))
+        .json(&json!({"benchmark_ids": ["q64-bench"]}))
+        .send().await.unwrap();
+    assert_eq!(legacy_rest.status(), 200);
+    assert_eq!(legacy_rest.json::<Value>().await.unwrap()["deprecated"], true);
+
+    // 2. Create plan with arms ["CONTROL", "H1"] WITHOUT arm_theories -> TH-167 has 0 runs & has_plan_target=false.
+    let r = http.post(format!("{base}/api/v1/questions/Q64/plan"))
+        .json(&json!({
+            "playbook": "wave-only",
+            "wave": "q64w1",
+            "benchmarks": ["q64-bench"],
+            "model": "claude-sonnet",
+            "arms": ["CONTROL", "H1"],
+            "n": 1
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 201);
+    let plan0: Value = r.json().await.unwrap();
+    assert_eq!(plan0["untested_theories"].as_array().unwrap().len(), 1);
+    assert_eq!(plan0["untested_theories"][0]["theory_id"], "TH-167");
+    assert_eq!(plan0["untested_theories"][0]["has_plan_target"], false);
+
+    // Complete LIT.
+    http.post(format!("{base}/api/v1/questions/Q64/plan/nodes/Q64W1-LIT/complete"))
+        .json(&json!({"outcome_note": "lit done"}))
+        .send().await.unwrap();
+
+    // 3. Trying to close THEORIES with outcome="passed" when all registered theories have 0 runs and 0 targets MUST be refused!
+    let theories_refused: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/nodes/Q64W1-THEORIES/complete"))
+        .json(&json!({"outcome_note": "trying to close theories without binding", "outcome": "passed"}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(theories_refused["applied"], false);
+    assert_eq!(theories_refused["code"], "guardrail_failed");
+    assert!(
+        theories_refused["unmet"].to_string().contains("arm_theories"),
+        "expected actionable arm_theories hint: {theories_refused}"
+    );
+
+    // 4. Reject unknown theory_id in arm_theories.
+    let bad_bind: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/amend"))
+        .json(&json!({"reason": "bad bind", "arm_theories": {"H1": "TH-DOES-NOT-EXIST"}}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(bad_bind["applied"], false);
+
+    // 5. Bind H1 -> TH-167 via amend_experiment_plan -> TH-167 gets has_plan_target=true and THEORIES passes!
+    let amended: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/amend"))
+        .json(&json!({"reason": "bind H1 to TH-167", "arm_theories": {"H1": "TH-167"}}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(amended["untested_theories"][0]["theory_id"], "TH-167");
+    assert_eq!(amended["untested_theories"][0]["has_plan_target"], true);
+
+    let theories_ok: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/nodes/Q64W1-THEORIES/complete"))
+        .json(&json!({"outcome_note": "H1 bound to TH-167", "outcome": "passed"}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(theories_ok["ok"], true);
+
+    // 6. Recording a run under arm="H1" (with theory_id=None) credits TH-167 and clears it from untested_theories!
+    record_run(
+        &http, base, "RUN-Q64-H1-1", "q64-bench", "H1", None, "claude-sonnet", Some("q64w1"), "ok",
+        json!({"question": "Q64", "stage": "scored", "task_subset": "all"}),
+    ).await;
+    let plan_cleared: Value = http.get(format!("{base}/api/v1/questions/Q64/plan")).send().await.unwrap().json().await.unwrap();
+    assert!(
+        plan_cleared["untested_theories"].as_array().unwrap().is_empty(),
+        "TH-167 should be cleared from untested_theories once H1 has a run: {}",
+        plan_cleared["untested_theories"]
+    );
+
+    // 7. Also verify arm_theories directly on create_experiment_plan.
+    create_question(&http, base, "Q65", "Q65 create_experiment_plan arm_theories").await;
+    create_theory(&http, base, "TH-169", "Q65", "Direct Binding Theory").await;
+    http.put(format!("{base}/api/v1/questions/Q65/links"))
+        .json(&json!({"benchmark_ids": ["q64-bench"], "theory_ids": ["TH-169"]}))
+        .send().await.unwrap();
+    let r = http.post(format!("{base}/api/v1/questions/Q65/plan"))
+        .json(&json!({
+            "playbook": "wave-only",
+            "wave": "q65w1",
+            "benchmarks": ["q64-bench"],
+            "model": "claude-sonnet",
+            "arms": ["CONTROL", "H1"],
+            "arm_theories": {"H1": "TH-169"},
+            "n": 1
+        }))
+        .send().await.unwrap();
+    assert_eq!(r.status(), 201);
+    let p65: Value = r.json().await.unwrap();
+    assert_eq!(p65["untested_theories"][0]["theory_id"], "TH-169");
+    assert_eq!(p65["untested_theories"][0]["has_plan_target"], true);
 }

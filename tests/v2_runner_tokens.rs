@@ -90,7 +90,6 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
         ("answer_plan_decision", json!({"question_id": "Q1", "decision_id": "D1", "answer_key": "approve"})),
         ("add_papers_to_dump", json!({"question_id": "Q1", "papers": [{"paper_id": "arxiv:0000.00001", "title": "By token"}]})),
-        ("set_theory_benchmarks", json!({"theory_id": "TH-1", "benchmark_ids": ["bm"]})),
         ("forgejo_push_token", json!({})),
         ("merge_pull_request", json!({"owner": "theorycraft", "repo": "Q1", "number": 1})),
         ("report_issue", json!({"title": "By token", "body": "repro steps"})),

@@ -4,11 +4,11 @@ use serde_json::{json, Value};
 
 use crate::support::*;
 
-const TOOLS: [&str; 19] = [
+const TOOLS: [&str; 18] = [
     "list_benchmarks", "list_theories", "top_theories", "check_theory_confidence", "get_controls_summary", "record_run",
     "append_run_outcomes", "query_run_outcomes", "register_scorer", "score_runs", "set_official_scorer",
     "set_benchmark_status", "create_benchmark_version", "list_rerun_candidates", "attach_theory_log", "get_theory_results",
-    "set_theory_benchmarks", "get_skill", "complete_run",
+    "get_skill", "complete_run",
 ];
 
 #[tokio::test]
@@ -352,10 +352,19 @@ async fn every_tool_round_trip() {
     let res = env.tool_ok("get_theory_results", json!({"theory_id": tid, "model": model})).await;
     assert_eq!(res["theory"]["theory_id"], tid.as_str());
     assert_eq!(res["logs"].as_array().unwrap().len(), 1);
-    // Deprecated no-op: relevance comes from the theory's questions.
-    let map = env.tool_ok("set_theory_benchmarks", json!({"theory_id": tid, "benchmark_ids": [bm]})).await;
-    assert_eq!(map["applied"], json!(false));
-    assert_eq!(map["deprecated"], json!(true));
+    // Retired set_theory_benchmarks is hidden from MCP tools/list (#11460), while the legacy REST route still returns its deprecation notice.
+    let tools_list = env.rpc("tools/list", json!({})).await;
+    let tool_names: Vec<&str> = tools_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!tool_names.contains(&"set_theory_benchmarks"), "retired set_theory_benchmarks must be absent from MCP tools/list");
+    let map = env.put(&format!("/api/v1/theories/{tid}/benchmarks"), json!({"benchmark_ids": [bm]})).await;
+    assert_eq!(map.status, 200);
+    assert_eq!(map.body["applied"], json!(false));
+    assert_eq!(map.body["deprecated"], json!(true));
 
     // skills
     for (name, needle) in [("integrate-runner", "POST /api/v1/runs"), ("build-scorer", "--describe"), ("configure-benchmark", "PATCH /api/v1/benchmarks/{benchmark_id}/inference-engine")] {
