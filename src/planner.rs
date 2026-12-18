@@ -157,66 +157,211 @@ fn upstream_ancestors(start: &str, deps_by_node: &HashMap<String, Vec<String>>) 
     out
 }
 
-fn run_score_for_band(ledger_db: &LedgerDb, run_id: &str) -> LedgerResult<Option<f64>> {
-    if let Some(score) = ledger_db.cached_official_score(run_id)? {
-        if score.is_finite() {
-            return Ok(Some(score));
-        }
+struct RunBandSample {
+    raw_score: Option<f64>,
+    progress: Option<f64>,
+    unit: Option<&'static str>,
+}
+
+struct ControlBandEval {
+    raw_score: Option<f64>,
+    progress: Option<f64>,
+    unit: Option<String>,
+    band_ok: Option<bool>,
+}
+
+fn format_control_band_mismatch(
+    prefix: &str,
+    node_id: &str,
+    progress: f64,
+    unit: Option<&str>,
+    raw_score: Option<f64>,
+    band: [f64; 2],
+) -> String {
+    let unit_label = unit.unwrap_or("progress");
+    match raw_score {
+        Some(raw) if raw.is_finite() => format!(
+            "{prefix} {node_id} observed CONTROL {unit_label} {progress:.3} (raw score {raw:.3}) is outside control_band [{:.2}, {:.2}] (band_ok=false)",
+            band[0], band[1]
+        ),
+        _ => format!(
+            "{prefix} {node_id} observed CONTROL {unit_label} {progress:.3} is outside control_band [{:.2}, {:.2}] (band_ok=false)",
+            band[0], band[1]
+        ),
     }
+}
+
+fn run_band_sample(ledger_db: &LedgerDb, run_id: &str) -> LedgerResult<RunBandSample> {
     let db = ledger_db.raw_db();
+    let official_meta = db
+        .query(
+            "SELECT b.official_scorer,
+                    (SELECT rs.value FROM run_scores rs
+                     WHERE rs.run_id = r.run_id AND rs.scorer_id = b.official_scorer
+                     ORDER BY rs.computed_at DESC LIMIT 1) AS cached_val,
+                    (SELECT rs.details_json FROM run_scores rs
+                     WHERE rs.run_id = r.run_id AND rs.scorer_id = b.official_scorer
+                     ORDER BY rs.computed_at DESC LIMIT 1) AS cached_details,
+                    s.floor_kind,
+                    s.floor,
+                    s.ceiling
+             FROM runs r
+             JOIN benchmarks b ON b.benchmark_id = r.benchmark_id
+             LEFT JOIN scorers s ON s.benchmark_id = r.benchmark_id AND s.scorer_id = b.official_scorer
+             WHERE r.run_id = ?",
+            args![run_id.to_string()],
+        )?
+        .into_iter()
+        .next()
+        .map(|row| {
+            (
+                row.get::<String>("official_scorer").unwrap_or_default(),
+                row.get::<Option<f64>>("cached_val").ok().flatten().filter(|v| v.is_finite()),
+                row.get::<Option<String>>("cached_details").ok().flatten(),
+                row.get::<Option<String>>("floor_kind").ok().flatten(),
+                row.get::<Option<f64>>("floor").ok().flatten().filter(|v| v.is_finite()),
+                row.get::<Option<f64>>("ceiling").ok().flatten().filter(|v| v.is_finite()),
+            )
+        });
+    let (official_scorer, cached_val, cached_details, floor_kind, fixed_floor, fixed_ceiling) =
+        official_meta.unwrap_or_else(|| (String::new(), None, None, None, None, None));
+
+    // Reuse the same bounds convention as `scorers::score_bounds` / `get_controls_summary`:
+    // prefer the run's own `details["bounds"]` (data_dependent), else the scorer's fixed `(floor, ceiling)`.
+    let scorer_bounds: Option<(f64, f64)> = cached_details
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| {
+            let own = &v["bounds"];
+            match (own["floor"].as_f64(), own["ceiling"].as_f64()) {
+                (Some(f), Some(c)) if f.is_finite() && c.is_finite() && (c - f).abs() > f64::EPSILON => Some((f, c)),
+                _ => None,
+            }
+        })
+        .or_else(|| match (floor_kind.as_deref(), fixed_floor, fixed_ceiling) {
+            (Some("fixed"), Some(f), Some(c)) if f.is_finite() && c.is_finite() && (c - f).abs() > f64::EPSILON => {
+                Some((f, c))
+            }
+            _ => None,
+        });
+
     let rows = db.query(
         "SELECT status, numeric_value, split FROM outcomes WHERE run_id = ?",
         args![run_id.to_string()],
     )?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
     let eval_rows: Vec<_> = rows
         .iter()
         .filter(|r| r.get::<String>("split").map(|s| s != "canary").unwrap_or(true))
         .collect();
-    let use_rows: Vec<_> = if eval_rows.is_empty() { rows.iter().collect() } else { eval_rows };
+    let non_canary: Vec<_> = if eval_rows.is_empty() { rows.iter().collect() } else { eval_rows };
+    let use_rows: Vec<_> = if matches!(official_scorer.as_str(), "jeffreys_net_bits" | "hidden_s_test") {
+        let hidden: Vec<_> = non_canary
+            .iter()
+            .copied()
+            .filter(|r| r.get::<String>("split").map(|s| s == "hidden").unwrap_or(false))
+            .collect();
+        if hidden.is_empty() { non_canary } else { hidden }
+    } else {
+        non_canary
+    };
+
     let mut numeric_vals = Vec::new();
     let mut pass_count = 0usize;
+    let mut has_binary_status = false;
     for r in &use_rows {
         if let Ok(Some(v)) = r.get::<Option<f64>>("numeric_value") {
             if v.is_finite() {
                 numeric_vals.push(v);
             }
         }
-        if r.get::<String>("status").map(|s| s.eq_ignore_ascii_case("pass")).unwrap_or(false) {
-            pass_count += 1;
+        if let Ok(st) = r.get::<String>("status") {
+            if st.eq_ignore_ascii_case("passed") || st.eq_ignore_ascii_case("pass") {
+                pass_count += 1;
+                has_binary_status = true;
+            } else if st.eq_ignore_ascii_case("failed")
+                || st.eq_ignore_ascii_case("fail")
+                || st.eq_ignore_ascii_case("error")
+            {
+                has_binary_status = true;
+            }
         }
     }
-    if !numeric_vals.is_empty() {
-        let mean = numeric_vals.iter().sum::<f64>() / (numeric_vals.len() as f64);
-        Ok(Some(mean))
+    let pass_rate = if !use_rows.is_empty() && numeric_vals.is_empty() && has_binary_status {
+        Some((pass_count as f64) / (use_rows.len() as f64))
     } else {
-        Ok(Some((pass_count as f64) / (use_rows.len() as f64)))
-    }
+        None
+    };
+    let numeric_mean = if !numeric_vals.is_empty() {
+        Some(numeric_vals.iter().sum::<f64>() / (numeric_vals.len() as f64))
+    } else {
+        None
+    };
+
+    let raw_score = cached_val.or(numeric_mean).or(pass_rate);
+
+    let (progress, unit) = if let Some(pr) = pass_rate {
+        (Some(pr), Some("pass_rate"))
+    } else if let (Some(val), Some(bd)) = (cached_val, scorer_bounds) {
+        let p = crate::scorers::progress_of(val, bd);
+        if p.is_finite() {
+            (Some(p), Some("progress_0_to_1"))
+        } else {
+            (raw_score, raw_score.map(|_| "raw_score"))
+        }
+    } else if let Some(raw) = raw_score {
+        (Some(raw), Some("raw_score"))
+    } else {
+        (None, None)
+    };
+
+    Ok(RunBandSample {
+        raw_score,
+        progress,
+        unit,
+    })
 }
 
 fn compute_control_band_eval(
     ledger_db: &LedgerDb,
     run_ids: &[String],
     band: [f64; 2],
-) -> LedgerResult<(Option<f64>, Option<bool>)> {
+) -> LedgerResult<ControlBandEval> {
     let mut seen = HashSet::new();
-    let mut scores = Vec::new();
+    let mut raw_scores = Vec::new();
+    let mut progresses = Vec::new();
+    let mut unit: Option<String> = None;
     for rid in run_ids {
         if !seen.insert(rid.as_str()) {
             continue;
         }
-        if let Some(s) = run_score_for_band(ledger_db, rid)? {
-            scores.push(s);
+        let sample = run_band_sample(ledger_db, rid)?;
+        if let Some(raw) = sample.raw_score {
+            raw_scores.push(raw);
+        }
+        if let Some(prog) = sample.progress {
+            progresses.push(prog);
+            if unit.is_none() {
+                unit = sample.unit.map(String::from);
+            }
         }
     }
-    if scores.is_empty() {
-        return Ok((None, None));
+    let raw_score = (!raw_scores.is_empty()).then(|| crate::stats::median(&raw_scores));
+    if progresses.is_empty() {
+        return Ok(ControlBandEval {
+            raw_score,
+            progress: None,
+            unit: None,
+            band_ok: None,
+        });
     }
-    let obs = crate::stats::median(&scores);
-    let ok = obs >= band[0] && obs <= band[1];
-    Ok((Some(obs), Some(ok)))
+    let progress = crate::stats::median(&progresses);
+    let ok = progress >= band[0] && progress <= band[1];
+    Ok(ControlBandEval {
+        raw_score,
+        progress: Some(progress),
+        unit,
+        band_ok: Some(ok),
+    })
 }
 
 fn is_retrospective_calibration(kind: &str, spec: &Value) -> bool {
@@ -686,6 +831,10 @@ pub struct NodeObserved {
     pub control_band: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_control_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_control_progress: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_band_unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub band_ok: Option<bool>,
     #[serde(default)]
@@ -2042,19 +2191,20 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             false
         };
 
-        // Derive control_band, observed_control_score, and band_ok live from matched CONTROL runs on CALIB steps.
-        let (control_band, observed_control_score, band_ok) = if kind == "calibration" {
-            let band = parse_control_band(&spec);
-            let run_ids_for_band = if !run_targets.is_empty() {
-                &calib_control_ok_run_ids
+        // Derive control_band, observed_control_score (raw), observed_control_progress (0..=1), and band_ok live from matched CONTROL runs on CALIB steps.
+        let (control_band, observed_control_score, observed_control_progress, control_band_unit, band_ok) =
+            if kind == "calibration" {
+                let band = parse_control_band(&spec);
+                let run_ids_for_band = if !run_targets.is_empty() {
+                    &calib_control_ok_run_ids
+                } else {
+                    &retro_found_runs
+                };
+                let eval = compute_control_band_eval(ledger_db, run_ids_for_band, band)?;
+                (Some(band), eval.raw_score, eval.progress, eval.unit, eval.band_ok)
             } else {
-                &retro_found_runs
+                (None, None, None, None, None)
             };
-            let (obs_score, ok) = compute_control_band_eval(ledger_db, run_ids_for_band, band)?;
-            (Some(band), obs_score, ok)
-        } else {
-            (None, None, None)
-        };
         let calib_band_failed = kind == "calibration" && band_ok == Some(false);
 
         let all_targets_ok = if is_run_bearing_kind(&kind) && run_targets.is_empty() {
@@ -2168,10 +2318,14 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             plan_warnings.push(format!("Node {nid} is blocked: {}", blocked_reasons.join("; ")));
         }
         if calib_band_failed {
-            if let (Some(obs), Some(band)) = (observed_control_score, control_band) {
-                plan_warnings.push(format!(
-                    "Calibration node {nid} observed CONTROL score {obs:.3} is outside control_band [{:.2}, {:.2}] (band_ok=false)",
-                    band[0], band[1]
+            if let (Some(prog), Some(band)) = (observed_control_progress, control_band) {
+                plan_warnings.push(format_control_band_mismatch(
+                    "Calibration node",
+                    &nid,
+                    prog,
+                    control_band_unit.as_deref(),
+                    observed_control_score,
+                    band,
                 ));
             }
         }
@@ -2204,6 +2358,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             blocked_reasons,
             control_band,
             observed_control_score,
+            observed_control_progress,
+            control_band_unit,
             band_ok,
             ahead_of_gate_runs,
             ahead_of_gate_run_ids,
@@ -2715,10 +2871,21 @@ pub fn complete_step(
         // Derive CALIB band_ok from observed CONTROL runs; never allow outcome="passed" when band_ok == false.
         if node.kind == "calibration" && outcome == "passed" && node.observed.band_ok == Some(false) {
             let band = node.observed.control_band.unwrap_or([0.20, 0.75]);
-            let obs = node.observed.observed_control_score.unwrap_or(f64::NAN);
+            let prog = node
+                .observed
+                .observed_control_progress
+                .or(node.observed.observed_control_score)
+                .unwrap_or(f64::NAN);
+            let msg = format_control_band_mismatch(
+                "calibration node",
+                &node.node_id,
+                prog,
+                node.observed.control_band_unit.as_deref(),
+                node.observed.observed_control_score,
+                band,
+            );
             unmet.push(format!(
-                "calibration node {} observed CONTROL score {:.3} is outside control_band [{:.2}, {:.2}] (band_ok=false); cannot close with outcome \"passed\" (close with outcome \"inconclusive\" or \"failed\" instead)",
-                node.node_id, obs, band[0], band[1]
+                "{msg}; cannot close with outcome \"passed\" (close with outcome \"inconclusive\" or \"failed\" instead)"
             ));
         }
         // THEORIES step coverage check: refuse outcome="passed" when registered theories exist and 0 have runs or a plan arm target.
@@ -3456,5 +3623,102 @@ mod tests {
         )
         .unwrap();
         assert_eq!(done["ok"], json!(true));
+    }
+
+    #[test]
+    fn control_band_eval_normalizes_jeffreys_bits_and_fixed_bounds() {
+        let db = LedgerDb::open_in_memory().unwrap();
+        let raw = db.raw_db();
+        let now = now_iso();
+
+        // 1. Binary battery with jeffreys_net_bits raw score 18.49 and 48/96 (0.50) pass rate -> band_ok=true.
+        raw.execute(
+            "INSERT INTO benchmarks (benchmark_id, type, status, current_version, official_scorer, measurement_class, created_at, updated_at) VALUES ('bm-jnb', 'spec_fidelity', 'active', 'v1', 'jeffreys_net_bits', 'binary_battery', ?, ?)",
+            args![now.clone(), now.clone()],
+        ).unwrap();
+        raw.execute(
+            "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, model, arm, status, created_at) VALUES ('RUN-HALF', 'bm-jnb', 'v1', 'm1', 'CONTROL', 'ok', ?)",
+            args![now.clone()],
+        ).unwrap();
+        for i in 0..48 {
+            raw.execute(
+                "INSERT INTO outcomes (run_id, item_id, status, split) VALUES ('RUN-HALF', ?, 'passed', 'hidden')",
+                args![format!("p-{i}")],
+            ).unwrap();
+        }
+        for i in 0..48 {
+            raw.execute(
+                "INSERT INTO outcomes (run_id, item_id, status, split) VALUES ('RUN-HALF', ?, 'failed', 'hidden')",
+                args![format!("f-{i}")],
+            ).unwrap();
+        }
+        raw.execute(
+            "INSERT INTO run_scores (run_id, scorer_id, plugin_sha256, value, details_json, computed_at) VALUES ('RUN-HALF', 'jeffreys_net_bits', 'sha-test', 18.49, '{}', ?)",
+            args![now.clone()],
+        ).unwrap();
+
+        let eval_half = compute_control_band_eval(&db, &["RUN-HALF".into()], [0.20, 0.75]).unwrap();
+        assert_eq!(eval_half.raw_score, Some(18.49));
+        assert_eq!(eval_half.progress, Some(0.5));
+        assert_eq!(eval_half.unit.as_deref(), Some("pass_rate"));
+        assert_eq!(eval_half.band_ok, Some(true));
+
+        // 2. Binary battery with jeffreys_net_bits raw score 18.49 and 96/96 (1.00) pass rate -> band_ok=false citing 1.000.
+        raw.execute(
+            "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, model, arm, status, created_at) VALUES ('RUN-FULL', 'bm-jnb', 'v1', 'm1', 'CONTROL', 'ok', ?)",
+            args![now.clone()],
+        ).unwrap();
+        for i in 0..96 {
+            raw.execute(
+                "INSERT INTO outcomes (run_id, item_id, status, split) VALUES ('RUN-FULL', ?, 'passed', 'hidden')",
+                args![format!("item-{i}")],
+            ).unwrap();
+        }
+        raw.execute(
+            "INSERT INTO run_scores (run_id, scorer_id, plugin_sha256, value, details_json, computed_at) VALUES ('RUN-FULL', 'jeffreys_net_bits', 'sha-test', 18.49, '{}', ?)",
+            args![now.clone()],
+        ).unwrap();
+
+        let eval_full = compute_control_band_eval(&db, &["RUN-FULL".into()], [0.20, 0.75]).unwrap();
+        assert_eq!(eval_full.raw_score, Some(18.49));
+        assert_eq!(eval_full.progress, Some(1.0));
+        assert_eq!(eval_full.unit.as_deref(), Some("pass_rate"));
+        assert_eq!(eval_full.band_ok, Some(false));
+        let msg = format_control_band_mismatch(
+            "Calibration node",
+            "Q6-CALIB",
+            eval_full.progress.unwrap(),
+            eval_full.unit.as_deref(),
+            eval_full.raw_score,
+            [0.20, 0.75],
+        );
+        assert_eq!(
+            msg,
+            "Calibration node Q6-CALIB observed CONTROL pass_rate 1.000 (raw score 18.490) is outside control_band [0.20, 0.75] (band_ok=false)"
+        );
+
+        // 3. Continuous scorer with fixed floor=0, ceiling=100 and raw value=50.0 -> progress_0_to_1 = 0.50 -> band_ok=true.
+        raw.execute(
+            "INSERT INTO benchmarks (benchmark_id, type, status, current_version, official_scorer, measurement_class, created_at, updated_at) VALUES ('bm-cont', 'continuous', 'active', 'v1', 'bounded_100', 'continuous', ?, ?)",
+            args![now.clone(), now.clone()],
+        ).unwrap();
+        raw.execute(
+            "INSERT INTO scorers (benchmark_id, scorer_id, direction, unit, floor_kind, floor, ceiling) VALUES ('bm-cont', 'bounded_100', 'higher', 'pts', 'fixed', 0.0, 100.0)",
+            args![],
+        ).unwrap();
+        raw.execute(
+            "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, model, arm, status, created_at) VALUES ('RUN-CONT', 'bm-cont', 'v1', 'm1', 'CONTROL', 'ok', ?)",
+            args![now.clone()],
+        ).unwrap();
+        raw.execute(
+            "INSERT INTO run_scores (run_id, scorer_id, plugin_sha256, value, details_json, computed_at) VALUES ('RUN-CONT', 'bounded_100', 'sha-test', 50.0, '{}', ?)",
+            args![now],
+        ).unwrap();
+
+        let eval_cont = compute_control_band_eval(&db, &["RUN-CONT".into()], [0.20, 0.75]).unwrap();
+        assert_eq!(eval_cont.raw_score, Some(50.0));
+        assert_eq!(eval_cont.progress, Some(0.5));
+        assert_eq!(eval_cont.unit.as_deref(), Some("progress_0_to_1"));
+        assert_eq!(eval_cont.band_ok, Some(true));
     }
 }

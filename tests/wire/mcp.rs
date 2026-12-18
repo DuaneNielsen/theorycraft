@@ -129,10 +129,26 @@ async fn tools_list_names_and_schemas() {
             || plan_props["override_reason"]["type"].as_array().is_some_and(|a| a.iter().any(|v| v == "string")),
         "override_reason must allow string: {plan}"
     );
-    for field in ["replace", "force", "override_reason"] {
+    for field in ["replace", "force", "override_reason", "arm_theories"] {
         assert!(
             plan_props[field]["description"].as_str().is_some_and(|d| !d.is_empty()),
             "create_experiment_plan.{field} must have a non-empty description: {plan}"
+        );
+    }
+    // Both create_experiment_plan and amend_experiment_plan must expose arm_theories in tools/list schemas & descriptions (#11464)
+    for tool_name in ["create_experiment_plan", "amend_experiment_plan"] {
+        let tool = tools.iter().find(|t| t["name"] == tool_name).unwrap();
+        let desc = tool["description"].as_str().unwrap_or("");
+        assert!(desc.contains("arm_theories"), "{tool_name} description must mention arm_theories: {desc}");
+        let arm_theories = &tool["inputSchema"]["properties"]["arm_theories"];
+        assert_eq!(arm_theories["type"], "object", "{tool_name}.arm_theories must be an object: {tool}");
+        assert_eq!(
+            arm_theories["additionalProperties"]["type"], "string",
+            "{tool_name}.arm_theories must map arm name -> theory_id string: {tool}"
+        );
+        assert!(
+            arm_theories["description"].as_str().is_some_and(|d| !d.is_empty()),
+            "{tool_name}.arm_theories must have a non-empty description: {tool}"
         );
     }
     // create_benchmark schema must document valid official_scorer values per measurement_class
@@ -183,6 +199,77 @@ async fn create_experiment_plan_mcp_force_override_round_trip() {
         "override_reason": "resetting plan after framing revision"
     })).await;
     assert_eq!(replaced["question_id"], qid);
+}
+
+#[tokio::test]
+async fn experiment_plan_arm_theories_mcp_round_trip() {
+    let env = Env::start().await;
+    let suffix = &uniq("")[..6].to_uppercase();
+    let qid = format!("Q{suffix}");
+    let bm = format!("bm-arm-{suffix}").to_lowercase();
+    let th1 = format!("TH-{suffix}1");
+    let th2 = format!("TH-{suffix}2");
+
+    env.tool_ok("create_benchmark", json!({
+        "benchmark_id": bm,
+        "type": "spec_fidelity",
+        "version": "v1",
+        "official_scorer": "overall_pass_rate",
+        "official_scorer_direction": "higher",
+        "measurement_class": "binary_battery",
+        "description": "MCP arm_theories round-trip benchmark"
+    })).await;
+    env.tool_ok("create_question", json!({
+        "question_id": qid,
+        "title": "MCP arm_theories round-trip",
+        "question": "Do create_experiment_plan and amend_experiment_plan accept arm_theories over MCP?"
+    })).await;
+    env.tool_ok("submit_theory", json!({
+        "theory_id": th1,
+        "name": "Theory H1",
+        "hypothesis": "H1 improves pass rate on the benchmark",
+        "question_id": qid
+    })).await;
+    env.tool_ok("submit_theory", json!({
+        "theory_id": th2,
+        "name": "Theory H2",
+        "hypothesis": "H2 improves pass rate on the benchmark",
+        "question_id": qid
+    })).await;
+    env.tool_ok("set_question_links", json!({
+        "question_id": qid,
+        "benchmark_ids": [bm],
+        "theory_ids": [th1, th2]
+    })).await;
+
+    // 1. Pass arm_theories directly on create_experiment_plan over MCP
+    let created = env.tool_ok("create_experiment_plan", json!({
+        "question_id": qid,
+        "playbook": "wave-only",
+        "wave": "w1",
+        "benchmarks": [bm],
+        "model": "claude-sonnet",
+        "arms": ["CONTROL", "H1", "H2"],
+        "arm_theories": { "H1": th1 },
+        "n": 2
+    })).await;
+    let u1 = created["untested_theories"].as_array().unwrap();
+    let t1 = u1.iter().find(|x| x["theory_id"] == th1).unwrap();
+    let t2 = u1.iter().find(|x| x["theory_id"] == th2).unwrap();
+    assert_eq!(t1["has_plan_target"], true, "H1->th1 must be bound via create_experiment_plan: {created}");
+    assert_eq!(t2["has_plan_target"], false, "th2 not yet bound: {created}");
+
+    // 2. Bind H2 -> th2 via amend_experiment_plan over MCP
+    let amended = env.tool_ok("amend_experiment_plan", json!({
+        "question_id": qid,
+        "reason": "bind H2 to registered theory via MCP",
+        "arm_theories": { "H2": th2 }
+    })).await;
+    let u2 = amended["untested_theories"].as_array().unwrap();
+    let t1_after = u2.iter().find(|x| x["theory_id"] == th1).unwrap();
+    let t2_after = u2.iter().find(|x| x["theory_id"] == th2).unwrap();
+    assert_eq!(t1_after["has_plan_target"], true, "th1 stays bound: {amended}");
+    assert_eq!(t2_after["has_plan_target"], true, "H2->th2 must be bound via amend_experiment_plan: {amended}");
 }
 
 #[tokio::test]
