@@ -401,20 +401,20 @@ impl Handler for Whoami {
                 .get(crate::web_auth::WEB_IS_NEW_USER_CLAIM)
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-        let (owns, onboarding) = match identity.clone() {
+        let (owns, onboarding, db_display_name) = match identity.clone() {
             Some(who) => tokio::task::spawn_blocking(move || -> crate::models::LedgerResult<_> {
                 let owns = svc.db.owned_by(&who, !multi_user)?;
-                let ob = if authenticated {
-                    Some(svc.db.user_onboarding(&who)?)
+                let (ob, dn) = if authenticated {
+                    (Some(svc.db.user_onboarding(&who)?), svc.db.user_display_name(&who)?)
                 } else {
-                    None
+                    (None, None)
                 };
-                Ok((owns, ob))
+                Ok((owns, ob, dn))
             })
             .await
             .map_err(AppError::internal)?
             .map_err(AppError::internal)?,
-            None => ((vec![], vec![]), None),
+            None => ((vec![], vec![]), None, None),
         };
         let mut body = json!({
             "identity": identity,
@@ -424,6 +424,31 @@ impl Handler for Whoami {
             "session": ctx.session_id(),
             "owns": {"questions": owns.0, "benchmarks": owns.1},
         });
+        if authenticated {
+            let claim_display_name = ["name", "preferred_username", "email"]
+                .iter()
+                .filter_map(|k| p.claims.get(*k).and_then(Value::as_str))
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+                .map(str::to_owned);
+            let display_name = claim_display_name.or_else(|| {
+                db_display_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != p.subject)
+                    .map(str::to_owned)
+            });
+            let picture_url = ["picture", "picture_url", "avatar_url"]
+                .iter()
+                .find_map(|k| {
+                    p.claims
+                        .get(*k)
+                        .and_then(Value::as_str)
+                        .and_then(|s| crate::web_auth::sanitize_https_picture_url(Some(s)))
+                });
+            body["display_name"] = json!(display_name);
+            body["picture_url"] = json!(picture_url);
+        }
         if let Some(ob) = onboarding {
             body["onboarding"] = json!({
                 "is_new_user": is_new_user,

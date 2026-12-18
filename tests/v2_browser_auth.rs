@@ -836,3 +836,109 @@ async fn workos_id_resolved_from_access_token_or_userinfo_and_falls_back_to_sub(
     assert_eq!(db_fb.oidc_sub.as_deref(), Some(fallback_sub));
     s_fb.stop().await;
 }
+
+#[tokio::test]
+async fn whoami_returns_sanitized_profile_only_for_authenticated_callers() {
+    backend::select_testkit_backend();
+    let iss = Issuer::start().await;
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\n\
+         app: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n\
+         auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}}}\n",
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        iss.url,
+    );
+
+    // Case A: Authenticated browser session with name + HTTPS picture -> returns both.
+    let avatar = "https://lh3.googleusercontent.com/a/ACg8ocK-alice-avatar=s96-c";
+    let oidc_ok = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "sub-alice-profile",
+            "workos_id": "user_alice_profile",
+            "name": "  Alice Researcher  ",
+            "email": "alice@example.org",
+            "email_verified": true,
+            "picture": avatar,
+        }),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_ok.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+    }
+    let s_ok = TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml)).await;
+
+    // Unauthenticated GET /api/v1/whoami must NOT include display_name or picture_url.
+    let (st, anon) = s_ok.rest().get("/api/v1/whoami", None).await;
+    assert_eq!(st, 200);
+    assert_eq!(anon["authenticated"], false);
+    assert!(anon.get("display_name").is_none(), "anonymous whoami must omit display_name, got {anon}");
+    assert!(anon.get("picture_url").is_none(), "anonymous whoami must omit picture_url, got {anon}");
+
+    let cookie_ok = bff_signin_with_hop(s_ok.base_url.trim_end_matches('/'), &oidc_ok, None).await;
+    let (st, who_ok) = s_ok
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_ok.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_ok["authenticated"], true);
+    assert_eq!(who_ok["display_name"], "Alice Researcher");
+    assert_eq!(who_ok["picture_url"], avatar);
+
+    // Bearer JWT with HTTPS picture also returns display_name + picture_url; non-HTTPS picture becomes null.
+    let jwt_ok = iss.token_with("jwt-alice", json!({"name": "JWT Alice", "picture": avatar}));
+    let jwt_ok_hdr = format!("Bearer {jwt_ok}");
+    let (st, who_jwt_ok) = s_ok
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("authorization", jwt_ok_hdr.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_jwt_ok["display_name"], "JWT Alice");
+    assert_eq!(who_jwt_ok["picture_url"], avatar);
+
+    let jwt_bad_pic = iss.token_with("jwt-bob", json!({"name": "JWT Bob", "picture": "javascript:alert(1)"}));
+    let jwt_bad_hdr = format!("Bearer {jwt_bad_pic}");
+    let (st, who_jwt_bad) = s_ok
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("authorization", jwt_bad_hdr.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_jwt_bad["display_name"], "JWT Bob");
+    assert!(who_jwt_bad.get("picture_url").is_some_and(Value::is_null), "non-HTTPS JWT picture must be null, got {who_jwt_bad}");
+
+    s_ok.stop().await;
+
+    // Case B: Authenticated browser session with non-HTTPS picture and missing/blank name -> picture_url: null, display_name: null.
+    let oidc_bad = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "sub-unsafe-profile",
+            "workos_id": "user_unsafe_profile",
+            "name": "   ",
+            "picture": "http://insecure.example.com/avatar.png",
+        }),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_bad.url);
+    }
+    let s_bad = TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml)).await;
+    let cookie_bad = bff_signin_with_hop(s_bad.base_url.trim_end_matches('/'), &oidc_bad, None).await;
+    let (st, who_bad) = s_bad
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_bad.as_str())])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(who_bad["authenticated"], true);
+    assert!(who_bad.get("display_name").is_some_and(Value::is_null), "blank name must yield display_name: null, got {who_bad}");
+    assert!(who_bad.get("picture_url").is_some_and(Value::is_null), "http:// picture must yield picture_url: null, got {who_bad}");
+    s_bad.stop().await;
+}

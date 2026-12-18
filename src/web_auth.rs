@@ -447,6 +447,39 @@ impl WebAuth {
     }
 }
 
+/// Strictly validates an OIDC profile picture URL.
+///
+/// Accepts only valid `https://` URLs with a non-empty host, no whitespace or control characters,
+/// and length at most 2048 bytes. Rejects `http://`, `javascript:`, `data:`, empty/blank values,
+/// and malformed URLs by returning `None`.
+pub fn sanitize_https_picture_url(raw: Option<&str>) -> Option<String> {
+    let s = raw?;
+    if s.is_empty() || s.len() > 2048 {
+        return None;
+    }
+    if s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    if !s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        return None;
+    }
+    if s[8..].starts_with(['/', '\\']) {
+        return None;
+    }
+    let parsed = Url::parse(s).ok()?;
+    if parsed.scheme() != "https" || !parsed.has_host() {
+        return None;
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    let out = String::from(parsed);
+    if out.len() > 2048 {
+        return None;
+    }
+    Some(out)
+}
+
 /// Strictly validates `return_to` to prevent open redirects.
 ///
 /// Accepts only relative paths starting with a single `/` (not `//`), containing no `\`,
@@ -591,6 +624,7 @@ struct ExtractedIdentity {
     email: Option<String>,
     email_verified: Option<bool>,
     display_name: Option<String>,
+    picture_url: Option<String>,
 }
 
 fn claim_nonempty(claims: &Value, key: &str) -> Option<String> {
@@ -641,12 +675,16 @@ fn extract_identity(claims: &Value, subject_claim: Option<&str>) -> Option<Extra
     let display_name = ["name", "preferred_username", "email"]
         .iter()
         .find_map(|k| claim_nonempty(claims, k));
+    let picture_url = ["picture", "avatar_url"]
+        .iter()
+        .find_map(|k| claims.get(*k).and_then(Value::as_str).and_then(|s| sanitize_https_picture_url(Some(s))));
     Some(ExtractedIdentity {
         user_id,
         oidc_sub,
         email,
         email_verified,
         display_name,
+        picture_url,
     })
 }
 
@@ -668,6 +706,9 @@ fn session_to_principal(rec: &WebSessionRecord, issuer: &str) -> Principal {
     }
     if let Some(name) = &rec.display_name {
         claims.insert("name".into(), json!(name));
+    }
+    if let Some(picture_url) = sanitize_https_picture_url(rec.picture_url.as_deref()) {
+        claims.insert("picture".into(), json!(picture_url));
     }
     claims.insert(WEB_IS_NEW_USER_CLAIM.into(), json!(rec.is_new_user));
     Principal {
@@ -882,7 +923,8 @@ async fn auth_callback(
         .unwrap_or(DEFAULT_WEB_SUBJECT_CLAIM);
     let needs_userinfo = claim_nonempty(&claims, "sub").is_none()
         || claim_nonempty(&claims, subject_claim_key).is_none()
-        || claim_nonempty(&claims, "email").is_none();
+        || claim_nonempty(&claims, "email").is_none()
+        || (claim_nonempty(&claims, "picture").is_none() && claim_nonempty(&claims, "avatar_url").is_none());
     if needs_userinfo
         && let Some(ui) = st.web_auth.fetch_userinfo(&tokens.access_token).await
     {
@@ -942,6 +984,7 @@ async fn auth_callback(
         email: ident.email,
         email_verified: ident.email_verified,
         display_name: ident.display_name,
+        picture_url: ident.picture_url,
         access_token: Some(tokens.access_token),
         refresh_token: tokens.refresh_token,
         expires_at,
@@ -1058,6 +1101,51 @@ mod tests {
             assert_eq!(sanitize_return_to(Some(bad)), "/", "expected {bad:?} to sanitize to /");
         }
         assert_eq!(sanitize_return_to(None), "/");
+    }
+
+    #[test]
+    fn sanitize_https_picture_url_accepts_valid_https_and_rejects_unsafe_inputs() {
+        assert_eq!(
+            sanitize_https_picture_url(Some("https://lh3.googleusercontent.com/a/ACg8ocK-photo=s96-c")).as_deref(),
+            Some("https://lh3.googleusercontent.com/a/ACg8ocK-photo=s96-c"),
+        );
+        assert_eq!(
+            sanitize_https_picture_url(Some("HTTPS://avatars.githubusercontent.com/u/12345?v=4")).as_deref(),
+            Some("https://avatars.githubusercontent.com/u/12345?v=4"),
+        );
+        let max_len_url = format!("https://example.com/{}", "a".repeat(2048 - "https://example.com/".len()));
+        assert_eq!(max_len_url.len(), 2048);
+        assert_eq!(sanitize_https_picture_url(Some(&max_len_url)).as_deref(), Some(max_len_url.as_str()));
+
+        let too_long_url = format!("https://example.com/{}", "a".repeat(2049 - "https://example.com/".len()));
+        assert_eq!(too_long_url.len(), 2049);
+        assert_eq!(sanitize_https_picture_url(Some(&too_long_url)), None);
+
+        assert_eq!(sanitize_https_picture_url(None), None);
+        for bad in [
+            "",
+            "   ",
+            "http://lh3.googleusercontent.com/a/photo",
+            "javascript:alert(1)",
+            "data:image/png;base64,iVBORw0KGgo=",
+            "ftp://example.com/avatar.png",
+            "//example.com/avatar.png",
+            "https://",
+            "https:///path-without-host",
+            " https://example.com/a.png",
+            "https://example.com/a.png ",
+            "https://example.com/a b.png",
+            "https://example.com/a\nb.png",
+            "https://example.com/a\r\nb.png",
+            "https://example.com/a\tb.png",
+            "https://example.com/a\0b.png",
+        ] {
+            assert_eq!(
+                sanitize_https_picture_url(Some(bad)),
+                None,
+                "expected {bad:?} to be rejected",
+            );
+        }
     }
 
     #[test]

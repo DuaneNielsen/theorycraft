@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 19] = [
+pub static MIGRATIONS: [Migration; 20] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -70,7 +70,15 @@ pub static MIGRATIONS: [Migration; 19] = [
     Migration::new(17, "onboarding_funnel_columns", onboarding_funnel_columns),
     Migration::new(18, "question_reanalyses", question_reanalyses_table),
     Migration::new(19, "planner_node_evidence_and_outcome", planner_node_evidence_and_outcome),
+    Migration::new(20, "web_session_picture_url", web_session_picture_url),
 ];
+
+/// Migration 20: optional sanitized HTTPS `picture_url` on `web_sessions`.
+/// Portable SQLite + PostgreSQL DDL.
+fn web_session_picture_url(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("web_sessions", "picture_url", "TEXT")?;
+    Ok(())
+}
 
 /// Migration 19: structured `outcome` and verified `evidence_json` columns on `plan_nodes`.
 /// Portable SQLite + PostgreSQL DDL.
@@ -1099,6 +1107,7 @@ pub struct WebSessionRecord {
     pub email: Option<String>,
     pub email_verified: Option<bool>,
     pub display_name: Option<String>,
+    pub picture_url: Option<String>,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub expires_at: String,
@@ -1116,6 +1125,7 @@ impl std::fmt::Debug for WebSessionRecord {
             .field("email", &self.email)
             .field("email_verified", &self.email_verified)
             .field("display_name", &self.display_name)
+            .field("picture_url", &self.picture_url)
             .field("access_token", &self.access_token.as_ref().map(|_| "<redacted>"))
             .field("refresh_token", &self.refresh_token.as_ref().map(|_| "<redacted>"))
             .field("expires_at", &self.expires_at)
@@ -1645,8 +1655,9 @@ impl LedgerDb {
             tx.execute(
                 "INSERT INTO web_sessions (
                     session_id, user_id, oidc_sub, email, email_verified, display_name,
-                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user,
+                    picture_url
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 args![
                     &rec.session_id,
                     &rec.user_id,
@@ -1659,7 +1670,8 @@ impl LedgerDb {
                     &rec.expires_at,
                     &rec.created_at,
                     &rec.updated_at,
-                    is_new_user
+                    is_new_user,
+                    rec.picture_url.as_deref()
                 ],
             )?;
             Ok(())
@@ -1670,7 +1682,8 @@ impl LedgerDb {
     pub fn get_web_session(&self, session_id: &str) -> LedgerResult<Option<WebSessionRecord>> {
         self.one(
             "SELECT session_id, user_id, oidc_sub, email, email_verified, display_name,
-                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user
+                    access_token, refresh_token, expires_at, created_at, updated_at, is_new_user,
+                    picture_url
              FROM web_sessions WHERE session_id = ?",
             args![session_id],
             |r| {
@@ -1683,6 +1696,7 @@ impl LedgerDb {
                     email: r.get(3)?,
                     email_verified: verified.map(|v| v == 1),
                     display_name: r.get(5)?,
+                    picture_url: r.get(12)?,
                     access_token: r.get(6)?,
                     refresh_token: r.get(7)?,
                     expires_at: r.get(8)?,
@@ -3890,7 +3904,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome"), (20, "web_session_picture_url")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
