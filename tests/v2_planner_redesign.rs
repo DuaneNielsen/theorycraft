@@ -1166,3 +1166,204 @@ async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_ben
     assert_eq!(p65["untested_theories"][0]["theory_id"], "TH-169");
     assert_eq!(p65["untested_theories"][0]["has_plan_target"], true);
 }
+
+#[tokio::test]
+async fn calib_band_uses_pass_rate_not_raw_jeffreys_net_bits() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+
+    // 1. Binary battery benchmark with jeffreys_net_bits: 48/96 (0.50) pass rate + raw score 18.49 -> band_ok=true!
+    let r = http
+        .post(format!("{base}/api/v1/benchmarks"))
+        .json(&json!({
+            "benchmark_id": "q66-jnb-bench",
+            "type": "spec_fidelity",
+            "version": "v1",
+            "official_scorer": "jeffreys_net_bits",
+            "official_scorer_direction": "higher",
+            "measurement_class": "binary_battery",
+            "description": "Q6 jeffreys_net_bits CALIB band unit test"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    create_question(&http, base, "Q66", "Q66 CALIB unit mismatch in-band (#11463)").await;
+    http.put(format!("{base}/api/v1/questions/Q66/links"))
+        .json(&json!({"benchmark_ids": ["q66-jnb-bench"]}))
+        .send()
+        .await
+        .unwrap();
+
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q66/plan"))
+        .json(&json!({
+            "playbook": "calibration-only",
+            "benchmarks": ["q66-jnb-bench"],
+            "model": "claude-sonnet",
+            "calibration_n": 3
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    http.post(format!("{base}/api/v1/questions/Q66/plan/nodes/Q66-FRAME/complete"))
+        .json(&json!({"outcome_note": "framed"}))
+        .send()
+        .await
+        .unwrap();
+
+    for i in 1..=3 {
+        let rid = format!("RUN-Q66-C{i}");
+        record_run(
+            &http, base, &rid, "q66-jnb-bench", "CONTROL", None, "claude-sonnet", None, "ok",
+            json!({"question": "Q66", "stage": "scored", "task_subset": "all"}),
+        ).await;
+        let mut outcomes = Vec::new();
+        for j in 0..48 {
+            outcomes.push(json!({"item_id": format!("t-p-{j}"), "status": "passed"}));
+        }
+        for j in 0..48 {
+            outcomes.push(json!({"item_id": format!("t-f-{j}"), "status": "failed"}));
+        }
+        let r = http
+            .post(format!("{base}/api/v1/runs/{rid}/outcomes"))
+            .json(&json!({"outcomes": outcomes}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+
+    // Score with real jeffreys_net_bits plugin: 48/96 consistent pass/fail yields 0.0 net bits (outside [0.20, 0.75] in bits,
+    // while pass_rate=0.50 is squarely inside [0.20, 0.75]).
+    let r = http
+        .post(format!("{base}/api/v1/benchmarks/q66-jnb-bench/score"))
+        .json(&json!({"scorer_id": "jeffreys_net_bits", "model": "claude-sonnet"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+
+    let plan66: Value = http.get(format!("{base}/api/v1/questions/Q66/plan")).send().await.unwrap().json().await.unwrap();
+    let calib66 = plan66["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q66-CALIB").unwrap();
+    assert_eq!(calib66["observed"]["control_band"], json!([0.20, 0.75]));
+    assert_eq!(calib66["observed"]["observed_control_score"], json!(0.0));
+    assert_eq!(calib66["observed"]["observed_control_progress"], json!(0.5));
+    assert_eq!(calib66["observed"]["control_band_unit"], json!("pass_rate"));
+    assert_eq!(calib66["observed"]["band_ok"], json!(true));
+    assert_eq!(calib66["ready_to_complete"], json!(true));
+
+    let pass66: Value = http
+        .post(format!("{base}/api/v1/questions/Q66/plan/nodes/Q66-CALIB/complete"))
+        .json(&json!({"outcome_note": "50% pass rate in band", "outcome": "passed"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pass66["ok"], true, "in-band 50% pass rate must pass even when raw jeffreys_net_bits is 0.0: {pass66}");
+
+    // 2. Saturated 96/96 (1.00) pass rate with real jeffreys_net_bits (~18.49 bits) -> band_ok=false citing 1.000 (not 18.490) against [0.20, 0.75].
+    let r = http
+        .post(format!("{base}/api/v1/benchmarks"))
+        .json(&json!({
+            "benchmark_id": "q67-jnb-sat",
+            "type": "spec_fidelity",
+            "version": "v1",
+            "official_scorer": "jeffreys_net_bits",
+            "official_scorer_direction": "higher",
+            "measurement_class": "binary_battery",
+            "description": "Q6 saturated 96/96 jeffreys_net_bits CALIB test"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+
+    create_question(&http, base, "Q67", "Q67 CALIB saturated 96/96 (#11463)").await;
+    http.put(format!("{base}/api/v1/questions/Q67/links"))
+        .json(&json!({"benchmark_ids": ["q67-jnb-sat"]}))
+        .send()
+        .await
+        .unwrap();
+
+    let r = http
+        .post(format!("{base}/api/v1/questions/Q67/plan"))
+        .json(&json!({
+            "playbook": "calibration-only",
+            "benchmarks": ["q67-jnb-sat"],
+            "model": "claude-sonnet",
+            "calibration_n": 3
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    http.post(format!("{base}/api/v1/questions/Q67/plan/nodes/Q67-FRAME/complete"))
+        .json(&json!({"outcome_note": "framed"}))
+        .send()
+        .await
+        .unwrap();
+
+    for i in 1..=3 {
+        let rid = format!("RUN-Q67-C{i}");
+        record_run(
+            &http, base, &rid, "q67-jnb-sat", "CONTROL", None, "claude-sonnet", None, "ok",
+            json!({"question": "Q67", "stage": "scored", "task_subset": "all"}),
+        ).await;
+        let outcomes: Vec<Value> = (0..96)
+            .map(|j| json!({"item_id": format!("item-{j}"), "status": "passed"}))
+            .collect();
+        let r = http
+            .post(format!("{base}/api/v1/runs/{rid}/outcomes"))
+            .json(&json!({"outcomes": outcomes}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+
+    // Score with real jeffreys_net_bits plugin (3 runs x 96/96 passed -> ~18.49 bits).
+    let r = http
+        .post(format!("{base}/api/v1/benchmarks/q67-jnb-sat/score"))
+        .json(&json!({"scorer_id": "jeffreys_net_bits", "model": "claude-sonnet"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+
+    let plan67: Value = http.get(format!("{base}/api/v1/questions/Q67/plan")).send().await.unwrap().json().await.unwrap();
+    let calib67 = plan67["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q67-CALIB").unwrap();
+    let raw_bits = calib67["observed"]["observed_control_score"].as_f64().unwrap();
+    assert!((raw_bits - 18.49).abs() < 0.1, "expected ~18.49 raw jeffreys_net_bits, got {raw_bits}");
+    assert_eq!(calib67["observed"]["observed_control_progress"], json!(1.0));
+    assert_eq!(calib67["observed"]["control_band_unit"], json!("pass_rate"));
+    assert_eq!(calib67["observed"]["band_ok"], json!(false));
+
+    let warnings = plan67["warnings"].to_string();
+    assert!(
+        warnings.contains("observed CONTROL pass_rate 1.000 (raw score 18.49") && warnings.contains("outside control_band [0.20, 0.75]"),
+        "warning must cite pass_rate 1.000 and raw score ~18.49 against [0.20, 0.75]: {warnings}"
+    );
+
+    let refused67: Value = http
+        .post(format!("{base}/api/v1/questions/Q67/plan/nodes/Q67-CALIB/complete"))
+        .json(&json!({"outcome_note": "trying to pass saturated calib", "outcome": "passed"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(refused67["applied"], false);
+    assert_eq!(refused67["code"], "guardrail_failed");
+    let unmet = refused67["unmet"].to_string();
+    assert!(
+        unmet.contains("observed CONTROL pass_rate 1.000 (raw score 18.49") && unmet.contains("outside control_band [0.20, 0.75]"),
+        "refusal must cite pass_rate 1.000 and raw score ~18.49 against [0.20, 0.75]: {unmet}"
+    );
+}
