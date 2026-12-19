@@ -43,6 +43,12 @@ pub const DEFAULT_WEB_IDP_HINT: &str = "workos";
 /// `auth.gateway.subject_claim` are unset.
 pub const DEFAULT_WEB_SUBJECT_CLAIM: &str = "workos_id";
 
+/// Default WorkOS User Management API base URL when `WORKOS_API_BASE_URL` is unset.
+pub const DEFAULT_WORKOS_API_BASE_URL: &str = "https://api.workos.com";
+
+/// Timeout for the optional fail-open WorkOS profile photo lookup.
+pub const WORKOS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Lifetime of a single-use PKCE `web_auth_states` row (10 minutes).
 pub const STATE_TTL_SECS: i64 = 600;
 
@@ -64,6 +70,8 @@ pub struct WebAuthConfig {
     pub identity_issuer: String,
     pub allowed_origins: Vec<String>,
     pub idp_hint: Option<String>,
+    pub workos_api_key: Option<String>,
+    pub workos_api_base_url: String,
 }
 
 impl fmt::Debug for WebAuthConfig {
@@ -81,6 +89,8 @@ impl fmt::Debug for WebAuthConfig {
             .field("identity_issuer", &self.identity_issuer)
             .field("allowed_origins", &self.allowed_origins)
             .field("idp_hint", &self.idp_hint)
+            .field("workos_api_key", &self.workos_api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("workos_api_base_url", &self.workos_api_base_url)
             .finish()
     }
 }
@@ -147,6 +157,10 @@ impl WebAuthConfig {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| issuer.clone());
 
+        let workos_api_key = env_nonempty("WORKOS_API_KEY");
+        let workos_api_base_url = env_nonempty("WORKOS_API_BASE_URL")
+            .unwrap_or_else(|| DEFAULT_WORKOS_API_BASE_URL.to_string());
+
         Some(Self {
             client_id,
             client_secret,
@@ -160,6 +174,8 @@ impl WebAuthConfig {
             identity_issuer,
             allowed_origins: origins.into_iter().collect(),
             idp_hint,
+            workos_api_key,
+            workos_api_base_url,
         })
     }
 }
@@ -185,6 +201,12 @@ struct TokenResponse {
     id_token: Option<String>,
     #[serde(default)]
     refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WorkosUserResponse {
+    #[serde(default)]
+    profile_picture_url: Option<String>,
 }
 
 /// Runtime BFF browser auth helper shared by `/auth/*` routes and the REST cookie authenticator.
@@ -372,6 +394,61 @@ impl WebAuth {
         resp.json::<Value>().await.ok()
     }
 
+    async fn fetch_workos_picture_url(&self, user_id: &str) -> Option<String> {
+        let cfg = self.config.as_ref()?;
+        let api_key = cfg.workos_api_key.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        if !is_valid_workos_user_id(user_id) {
+            return None;
+        }
+        let base = cfg.workos_api_base_url.trim().trim_end_matches('/');
+        if base.is_empty() {
+            return None;
+        }
+        let url = format!("{base}/user_management/users/{user_id}");
+        let lookup = async {
+            let resp = match self
+                .http
+                .get(&url)
+                .bearer_auth(api_key)
+                .timeout(WORKOS_LOOKUP_TIMEOUT)
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) if e.is_timeout() => {
+                    tracing::warn!("WorkOS profile photo lookup timed out");
+                    return None;
+                }
+                Err(_) => {
+                    tracing::warn!("WorkOS profile photo lookup request failed");
+                    return None;
+                }
+            };
+            if !resp.status().is_success() {
+                tracing::warn!(
+                    status = resp.status().as_u16(),
+                    "WorkOS profile photo lookup returned non-success status"
+                );
+                return None;
+            }
+            let body = match resp.json::<WorkosUserResponse>().await {
+                Ok(b) => b,
+                Err(_) => {
+                    tracing::warn!("WorkOS profile photo lookup response JSON parse failed");
+                    return None;
+                }
+            };
+            sanitize_https_picture_url(body.profile_picture_url.as_deref())
+        };
+        match tokio::time::timeout(WORKOS_LOOKUP_TIMEOUT, lookup).await {
+            Ok(picture_url) => picture_url,
+            Err(_) => {
+                tracing::warn!("WorkOS profile photo lookup timed out");
+                None
+            }
+        }
+    }
+
     /// Authenticates a REST request via `tc_session` cookie (called by `emcp` ONLY when
     /// `Authorization` is absent on REST routes).
     pub async fn authenticate_rest(
@@ -445,6 +522,15 @@ impl WebAuth {
         let principal = session_to_principal(&record, &issuer);
         RestAuthOutcome::Authenticated(principal)
     }
+}
+
+/// Strictly validates that `user_id` matches `^user_[A-Za-z0-9]+$` so it is safe to interpolate
+/// into a WorkOS User Management API path segment without path traversal or injection.
+pub fn is_valid_workos_user_id(user_id: &str) -> bool {
+    let Some(rest) = user_id.strip_prefix("user_") else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// Strictly validates an OIDC profile picture URL.
@@ -933,9 +1019,13 @@ async fn auth_callback(
         merge_missing_claims(&mut claims, &ui);
     }
 
-    let Some(ident) = extract_identity(&claims, cfg.subject_claim.as_deref()) else {
+    let Some(mut ident) = extract_identity(&claims, cfg.subject_claim.as_deref()) else {
         return json_error(StatusCode::BAD_GATEWAY, "IDENTITY_MISSING", "OIDC response missing subject claim");
     };
+
+    if ident.picture_url.is_none() {
+        ident.picture_url = st.web_auth.fetch_workos_picture_url(&ident.user_id).await;
+    }
 
     // Atomically upsert user identity + onboarding funnel state on browser login.
     let now2 = Utc::now();
@@ -1222,6 +1312,30 @@ mod tests {
     }
 
     #[test]
+    fn is_valid_workos_user_id_validates_strict_format() {
+        assert!(is_valid_workos_user_id("user_01MA3ZP27WSFBPSQFMD5BJAQ89"));
+        assert!(is_valid_workos_user_id("user_abc123XYZ"));
+
+        for bad in [
+            "",
+            "user_",
+            "../foo",
+            "user_../foo",
+            "user_foo/bar",
+            "user_foo_bar",
+            "user_foo?x=1",
+            "user_foo#frag",
+            "user_foo%2fbar",
+            "69b6ec7c-1111-2222-3333-444444444444",
+            "USER_01MA3ZP27WSFBPSQFMD5BJAQ89",
+            " user_01MA3ZP27WSFBPSQFMD5BJAQ89",
+            "user_01MA3ZP27WSFBPSQFMD5BJAQ89 ",
+        ] {
+            assert!(!is_valid_workos_user_id(bad), "expected {bad:?} to be rejected");
+        }
+    }
+
+    #[test]
     fn debug_redacts_secrets_and_tokens() {
         let cfg = WebAuthConfig {
             client_id: "theorycraft-web".into(),
@@ -1236,10 +1350,14 @@ mod tests {
             identity_issuer: DEFAULT_WEB_ISSUER.into(),
             allowed_origins: vec![],
             idp_hint: None,
+            workos_api_key: Some("sk_live_super_secret_workos_key".into()),
+            workos_api_base_url: DEFAULT_WORKOS_API_BASE_URL.into(),
         };
         let dbg = format!("{cfg:?}");
         assert!(!dbg.contains("super-secret-value"));
+        assert!(!dbg.contains("sk_live_super_secret_workos_key"));
         assert!(dbg.contains("<redacted>"));
+        assert!(dbg.contains("[REDACTED]"));
     }
 
     #[test]
@@ -1257,6 +1375,8 @@ mod tests {
             identity_issuer: DEFAULT_WEB_ISSUER.into(),
             allowed_origins: vec![],
             idp_hint: Some("workos-prod".into()),
+            workos_api_key: None,
+            workos_api_base_url: DEFAULT_WORKOS_API_BASE_URL.into(),
         };
 
         let url = build_authorize_url(
@@ -1348,12 +1468,36 @@ mod tests {
         let cfg_sub_env = WebAuthConfig::from_env(None, None, Some("gateway_uid".into()), None).unwrap();
         assert_eq!(cfg_sub_env.subject_claim.as_deref(), Some("custom_sub"));
 
+        unsafe {
+            std::env::remove_var("WORKOS_API_KEY");
+            std::env::remove_var("WORKOS_API_BASE_URL");
+        }
+        let cfg_workos_default = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_workos_default.workos_api_key, None);
+        assert_eq!(cfg_workos_default.workos_api_base_url, DEFAULT_WORKOS_API_BASE_URL);
+
+        unsafe {
+            std::env::set_var("WORKOS_API_KEY", "   ");
+            std::env::set_var("WORKOS_API_BASE_URL", "  http://127.0.0.1:9999  ");
+        }
+        let cfg_workos_blank_key = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_workos_blank_key.workos_api_key, None);
+        assert_eq!(cfg_workos_blank_key.workos_api_base_url, "http://127.0.0.1:9999");
+
+        unsafe {
+            std::env::set_var("WORKOS_API_KEY", "  sk_test_123  ");
+        }
+        let cfg_workos_set = WebAuthConfig::from_env(None, None, None, None).unwrap();
+        assert_eq!(cfg_workos_set.workos_api_key.as_deref(), Some("sk_test_123"));
+
         for key in [
             "THEORYCRAFT_WEB_CLIENT_ID",
             "THEORYCRAFT_WEB_CLIENT_SECRET",
             "THEORYCRAFT_WEB_REDIRECT_URI",
             "THEORYCRAFT_WEB_IDP_HINT",
             "THEORYCRAFT_WEB_SUBJECT_CLAIM",
+            "WORKOS_API_KEY",
+            "WORKOS_API_BASE_URL",
         ] {
             unsafe { std::env::remove_var(key) };
         }
