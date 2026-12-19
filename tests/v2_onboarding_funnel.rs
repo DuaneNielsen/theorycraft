@@ -440,3 +440,66 @@ async fn unauthenticated_and_failed_mcp_calls_do_not_increment() {
 
     s.stop().await;
 }
+
+#[tokio::test]
+async fn startup_primes_all_four_otel_onboarding_series_at_zero() {
+    use std::collections::BTreeMap;
+
+    use emcp_ledger::onboarding::{ALL_ONBOARDING_METRICS, OnboardingMetricsSnapshot};
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+
+    backend::select_testkit_backend();
+
+    // Install an in-memory global meter provider before server startup so emcp's
+    // `AppLifecycle::start` attaches a real OTel-backed `emcp::Metrics` facade.
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    opentelemetry::global::set_meter_provider(provider.clone());
+
+    let iss = Issuer::start().await;
+    let (s, shared) = start_ledger_with_shared(&iss).await;
+
+    // No web sign-in or MCP call has occurred yet; in-memory event counts must remain 0.
+    assert_eq!(
+        shared.onboarding_metrics().snapshot(),
+        OnboardingMetricsSnapshot::default(),
+        "startup priming must not increment in-memory event counts"
+    );
+
+    provider.force_flush().expect("force_flush succeeds");
+    let finished = exporter
+        .get_finished_metrics()
+        .expect("finished metrics exported");
+
+    let mut observed: BTreeMap<String, Vec<(u64, usize, bool)>> = BTreeMap::new();
+    for rm in &finished {
+        for sm in rm.scope_metrics() {
+            for metric in sm.metrics() {
+                if let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() {
+                    let pts = sum
+                        .data_points()
+                        .map(|dp| (dp.value(), dp.attributes().count(), sum.is_monotonic()))
+                        .collect();
+                    observed.insert(metric.name().to_string(), pts);
+                }
+            }
+        }
+    }
+
+    for name in ALL_ONBOARDING_METRICS {
+        let pts = observed
+            .get(name)
+            .unwrap_or_else(|| panic!("expected startup-primed series {name} in OTel export, got {observed:?}"));
+        assert_eq!(
+            pts.as_slice(),
+            &[(0, 0, true)],
+            "startup-primed series {name} must export value 0 with zero attributes"
+        );
+    }
+
+    s.stop().await;
+    let _ = provider.shutdown();
+}

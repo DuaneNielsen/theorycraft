@@ -18,6 +18,15 @@ pub const METRIC_FIRST_MCP_SUCCESS: &str = "theorycraft.onboarding.first_mcp_suc
 /// First successful authenticated MCP `tools/list` or `tools/call` for a `created_via_web` account (deduped once per account).
 pub const METRIC_NEW_ACCOUNT_ACTIVATED: &str = "theorycraft.onboarding.new_account_activated";
 
+/// All four onboarding funnel counter names, primed with `0` on startup so OTel exports every
+/// series immediately (and continuously across restarts / blue-green flips).
+pub const ALL_ONBOARDING_METRICS: [&str; 4] = [
+    METRIC_SIGNUP_NEW,
+    METRIC_SIGNIN_RETURNING,
+    METRIC_FIRST_MCP_SUCCESS,
+    METRIC_NEW_ACCOUNT_ACTIVATED,
+];
+
 /// Point-in-time snapshot of the process-local onboarding funnel counter values (primarily for tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OnboardingMetricsSnapshot {
@@ -38,9 +47,25 @@ pub struct OnboardingMetrics {
 }
 
 impl OnboardingMetrics {
-    /// Attaches the framework's OTLP-backed `Metrics` facade during `AppLifecycle::start`.
+    /// Attaches the framework's OTLP-backed `Metrics` facade during `AppLifecycle::start`
+    /// and primes all four onboarding counters with `0` so OTel exports every series on boot.
     pub fn attach_metrics(&self, metrics: emcp::Metrics) {
         let _ = self.otlp.set(metrics);
+        self.prime_otel_counters();
+    }
+
+    /// Emits a zero-value observation (`add_counter(name, 0)`) for every onboarding counter
+    /// without mutating the in-memory `AtomicU64` event counts.
+    ///
+    /// OpenTelemetry `Counter<u64>` instruments only register/export a Prometheus time series
+    /// after `.add(...)` is called at least once in the process lifetime. Priming with `0` on
+    /// startup keeps all four series continuously present across restarts and blue/green flips.
+    pub fn prime_otel_counters(&self) {
+        if let Some(m) = self.otlp.get() {
+            for metric in ALL_ONBOARDING_METRICS {
+                m.add_counter(metric, 0);
+            }
+        }
     }
 
     pub fn record_signup_new(&self) {
@@ -154,5 +179,64 @@ mod tests {
             .unwrap();
         assert!(!c_web.is_new_user);
         assert!(!c_web.created_via_web);
+    }
+
+    #[test]
+    fn prime_otel_counters_is_noop_when_unattached_and_preserves_snapshot() {
+        let metrics = super::OnboardingMetrics::default();
+        metrics.prime_otel_counters();
+        assert_eq!(metrics.snapshot(), super::OnboardingMetricsSnapshot::default());
+    }
+
+    #[test]
+    fn otel_add_zero_exports_all_four_onboarding_series() {
+        use std::collections::BTreeMap;
+
+        use opentelemetry::metrics::MeterProvider as _;
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_periodic_exporter(exporter.clone())
+            .build();
+        let meter = provider.meter("emcp-ledger-test");
+
+        for name in super::ALL_ONBOARDING_METRICS {
+            meter.u64_counter(name).build().add(0, &[]);
+        }
+
+        provider.force_flush().expect("force_flush succeeds");
+        let finished = exporter
+            .get_finished_metrics()
+            .expect("finished metrics exported");
+
+        let mut observed: BTreeMap<String, Vec<(u64, usize, bool)>> = BTreeMap::new();
+        for rm in &finished {
+            for sm in rm.scope_metrics() {
+                for metric in sm.metrics() {
+                    if let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() {
+                        let pts = sum
+                            .data_points()
+                            .map(|dp| (dp.value(), dp.attributes().count(), sum.is_monotonic()))
+                            .collect();
+                        observed.insert(metric.name().to_string(), pts);
+                    }
+                }
+            }
+        }
+
+        for name in super::ALL_ONBOARDING_METRICS {
+            let pts = observed
+                .get(name)
+                .unwrap_or_else(|| panic!("expected primed series {name} in exported batch, got {observed:?}"));
+            assert_eq!(
+                pts.as_slice(),
+                &[(0, 0, true)],
+                "primed series {name} must export a single monotonic 0 data point with zero attributes"
+            );
+        }
+
+        let _ = provider.shutdown();
     }
 }
