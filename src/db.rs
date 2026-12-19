@@ -1654,11 +1654,14 @@ impl LedgerDb {
         })
     }
 
-    /// Inserts a new server-side browser session and opportunistically prunes expired sessions.
-    pub fn insert_web_session(&self, rec: &WebSessionRecord, now_iso: &str) -> LedgerResult<()> {
+    /// Replace just this browser's profile snapshot and session in one transaction.
+    pub fn replace_web_session(&self, previous: Option<&str>, rec: &WebSessionRecord, now_iso: &str) -> LedgerResult<()> {
         let verified = rec.email_verified.map(|b| if b { 1i64 } else { 0i64 });
         let is_new_user = if rec.is_new_user { 1i64 } else { 0i64 };
         self.tx(|tx| {
+            if let Some(sid) = previous {
+                tx.execute("DELETE FROM web_sessions WHERE session_id = ?", args![sid])?;
+            }
             tx.execute("DELETE FROM web_sessions WHERE expires_at <= ?", args![now_iso])?;
             tx.execute(
                 "INSERT INTO web_sessions (
