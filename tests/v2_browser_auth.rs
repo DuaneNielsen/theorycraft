@@ -55,7 +55,7 @@ struct MockOidcState {
     expected_client_id: String,
     expected_client_secret: String,
     expected_challenge: Arc<Mutex<Option<String>>>,
-    id_claims: Value,
+    id_claims: Arc<Mutex<Value>>,
     access_claims: Option<Value>,
     userinfo_claims: Option<Value>,
 }
@@ -83,7 +83,7 @@ impl MockOidc {
             expected_client_id: client_id.to_string(),
             expected_client_secret: client_secret.to_string(),
             expected_challenge: Arc::new(Mutex::new(None)),
-            id_claims,
+            id_claims: Arc::new(Mutex::new(id_claims)),
             access_claims,
             userinfo_claims,
         };
@@ -140,7 +140,7 @@ impl MockOidc {
                                         .into_response();
                                 }
                             }
-                            let id_token = fake_jwt(&st.id_claims);
+                            let id_token = fake_jwt(&st.id_claims.lock().unwrap());
                             let access_token = st
                                 .access_claims
                                 .as_ref()
@@ -538,6 +538,10 @@ async fn login_omits_kc_idp_hint_when_empty_or_none() {
 }
 
 async fn bff_signin_with_hop(base: &str, oidc: &MockOidc, hop: Option<&str>) -> String {
+    browser_signin(base, oidc, hop, None).await
+}
+
+async fn browser_signin(base: &str, oidc: &MockOidc, hop: Option<&str>, cookie: Option<&str>) -> String {
     let client = no_redirect_client();
     let mut login_req = client.get(format!("{base}/auth/login?return_to=/"));
     if let Some(h) = hop {
@@ -554,6 +558,9 @@ async fn bff_signin_with_hop(base: &str, oidc: &MockOidc, hop: Option<&str>) -> 
     let mut cb_req = client.get(format!("{base}/auth/callback?code=good-code&state={state}"));
     if let Some(h) = hop {
         cb_req = cb_req.header("x-emcp-gateway-hop", h);
+    }
+    if let Some(previous) = cookie {
+        cb_req = cb_req.header("cookie", previous);
     }
     let cb_resp = cb_req.send().await.unwrap();
     assert_eq!(cb_resp.status(), 302);
@@ -891,6 +898,27 @@ async fn whoami_returns_sanitized_profile_only_for_authenticated_callers() {
     assert_eq!(who_ok["authenticated"], true);
     assert_eq!(who_ok["display_name"], "Alice Researcher");
     assert_eq!(who_ok["picture_url"], avatar);
+
+    // A new authorization round trip replaces this browser's snapshot, even for the same user.
+    let base = s_ok.base_url.trim_end_matches('/');
+    let other = browser_signin(base, &oidc_ok, None, None).await;
+    {
+        let mut claims = oidc_ok.state.id_claims.lock().unwrap();
+        claims["name"] = json!("Alice Updated");
+        claims["picture"] = Value::Null;
+    }
+    let fresh = browser_signin(base, &oidc_ok, None, Some(&cookie_ok)).await;
+    for (cookie, authenticated, name, photo) in [
+        (&cookie_ok, false, Value::Null, Value::Null),
+        (&fresh, true, json!("Alice Updated"), Value::Null),
+        (&other, true, json!("Alice Researcher"), json!(avatar)),
+    ] {
+        let (status, profile) = s_ok.rest().call("GET", "/api/v1/whoami", None, &[("cookie", cookie.as_str())]).await;
+        assert_eq!(status, 200);
+        assert_eq!(profile["authenticated"], authenticated);
+        assert_eq!(profile["display_name"], name);
+        assert_eq!(profile["picture_url"], photo);
+    }
 
     // Bearer JWT with HTTPS picture also returns display_name + picture_url; non-HTTPS picture becomes null.
     let jwt_ok = iss.token_with("jwt-alice", json!({"name": "JWT Alice", "picture": avatar}));

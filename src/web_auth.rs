@@ -861,6 +861,7 @@ async fn auth_login(
 
 async fn auth_callback(
     State(st): State<AuthRouterState>,
+    headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
 ) -> Response {
     let Some(cfg) = st.web_auth.config() else {
@@ -923,6 +924,7 @@ async fn auth_callback(
         .unwrap_or(DEFAULT_WEB_SUBJECT_CLAIM);
     let needs_userinfo = claim_nonempty(&claims, "sub").is_none()
         || claim_nonempty(&claims, subject_claim_key).is_none()
+        || claim_nonempty(&claims, "name").is_none()
         || claim_nonempty(&claims, "email").is_none()
         || (claim_nonempty(&claims, "picture").is_none() && claim_nonempty(&claims, "avatar_url").is_none());
     if needs_userinfo
@@ -993,7 +995,10 @@ async fn auth_callback(
         is_new_user,
     };
     let svc_sess = svc.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || svc_sess.db.insert_web_session(&session_rec, &now2_iso))
+    let previous = extract_session_cookie(&headers);
+    if let Err(e) = tokio::task::spawn_blocking(move || {
+        svc_sess.db.replace_web_session(previous.as_deref(), &session_rec, &now2_iso)
+    })
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| e.to_string()))
@@ -1031,10 +1036,15 @@ async fn auth_logout(
             "cross-site logout request rejected",
         );
     }
-    if let Some(sid) = session_cookie
-        && let Ok(svc) = st.shared.svc()
-    {
-        let _ = tokio::task::spawn_blocking(move || svc.db.delete_web_session(&sid)).await;
+    // Sign out of this application only. Already deleted sessions are a success.
+    if let Some(sid) = session_cookie {
+        let Ok(svc) = st.shared.svc() else {
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "ledger not started");
+        };
+        let deleted = tokio::task::spawn_blocking(move || svc.db.delete_web_session(&sid)).await;
+        if !matches!(deleted, Ok(Ok(_))) {
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL", "failed to end session");
+        }
     }
 
     let clear_cookie = build_clear_session_cookie(cfg.cookie_secure);
