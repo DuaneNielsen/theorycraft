@@ -45,7 +45,7 @@ pub fn hand_routes() -> Vec<RouteInfo> {
         path: "/api/v1/events".into(),
         name: "events".into(),
         tool: None,
-        description: "Live SSE stream of ledger events (run.started, run.completed, benchmark.notable_result, plan.updated, ledger.updated); ?benchmark_id= selects one benchmark's events, Last-Event-ID resumes.".into(),
+        description: "Live SSE stream of ledger events (run.started, run.completed, benchmark.notable_result, plan.updated, question.deleted, ledger.updated); ?benchmark_id= selects one benchmark's events, Last-Event-ID resumes.".into(),
         write: false,
         input: json!({"type": "object", "properties": {"benchmark_id": {"type": ["string", "null"]}}}),
         output: None,

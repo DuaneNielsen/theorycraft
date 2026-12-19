@@ -50,7 +50,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 21] = [
+pub static MIGRATIONS: [Migration; 22] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -72,7 +72,28 @@ pub static MIGRATIONS: [Migration; 21] = [
     Migration::new(19, "planner_node_evidence_and_outcome", planner_node_evidence_and_outcome),
     Migration::new(20, "web_session_picture_url", web_session_picture_url),
     Migration::new(21, "planner_node_completed_via_runner", planner_node_completed_via_runner),
+    Migration::new(22, "deleted_questions", deleted_questions_table),
 ];
+
+/// Migration 22: tombstone table for deleted questions (`deleted_questions`).
+/// Prevents ID reuse after deletion so historical detached runs (`tags.former_question`) and
+/// preserved `question_reanalyses` rows never become ambiguous. Portable SQLite + PostgreSQL DDL.
+fn deleted_questions_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS deleted_questions (
+            question_id TEXT PRIMARY KEY,
+            deleted_at TEXT NOT NULL,
+            deleted_by TEXT,
+            detached_run_count INTEGER NOT NULL,
+            preserved_reanalysis_count INTEGER NOT NULL,
+            unlinked_theory_count INTEGER NOT NULL,
+            unlinked_benchmark_count INTEGER NOT NULL,
+            unlinked_repo_count INTEGER NOT NULL
+        )",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 21: record whether a `plan_nodes` completion came from a runner token (`1`) or a signed-in
 /// non-runner owner session (`0`). Used to verify that runner tokens cannot self-approve PREREG benchmark updates.
@@ -1168,12 +1189,42 @@ pub struct McpActivationOutcome {
     pub first_mcp_connected_at: String,
 }
 
+/// Tombstone record stored in `deleted_questions` when a question is permanently deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedQuestionTombstone {
+    pub question_id: String,
+    pub deleted_at: String,
+    pub deleted_by: Option<String>,
+    pub detached_run_count: i64,
+    pub preserved_reanalysis_count: i64,
+    pub unlinked_theory_count: i64,
+    pub unlinked_benchmark_count: i64,
+    pub unlinked_repo_count: i64,
+}
+
 /// Outcome of attempting to permanently delete a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteQuestionOutcome {
-    Deleted,
+    Deleted {
+        detached_run_count: i64,
+        preserved_reanalysis_count: i64,
+        unlinked_theory_count: i64,
+        unlinked_benchmark_count: i64,
+        unlinked_repo_count: i64,
+    },
     NotFound,
-    HasRecords { run_count: i64, reanalysis_count: i64 },
+    ConfirmRequired {
+        run_count: i64,
+        reanalysis_count: i64,
+        theory_count: i64,
+        benchmark_count: i64,
+    },
+    ConfirmMismatch {
+        run_count: i64,
+        reanalysis_count: i64,
+        theory_count: i64,
+        benchmark_count: i64,
+    },
 }
 
 pub struct LedgerDb {
@@ -2408,6 +2459,33 @@ impl LedgerDb {
 
     // --- Research Questions ---
 
+    /// Looks up a tombstone in `deleted_questions` by `question_id` (case-insensitive).
+    pub fn get_deleted_question_tombstone(&self, question_id: &str) -> LedgerResult<Option<DeletedQuestionTombstone>> {
+        let qid = question_id.trim();
+        if qid.is_empty() {
+            return Ok(None);
+        }
+        self.one(
+            "SELECT question_id, deleted_at, deleted_by, detached_run_count, preserved_reanalysis_count,
+                    unlinked_theory_count, unlinked_benchmark_count, unlinked_repo_count
+             FROM deleted_questions
+             WHERE LOWER(question_id) = LOWER(?)",
+            args![qid],
+            |r| {
+                Ok(DeletedQuestionTombstone {
+                    question_id: r.get(0)?,
+                    deleted_at: r.get(1)?,
+                    deleted_by: r.get(2)?,
+                    detached_run_count: r.get(3)?,
+                    preserved_reanalysis_count: r.get(4)?,
+                    unlinked_theory_count: r.get(5)?,
+                    unlinked_benchmark_count: r.get(6)?,
+                    unlinked_repo_count: r.get(7)?,
+                })
+            },
+        )
+    }
+
     pub fn create_or_update_question_atomic(
         &self,
         q: &mut crate::models::QuestionRecord,
@@ -2427,6 +2505,18 @@ impl LedgerDb {
         };
         let rec = &*q;
         let id = self.tx(|tx| {
+            if !req_id.is_empty()
+                && let Some(prev_id) = opt(
+                    tx,
+                    "SELECT question_id FROM deleted_questions WHERE LOWER(question_id) = LOWER(?)",
+                    args![&req_id],
+                    |r| r.get::<String>(0),
+                )?
+            {
+                return Err(TxError::Ledger(LedgerError::Conflict(format!(
+                    "question_id '{prev_id}' was previously deleted and cannot be reused; choose a new question_id"
+                ))));
+            }
             let id = emcp_ids::portable::resolve_id(
                 tx,
                 &emcp_ids::portable::SequenceTable::default(),
@@ -2461,6 +2551,16 @@ impl LedgerDb {
         let rec = &*q;
         let (id, have) = self.tx(|tx| {
             if !req_id.is_empty() {
+                if let Some(prev_id) = opt(
+                    tx,
+                    "SELECT question_id FROM deleted_questions WHERE LOWER(question_id) = LOWER(?)",
+                    args![&req_id],
+                    |r| r.get::<String>(0),
+                )? {
+                    return Err(TxError::Ledger(LedgerError::Conflict(format!(
+                        "question_id '{prev_id}' was previously deleted and cannot be reused; choose a new question_id"
+                    ))));
+                }
                 let have: Option<Option<String>> =
                     opt(tx, "SELECT owner FROM questions WHERE question_id = ?", args![&req_id], |r| r.get(0))?;
                 if have.is_some() {
@@ -2641,10 +2741,23 @@ impl LedgerDb {
         })
     }
 
-    /// Permanently deletes a question and its empty plan/links/papers/repo metadata in one transaction,
-    /// ONLY when it has 0 runs (matching `tags.question`) and 0 reanalyses.
-    pub fn delete_question_if_empty(&self, question_id: &str) -> LedgerResult<DeleteQuestionOutcome> {
+    /// Permanently deletes a question and its plan, papers, and link rows in one transaction,
+    /// while preserving all `runs` (detaching them by removing `tags.question` and recording
+    /// `tags.former_question`), `question_reanalyses`, `theories` (clearing `owner_question_id`),
+    /// `benchmarks`, and any remote Forgejo/GitHub repos. Records a tombstone in `deleted_questions`
+    /// so the `question_id` cannot be reused.
+    ///
+    /// When `run_count > 0 || reanalysis_count > 0`, `confirm` must match `question_id`
+    /// (case-insensitive, trimmed). When both counts are 0, `confirm` is optional (backwards-compatible),
+    /// but if provided it must still match `question_id`.
+    pub fn delete_question(
+        &self,
+        question_id: &str,
+        confirm: Option<&str>,
+        deleted_by: Option<&str>,
+    ) -> LedgerResult<DeleteQuestionOutcome> {
         let q_norm = question_id.trim().to_ascii_uppercase();
+        let deleted_at = now_iso8601();
         self.tx(|tx| {
             let exists = tx
                 .query_optional("SELECT 1 FROM questions WHERE question_id = ?", args![question_id])?
@@ -2652,9 +2765,10 @@ impl LedgerDb {
             if !exists {
                 return Ok(DeleteQuestionOutcome::NotFound);
             }
-            let tag_rows = tx.query("SELECT tags_json FROM runs", &[])?;
-            let mut run_count: i64 = 0;
+            let tag_rows = tx.query("SELECT run_id, tags_json FROM runs", &[])?;
+            let mut matching_runs: Vec<(String, serde_json::Map<String, Json>)> = Vec::new();
             for r in &tag_rows {
+                let run_id: String = r.get("run_id")?;
                 let raw: String = r.get("tags_json")?;
                 if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(&raw)
                     && map
@@ -2662,22 +2776,87 @@ impl LedgerDb {
                         .and_then(Json::as_str)
                         .is_some_and(|q| q.trim().eq_ignore_ascii_case(&q_norm))
                 {
-                    run_count += 1;
+                    matching_runs.push((run_id, map));
                 }
             }
+            let run_count = matching_runs.len() as i64;
             let reanalysis_count: i64 = opt(
                 tx,
-                "SELECT COUNT(*) FROM question_reanalyses WHERE question_id = ?",
+                "SELECT COUNT(*) FROM question_reanalyses WHERE LOWER(question_id) = LOWER(?)",
                 args![question_id],
                 |r| r.get(0),
             )?
             .unwrap_or(0);
+            let theory_count: i64 = opt(
+                tx,
+                "SELECT COUNT(*) FROM (
+                     SELECT theory_id FROM question_theories WHERE question_id = ?
+                     UNION
+                     SELECT theory_id FROM theories WHERE owner_question_id = ?
+                 ) AS linked_theories",
+                args![question_id, question_id],
+                |r| r.get(0),
+            )?
+            .unwrap_or(0);
+            let benchmark_count: i64 = opt(
+                tx,
+                "SELECT COUNT(*) FROM question_benchmarks WHERE question_id = ?",
+                args![question_id],
+                |r| r.get(0),
+            )?
+            .unwrap_or(0);
+            let repo_count: i64 = opt(
+                tx,
+                "SELECT COUNT(*) FROM question_repos WHERE question_id = ?",
+                args![question_id],
+                |r| r.get(0),
+            )?
+            .unwrap_or(0);
+
+            let confirm_matches = confirm
+                .map(|c| c.trim().eq_ignore_ascii_case(&q_norm))
+                .unwrap_or(false);
             if run_count > 0 || reanalysis_count > 0 {
-                return Ok(DeleteQuestionOutcome::HasRecords {
+                if !confirm_matches {
+                    return Ok(if confirm.is_some() {
+                        DeleteQuestionOutcome::ConfirmMismatch {
+                            run_count,
+                            reanalysis_count,
+                            theory_count,
+                            benchmark_count,
+                        }
+                    } else {
+                        DeleteQuestionOutcome::ConfirmRequired {
+                            run_count,
+                            reanalysis_count,
+                            theory_count,
+                            benchmark_count,
+                        }
+                    });
+                }
+            } else if let Some(c) = confirm
+                && !c.trim().eq_ignore_ascii_case(&q_norm)
+            {
+                return Ok(DeleteQuestionOutcome::ConfirmMismatch {
                     run_count,
                     reanalysis_count,
+                    theory_count,
+                    benchmark_count,
                 });
             }
+
+            // Detach runs cleanly in place: remove `tags.question` and preserve provenance in `tags.former_question`.
+            for (run_id, mut map) in matching_runs {
+                map.remove("question");
+                map.insert("former_question".to_string(), Json::String(question_id.to_string()));
+                let updated_json = serde_json::to_string(&Json::Object(map))?;
+                tx.execute(
+                    "UPDATE runs SET tags_json = ? WHERE run_id = ?",
+                    args![&updated_json, &run_id],
+                )?;
+            }
+
+            // Delete only question, plan, papers, and DB link rows (never remote repos, runs, theories, benchmarks, or reanalyses).
             tx.execute("DELETE FROM plan_decisions WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM plan_edges WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM plan_nodes WHERE question_id = ?", args![question_id])?;
@@ -2688,7 +2867,40 @@ impl LedgerDb {
             tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
             tx.execute("UPDATE theories SET owner_question_id = NULL WHERE owner_question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM questions WHERE question_id = ?", args![question_id])?;
-            Ok(DeleteQuestionOutcome::Deleted)
+
+            tx.execute(
+                "INSERT INTO deleted_questions (
+                     question_id, deleted_at, deleted_by,
+                     detached_run_count, preserved_reanalysis_count,
+                     unlinked_theory_count, unlinked_benchmark_count, unlinked_repo_count
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(question_id) DO UPDATE SET
+                     deleted_at = excluded.deleted_at,
+                     deleted_by = excluded.deleted_by,
+                     detached_run_count = excluded.detached_run_count,
+                     preserved_reanalysis_count = excluded.preserved_reanalysis_count,
+                     unlinked_theory_count = excluded.unlinked_theory_count,
+                     unlinked_benchmark_count = excluded.unlinked_benchmark_count,
+                     unlinked_repo_count = excluded.unlinked_repo_count",
+                args![
+                    question_id,
+                    &deleted_at,
+                    deleted_by,
+                    run_count,
+                    reanalysis_count,
+                    theory_count,
+                    benchmark_count,
+                    repo_count,
+                ],
+            )?;
+
+            Ok(DeleteQuestionOutcome::Deleted {
+                detached_run_count: run_count,
+                preserved_reanalysis_count: reanalysis_count,
+                unlinked_theory_count: theory_count,
+                unlinked_benchmark_count: benchmark_count,
+                unlinked_repo_count: repo_count,
+            })
         })
     }
 
@@ -3807,7 +4019,7 @@ fn question_entity() -> emcp_ids::portable::Entity<'static> {
         format: emcp_ids::IdFormat::new("Q"),
         collection: "question",
         lookup_sql: "SELECT title FROM questions WHERE question_id = ?",
-        ids_sql: "SELECT question_id FROM questions",
+        ids_sql: "SELECT question_id FROM questions UNION SELECT question_id FROM deleted_questions",
     }
 }
 
@@ -3925,7 +4137,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome"), (20, "web_session_picture_url"), (21, "planner_node_completed_via_runner")]
+            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome"), (20, "web_session_picture_url"), (21, "planner_node_completed_via_runner"), (22, "deleted_questions")]
                 .map(|(v, n)| (v, n.to_string()))
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
@@ -3984,5 +4196,167 @@ mod tests {
         assert_eq!(lg.ceiling, Some(1.0));
         assert!(db.get_scorer("theory-yield-q4", "log_gap_score").unwrap().is_some(), "theory-yield-q4 gets log_gap_score");
         assert!(db.get_scorer("custom-unbounded", "log_gap_score").unwrap().is_none(), "unknown custom scorer stays unbackfilled");
+    }
+
+    #[test]
+    fn delete_question_detaches_runs_preserves_reanalyses_and_tombstones_id() {
+        let db = LedgerDb::open_in_memory().unwrap();
+        let mut q = crate::models::QuestionRecord {
+            question_id: "Q1".into(),
+            title: "Original Q1".into(),
+            question: "Does X help?".into(),
+            status: "open".into(),
+            created_at: now_iso8601(),
+        };
+        assert_eq!(db.create_question_owned(&mut q, "alice").unwrap(), None);
+
+        let b = BenchmarkRecord {
+            benchmark_id: "bm-1".into(),
+            bench_type: "spec_fidelity".into(),
+            current_version: "v1".into(),
+            status: "active".into(),
+            status_reason: String::new(),
+            description: String::new(),
+            official_scorer: "overall_pass_rate".into(),
+            prior_flawed_version: None,
+            created_at: now_iso8601(),
+            updated_at: now_iso8601(),
+            measurement_class: None,
+        };
+        let s = ScorerRecord {
+            benchmark_id: "bm-1".into(),
+            scorer_id: "overall_pass_rate".into(),
+            direction: "higher".into(),
+            unit: String::new(),
+            description: String::new(),
+            plugin_path: None,
+            floor_kind: "none".into(),
+            floor: None,
+            ceiling: None,
+        };
+        db.upsert_benchmark(&b, &s).unwrap();
+        db.set_question_benchmarks("Q1", &["bm-1".into()]).unwrap();
+
+        db.db
+            .execute(
+                "INSERT INTO theories (theory_id, name, hypothesis, status, created_at, owner_question_id)
+                 VALUES ('TH-1', 'T1', 'H1', 'testing', '2026-01-01T00:00:00Z', 'Q1')",
+                &[],
+            )
+            .unwrap();
+        db.set_question_theories("Q1", &["TH-1".into()]).unwrap();
+        db.db
+            .execute(
+                "INSERT INTO question_repos (question_id, repo_url, default_branch) VALUES ('Q1', 'https://example.invalid/q1', 'main')",
+                &[],
+            )
+            .unwrap();
+        db.db
+            .execute(
+                "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, model, status, created_at, tags_json)
+                 VALUES ('r-1', 'bm-1', 'v1', 'CONTROL', 'm1', 'ok', '2026-01-01T00:00:00Z', '{\"question\":\"Q1\",\"wave\":\"w1\"}')",
+                &[],
+            )
+            .unwrap();
+        db.db
+            .execute(
+                "INSERT INTO question_reanalyses
+                 (reanalysis_id, question_id, theory_id, title, method, findings, source_run_ids_json, code_repo, code_commit, code_path, submitted_by, created_at)
+                 VALUES ('RA-1', 'Q1', 'TH-1', 'Reanalysis', 'bootstrap', 'looks good', '[\"r-1\"]', 'alice/lab', 'abc1234', '', 'alice', '2026-01-01T00:00:00Z')",
+                &[],
+            )
+            .unwrap();
+
+        // Missing confirm -> ConfirmRequired
+        assert_eq!(
+            db.delete_question("Q1", None, Some("alice")).unwrap(),
+            DeleteQuestionOutcome::ConfirmRequired {
+                run_count: 1,
+                reanalysis_count: 1,
+                theory_count: 1,
+                benchmark_count: 1,
+            }
+        );
+        // Wrong confirm -> ConfirmMismatch
+        assert_eq!(
+            db.delete_question("Q1", Some("Q2"), Some("alice")).unwrap(),
+            DeleteQuestionOutcome::ConfirmMismatch {
+                run_count: 1,
+                reanalysis_count: 1,
+                theory_count: 1,
+                benchmark_count: 1,
+            }
+        );
+        // Matching confirm (case-insensitive) -> Deleted
+        assert_eq!(
+            db.delete_question("Q1", Some(" q1 "), Some("alice")).unwrap(),
+            DeleteQuestionOutcome::Deleted {
+                detached_run_count: 1,
+                preserved_reanalysis_count: 1,
+                unlinked_theory_count: 1,
+                unlinked_benchmark_count: 1,
+                unlinked_repo_count: 1,
+            }
+        );
+
+        // Question & links gone
+        assert!(db.get_question("Q1").unwrap().is_none());
+        assert_eq!(db.list_question_benchmarks("Q1").unwrap().len(), 0);
+        assert_eq!(db.theories_of_question("Q1").unwrap().len(), 0);
+        assert_eq!(
+            db.one("SELECT COUNT(*) FROM question_repos WHERE question_id = 'Q1'", &[], |r| r.get::<i64>(0)).unwrap(),
+            Some(0)
+        );
+
+        // Run preserved & detached
+        let run = db.get_run("r-1").unwrap().expect("run must remain");
+        assert!(run.tags.get("question").is_none(), "tags.question must be removed: {:?}", run.tags);
+        assert_eq!(run.tags.get("former_question"), Some(&Json::String("Q1".into())));
+        assert_eq!(run.tags.get("wave"), Some(&Json::String("w1".into())));
+
+        // Reanalysis preserved
+        let reanalyses = db.list_reanalyses("Q1").unwrap();
+        assert_eq!(reanalyses.len(), 1);
+        assert_eq!(reanalyses[0].reanalysis_id, "RA-1");
+
+        // Theory preserved with owner_question_id = NULL; benchmark preserved
+        let owner_q: Option<String> = db
+            .one("SELECT owner_question_id FROM theories WHERE theory_id = 'TH-1'", &[], |r| r.get(0))
+            .unwrap()
+            .flatten();
+        assert!(owner_q.is_none(), "owner_question_id must be NULL");
+        assert!(db.get_benchmark("bm-1").unwrap().is_some());
+
+        // Tombstone recorded
+        let tomb = db.get_deleted_question_tombstone("q1").unwrap().expect("tombstone must exist");
+        assert_eq!(tomb.question_id, "Q1");
+        assert_eq!(tomb.deleted_by.as_deref(), Some("alice"));
+        assert_eq!(tomb.detached_run_count, 1);
+        assert_eq!(tomb.preserved_reanalysis_count, 1);
+        assert_eq!(tomb.unlinked_theory_count, 1);
+        assert_eq!(tomb.unlinked_benchmark_count, 1);
+        assert_eq!(tomb.unlinked_repo_count, 1);
+
+        // Direct creation with tombstoned ID refused
+        let mut q_reuse = crate::models::QuestionRecord {
+            question_id: "Q1".into(),
+            title: "Reuse".into(),
+            question: "".into(),
+            status: "open".into(),
+            created_at: now_iso8601(),
+        };
+        assert!(matches!(db.create_question_owned(&mut q_reuse, "alice"), Err(LedgerError::Conflict(_))));
+        assert!(matches!(db.create_or_update_question_atomic(&mut q_reuse, true), Err(LedgerError::Conflict(_))));
+
+        // Auto-allocated ID does not reuse Q1
+        let mut q_auto = crate::models::QuestionRecord {
+            question_id: "".into(),
+            title: "Next".into(),
+            question: "".into(),
+            status: "open".into(),
+            created_at: now_iso8601(),
+        };
+        assert_eq!(db.create_question_owned(&mut q_auto, "alice").unwrap(), None);
+        assert_ne!(q_auto.question_id, "Q1", "auto-allocated ID must not reuse tombstoned Q1");
     }
 }

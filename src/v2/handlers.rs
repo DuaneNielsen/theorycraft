@@ -69,6 +69,14 @@ pub struct ReadPlanIn {
 pub struct QuestionIdIn {
     pub question_id: String,
 }
+#[derive(Deserialize, JsonSchema)]
+pub struct DeleteQuestionIn {
+    pub question_id: String,
+    /// Required when the question has runs or reanalyses: must match `question_id` (case-insensitive)
+    /// to confirm permanent deletion while preserving runs (detached with `tags.former_question`),
+    /// reanalyses, theories, and benchmarks.
+    pub confirm: Option<String>,
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Empty {}
@@ -969,42 +977,117 @@ impl Handler for UpdateQuestion {
 
 pub struct DeleteQuestion(pub Shared);
 impl Handler for DeleteQuestion {
-    type Input = QuestionIdIn;
+    type Input = DeleteQuestionIn;
     type Output = Value;
     const NAME: &'static str = "delete_question";
-    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its empty plan/links ONLY when it has 0 runs and 0 reanalyses. Refuses with 409 CONFLICT when runs or reanalyses exist (PATCH status to 'archived' instead to preserve records). Answers 404 if unknown.";
+    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its plan, papers, and DB links while preserving runs (detached in place with tags.question removed and tags.former_question set), reanalyses, theories (owner_question_id cleared), benchmarks, and remote repos. When runs or reanalyses exist, requires confirm=<question_id> (case-insensitive); otherwise returns 409 DELETE_CONFIRM_REQUIRED with counts and a hint. Records a tombstone so the question_id cannot be reused. Answers 404 if unknown.";
     const SESSION: SessionUse = SessionUse::None;
     const REQUIRES_AUTH: bool = true;
 
-    async fn call(&self, ctx: &RequestContext, input: QuestionIdIn) -> AppResult<Value> {
+    async fn call(&self, ctx: &RequestContext, input: DeleteQuestionIn) -> AppResult<Value> {
         let svc = self.0.svc()?;
         let caller = caller_of(ctx);
         remember_caller(&svc, signed_in_name(ctx));
         let qid = input.question_id;
+        let confirm = input.confirm;
         tokio::task::spawn_blocking(move || {
             ensure_question_owner_403(&svc, &qid, caller.as_deref(), "may delete it")?;
-            match svc.db.delete_question_if_empty(&qid).map_err(AppError::internal)? {
+            match svc
+                .db
+                .delete_question(&qid, confirm.as_deref(), caller.as_deref())
+                .map_err(AppError::internal)?
+            {
                 crate::db::DeleteQuestionOutcome::NotFound => {
                     Err(AppError::not_found(format!("unknown question: {qid}")))
                 }
-                crate::db::DeleteQuestionOutcome::HasRecords {
+                crate::db::DeleteQuestionOutcome::ConfirmRequired {
                     run_count,
                     reanalysis_count,
-                } => Err(AppError::conflict(format!(
-                    "cannot delete {qid}: it has {run_count} run(s) and {reanalysis_count} reanalysis record(s); PATCH /api/v1/questions/{qid} with {{\"status\": \"archived\"}} instead so existing records are preserved"
-                ))
+                    theory_count,
+                    benchmark_count,
+                } => Err(AppError::domain(
+                    emcp::ErrorCode::new("DELETE_CONFIRM_REQUIRED"),
+                    format!(
+                        "deleting {qid} requires confirmation because it has {run_count} run(s) and {reanalysis_count} reanalysis record(s); pass confirm='{qid}' to delete while preserving runs, theories, reanalyses, and benchmarks (or PATCH status='archived')"
+                    ),
+                )
                 .with_details(json!({
                     "question_id": qid,
                     "run_count": run_count,
                     "reanalysis_count": reanalysis_count,
-                    "hint": format!("PATCH /api/v1/questions/{qid} with {{\"status\": \"archived\"}}"),
-                }))),
-                crate::db::DeleteQuestionOutcome::Deleted => {
-                    svc.emit("ledger.updated", "", json!({ "entity": "question", "id": qid, "deleted": true }));
+                    "theory_count": theory_count,
+                    "benchmark_count": benchmark_count,
+                    "hint": format!(
+                        "Pass confirm='{qid}' to delete this question while preserving its runs, theories, reanalyses, and benchmarks (or PATCH status='archived')."
+                    ),
+                }))
+                .with_http_status(StatusCode::CONFLICT)),
+                crate::db::DeleteQuestionOutcome::ConfirmMismatch {
+                    run_count,
+                    reanalysis_count,
+                    theory_count,
+                    benchmark_count,
+                } => Err(AppError::domain(
+                    emcp::ErrorCode::new("DELETE_CONFIRM_REQUIRED"),
+                    format!(
+                        "confirm value does not match question_id '{qid}'; pass confirm='{qid}' to delete while preserving runs, theories, reanalyses, and benchmarks (or PATCH status='archived')"
+                    ),
+                )
+                .with_details(json!({
+                    "question_id": qid,
+                    "run_count": run_count,
+                    "reanalysis_count": reanalysis_count,
+                    "theory_count": theory_count,
+                    "benchmark_count": benchmark_count,
+                    "hint": format!(
+                        "Pass confirm='{qid}' to delete this question while preserving its runs, theories, reanalyses, and benchmarks (or PATCH status='archived')."
+                    ),
+                }))
+                .with_http_status(StatusCode::CONFLICT)),
+                crate::db::DeleteQuestionOutcome::Deleted {
+                    detached_run_count,
+                    preserved_reanalysis_count,
+                    unlinked_theory_count,
+                    unlinked_benchmark_count,
+                    unlinked_repo_count,
+                } => {
+                    svc.emit(
+                        "question.deleted",
+                        &qid,
+                        json!({
+                            "question_id": qid,
+                            "deleted_by": caller,
+                            "detached_run_count": detached_run_count,
+                            "preserved_reanalysis_count": preserved_reanalysis_count,
+                            "unlinked_theory_count": unlinked_theory_count,
+                            "unlinked_benchmark_count": unlinked_benchmark_count,
+                            "unlinked_repo_count": unlinked_repo_count,
+                        }),
+                    );
+                    svc.emit(
+                        "ledger.updated",
+                        "",
+                        json!({
+                            "entity": "question",
+                            "id": qid,
+                            "deleted": true,
+                            "deleted_by": caller,
+                            "detached_run_count": detached_run_count,
+                            "preserved_reanalysis_count": preserved_reanalysis_count,
+                            "unlinked_theory_count": unlinked_theory_count,
+                            "unlinked_benchmark_count": unlinked_benchmark_count,
+                            "unlinked_repo_count": unlinked_repo_count,
+                        }),
+                    );
                     Ok(json!({
                         "ok": true,
                         "deleted": true,
                         "question_id": qid,
+                        "detached_run_count": detached_run_count,
+                        "preserved_reanalysis_count": preserved_reanalysis_count,
+                        "unlinked_theory_count": unlinked_theory_count,
+                        "unlinked_benchmark_count": unlinked_benchmark_count,
+                        "unlinked_repo_count": unlinked_repo_count,
                     }))
                 }
             }
@@ -1087,8 +1170,62 @@ async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytic
         until: i.until,
         include_invalid: i.include_invalid,
     }));
-sync_handler!(write CreateQuestion, "create_question", "Create a research question. The caller owns it; an existing question_id is refused with already_owned.", CREATED, CreateQuestionReq,
-    |s, c, i| s.create_question_as(i, c));
+pub struct CreateQuestion(pub Shared);
+impl Handler for CreateQuestion {
+    type Input = CreateQuestionReq;
+    type Output = Value;
+    const NAME: &'static str = "create_question";
+    const DESCRIPTION: &'static str = "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
+    const REQUIRES_AUTH: bool = true;
+
+    fn rest_status(&self, out: &Value) -> StatusCode {
+        if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::CREATED }
+    }
+
+    async fn call(&self, ctx: &RequestContext, input: CreateQuestionReq) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let caller = caller_of(ctx);
+        let named = signed_in_name(ctx);
+        tokio::task::spawn_blocking(move || {
+            remember_caller(&svc, named);
+            let req_id = crate::db::normalize_id_case(input.question_id.trim(), "Q");
+            if !req_id.is_empty()
+                && let Some(tombstone) = svc
+                    .db
+                    .get_deleted_question_tombstone(&req_id)
+                    .map_err(AppError::internal)?
+            {
+                return Err(AppError::domain(
+                    emcp::ErrorCode::new("QUESTION_ID_TOMBSTONED"),
+                    format!(
+                        "question_id '{}' was previously deleted on {} and cannot be reused (detached_run_count={}, preserved_reanalysis_count={}); choose a new question_id so historical detached runs and reanalyses remain unambiguous",
+                        tombstone.question_id,
+                        tombstone.deleted_at,
+                        tombstone.detached_run_count,
+                        tombstone.preserved_reanalysis_count,
+                    ),
+                )
+                .with_details(json!({
+                    "question_id": tombstone.question_id,
+                    "deleted_at": tombstone.deleted_at,
+                    "deleted_by": tombstone.deleted_by,
+                    "detached_run_count": tombstone.detached_run_count,
+                    "preserved_reanalysis_count": tombstone.preserved_reanalysis_count,
+                    "hint": format!(
+                        "Pick a new question_id instead of '{}' so historical detached runs (tags.former_question='{}') and preserved reanalyses never become ambiguous.",
+                        tombstone.question_id, tombstone.question_id
+                    ),
+                }))
+                .with_http_status(StatusCode::CONFLICT));
+            }
+            lift(svc.create_question_as(input, caller.as_deref()))
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+}
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
     |s, c, i| s.set_question_links_as(&i.question_id, i.req, c));
 sync_handler!(write ConfigureQuestion, "configure_question", "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked), and optionally set the baseline {arm, model} and/or lifecycle status (open, answered, closed, archived).", OK, QuestionOf<ConfigureQuestionReq>,
