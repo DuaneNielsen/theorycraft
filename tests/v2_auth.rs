@@ -77,6 +77,8 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("PATCH", "/api/v1/runs/r1/complete", "complete_run"),
     ("PATCH", "/api/v1/runs/r1/status", "update_run_status"),
     ("PATCH", "/api/v1/runs/r1/evidence", "set_run_evidence"),
+    ("PATCH", "/api/v1/runs/r1", "patch_run"),
+    ("POST", "/api/v1/runs/attribute-theory", "set_run_theory"),
     ("POST", "/api/v1/questions", "create_question"),
     ("PATCH", "/api/v1/questions/Q1", "update_question"),
     ("DELETE", "/api/v1/questions/Q1", "delete_question"),
@@ -104,7 +106,7 @@ const WRITES: &[(&str, &str, &str)] = &[
 /// The MCP tools among the writes (the rest are REST-only).
 const WRITE_TOOLS: &[&str] = &[
     "create_benchmark", "set_benchmark_status", "create_benchmark_version", "register_scorer", "set_official_scorer",
-    "set_delta_min", "set_inference_engine", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run",
+    "set_delta_min", "set_inference_engine", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run", "set_run_theory",
     "create_question", "update_question", "delete_question", "set_question_links", "configure_question", "record_reanalysis",
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
     "add_papers_to_dump",

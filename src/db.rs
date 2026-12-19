@@ -3148,6 +3148,16 @@ impl LedgerDb {
             .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
     }
 
+    /// Updates `runs.theory_id` in place without mutating outcomes, cached scores, status, or gates.
+    pub fn set_run_theory(&self, run_id: &str, theory_id: &str) -> LedgerResult<RunRecord> {
+        let n = self.db.execute("UPDATE runs SET theory_id = ? WHERE run_id = ?", args![theory_id, run_id])?;
+        if n == 0 {
+            return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")));
+        }
+        self.get_run(run_id)?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
+    }
+
     /// Marks the given runs invalid (skipping ones already invalid) and drops cached control scores of
     /// every (benchmark, rev, model) whose CONTROL runs changed. Returns (invalidated, already_invalid).
     pub fn invalidate_runs(

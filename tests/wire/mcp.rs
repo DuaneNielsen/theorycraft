@@ -105,6 +105,8 @@ async fn tools_list_names_and_schemas() {
         "update_question",
         "delete_question",
     ]);
+    // lightweight in-place theory_id attribution on existing unattributed treatment runs
+    want.push("set_run_theory");
     want.sort();
     assert_eq!(names, want);
     for t in tools {

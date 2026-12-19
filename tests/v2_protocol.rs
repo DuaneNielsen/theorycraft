@@ -167,12 +167,14 @@ async fn legacy_paths_and_verbs_are_the_registered_routes() {
         ("POST", "/api/v1/issues"),
         ("GET", "/api/v1/questions/{question_id}/reanalyses"),
         ("POST", "/api/v1/questions/{question_id}/reanalyses"),
+        ("PATCH", "/api/v1/runs/{run_id}"),
+        ("POST", "/api/v1/runs/attribute-theory"),
     ] {
         assert!(routes.contains(&(m.to_string(), p.to_string())), "{m} {p} not registered: {routes:?}");
     }
-    // MCP: exactly the ledger's 73 tools (retired set_theory_benchmarks is REST-only), no framework webhook tools.
+    // MCP: exactly the ledger's 74 tools (retired set_theory_benchmarks is REST-only), no framework webhook tools.
     let tools = s.mcp(None).await.list_tools().await;
-    assert_eq!(tools.len(), 73, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
+    assert_eq!(tools.len(), 74, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
     assert!(!tools.iter().any(|t| t["name"] == "set_theory_benchmarks"));
     s.stop().await;
 }

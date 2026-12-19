@@ -1132,9 +1132,9 @@ async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_ben
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(theories_ok["ok"], true);
 
-    // 6. Recording a run under arm="H1" (with theory_id=None) credits TH-167 and clears it from untested_theories!
+    // 6. Recording a run under arm="H1" (with theory_id="TH-167") credits TH-167 and clears it from untested_theories!
     record_run(
-        &http, base, "RUN-Q64-H1-1", "q64-bench", "H1", None, "claude-sonnet", Some("q64w1"), "ok",
+        &http, base, "RUN-Q64-H1-1", "q64-bench", "H1", Some("TH-167"), "claude-sonnet", Some("q64w1"), "ok",
         json!({"question": "Q64", "stage": "scored", "task_subset": "all"}),
     ).await;
     let plan_cleared: Value = http.get(format!("{base}/api/v1/questions/Q64/plan")).send().await.unwrap().json().await.unwrap();

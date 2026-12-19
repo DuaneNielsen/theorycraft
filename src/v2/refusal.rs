@@ -60,6 +60,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("code_host_not_allowed", "a run's code_ref names a host app.run_code_hosts leaves out (e.g. GitLab on a GitHub-only ledger); details.host, details.allowed and details.how_to"),
     ("model_required", "a read that answers for one model (score_runs) was given none; details.models lists the models with data on details.benchmark_id"),
     ("RUNS_QUERY_INVALID", "list_runs: an unknown field name in fields, or an order other than asc or desc"),
+    ("TREATMENT_MISSING_THEORY_ID", "record_run: a non-CONTROL (treatment) run requires a non-empty theory_id"),
     ("REFUSED", "any other validation refusal (fallback)"),
 ];
 
@@ -141,6 +142,11 @@ pub fn classify(msg: &str) -> (&'static str, Value) {
         return ("owner_required", json!({"field": "owner_question_id"}));
     } else if msg.starts_with("code_ref {") && has(" is required") {
         return ("FIELD_REQUIRED", json!({"field": "code_ref"}));
+    } else if msg.starts_with("treatment run (arm ") && has("requires a non-empty theory_id") {
+        return ("TREATMENT_MISSING_THEORY_ID", json!({
+            "field": "theory_id",
+            "how_to": "Supply theory_id matching a registered theory (look up via list_theories or register via submit_theory), or use arm: \"CONTROL\" for a baseline control run."
+        }));
     } else if msg.ends_with(" is required") {
         let field = msg.trim_end_matches(" is required");
         return ("FIELD_REQUIRED", json!({"field": field}));

@@ -343,7 +343,7 @@ async fn failed_runs_become_invalid_and_bulk_invalidate() {
     let (bm, model) = (uniq("bm"), model_for(&uniq("m")));
     mk_bench(&env, &bm, json!({})).await;
     for (id, arm, wave) in [("1", "CONTROL", "w-bad"), ("2", "TH-X", "w-bad"), ("3", "TH-X", "w-bad"), ("4", "TH-X", "w-good")] {
-        env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "run_id": format!("{bm}-{id}"), "benchmark_id": bm, "arm": arm, "model": model, "status": "running", "wave": wave, "outcomes": []})).await.expect(201);
+        env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "run_id": format!("{bm}-{id}"), "benchmark_id": bm, "arm": arm, "theory_id": (arm != "CONTROL").then_some(arm), "model": model, "status": "running", "wave": wave, "outcomes": []})).await.expect(201);
     }
     let get_run = |runs: &Value, id: &str| find(&runs["runs"], "run_id", &format!("{bm}-{id}")).unwrap().clone();
 
@@ -361,7 +361,7 @@ async fn failed_runs_become_invalid_and_bulk_invalidate() {
     assert_eq!(done["failure_category"], "protocol");
     assert_eq!(done["cause"], "protocol_violation");
     // recording a failed run straight away is stored invalid too
-    let rec = env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "run_id": format!("{bm}-5"), "benchmark_id": bm, "arm": "TH-X", "model": model, "status": "failed", "failure_reason": "crash", "outcomes": []})).await.expect(201);
+    let rec = env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "run_id": format!("{bm}-5"), "benchmark_id": bm, "arm": "TH-X", "theory_id": "TH-X", "model": model, "status": "failed", "failure_reason": "crash", "outcomes": []})).await.expect(201);
     assert_eq!(rec["status"], "invalid");
     assert_error_contains(&env.patch(&format!("/api/v1/runs/{bm}-3/status"), json!({"status": "bogus", "reason": "x"})).await, 400, "not one of");
 

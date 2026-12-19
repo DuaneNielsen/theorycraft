@@ -1362,7 +1362,7 @@ async fn failed_runs_become_invalid_and_bad_experiments_invalidate_in_bulk() {
     assert_eq!(st, 201);
     for (id, arm, wave) in [("inv-1", "CONTROL", "w-bad"), ("inv-2", "TH-X", "w-bad"), ("inv-3", "TH-X", "w-bad"), ("inv-4", "TH-X", "w-good")] {
         let (st, _) = send("POST", "/api/v1/runs", json!({"run_id": id, "benchmark_id": "inv-bench", "arm": arm,
-            "model": "m", "status": "running", "wave": wave, "outcomes": []})).await;
+            "theory_id": (arm != "CONTROL").then_some(arm), "model": "m", "status": "running", "wave": wave, "outcomes": []})).await;
         assert_eq!(st, 201);
     }
     // completing as failed stores invalid, with a default reason when none is given
@@ -1769,7 +1769,7 @@ async fn hidden_pass_rate_ceiling_uses_every_ok_arm_in_the_cell() {
             "status":if i < passed {"passed"} else {"failed"}})).collect();
         outcomes.push(json!({"item_id":"public","split":"public","status":"passed"}));
         service.record_run(serde_json::from_value(json!({"run_id":arm,"benchmark_id":"queries","wave":"trial",
-            "model":model,"arm":arm,"theory_id":(arm == tid).then_some(tid),"tags":{"task_subset":subset,"stage":if arm == "pilot" {"pilot"} else {"scored"}},
+            "model":model,"arm":arm,"theory_id":(arm != "CONTROL").then_some(arm),"tags":{"task_subset":subset,"stage":if arm == "pilot" {"pilot"} else {"scored"}},
             "status":status,"cause":(status == "invalid").then_some("infra_failure"),"outcomes":outcomes})).unwrap()).unwrap();
     }
     service.record_gate(serde_json::from_value(json!({"gate_id":"g","benchmark_id":"queries","wave":"trial",
