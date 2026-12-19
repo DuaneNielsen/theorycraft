@@ -970,3 +970,311 @@ async fn whoami_returns_sanitized_profile_only_for_authenticated_callers() {
     assert!(who_bad.get("picture_url").is_some_and(Value::is_null), "http:// picture must yield picture_url: null, got {who_bad}");
     s_bad.stop().await;
 }
+
+#[derive(Clone)]
+enum MockWorkosBehavior {
+    OkJson(Value),
+    Status(StatusCode),
+    Delay(std::time::Duration, Value),
+}
+
+#[derive(Clone)]
+struct MockWorkosState {
+    behavior: Arc<Mutex<MockWorkosBehavior>>,
+    requests: Arc<Mutex<Vec<(String, Option<String>)>>>,
+}
+
+struct MockWorkos {
+    url: String,
+    state: MockWorkosState,
+}
+
+impl MockWorkos {
+    async fn start(behavior: MockWorkosBehavior) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let state = MockWorkosState {
+            behavior: Arc::new(Mutex::new(behavior)),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        };
+        let routes = Router::new()
+            .route(
+                "/user_management/users/{user_id}",
+                get(
+                    |State(st): State<MockWorkosState>,
+                     axum::extract::Path(user_id): axum::extract::Path<String>,
+                     headers: axum::http::HeaderMap| async move {
+                        let auth = headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok())
+                            .map(ToOwned::to_owned);
+                        st.requests.lock().unwrap().push((user_id, auth));
+                        let behavior = st.behavior.lock().unwrap().clone();
+                        match behavior {
+                            MockWorkosBehavior::OkJson(val) => (StatusCode::OK, Json(val)).into_response(),
+                            MockWorkosBehavior::Status(code) => {
+                                (code, Json(json!({"error": "upstream_error"}))).into_response()
+                            }
+                            MockWorkosBehavior::Delay(dur, val) => {
+                                tokio::time::sleep(dur).await;
+                                (StatusCode::OK, Json(val)).into_response()
+                            }
+                        }
+                    },
+                ),
+            )
+            .with_state(state.clone());
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        Self { url, state }
+    }
+
+    fn set_behavior(&self, behavior: MockWorkosBehavior) {
+        *self.state.behavior.lock().unwrap() = behavior;
+    }
+
+    fn requests(&self) -> Vec<(String, Option<String>)> {
+        self.state.requests.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn workos_photo_lookup_populates_whoami_and_sanitizes_non_https_urls() {
+    backend::select_testkit_backend();
+    let workos_id = "user_01MA3ZP27WSFBPSQFMD5BJAQ89";
+    let avatar = "https://lh3.googleusercontent.com/a/ACg8ocK-workos-photo=s96-c";
+    let workos = MockWorkos::start(MockWorkosBehavior::OkJson(json!({
+        "id": workos_id,
+        "profile_picture_url": avatar,
+    })))
+    .await;
+
+    let oidc = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "69b6ec7c-workos-photo",
+            "workos_id": workos_id,
+            "name": "Alice Photo",
+            "email": "alice@example.org",
+            "email_verified": true,
+        }),
+    )
+    .await;
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+        std::env::set_var("WORKOS_API_KEY", "sk_test_workos_key");
+        std::env::set_var("WORKOS_API_BASE_URL", &workos.url);
+    }
+
+    let iss = Issuer::start().await;
+    let shared = Shared::default();
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\n\
+         app: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n\
+         auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}}}\n",
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        iss.url,
+    );
+    let s = TestServer::start(
+        emcp_ledger::v2::build_app_with(shared.clone()),
+        TestConfig::default().yaml(&yaml),
+    )
+    .await;
+    let base = s.base_url.trim_end_matches('/');
+
+    // Case A: OIDC omits picture -> WorkOS lookup populates web_sessions and /api/v1/whoami.
+    let cookie = bff_signin_with_hop(base, &oidc, None).await;
+    let sid = cookie.strip_prefix("tc_session=").unwrap();
+    let stored = shared.svc().unwrap().db.get_web_session(sid).unwrap().unwrap();
+    assert_eq!(stored.picture_url.as_deref(), Some(avatar));
+
+    let (st, who) = s
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie.as_str())])
+        .await;
+    assert_eq!(st, 200, "{who}");
+    assert_eq!(who["authenticated"], true);
+    assert_eq!(who["picture_url"], avatar);
+
+    let reqs = workos.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].0, workos_id);
+    assert_eq!(reqs[0].1.as_deref(), Some("Bearer sk_test_workos_key"));
+
+    // Case B: Non-HTTPS profile_picture_url from WorkOS (http:// and javascript:) -> stored/returned as null.
+    for bad_url in [
+        "http://insecure.example.com/photo.png",
+        "javascript:alert(1)",
+    ] {
+        workos.set_behavior(MockWorkosBehavior::OkJson(json!({
+            "id": workos_id,
+            "profile_picture_url": bad_url,
+        })));
+        let bad_cookie = bff_signin_with_hop(base, &oidc, None).await;
+        let bad_sid = bad_cookie.strip_prefix("tc_session=").unwrap();
+        let bad_stored = shared.svc().unwrap().db.get_web_session(bad_sid).unwrap().unwrap();
+        assert_eq!(bad_stored.picture_url, None, "bad_url={bad_url}");
+
+        let (st, who_bad) = s
+            .rest()
+            .call("GET", "/api/v1/whoami", None, &[("cookie", bad_cookie.as_str())])
+            .await;
+        assert_eq!(st, 200, "{who_bad}");
+        assert!(
+            who_bad.get("picture_url").is_some_and(Value::is_null),
+            "expected picture_url: null for {bad_url}, got {who_bad}"
+        );
+    }
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn workos_photo_lookup_fails_open_on_http_500_and_timeout() {
+    backend::select_testkit_backend();
+    let workos_id = "user_01MA3ZP27WSFBPSQFMD5BJAQ89";
+    let workos = MockWorkos::start(MockWorkosBehavior::Status(StatusCode::INTERNAL_SERVER_ERROR)).await;
+
+    let oidc = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "69b6ec7c-workos-failopen",
+            "workos_id": workos_id,
+            "name": "Bob FailOpen",
+            "email": "bob@example.org",
+            "email_verified": true,
+        }),
+    )
+    .await;
+
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+        std::env::set_var("WORKOS_API_KEY", "sk_test_workos_key");
+        std::env::set_var("WORKOS_API_BASE_URL", &workos.url);
+    }
+
+    let iss = Issuer::start().await;
+    let s = start_ledger(&iss, "").await;
+    let base = s.base_url.trim_end_matches('/');
+
+    // HTTP 500 -> sign-in still succeeds with picture_url: null.
+    let cookie_500 = bff_signin_with_hop(base, &oidc, None).await;
+    let (st, who_500) = s
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_500.as_str())])
+        .await;
+    assert_eq!(st, 200, "{who_500}");
+    assert_eq!(who_500["authenticated"], true);
+    assert!(who_500.get("picture_url").is_some_and(Value::is_null), "{who_500}");
+
+    // Timeout (>5s) -> sign-in still succeeds with picture_url: null.
+    workos.set_behavior(MockWorkosBehavior::Delay(
+        std::time::Duration::from_secs(7),
+        json!({"id": workos_id, "profile_picture_url": "https://example.com/late.png"}),
+    ));
+    let cookie_timeout = bff_signin_with_hop(base, &oidc, None).await;
+    let (st, who_timeout) = s
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_timeout.as_str())])
+        .await;
+    assert_eq!(st, 200, "{who_timeout}");
+    assert_eq!(who_timeout["authenticated"], true);
+    assert!(who_timeout.get("picture_url").is_some_and(Value::is_null), "{who_timeout}");
+    assert_eq!(workos.requests().len(), 2);
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn workos_photo_lookup_skipped_when_unconfigured_or_oidc_has_picture() {
+    backend::select_testkit_backend();
+    let workos_id = "user_01MA3ZP27WSFBPSQFMD5BJAQ89";
+    let workos = MockWorkos::start(MockWorkosBehavior::OkJson(json!({
+        "id": workos_id,
+        "profile_picture_url": "https://example.com/should-not-be-fetched.png",
+    })))
+    .await;
+
+    let oidc_no_pic = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "69b6ec7c-no-key",
+            "workos_id": workos_id,
+            "name": "Carol Unconfigured",
+            "email": "carol@example.org",
+            "email_verified": true,
+        }),
+    )
+    .await;
+
+    // Case D: WORKOS_API_KEY unset -> zero requests to WorkOS, callback succeeds normally.
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_ID", "tc-web-client");
+        std::env::set_var("THEORYCRAFT_WEB_CLIENT_SECRET", "tc-web-secret");
+        std::env::set_var("THEORYCRAFT_WEB_REDIRECT_URI", "http://127.0.0.1/auth/callback");
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_no_pic.url);
+        std::env::set_var("THEORYCRAFT_WEB_COOKIE_SECURE", "false");
+        std::env::remove_var("THEORYCRAFT_WEB_SUBJECT_CLAIM");
+        std::env::remove_var("WORKOS_API_KEY");
+        std::env::set_var("WORKOS_API_BASE_URL", &workos.url);
+    }
+
+    let iss = Issuer::start().await;
+    let s_unconf = start_ledger(&iss, "").await;
+    let cookie_unconf = bff_signin_with_hop(s_unconf.base_url.trim_end_matches('/'), &oidc_no_pic, None).await;
+    let (st, who_unconf) = s_unconf
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_unconf.as_str())])
+        .await;
+    assert_eq!(st, 200, "{who_unconf}");
+    assert_eq!(who_unconf["authenticated"], true);
+    assert!(who_unconf.get("picture_url").is_some_and(Value::is_null), "{who_unconf}");
+    assert!(workos.requests().is_empty(), "expected zero WorkOS calls when WORKOS_API_KEY is unset");
+    s_unconf.stop().await;
+
+    // Case E: OIDC already provides valid HTTPS picture -> WorkOS is NOT called.
+    let oidc_pic = "https://lh3.googleusercontent.com/a/ACg8ocK-oidc-direct=s96-c";
+    let oidc_with_pic = MockOidc::start(
+        "tc-web-client",
+        "tc-web-secret",
+        json!({
+            "sub": "69b6ec7c-has-pic",
+            "workos_id": workos_id,
+            "name": "Dave OidcPic",
+            "email": "dave@example.org",
+            "email_verified": true,
+            "picture": oidc_pic,
+        }),
+    )
+    .await;
+    unsafe {
+        std::env::set_var("THEORYCRAFT_WEB_ISSUER", &oidc_with_pic.url);
+        std::env::set_var("WORKOS_API_KEY", "sk_test_workos_key");
+    }
+
+    let s_pic = start_ledger(&iss, "").await;
+    let cookie_pic = bff_signin_with_hop(s_pic.base_url.trim_end_matches('/'), &oidc_with_pic, None).await;
+    let (st, who_pic) = s_pic
+        .rest()
+        .call("GET", "/api/v1/whoami", None, &[("cookie", cookie_pic.as_str())])
+        .await;
+    assert_eq!(st, 200, "{who_pic}");
+    assert_eq!(who_pic["authenticated"], true);
+    assert_eq!(who_pic["picture_url"], oidc_pic);
+    assert!(workos.requests().is_empty(), "expected zero WorkOS calls when OIDC already supplied picture");
+    s_pic.stop().await;
+}
