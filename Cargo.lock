@@ -553,6 +553,8 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "jsonwebtoken",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "reqwest",
  "rusqlite",
  "schemars",

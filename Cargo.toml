@@ -185,3 +185,6 @@ emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "1
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
 aws-lc-rs = "1"
 base64 = "0.22"
+# In-memory OTel exporter for verifying startup counter priming (`src/onboarding.rs`, `tests/v2_onboarding_funnel.rs`).
+opentelemetry = "0.33.1"
+opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
