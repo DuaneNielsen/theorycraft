@@ -1050,6 +1050,43 @@ pub struct SetRunEvidenceReq {
     pub evidence_path: String,
 }
 
+/// Lightweight in-place patch for a single run (`PATCH /api/v1/runs/{run_id}`): attributes an unattributed
+/// treatment run to a registered `theory_id` without mutating outcomes, scores, or gates.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PatchRunReq {
+    /// Registered theory_id to attribute to the run.
+    pub theory_id: String,
+    /// When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Attribute a registered `theory_id` to one run (`run_id`) or a bulk selection of unattributed treatment runs
+/// (`question_id` + `arm`, optionally narrowed by `benchmark_id` and `wave`) without touching outcomes, scores, or gates.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct SetRunTheoryReq {
+    /// Target a single run by ID. Mutually exclusive with bulk selector (`question_id` + `arm`).
+    #[serde(default)]
+    pub run_id: Option<String>,
+    /// Bulk selector: target non-CONTROL runs tagged with this question_id.
+    #[serde(default)]
+    pub question_id: Option<String>,
+    /// Bulk selector: arm name to match (must not be CONTROL). Required when `run_id` is omitted.
+    #[serde(default)]
+    pub arm: Option<String>,
+    /// Optional bulk filter: narrow to one benchmark_id.
+    #[serde(default)]
+    pub benchmark_id: Option<String>,
+    /// Optional bulk filter: narrow to one wave.
+    #[serde(default)]
+    pub wave: Option<String>,
+    /// Registered theory_id to attribute to the matching run(s).
+    pub theory_id: String,
+    /// When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent).
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// Run statuses: "failed" is an alias for "invalid" (a failed run is a bad experiment).
 pub const RUN_STATUSES: [&str; 4] = ["running", "ok", "invalid", "timeout"];
 

@@ -3,7 +3,7 @@
 //! Stores a compact typed DAG per question (`experiment_plans`, `plan_nodes`, `plan_edges`,
 //! `plan_run_targets`, `plan_decisions`) and joins run targets live against Theorycraft's
 //! `runs` and `gates` tables on every read. The agent owns step completion (`complete_step`).
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use chrono::Utc;
 use emcp::db::{Db, Value as DbValue};
@@ -2530,6 +2530,102 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         ));
     }
 
+    // Warn on (1) non-CONTROL runs with missing/empty theory_id and (2) ungated scored (benchmark_id, wave) cells.
+    {
+        let mut unattributed_count: usize = 0;
+        let mut unattributed_arms: BTreeSet<String> = BTreeSet::new();
+        let mut ungated_cells: BTreeSet<(String, String)> = BTreeSet::new();
+
+        let q_run_rows = db.query(
+            "SELECT benchmark_id, arm, theory_id, wave, status, tags_json FROM runs WHERE status != 'invalid'",
+            args![],
+        )?;
+        for r in q_run_rows {
+            let tags_raw = r.get::<Option<String>>("tags_json").ok().flatten();
+            let tags: Value = tags_raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_else(|| json!({}));
+            let belongs_to_q = tags
+                .get("question")
+                .and_then(Value::as_str)
+                .is_some_and(|q| q.trim().eq_ignore_ascii_case(qid));
+            if !belongs_to_q {
+                continue;
+            }
+            let wave_opt = r
+                .get::<Option<String>>("wave")
+                .ok()
+                .flatten()
+                .map(|w| w.trim().to_string())
+                .filter(|w| !w.is_empty());
+            if let Some(wf) = wave_filter {
+                if wave_opt.as_deref() != Some(wf) {
+                    continue;
+                }
+            }
+            let arm = r.get::<String>("arm").unwrap_or_default();
+            let arm_trimmed = arm.trim();
+            let is_control = arm_trimmed.eq_ignore_ascii_case("CONTROL");
+            let theory_id = r
+                .get::<Option<String>>("theory_id")
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty());
+            if !is_control && theory_id.is_none() {
+                unattributed_count += 1;
+                unattributed_arms.insert(arm_trimmed.to_string());
+            }
+
+            let status = r.get::<String>("status").unwrap_or_default();
+            if status == "ok" {
+                let stage = tags
+                    .get("stage")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase());
+                let is_non_scored = matches!(
+                    stage.as_deref(),
+                    Some("smoke" | "pilot" | "screener" | "calibration")
+                );
+                let is_calibration_ctrl = is_control && wave_opt.is_none();
+                if !is_non_scored && !is_calibration_ctrl {
+                    let bm = r.get::<String>("benchmark_id").unwrap_or_default();
+                    let has_smoke_gate = all_gates.iter().any(|g| {
+                        g.passed
+                            && g.kind.eq_ignore_ascii_case("smoke")
+                            && g.benchmark_id == bm
+                            && match wave_opt.as_deref() {
+                                Some(w) => g.wave.as_deref() == Some(w) || g.wave.is_none(),
+                                None => true,
+                            }
+                    });
+                    if !has_smoke_gate {
+                        ungated_cells.insert((bm, wave_opt.unwrap_or_else(|| "<none>".to_string())));
+                    }
+                }
+            }
+        }
+
+        if unattributed_count > 0 {
+            let arms_list: Vec<String> = unattributed_arms.into_iter().collect();
+            plan_warnings.push(format!(
+                "{unattributed_count} non-CONTROL run(s) on {qid} have no theory_id (arms: {}) and will not appear in question leaderboards or theory verdicts; attribute them with set_run_theory or PATCH /api/v1/runs/{{run_id}}.",
+                arms_list.join(", ")
+            ));
+        }
+        if !ungated_cells.is_empty() {
+            let cell_list: Vec<String> = ungated_cells
+                .iter()
+                .map(|(bm, w)| format!("({bm}, wave={w})"))
+                .collect();
+            plan_warnings.push(format!(
+                "{} ungated scored cell(s) on {qid} have no passing smoke gate and will silently drop out of leaderboards/pooled lift: {}; run record_gate (kind='smoke', passed=true) for each affected (benchmark_id, wave).",
+                ungated_cells.len(),
+                cell_list.join(", ")
+            ));
+        }
+    }
+
     // Build wave-level deduplicated summary.
     let mut by_wave = serde_json::Map::new();
     for (w, runs_map) in &wave_run_status {
@@ -4063,5 +4159,193 @@ mod tests {
         assert_eq!(eval_cont.progress, Some(0.5));
         assert_eq!(eval_cont.unit.as_deref(), Some("progress_0_to_1"));
         assert_eq!(eval_cont.band_ok, Some(true));
+    }
+
+    #[tokio::test]
+    async fn legacy_unattributed_runs_warn_and_bulk_attribution_clears_warning_and_surfaces_on_leaderboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(LedgerDb::open(&dir.path().join("legacy_attr.db")).unwrap());
+        let scorers = std::sync::Arc::new(crate::scorers::ScorerEngine::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scorers"),
+        ));
+        let svc = crate::service::LedgerService::new(db.clone(), scorers).with_validity_rules(false);
+        let raw = db.raw_db();
+        let now = Utc::now().to_rfc3339();
+
+        svc.create_benchmark(
+            serde_json::from_value(json!({
+                "benchmark_id": "bm-q6",
+                "type": "spec_fidelity",
+                "version": "v1",
+                "official_scorer": "overall_pass_rate",
+                "official_scorer_direction": "higher"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        svc.create_question(
+            serde_json::from_value(json!({
+                "question_id": "Q6",
+                "title": "Q6 legacy attribution",
+                "benchmark_ids": ["bm-q6"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        svc.create_theory(
+            serde_json::from_value(json!({
+                "theory_id": "TH-167",
+                "name": "Schema First",
+                "owner_question_id": "Q6"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        svc.set_question_links(
+            "Q6",
+            serde_json::from_value(json!({
+                "benchmark_ids": ["bm-q6"],
+                "theory_ids": ["TH-167"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        svc.configure_question(
+            "Q6",
+            serde_json::from_value(json!({
+                "benchmark_id": "bm-q6",
+                "scorer_id": "overall_pass_rate",
+                "baseline": {"arm": "CONTROL", "model": "claude-sonnet-5"}
+            }))
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+
+        create_plan(
+            &db,
+            "Q6",
+            &serde_json::from_value(json!({
+                "playbook": "wave-only",
+                "wave": "q6w1",
+                "benchmarks": ["bm-q6"],
+                "model": "claude-sonnet-5",
+                "arms": ["CONTROL", "H1"],
+                "n": 3
+            }))
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+
+        // Record 3 CONTROL runs in q6w1.
+        for i in 1..=3 {
+            svc.record_run(
+                serde_json::from_value(json!({
+                    "run_id": format!("q6-ctrl-{i}"),
+                    "benchmark_id": "bm-q6",
+                    "arm": "CONTROL",
+                    "model": "claude-sonnet-5",
+                    "wave": "q6w1",
+                    "status": "ok",
+                    "tags": {"question": "Q6", "stage": "scored"},
+                    "outcomes": [
+                        {"item_id": "i1", "status": "passed"},
+                        {"item_id": "i2", "status": "failed"}
+                    ]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
+        // Simulate 3 legacy unattributed non-CONTROL runs (arm="H1", theory_id=NULL) inserted before the guard.
+        for i in 1..=3 {
+            let rid = format!("q6-h1-{i}");
+            raw.execute(
+                "INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status, tokens, agent_time_s, tags_json, created_at, completed_at, timed_out)
+                 VALUES (?, 'bm-q6', 'v1', 'H1', NULL, 'claude-sonnet-5', 'q6w1', 'ok', 100, 1.0, '{\"question\":\"Q6\",\"stage\":\"scored\"}', ?, ?, 0)",
+                args![rid.clone(), now.clone(), now.clone()],
+            )
+            .unwrap();
+            for item in ["i1", "i2"] {
+                raw.execute(
+                    "INSERT INTO outcomes (run_id, item_id, status, split) VALUES (?, ?, 'passed', 'hidden')",
+                    args![rid.clone(), item],
+                )
+                .unwrap();
+            }
+        }
+
+        // 1. Before attribution & gate: read_plan and next_steps surface BOTH warnings.
+        let plan_before = read_plan(&db, "Q6", None).unwrap();
+        let w_before = plan_before.warnings.join("\n");
+        assert!(
+            w_before.contains("3 non-CONTROL run(s) on Q6 have no theory_id (arms: H1)")
+                && w_before.contains("set_run_theory"),
+            "expected unattributed warning: {w_before}"
+        );
+        assert!(
+            w_before.contains("ungated scored cell(s) on Q6")
+                && w_before.contains("(bm-q6, wave=q6w1)")
+                && w_before.contains("record_gate"),
+            "expected ungated warning: {w_before}"
+        );
+        let nxt_before = next_steps(&db, "Q6").unwrap();
+        assert!(nxt_before["warnings"].to_string().contains("3 non-CONTROL run(s)"));
+        assert!(nxt_before["warnings"].to_string().contains("(bm-q6, wave=q6w1)"));
+
+        // 2. Bulk attribute via set_run_theory -> updates all 3 runs in place without mutating outcomes.
+        let attr = svc
+            .set_run_theory(
+                serde_json::from_value(json!({
+                    "question_id": "Q6",
+                    "arm": "H1",
+                    "theory_id": "TH-167"
+                }))
+                .unwrap(),
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(attr["ok"], true);
+        assert_eq!(attr["updated_count"], 3, "{attr}");
+
+        // Unattributed warning is now gone; ungated warning remains until gate is recorded.
+        let plan_mid = read_plan(&db, "Q6", None).unwrap();
+        let w_mid = plan_mid.warnings.join("\n");
+        assert!(!w_mid.contains("have no theory_id"), "unattributed warning should clear: {w_mid}");
+        assert!(w_mid.contains("(bm-q6, wave=q6w1)"), "ungated warning should remain: {w_mid}");
+
+        // 3. Record passing smoke gate -> ungated warning clears too!
+        svc.record_gate(
+            serde_json::from_value(json!({
+                "gate_id": "g-q6w1",
+                "benchmark_id": "bm-q6",
+                "benchmark_rev": "v1",
+                "wave": "q6w1",
+                "kind": "smoke",
+                "passed": true,
+                "run_ids": ["q6-ctrl-1"],
+                "model_family": "claude",
+                "instrument": "unversioned",
+                "task_subset": "all",
+                "reason": "smoke passed",
+                "evidence_path": "smoke.log"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let plan_clean = read_plan(&db, "Q6", None).unwrap();
+        let w_clean = plan_clean.warnings.join("\n");
+        assert!(!w_clean.contains("ungated scored cell"), "ungated warning should clear: {w_clean}");
+
+        // 4. Question leaderboard now shows TH-167 with its 3 attributed runs!
+        let lb = svc.question_leaderboard("Q6", "bm-q6", false).await.unwrap();
+        let rows = lb["rankings"].as_array().expect("rankings array");
+        let th_row = rows.iter().find(|r| r["theory_id"] == "TH-167").expect("TH-167 must appear on leaderboard");
+        assert_eq!(th_row["n_treatment"], 3, "{th_row}");
     }
 }

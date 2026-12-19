@@ -379,3 +379,477 @@ async fn question_patch_and_delete_enforce_owner_and_runner_token_guards() {
 
     s.stop().await;
 }
+
+#[tokio::test]
+async fn record_run_rejects_treatment_without_theory_id_and_allows_control_or_attributed() {
+    let s = open_ledger().await;
+    let rest = s.rest();
+
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q-GUARD", "title": "Guard"}), None).await.0, 201);
+    assert_eq!(
+        rest.post(
+            "/api/v1/benchmarks",
+            &json!({
+                "benchmark_id": "bm-guard",
+                "type": "spec_fidelity",
+                "version": "v1",
+                "official_scorer": "overall_pass_rate",
+                "official_scorer_direction": "higher"
+            }),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.post(
+            "/api/v1/theories/submit",
+            &json!({"theory_id": "TH-GUARD", "name": "Guard Theory", "question_id": "Q-GUARD"}),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+
+    // 1. Non-CONTROL arm with missing theory_id -> 400 TREATMENT_MISSING_THEORY_ID + how_to.
+    let (st, b) = rest
+        .post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-bad-null",
+                "benchmark_id": "bm-guard",
+                "arm": "H1",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-GUARD"},
+                "outcomes": [{"item_id": "t1", "status": "passed"}]
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 400, "missing theory_id on treatment must 400: {b}");
+    assert_eq!(b["error"]["code"], "TREATMENT_MISSING_THEORY_ID", "{b}");
+    let how_to = b["error"]["details"]["how_to"].as_str().unwrap_or("");
+    assert!(how_to.contains("list_theories") && how_to.contains("submit_theory") && how_to.contains("CONTROL"), "{b}");
+
+    // 2. Non-CONTROL arm with whitespace-only theory_id -> 400 TREATMENT_MISSING_THEORY_ID.
+    let (st, b) = rest
+        .post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-bad-ws",
+                "benchmark_id": "bm-guard",
+                "arm": "H1",
+                "theory_id": "   ",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-GUARD"},
+                "outcomes": [{"item_id": "t1", "status": "passed"}]
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 400, "whitespace theory_id on treatment must 400: {b}");
+    assert_eq!(b["error"]["code"], "TREATMENT_MISSING_THEORY_ID", "{b}");
+
+    // 3. MCP record_run also rejects non-CONTROL without theory_id.
+    let (st, mcp_resp) = mcp_call(
+        &s,
+        "record_run",
+        json!({
+            "run_id": "r-bad-mcp",
+            "benchmark_id": "bm-guard",
+            "arm": "H1",
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "tags": {"question": "Q-GUARD"},
+            "outcomes": [{"item_id": "t1", "status": "passed"}]
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{mcp_resp}");
+    assert_eq!(mcp_resp["result"]["isError"], true, "{mcp_resp}");
+    let err_text = mcp_resp["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(err_text.contains("TREATMENT_MISSING_THEORY_ID") && err_text.contains("theory_id"), "{mcp_resp}");
+
+    // 4. CONTROL (case-insensitive) with null theory_id -> 201 Created.
+    let (st, b) = rest
+        .post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-ctrl-ok",
+                "benchmark_id": "bm-guard",
+                "arm": "CONTROL",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-GUARD"},
+                "outcomes": [{"item_id": "t1", "status": "passed"}]
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 201, "CONTROL with null theory_id must succeed: {b}");
+
+    // 5. Non-CONTROL with valid theory_id -> 201 Created.
+    let (st, b) = rest
+        .post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-treat-ok",
+                "benchmark_id": "bm-guard",
+                "arm": "H1",
+                "theory_id": "TH-GUARD",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-GUARD"},
+                "outcomes": [{"item_id": "t1", "status": "passed"}]
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 201, "treatment with theory_id must succeed: {b}");
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn patch_run_and_set_run_theory_and_plan_ungated_warnings() {
+    let s = open_ledger().await;
+    let rest = s.rest();
+
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q-ATTR", "title": "Attribution"}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q-OTHER", "title": "Other"}), None).await.0, 201);
+    assert_eq!(
+        rest.post(
+            "/api/v1/benchmarks",
+            &json!({
+                "benchmark_id": "bm-attr",
+                "type": "spec_fidelity",
+                "version": "v1",
+                "official_scorer": "overall_pass_rate",
+                "official_scorer_direction": "higher"
+            }),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.post(
+            "/api/v1/theories/submit",
+            &json!({"theory_id": "TH-ATTR-1", "name": "Theory One", "question_id": "Q-ATTR"}),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.post(
+            "/api/v1/theories/submit",
+            &json!({"theory_id": "TH-ATTR-2", "name": "Theory Two", "question_id": "Q-ATTR"}),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.post(
+            "/api/v1/theories/submit",
+            &json!({"theory_id": "TH-OTHER", "name": "Other Q Theory", "question_id": "Q-OTHER"}),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "PUT",
+            "/api/v1/questions/Q-ATTR/links",
+            Some(&json!({"benchmark_ids": ["bm-attr"], "theory_ids": ["TH-ATTR-1", "TH-ATTR-2"]})),
+            &[]
+        )
+        .await
+        .0,
+        200
+    );
+
+    // Create experiment plan on Q-ATTR.
+    assert_eq!(
+        rest.post(
+            "/api/v1/questions/Q-ATTR/plan",
+            &json!({
+                "playbook": "wave-only",
+                "wave": "w1",
+                "benchmarks": ["bm-attr"],
+                "model": "claude-sonnet-5",
+                "arms": ["CONTROL", "H1"],
+                "n": 1
+            }),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+
+    // Record CONTROL + treatment runs in wave w1 (scored) without a smoke gate.
+    assert_eq!(
+        rest.post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-attr-ctrl",
+                "benchmark_id": "bm-attr",
+                "arm": "CONTROL",
+                "model": "claude-sonnet-5",
+                "wave": "w1",
+                "status": "ok",
+                "tags": {"question": "Q-ATTR", "stage": "scored"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}, {"item_id": "i2", "status": "failed"}]
+            }),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.post(
+            "/api/v1/runs",
+            &json!({
+                "run_id": "r-attr-t1",
+                "benchmark_id": "bm-attr",
+                "arm": "H1",
+                "theory_id": "TH-ATTR-1",
+                "model": "claude-sonnet-5",
+                "wave": "w1",
+                "status": "ok",
+                "tags": {"question": "Q-ATTR", "stage": "scored"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}, {"item_id": "i2", "status": "passed"}]
+            }),
+            None
+        )
+        .await
+        .0,
+        201
+    );
+
+    // Part B: read_experiment_plan and next_experiment_steps warn about ungated (bm-attr, wave=w1).
+    let (st, plan) = rest.get("/api/v1/questions/Q-ATTR/plan", None).await;
+    assert_eq!(st, 200, "{plan}");
+    let warns = plan["warnings"].to_string();
+    assert!(
+        warns.contains("ungated scored cell") && warns.contains("(bm-attr, wave=w1)") && warns.contains("record_gate"),
+        "expected ungated warning in plan: {warns}"
+    );
+    let (st, next) = rest.get("/api/v1/questions/Q-ATTR/plan/next", None).await;
+    assert_eq!(st, 200, "{next}");
+    assert!(
+        next["warnings"].to_string().contains("(bm-attr, wave=w1)"),
+        "expected ungated warning in plan/next: {}",
+        next["warnings"]
+    );
+
+    // Record passing smoke gate for (bm-attr, w1) -> ungated warning clears.
+    let (st, g) = rest
+        .post(
+            "/api/v1/gates",
+            &json!({
+                "gate_id": "g-attr-w1",
+                "benchmark_id": "bm-attr",
+                "benchmark_rev": "v1",
+                "wave": "w1",
+                "kind": "smoke",
+                "passed": true,
+                "run_ids": ["r-attr-ctrl"],
+                "model_family": "claude",
+                "instrument": "unversioned",
+                "task_subset": "all",
+                "reason": "smoke passed",
+                "evidence_path": "smoke.log"
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(st, 201, "{g}");
+    let (st, plan_after_gate) = rest.get("/api/v1/questions/Q-ATTR/plan", None).await;
+    assert_eq!(st, 200, "{plan_after_gate}");
+    assert!(
+        !plan_after_gate["warnings"].to_string().contains("ungated scored cell"),
+        "ungated warning should clear after passing smoke gate: {}",
+        plan_after_gate["warnings"]
+    );
+
+    // Part C: PATCH /api/v1/runs/{run_id} safety checks & idempotency.
+    // 1. Idempotent when already attributed to same theory_id.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/runs/r-attr-t1", Some(&json!({"theory_id": "TH-ATTR-1"})), &[])
+        .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["ok"], true);
+    assert_eq!(b["unchanged"], true);
+
+    // 2. Rejects CONTROL run with 400 CANNOT_ATTRIBUTE_CONTROL.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/runs/r-attr-ctrl", Some(&json!({"theory_id": "TH-ATTR-1"})), &[])
+        .await;
+    assert_eq!(st, 400, "{b}");
+    assert_eq!(b["error"]["code"], "CANNOT_ATTRIBUTE_CONTROL", "{b}");
+
+    // 3. Rejects unknown theory with 404.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/runs/r-attr-t1", Some(&json!({"theory_id": "TH-NOPE"})), &[])
+        .await;
+    assert_eq!(st, 404, "{b}");
+
+    // 4. Rejects theory belonging to another question with 400 THEORY_QUESTION_MISMATCH.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/runs/r-attr-t1", Some(&json!({"theory_id": "TH-OTHER"})), &[])
+        .await;
+    assert_eq!(st, 400, "{b}");
+    assert_eq!(b["error"]["code"], "THEORY_QUESTION_MISMATCH", "{b}");
+
+    // 5. Rejects reassigning to a different theory without force: true with 409 RUN_ALREADY_ATTRIBUTED.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/runs/r-attr-t1", Some(&json!({"theory_id": "TH-ATTR-2"})), &[])
+        .await;
+    assert_eq!(st, 409, "{b}");
+    assert_eq!(b["error"]["code"], "RUN_ALREADY_ATTRIBUTED", "{b}");
+
+    // 6. Reassigns with force: true via MCP set_run_theory without touching outcomes!
+    let (st, mcp_resp) = mcp_call(
+        &s,
+        "set_run_theory",
+        json!({"run_id": "r-attr-t1", "theory_id": "TH-ATTR-2", "force": true}),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{mcp_resp}");
+    assert_eq!(mcp_resp["result"]["isError"], false, "{mcp_resp}");
+    assert_eq!(mcp_resp["result"]["structuredContent"]["applied"], true);
+    assert_eq!(mcp_resp["result"]["structuredContent"]["theory_id"], "TH-ATTR-2");
+
+    // Verify outcomes are intact and run now carries TH-ATTR-2.
+    let (st, run_after) = rest.get("/api/v1/runs/r-attr-t1", None).await;
+    assert_eq!(st, 200, "{run_after}");
+    assert_eq!(run_after["theory_id"], "TH-ATTR-2");
+    let (st, outs) = rest.get("/api/v1/runs/r-attr-t1/outcomes", None).await;
+    assert_eq!(st, 200, "{outs}");
+    assert_eq!(outs["total_matching"], 2, "outcomes must be untouched: {outs}");
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn patch_run_and_set_run_theory_enforce_ownership_and_runner_tokens() {
+    let code = CodeMock::start().await;
+    let issuer = Issuer::start().await;
+    let s = auth_ledger(&code, &issuer).await;
+    let rest = s.rest();
+
+    let alice_jwt = issuer.token("user_alice");
+    let bob_jwt = issuer.token("user_bob");
+    let alice_auth = format!("Bearer {alice_jwt}");
+    let bob_auth = format!("Bearer {bob_jwt}");
+    let alice_h = [("authorization", alice_auth.as_str())];
+    let bob_h = [("authorization", bob_auth.as_str())];
+
+    assert_eq!(rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q-OWN-ATTR", "title": "Owned"})), &alice_h).await.0, 201);
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/benchmarks",
+            Some(&json!({
+                "benchmark_id": "bm-own-attr",
+                "type": "spec_fidelity",
+                "version": "v1",
+                "measurement_class": "binary_battery",
+                "official_scorer": "jeffreys_net_bits",
+                "official_scorer_direction": "higher",
+                "official_scorer_unit": "bits",
+                "github_repo": "https://gitlab.example/alice/bm"
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/theories/submit",
+            Some(&json!({"theory_id": "TH-OWN-1", "name": "T1", "question_id": "Q-OWN-ATTR"})),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/theories/submit",
+            Some(&json!({"theory_id": "TH-OWN-2", "name": "T2", "question_id": "Q-OWN-ATTR"})),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/runs",
+            Some(&json!({
+                "run_id": "r-own-1",
+                "benchmark_id": "bm-own-attr",
+                "arm": "H1",
+                "theory_id": "TH-OWN-1",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-OWN-ATTR"},
+                "code_ref": {"repo": "alice/lab", "commit": "abc1234"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}]
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+
+    // Mint runner tokens for alice and bob.
+    let (_, tok_a) = mcp_call(&s, "create_api_token", json!({"label": "alice-runner"}), Some(&alice_jwt)).await;
+    let alice_tok = tok_a["result"]["structuredContent"]["token"].as_str().unwrap().to_string();
+    let alice_tok_auth = format!("Bearer {alice_tok}");
+    let alice_tok_h = [("authorization", alice_tok_auth.as_str())];
+
+    let (_, tok_b) = mcp_call(&s, "create_api_token", json!({"label": "bob-runner"}), Some(&bob_jwt)).await;
+    let bob_tok = tok_b["result"]["structuredContent"]["token"].as_str().unwrap().to_string();
+    let bob_tok_auth = format!("Bearer {bob_tok}");
+    let bob_tok_h = [("authorization", bob_tok_auth.as_str())];
+
+    // Non-owner JWT (bob) -> 403 NOT_OWNER.
+    let (st, b) = rest.call("PATCH", "/api/v1/runs/r-own-1", Some(&json!({"theory_id": "TH-OWN-2", "force": true})), &bob_h).await;
+    assert_eq!(st, 403, "{b}");
+    assert_eq!(b["error"]["code"], "NOT_OWNER", "{b}");
+
+    // Non-owner runner token (bob) -> 403 RUNNER_TOKEN_FORBIDDEN.
+    let (st, b) = rest.call("PATCH", "/api/v1/runs/r-own-1", Some(&json!({"theory_id": "TH-OWN-2", "force": true})), &bob_tok_h).await;
+    assert_eq!(st, 403, "{b}");
+    assert_eq!(b["error"]["code"], "RUNNER_TOKEN_FORBIDDEN", "{b}");
+
+    // Owner runner token (alice) -> 200 OK.
+    let (st, b) = rest.call("PATCH", "/api/v1/runs/r-own-1", Some(&json!({"theory_id": "TH-OWN-2", "force": true})), &alice_tok_h).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["theory_id"], "TH-OWN-2");
+
+    s.stop().await;
+}

@@ -13,7 +13,7 @@ use crate::models::{
     CreateBenchmarkVersionReq, CreateTheoryReq, LedgerError, LedgerResult, OutcomeRecord,
     RankedTheoryRow, RecordRunReq, RegisterScorerReq, RunRecord, ScorerRecord,
     SetBenchmarkStatusReq, SetOfficialScorerReq, SseEvent, TheoryLogRecord, TheoryRecord,
-    SetRunEvidenceReq, UpdateRunStatusReq, CodeRef, ReanalysisRecord, RecordReanalysisReq,
+    SetRunEvidenceReq, SetRunTheoryReq, UpdateRunStatusReq, CodeRef, ReanalysisRecord, RecordReanalysisReq,
 };
 use crate::github::{code_path_ok, code_url, host_matches, parse_repo_with, path_ok, CodeHost, NamedCodeHost, RepoRef, Unchecked};
 use crate::scorers::ScorerEngine;
@@ -380,6 +380,28 @@ impl Relevance {
     pub fn question_benchmarks(&self) -> Value {
         json!(self.questions.clone().unwrap_or_default())
     }
+}
+
+/// Structured error for in-place `theory_id` attribution (`PATCH /api/v1/runs/{run_id}` and `set_run_theory`).
+#[derive(Debug)]
+pub enum AttributionError {
+    BadRequest {
+        code: &'static str,
+        message: String,
+        details: Value,
+    },
+    Forbidden {
+        code: &'static str,
+        message: String,
+        details: Value,
+    },
+    NotFound(String),
+    Conflict {
+        code: &'static str,
+        message: String,
+        details: Value,
+    },
+    Internal(LedgerError),
 }
 
 pub struct LedgerService {
@@ -3669,6 +3691,18 @@ impl LedgerService {
         if req.arm.trim().is_empty() {
             return Err(LedgerError::BadRequest("arm is required".into()));
         }
+        let arm_trimmed = req.arm.trim();
+        let clean_theory_id = req
+            .theory_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if !arm_trimmed.eq_ignore_ascii_case("CONTROL") && clean_theory_id.is_none() {
+            return Err(LedgerError::BadRequest(format!(
+                "treatment run (arm '{arm_trimmed}') requires a non-empty theory_id; supply theory_id (look up via list_theories or register via submit_theory) or use arm \"CONTROL\" for a baseline control run"
+            )));
+        }
         let b = self
             .db
             .get_benchmark(&req.benchmark_id)?
@@ -3702,7 +3736,7 @@ impl LedgerService {
             benchmark_id: b.benchmark_id.clone(),
             benchmark_rev: req.benchmark_rev.unwrap_or(b.current_version),
             arm: req.arm.clone(),
-            theory_id: req.theory_id.clone(),
+            theory_id: clean_theory_id,
             model: req.model.clone(),
             wave: req.wave,
             status: run_status.clone(),
@@ -4128,6 +4162,392 @@ impl LedgerService {
             }),
         );
         Ok(serde_json::to_value(&run)?)
+    }
+
+    /// True when `caller` is allowed to attribute `run`'s `theory_id`:
+    /// the run's submitter, owner of the run's benchmark (or a question linking it), or owner of `tags.question`.
+    pub fn can_attribute_run(&self, run: &RunRecord, caller: &str) -> LedgerResult<bool> {
+        if run.submitted_by.as_deref() == Some(caller) {
+            return Ok(true);
+        }
+        if self.db.owns_benchmark_or_linking_question(caller, &run.benchmark_id)? {
+            return Ok(true);
+        }
+        if let Some(q) = run
+            .tags
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let qid = crate::db::normalize_id_case(q, "Q");
+            if self.db.question_owner(&qid)?.flatten().as_deref() == Some(caller) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn theory_belongs_to_question(&self, theory: &TheoryRecord, qid: &str) -> LedgerResult<bool> {
+        let qnorm = crate::db::normalize_id_case(qid.trim(), "Q");
+        if theory
+            .owner_question_id
+            .as_deref()
+            .is_some_and(|oq| oq.eq_ignore_ascii_case(&qnorm))
+        {
+            return Ok(true);
+        }
+        let qids = self
+            .db
+            .questions_of_theory(&theory.theory_id, theory.owner_question_id.as_deref())?;
+        Ok(qids.iter().any(|q| q.eq_ignore_ascii_case(&qnorm)))
+    }
+
+    /// Attribute a single existing run's `theory_id` in place without mutating outcomes, scores, or gates.
+    pub fn attribute_single_run(
+        &self,
+        run_id: &str,
+        theory_id: &str,
+        force: bool,
+        caller: Option<&str>,
+        is_runner_token: bool,
+    ) -> Result<Value, AttributionError> {
+        let tid_raw = theory_id.trim();
+        if tid_raw.is_empty() {
+            return Err(AttributionError::BadRequest {
+                code: "THEORY_ID_REQUIRED",
+                message: "theory_id is required".into(),
+                details: json!({"field": "theory_id"}),
+            });
+        }
+        let tid = crate::db::normalize_id_case(tid_raw, "TH-");
+        let theory = self
+            .db
+            .get_theory(&tid)
+            .map_err(AttributionError::Internal)?
+            .ok_or_else(|| AttributionError::NotFound(format!("unknown theory: {tid}")))?;
+        let rid = run_id.trim();
+        let run = self
+            .db
+            .get_run(rid)
+            .map_err(AttributionError::Internal)?
+            .ok_or_else(|| AttributionError::NotFound(format!("unknown run_id: {rid}")))?;
+
+        if let Some(who) = caller {
+            let allowed = self.can_attribute_run(&run, who).map_err(AttributionError::Internal)?;
+            if !allowed {
+                return Err(if is_runner_token {
+                    AttributionError::Forbidden {
+                        code: "RUNNER_TOKEN_FORBIDDEN",
+                        message: format!(
+                            "set_run_theory is refused for an API token on run '{}' (benchmark {}): a runner token may \
+                             attribute runs only on work its minter ({who}) owns or submitted.",
+                            run.run_id, run.benchmark_id
+                        ),
+                        details: json!({"tool": "set_run_theory", "run_id": run.run_id, "benchmark_id": run.benchmark_id, "minter": who}),
+                    }
+                } else {
+                    AttributionError::Forbidden {
+                        code: "NOT_OWNER",
+                        message: format!(
+                            "caller '{who}' does not own run '{}', its benchmark '{}', or its question",
+                            run.run_id, run.benchmark_id
+                        ),
+                        details: json!({"run_id": run.run_id, "benchmark_id": run.benchmark_id, "caller": who}),
+                    }
+                });
+            }
+        }
+
+        if run.arm.trim().eq_ignore_ascii_case("CONTROL") {
+            return Err(AttributionError::BadRequest {
+                code: "CANNOT_ATTRIBUTE_CONTROL",
+                message: format!(
+                    "cannot attribute CONTROL run '{}' to theory '{}'; CONTROL runs must have no theory_id",
+                    run.run_id, theory.theory_id
+                ),
+                details: json!({"run_id": run.run_id, "arm": run.arm, "theory_id": theory.theory_id}),
+            });
+        }
+
+        if let Some(run_q) = run
+            .tags
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let belongs = self
+                .theory_belongs_to_question(&theory, run_q)
+                .map_err(AttributionError::Internal)?;
+            if !belongs {
+                return Err(AttributionError::BadRequest {
+                    code: "THEORY_QUESTION_MISMATCH",
+                    message: format!(
+                        "theory '{}' does not belong to run '{}' question '{}'",
+                        theory.theory_id, run.run_id, run_q
+                    ),
+                    details: json!({
+                        "run_id": run.run_id,
+                        "question_id": run_q,
+                        "theory_id": theory.theory_id,
+                        "theory_owner_question_id": theory.owner_question_id,
+                    }),
+                });
+            }
+        }
+
+        if let Some(existing) = run
+            .theory_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if existing.eq_ignore_ascii_case(&theory.theory_id) {
+                return Ok(json!({
+                    "ok": true,
+                    "applied": false,
+                    "unchanged": true,
+                    "run_id": run.run_id,
+                    "benchmark_id": run.benchmark_id,
+                    "arm": run.arm,
+                    "theory_id": theory.theory_id,
+                }));
+            }
+            if !force {
+                return Err(AttributionError::Conflict {
+                    code: "RUN_ALREADY_ATTRIBUTED",
+                    message: format!(
+                        "run '{}' is already attributed to '{}'; pass force: true to reassign to '{}'",
+                        run.run_id, existing, theory.theory_id
+                    ),
+                    details: json!({
+                        "run_id": run.run_id,
+                        "existing_theory_id": existing,
+                        "requested_theory_id": theory.theory_id,
+                    }),
+                });
+            }
+        }
+
+        let previous = run.theory_id.clone();
+        let updated = self
+            .db
+            .set_run_theory(&run.run_id, &theory.theory_id)
+            .map_err(AttributionError::Internal)?;
+        self.emit(
+            "run.attributed",
+            &updated.benchmark_id,
+            json!({
+                "run_id": updated.run_id,
+                "benchmark_id": updated.benchmark_id,
+                "arm": updated.arm,
+                "theory_id": updated.theory_id,
+                "previous_theory_id": previous,
+                "attributed_by": caller,
+            }),
+        );
+        Ok(json!({
+            "ok": true,
+            "applied": true,
+            "unchanged": false,
+            "run_id": updated.run_id,
+            "benchmark_id": updated.benchmark_id,
+            "arm": updated.arm,
+            "theory_id": updated.theory_id,
+            "previous_theory_id": previous,
+        }))
+    }
+
+    /// Attribute a registered `theory_id` to either one run (`run_id`) or all matching non-CONTROL runs on a
+    /// question (`question_id` + `arm`, optionally narrowed by `benchmark_id` and `wave`).
+    pub fn set_run_theory(
+        &self,
+        req: SetRunTheoryReq,
+        caller: Option<&str>,
+        is_runner_token: bool,
+    ) -> Result<Value, AttributionError> {
+        let single_id = req.run_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(rid) = single_id {
+            return self.attribute_single_run(rid, &req.theory_id, req.force, caller, is_runner_token);
+        }
+
+        let qid_raw = req
+            .question_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AttributionError::BadRequest {
+                code: "INVALID_SELECTOR",
+                message: "provide either run_id or both question_id and arm".into(),
+                details: json!({"required": ["run_id", "question_id + arm"]}),
+            })?;
+        let arm_raw = req
+            .arm
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AttributionError::BadRequest {
+                code: "INVALID_SELECTOR",
+                message: "arm is required when run_id is omitted".into(),
+                details: json!({"field": "arm"}),
+            })?;
+        if arm_raw.eq_ignore_ascii_case("CONTROL") {
+            return Err(AttributionError::BadRequest {
+                code: "CANNOT_ATTRIBUTE_CONTROL",
+                message: "cannot attribute CONTROL runs to a theory_id".into(),
+                details: json!({"arm": arm_raw}),
+            });
+        }
+        let tid_raw = req.theory_id.trim();
+        if tid_raw.is_empty() {
+            return Err(AttributionError::BadRequest {
+                code: "THEORY_ID_REQUIRED",
+                message: "theory_id is required".into(),
+                details: json!({"field": "theory_id"}),
+            });
+        }
+
+        let qid = crate::db::normalize_id_case(qid_raw, "Q");
+        if self.db.get_question(&qid).map_err(AttributionError::Internal)?.is_none() {
+            return Err(AttributionError::NotFound(format!("unknown question: {qid}")));
+        }
+        let tid = crate::db::normalize_id_case(tid_raw, "TH-");
+        let theory = self
+            .db
+            .get_theory(&tid)
+            .map_err(AttributionError::Internal)?
+            .ok_or_else(|| AttributionError::NotFound(format!("unknown theory: {tid}")))?;
+        if !self
+            .theory_belongs_to_question(&theory, &qid)
+            .map_err(AttributionError::Internal)?
+        {
+            return Err(AttributionError::BadRequest {
+                code: "THEORY_QUESTION_MISMATCH",
+                message: format!("theory '{}' does not belong to question '{}'", theory.theory_id, qid),
+                details: json!({
+                    "question_id": qid,
+                    "theory_id": theory.theory_id,
+                    "theory_owner_question_id": theory.owner_question_id,
+                }),
+            });
+        }
+
+        let bench_filter = req.benchmark_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let wave_filter = req.wave.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let candidates: Vec<RunRecord> = self
+            .db
+            .list_runs(bench_filter, None, None, Some(arm_raw), None, None, wave_filter)
+            .map_err(AttributionError::Internal)?
+            .into_iter()
+            .filter(|r| {
+                r.status != "invalid"
+                    && r.tags
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .is_some_and(|q| q.trim().eq_ignore_ascii_case(&qid))
+            })
+            .collect();
+
+        if let Some(who) = caller {
+            if candidates.is_empty() {
+                let owns_q = self
+                    .db
+                    .question_owner(&qid)
+                    .map_err(AttributionError::Internal)?
+                    .flatten()
+                    .as_deref()
+                    == Some(who);
+                if !owns_q {
+                    return Err(if is_runner_token {
+                        AttributionError::Forbidden {
+                            code: "RUNNER_TOKEN_FORBIDDEN",
+                            message: format!(
+                                "set_run_theory is refused for an API token on question '{qid}': minter ({who}) does not own '{qid}'."
+                            ),
+                            details: json!({"tool": "set_run_theory", "question_id": qid, "minter": who}),
+                        }
+                    } else {
+                        AttributionError::Forbidden {
+                            code: "NOT_OWNER",
+                            message: format!("caller '{who}' does not own question '{qid}'"),
+                            details: json!({"question_id": qid, "caller": who}),
+                        }
+                    });
+                }
+            } else {
+                for r in &candidates {
+                    if !self.can_attribute_run(r, who).map_err(AttributionError::Internal)? {
+                        return Err(if is_runner_token {
+                            AttributionError::Forbidden {
+                                code: "RUNNER_TOKEN_FORBIDDEN",
+                                message: format!(
+                                    "set_run_theory is refused for an API token on run '{}' (benchmark {}): minter ({who}) does not own or submit it.",
+                                    r.run_id, r.benchmark_id
+                                ),
+                                details: json!({"tool": "set_run_theory", "run_id": r.run_id, "benchmark_id": r.benchmark_id, "minter": who}),
+                            }
+                        } else {
+                            AttributionError::Forbidden {
+                                code: "NOT_OWNER",
+                                message: format!(
+                                    "caller '{who}' does not own run '{}', its benchmark '{}', or its question",
+                                    r.run_id, r.benchmark_id
+                                ),
+                                details: json!({"run_id": r.run_id, "benchmark_id": r.benchmark_id, "caller": who}),
+                            }
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut updated_run_ids = Vec::new();
+        let mut unchanged_run_ids = Vec::new();
+        let mut skipped_run_ids = Vec::new();
+
+        for r in candidates {
+            if let Some(existing) = r.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if existing.eq_ignore_ascii_case(&theory.theory_id) {
+                    unchanged_run_ids.push(r.run_id);
+                    continue;
+                }
+                if !req.force {
+                    skipped_run_ids.push(json!({"run_id": r.run_id, "existing_theory_id": existing}));
+                    continue;
+                }
+            }
+            let previous = r.theory_id.clone();
+            let updated = self
+                .db
+                .set_run_theory(&r.run_id, &theory.theory_id)
+                .map_err(AttributionError::Internal)?;
+            self.emit(
+                "run.attributed",
+                &updated.benchmark_id,
+                json!({
+                    "run_id": updated.run_id,
+                    "benchmark_id": updated.benchmark_id,
+                    "arm": updated.arm,
+                    "theory_id": updated.theory_id,
+                    "previous_theory_id": previous,
+                    "attributed_by": caller,
+                }),
+            );
+            updated_run_ids.push(updated.run_id);
+        }
+
+        Ok(json!({
+            "ok": true,
+            "applied": !updated_run_ids.is_empty(),
+            "question_id": qid,
+            "arm": arm_raw,
+            "theory_id": theory.theory_id,
+            "updated_count": updated_run_ids.len(),
+            "updated_run_ids": updated_run_ids,
+            "unchanged_run_ids": unchanged_run_ids,
+            "skipped_run_ids": skipped_run_ids,
+        }))
     }
 
     pub fn query_run_outcomes(

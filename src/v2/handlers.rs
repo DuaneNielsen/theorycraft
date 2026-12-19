@@ -659,8 +659,50 @@ fn runner_gate_refusal(minter: &str, benchmark_id: &str) -> AppError {
 }
 sync_handler!(ListGates, "list_gates", "List recorded validity gates.", OK, Empty,
     |s, _i| s.db.list_gates().map(|gates| json!({"gates": gates})));
-async_handler!(write RecordRun, "record_run", "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter.", CREATED, RecordRunReq,
-    |s, c, i| s.record_run_as(i, c));
+pub struct RecordRun(pub Shared);
+impl Handler for RecordRun {
+    type Input = RecordRunReq;
+    type Output = Value;
+    const NAME: &'static str = "record_run";
+    const DESCRIPTION: &'static str = "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
+    const REQUIRES_AUTH: bool = true;
+
+    fn rest_status(&self, out: &Value) -> StatusCode {
+        if out.get("ok") == Some(&Value::Bool(false)) {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        }
+    }
+
+    async fn call(&self, ctx: &RequestContext, input: RecordRunReq) -> AppResult<Value> {
+        let arm = input.arm.trim();
+        let has_theory_id = input.theory_id.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+        if !arm.is_empty() && !arm.eq_ignore_ascii_case("CONTROL") && !has_theory_id {
+            return Err(AppError::domain(
+                emcp::ErrorCode::new("TREATMENT_MISSING_THEORY_ID"),
+                format!("treatment run (arm '{arm}') requires a non-empty theory_id"),
+            )
+            .with_details(json!({
+                "arm": arm,
+                "field": "theory_id",
+                "how_to": "Supply theory_id matching a registered theory (look up via list_theories or register via submit_theory), or use arm: \"CONTROL\" for a baseline control run."
+            }))
+            .with_http_status(StatusCode::BAD_REQUEST));
+        }
+        let svc = self.0.svc()?;
+        let caller = caller_of(ctx);
+        if let Some(named) = signed_in_name(ctx) {
+            let s2 = svc.clone();
+            tokio::task::spawn_blocking(move || remember_caller(&s2, Some(named)))
+                .await
+                .map_err(AppError::internal)?;
+        }
+        lift(svc.record_run_as(input, caller.as_deref()).await)
+    }
+}
 async_handler!(write SubmitRun, "submit_run", "Submit a run with the exact code it ran: code_ref {repo, commit, path?}, checked to exist on its code host (code_not_found). Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed); every code refusal carries details.how_to (get_skill(\"submitting-runs\")). theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists.", CREATED, SubmitRunReq,
     |s, c, i| s.submit_run_as(i, c));
 sync_handler!(write CertifyRun, "certify_run", "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified).", OK, RunOf<CertifyRunReq>,
@@ -754,6 +796,87 @@ sync_handler!(write UpdateRunStatus, "update_run_status", "Mark a run invalid/ti
     |s, i| s.update_run_status(&i.run_id, i.req));
 sync_handler!(write SetRunEvidence, "set_run_evidence", "Record where the run's raw evidence was archived.", OK, RunOf<SetRunEvidenceReq>,
     |s, i| s.set_run_evidence(&i.run_id, i.req));
+
+fn map_attribution_err(e: crate::service::AttributionError) -> AppError {
+    match e {
+        crate::service::AttributionError::BadRequest { code, message, details } => {
+            AppError::domain(emcp::ErrorCode::new(code), message)
+                .with_details(details)
+                .with_http_status(StatusCode::BAD_REQUEST)
+        }
+        crate::service::AttributionError::Forbidden { code, message, details } => {
+            AppError::domain(emcp::ErrorCode::new(code), message)
+                .with_details(details)
+                .with_http_status(StatusCode::FORBIDDEN)
+        }
+        crate::service::AttributionError::NotFound(m) => AppError::not_found(m),
+        crate::service::AttributionError::Conflict { code, message, details } => {
+            AppError::domain(emcp::ErrorCode::new(code), message)
+                .with_details(details)
+                .with_http_status(StatusCode::CONFLICT)
+        }
+        crate::service::AttributionError::Internal(err) => AppError::internal(err),
+    }
+}
+
+/// Lightweight in-place `theory_id` attribution on a single run (`PATCH /api/v1/runs/{run_id}`).
+pub struct PatchRun(pub Shared);
+impl Handler for PatchRun {
+    type Input = RunOf<PatchRunReq>;
+    type Output = Value;
+    const NAME: &'static str = "patch_run";
+    const DESCRIPTION: &'static str = "Attribute an existing non-CONTROL run to a registered theory_id in place without mutating outcomes, scores, or gates. Idempotent if the run already has the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 unless force: true). Allowed for the run's submitter, the benchmark owner, or the question owner.";
+    const SESSION: SessionUse = SessionUse::None;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: RunOf<PatchRunReq>) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let p = ctx.principal();
+        let caller = p.authenticated.then(|| p.subject.clone());
+        let is_runner_token = p.authenticated && p.api_token.is_some();
+        let named = signed_in_name(ctx);
+        tokio::task::spawn_blocking(move || {
+            remember_caller(&svc, named);
+            svc.attribute_single_run(
+                &input.run_id,
+                &input.req.theory_id,
+                input.req.force,
+                caller.as_deref(),
+                is_runner_token,
+            )
+            .map_err(map_attribution_err)
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+}
+
+/// Attribute a registered `theory_id` to one run (`run_id`) or a bulk selection of non-CONTROL runs
+/// (`question_id` + `arm`, optionally narrowed by `benchmark_id` and `wave`).
+pub struct SetRunTheory(pub Shared);
+impl Handler for SetRunTheory {
+    type Input = SetRunTheoryReq;
+    type Output = Value;
+    const NAME: &'static str = "set_run_theory";
+    const DESCRIPTION: &'static str = "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true).";
+    const SESSION: SessionUse = SessionUse::None;
+    const REQUIRES_AUTH: bool = true;
+
+    async fn call(&self, ctx: &RequestContext, input: SetRunTheoryReq) -> AppResult<Value> {
+        let svc = self.0.svc()?;
+        let p = ctx.principal();
+        let caller = p.authenticated.then(|| p.subject.clone());
+        let is_runner_token = p.authenticated && p.api_token.is_some();
+        let named = signed_in_name(ctx);
+        tokio::task::spawn_blocking(move || {
+            remember_caller(&svc, named);
+            svc.set_run_theory(input, caller.as_deref(), is_runner_token)
+                .map_err(map_attribution_err)
+        })
+        .await
+        .map_err(AppError::internal)?
+    }
+}
 
 // ---- leaderboard, questions, theories ----
 
@@ -1785,6 +1908,8 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(CompleteRun(s()), Method::PATCH, "/api/v1/runs/{run_id}/complete")
         .rest(UpdateRunStatus(s()), Method::PATCH, "/api/v1/runs/{run_id}/status")
         .rest(SetRunEvidence(s()), Method::PATCH, "/api/v1/runs/{run_id}/evidence")
+        .rest(PatchRun(s()), Method::PATCH, "/api/v1/runs/{run_id}")
+        .both(SetRunTheory(s()), Method::POST, "/api/v1/runs/attribute-theory")
         // leaderboard, questions, theories
         .both(TopTheories(s()), Method::GET, "/api/v1/leaderboard/top")
         .both(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
@@ -1889,6 +2014,8 @@ pub const RUNNER_WRITES: &[&str] =
 pub const RUNNER_OWNED_WRITES: &[&str] = &[
     "record_gate",
     "rescore_run",
+    "patch_run",
+    "set_run_theory",
     "attach_theory_log",
     "submit_theory",
     "create_experiment_plan",
