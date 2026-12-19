@@ -674,6 +674,31 @@ pub struct EvidenceCodeRef {
     pub host: Option<String>,
 }
 
+/// A pre-registered benchmark update declared in a wave's `PREREG` step evidence.
+/// Once the `PREREG` step is closed (`status="done"`, `outcome="passed"`) and approved
+/// (closed by a signed-in non-runner owner session, or approved via an owner-answered
+/// `plan_decision` on the `PREREG` step or wave), a runner token owned by the same user
+/// may apply the exact declared update on that linked benchmark.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct PreregBenchmarkUpdate {
+    /// Target benchmark ID (must be owned by the token minter and linked to the question).
+    pub benchmark_id: String,
+    /// Operation to authorize: `"create_benchmark_version"`, `"set_delta_min"`, or `"set_inference_engine"`.
+    pub operation: String,
+    /// Required for `operation = "create_benchmark_version"`: the exact version string to publish (e.g. `"v2"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// For `operation = "set_delta_min"`: the exact `delta_min` value (`None` / `null` to authorize clearing it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_min: Option<f64>,
+    /// For `operation = "set_delta_min"`: `"absolute"` (default) or `"relative"`.
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "mode")]
+    pub delta_min_mode: Option<String>,
+    /// Required for `operation = "set_inference_engine"`: the exact engine name (e.g. `"hodges_lehmann"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_engine: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct StepEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -696,6 +721,10 @@ pub struct StepEvidence {
     pub n: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub band_ok: Option<bool>,
+    /// Pre-registered benchmark updates (`create_benchmark_version`, `set_delta_min`, `set_inference_engine`)
+    /// declared on a `PREREG` step to authorize exact runner-token writes once the wave is approved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub benchmark_updates: Vec<PreregBenchmarkUpdate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -2676,6 +2705,17 @@ pub fn complete_step(
     req: &CompleteStepReq,
     actor: Option<&str>,
 ) -> LedgerResult<Value> {
+    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false)
+}
+
+pub fn complete_step_with_auth(
+    ledger_db: &LedgerDb,
+    qid: &str,
+    node_id: &str,
+    req: &CompleteStepReq,
+    actor: Option<&str>,
+    via_runner: bool,
+) -> LedgerResult<Value> {
     if req.outcome_note.trim().is_empty() {
         return Err(LedgerError::BadRequest("outcome_note must be non-empty".into()));
     }
@@ -2722,6 +2762,51 @@ pub fn complete_step(
                 return Err(LedgerError::BadRequest(
                     "evidence.code_ref requires non-empty repo and commit".into(),
                 ));
+            }
+        }
+        for (idx, u) in ev.benchmark_updates.iter().enumerate() {
+            if u.benchmark_id.trim().is_empty() {
+                return Err(LedgerError::BadRequest(format!(
+                    "evidence.benchmark_updates[{idx}].benchmark_id must be non-empty"
+                )));
+            }
+            match u.operation.trim() {
+                "create_benchmark_version" => {
+                    if u.version.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                        return Err(LedgerError::BadRequest(format!(
+                            "evidence.benchmark_updates[{idx}] (create_benchmark_version) requires non-empty version"
+                        )));
+                    }
+                }
+                "set_delta_min" => {
+                    if let Some(d) = u.delta_min
+                        && (!d.is_finite() || d < 0.0)
+                    {
+                        return Err(LedgerError::BadRequest(format!(
+                            "evidence.benchmark_updates[{idx}] (set_delta_min) delta_min must be a finite number >= 0"
+                        )));
+                    }
+                    if let Some(ref m) = u.delta_min_mode {
+                        let norm = m.trim().to_ascii_lowercase();
+                        if norm != "absolute" && norm != "relative" {
+                            return Err(LedgerError::BadRequest(format!(
+                                "evidence.benchmark_updates[{idx}] (set_delta_min) delta_min_mode must be 'absolute' or 'relative'"
+                            )));
+                        }
+                    }
+                }
+                "set_inference_engine" => {
+                    if u.inference_engine.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                        return Err(LedgerError::BadRequest(format!(
+                            "evidence.benchmark_updates[{idx}] (set_inference_engine) requires non-empty inference_engine"
+                        )));
+                    }
+                }
+                other => {
+                    return Err(LedgerError::BadRequest(format!(
+                        "evidence.benchmark_updates[{idx}].operation must be one of create_benchmark_version, set_delta_min, set_inference_engine (got '{other}')"
+                    )));
+                }
             }
         }
     }
@@ -2987,8 +3072,9 @@ pub fn complete_step(
         .transpose()?;
 
     let now = now_iso();
+    let completed_via_runner: i64 = if via_runner { 1 } else { 0 };
     db.execute(
-        "UPDATE plan_nodes SET status = ?, outcome = ?, evidence_json = ?, spec_json = ?, outcome_note = ?, completed_by = ?, completed_at = ?, updated_at = ?, last_activity_at = ?
+        "UPDATE plan_nodes SET status = ?, outcome = ?, evidence_json = ?, spec_json = ?, outcome_note = ?, completed_by = ?, completed_via_runner = ?, completed_at = ?, updated_at = ?, last_activity_at = ?
          WHERE question_id = ? AND node_id = ?",
         args![
             final_status.to_string(),
@@ -2997,6 +3083,7 @@ pub fn complete_step(
             spec_json,
             final_note,
             actor.map(String::from),
+            completed_via_runner,
             now.clone(),
             now.clone(),
             now.clone(),
@@ -3228,6 +3315,235 @@ pub fn answer_decision(
         .into_iter()
         .find(|d| d.decision_id == decision_id)
         .ok_or_else(|| LedgerError::NotFound(format!("unknown decision {decision_id}")))
+}
+
+/// A requested benchmark write to check against approved PREREG `evidence.benchmark_updates`.
+#[derive(Debug, Clone)]
+pub enum RequestedBenchmarkUpdate {
+    CreateBenchmarkVersion { version: String },
+    SetDeltaMin { delta_min: Option<f64>, mode: Option<String> },
+    SetInferenceEngine { inference_engine: String },
+}
+
+impl RequestedBenchmarkUpdate {
+    pub fn operation_name(&self) -> &'static str {
+        match self {
+            Self::CreateBenchmarkVersion { .. } => "create_benchmark_version",
+            Self::SetDeltaMin { .. } => "set_delta_min",
+            Self::SetInferenceEngine { .. } => "set_inference_engine",
+        }
+    }
+}
+
+fn prereg_update_matches(decl: &PreregBenchmarkUpdate, benchmark_id: &str, requested: &RequestedBenchmarkUpdate) -> bool {
+    if decl.benchmark_id.trim() != benchmark_id.trim() {
+        return false;
+    }
+    match requested {
+        RequestedBenchmarkUpdate::CreateBenchmarkVersion { version } => {
+            let v = version.trim();
+            !v.is_empty()
+                && decl.operation.trim() == "create_benchmark_version"
+                && decl.version.as_deref().map(str::trim) == Some(v)
+        }
+        RequestedBenchmarkUpdate::SetDeltaMin { delta_min, mode } => {
+            if decl.operation.trim() != "set_delta_min" {
+                return false;
+            }
+            let req_mode = mode
+                .as_deref()
+                .map(|m| m.trim().to_ascii_lowercase())
+                .unwrap_or_else(|| "absolute".to_string());
+            let decl_mode = decl
+                .delta_min_mode
+                .as_deref()
+                .map(|m| m.trim().to_ascii_lowercase())
+                .unwrap_or_else(|| "absolute".to_string());
+            if req_mode != decl_mode {
+                return false;
+            }
+            match (decl.delta_min, *delta_min) {
+                (None, None) => true,
+                (Some(a), Some(b)) => (a - b).abs() <= 1e-12,
+                _ => false,
+            }
+        }
+        RequestedBenchmarkUpdate::SetInferenceEngine { inference_engine } => {
+            let eng = inference_engine.trim().to_ascii_lowercase();
+            !eng.is_empty()
+                && decl.operation.trim() == "set_inference_engine"
+                && decl
+                    .inference_engine
+                    .as_deref()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .as_deref()
+                    == Some(eng.as_str())
+        }
+    }
+}
+
+struct DecisionBrief {
+    node_id: String,
+    status: String,
+    answer_key: Option<String>,
+    answered_by: Option<String>,
+}
+
+fn decision_state(node_decisions: &[&DecisionBrief]) -> &'static str {
+    if node_decisions.is_empty() {
+        return "not_required";
+    }
+    if node_decisions.iter().any(|d| d.status == "open") {
+        return "pending_human";
+    }
+    if let Some(last) = node_decisions.iter().rev().find(|d| d.status == "answered") {
+        if let Some(ref key) = last.answer_key {
+            let k = key.to_ascii_lowercase();
+            if matches!(k.as_str(), "reject" | "rejected" | "no" | "abort" | "stop" | "hold" | "cancel")
+                || k.starts_with("reject")
+            {
+                return "rejected";
+            }
+        }
+        return "approved";
+    }
+    "not_required"
+}
+
+/// Checks whether a runner token minted by `minter` is authorized to apply `requested` on `benchmark_id`
+/// via an approved wave's frozen `PREREG` step on a linked question owned by `minter`.
+///
+/// Returns `Ok(Ok(()))` when authorized, or `Ok(Err(reason))` with a diagnostic refusal reason.
+pub fn authorize_prereg_benchmark_update(
+    ledger_db: &LedgerDb,
+    minter: &str,
+    benchmark_id: &str,
+    requested: &RequestedBenchmarkUpdate,
+) -> LedgerResult<Result<(), String>> {
+    let bm = benchmark_id.trim();
+    let owner = ledger_db.benchmark_owner(bm)?.flatten();
+    if owner.as_deref() != Some(minter) {
+        return Ok(Err(format!("minter ({minter}) does not own benchmark {bm}")));
+    }
+    let db = ledger_db.raw_db();
+    let q_rows = db.query(
+        "SELECT q.question_id
+         FROM questions q
+         JOIN question_benchmarks qb ON qb.question_id = q.question_id
+         WHERE q.owner = ? AND qb.benchmark_id = ?
+         ORDER BY q.question_id ASC",
+        args![minter.to_string(), bm.to_string()],
+    )?;
+    if q_rows.is_empty() {
+        return Ok(Err(format!("no question owned by {minter} links benchmark {bm}")));
+    }
+
+    let mut unapproved_reason: Option<String> = None;
+    for qr in q_rows {
+        let qid: String = qr.get("question_id")?;
+        let prereg_rows = db.query(
+            "SELECT node_id, wave, evidence_json, completed_by, completed_via_runner
+             FROM plan_nodes
+             WHERE question_id = ?
+               AND kind = 'prereg'
+               AND status = 'done'
+               AND outcome = 'passed'
+               AND evidence_json IS NOT NULL",
+            args![qid.clone()],
+        )?;
+        if prereg_rows.is_empty() {
+            continue;
+        }
+        let dec_rows = db.query(
+            "SELECT node_id, status, answer_key, answered_by
+             FROM plan_decisions
+             WHERE question_id = ?
+             ORDER BY created_at ASC",
+            args![qid.clone()],
+        )?;
+        let decisions: Vec<DecisionBrief> = dec_rows
+            .into_iter()
+            .map(|r| -> LedgerResult<DecisionBrief> {
+                Ok(DecisionBrief {
+                    node_id: r.get("node_id")?,
+                    status: r.get("status")?,
+                    answer_key: r.get("answer_key")?,
+                    answered_by: r.get("answered_by")?,
+                })
+            })
+            .collect::<LedgerResult<Vec<_>>>()?;
+
+        for pr in prereg_rows {
+            let ev_raw: String = pr.get("evidence_json")?;
+            let Ok(ev) = serde_json::from_str::<StepEvidence>(&ev_raw) else {
+                continue;
+            };
+            if !ev
+                .benchmark_updates
+                .iter()
+                .any(|u| prereg_update_matches(u, bm, requested))
+            {
+                continue;
+            }
+            let node_id: String = pr.get("node_id")?;
+            let wave: Option<String> = pr.get("wave")?;
+            let completed_by: Option<String> = pr.get("completed_by")?;
+            let completed_via_runner: Option<i64> = pr.get("completed_via_runner")?;
+
+            // Any open or rejected decision directly on the PREREG node blocks authorization.
+            let prereg_decs: Vec<&DecisionBrief> =
+                decisions.iter().filter(|d| d.node_id == node_id).collect();
+            let prereg_state = decision_state(&prereg_decs);
+            if prereg_state == "pending_human" || prereg_state == "rejected" {
+                unapproved_reason = Some(format!(
+                    "matching PREREG declaration on {qid}/{node_id} is blocked by an open or rejected plan_decision"
+                ));
+                continue;
+            }
+
+            // Path 1: PREREG closed directly by a signed-in non-runner owner session.
+            if completed_via_runner == Some(0) && completed_by.as_deref() == Some(minter) {
+                return Ok(Ok(()));
+            }
+
+            // Path 2: Owner-approved plan_decision on the PREREG node or on any node in the same wave.
+            let mut candidate_nodes: Vec<String> = vec![node_id.clone()];
+            if let Some(ref w) = wave {
+                let wave_rows = db.query(
+                    "SELECT node_id FROM plan_nodes WHERE question_id = ? AND wave = ?",
+                    args![qid.clone(), w.clone()],
+                )?;
+                for wr in wave_rows {
+                    let wid: String = wr.get("node_id")?;
+                    if !candidate_nodes.contains(&wid) {
+                        candidate_nodes.push(wid);
+                    }
+                }
+            }
+            let wave_approved = candidate_nodes.iter().any(|cid| {
+                let cdecs: Vec<&DecisionBrief> =
+                    decisions.iter().filter(|d| d.node_id == *cid).collect();
+                decision_state(&cdecs) == "approved"
+                    && cdecs
+                        .iter()
+                        .any(|d| d.status == "answered" && d.answered_by.as_deref() == Some(minter))
+            });
+            if wave_approved {
+                return Ok(Ok(()));
+            }
+
+            unapproved_reason = Some(format!(
+                "matching PREREG declaration found on {qid}/{node_id}, but the wave is not approved (PREREG was closed by a runner token with no owner-approved plan_decision)"
+            ));
+        }
+    }
+
+    Ok(Err(unapproved_reason.unwrap_or_else(|| {
+        format!(
+            "no approved PREREG step on a linked question owned by {minter} declares this exact {} update for benchmark {bm}",
+            requested.operation_name()
+        )
+    })))
 }
 
 /// Inspects active experiment plans after a run completes and returns `(event_type, key, payload)` notifications

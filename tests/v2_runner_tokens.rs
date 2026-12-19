@@ -47,12 +47,9 @@ const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "co
 const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks", "create_benchmark"),
     ("PATCH", "/api/v1/benchmarks/bm/status", "set_benchmark_status"),
-    ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
-    ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_delta_min"),
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
-    ("PATCH", "/api/v1/benchmarks/bm/inference-engine", "set_inference_engine"),
     ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
     ("POST", "/api/v1/runs/t1/certify", "certify_run"),
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
@@ -76,11 +73,8 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("create_benchmark", json!({"benchmark_id": "bm-2", "type": "spec_fidelity", "measurement_class": "binary_battery",
             "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "github_repo": "https://gitlab.example/alice/bm2"})),
         ("set_benchmark_status", json!({"benchmark_id": "bm", "status": "quarantined", "reason": "token"})),
-        ("create_benchmark_version", json!({"benchmark_id": "bm", "version": "v2", "reason": "token"})),
         ("register_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
         ("set_official_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
-        ("set_delta_min", json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative"})),
-        ("set_inference_engine", json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"})),
         ("certify_run", json!({"run_id": "t1", "note": "by token"})),
         ("invalidate_runs", json!({"run_ids": ["t1"], "reason": "token", "cause": "infra_failure"})),
         ("create_question", json!({"question_id": "Q9", "title": "By token"})),
@@ -358,8 +352,11 @@ async fn the_runner_token_policy_classifies_every_registered_route() {
     let mut refused = Vec::new();
     for h in handlers.as_array().unwrap() {
         let (Some(name), Some(m), Some(p)) = (h["name"].as_str(), h["rest"]["method"].as_str(), h["rest"]["path"].as_str()) else { continue };
-        if name == "revoke_api_token" || emcp_ledger::v2::handlers::RUNNER_OWNED_WRITES.contains(&name) {
-            continue; // checked with real owned/unowned targets in dedicated tests
+        if name == "revoke_api_token"
+            || emcp_ledger::v2::handlers::RUNNER_OWNED_WRITES.contains(&name)
+            || emcp_ledger::v2::handlers::RUNNER_PREREG_WRITES.contains(&name)
+        {
+            continue; // checked with real owned/unowned/prereg targets in dedicated tests
         }
         let path = p.replace('{', "").replace('}', "");
         let mut req = http.request(m.parse().unwrap(), format!("{base}{path}")).bearer_auth(&w.token);
@@ -654,5 +651,410 @@ async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
     let (st, b) = mcp_call(&w.s, "set_delta_min", json!({"benchmark_id": "bm", "delta_min": 50.0, "mode": "relative"}), &alice).await;
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["result"]["structuredContent"]["code"], "DELTA_MIN_RELATIVE_RANGE", "{b}");
+    w.s.stop().await;
+}
+
+/// Pre-registered benchmark updates for runner tokens (`THEORYCRAFT-T-PREREG-BENCH-WRITES`):
+/// - Without a matching approved PREREG step, runner tokens get 403 RUNNER_TOKEN_FORBIDDEN on
+///   `create_benchmark_version`, `set_delta_min`, and `set_inference_engine` (REST + MCP).
+/// - A runner token CANNOT self-approve a PREREG step (closing PREREG with a runner token alone still refuses).
+/// - Closing PREREG via a signed-in non-runner owner session OR approving via an owner-answered `plan_decision`
+///   authorizes ONLY the exact declared benchmark updates on benchmarks owned by the token's minter and linked
+///   to the question.
+/// - Any parameter mismatch (different version, delta_min, mode, inference_engine, benchmark_id) or another
+///   owner's benchmark is refused 403 RUNNER_TOKEN_FORBIDDEN.
+#[tokio::test]
+async fn a_runner_token_prereg_benchmark_writes_require_approved_matching_prereg() {
+    backend::select_testkit_backend();
+    let issuer = Issuer::start().await;
+    let w = world(&issuer).await;
+    let rest = w.s.rest();
+    let pat = bearer(&w.token);
+    let hp = [("authorization", pat.as_str())];
+    let jwt = [("authorization", w.alice.as_str())];
+    let bob = bearer(&issuer.token("bob"));
+    let hb = [("authorization", bob.as_str())];
+
+    let bench_req = |id: &str, owner: &str| {
+        json!({
+            "benchmark_id": id,
+            "type": "spec_fidelity",
+            "measurement_class": "binary_battery",
+            "official_scorer": "jeffreys_net_bits",
+            "official_scorer_direction": "higher",
+            "official_scorer_unit": "bits",
+            "github_repo": format!("https://gitlab.example/{owner}/{id}")
+        })
+    };
+
+    // 1. Default refusal: NO prereg -> 403 RUNNER_TOKEN_FORBIDDEN on REST + MCP for all three operations.
+    for (m, p, body, tool, mcp_args) in [
+        (
+            "POST",
+            "/api/v1/benchmarks/bm/versions",
+            json!({"version": "v2", "reason": "prereg redesign"}),
+            "create_benchmark_version",
+            json!({"benchmark_id": "bm", "version": "v2", "reason": "prereg redesign"}),
+        ),
+        (
+            "PATCH",
+            "/api/v1/benchmarks/bm/delta-min",
+            json!({"delta_min": 0.2, "mode": "relative", "note": "prereg"}),
+            "set_delta_min",
+            json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "prereg"}),
+        ),
+        (
+            "PATCH",
+            "/api/v1/benchmarks/bm/inference-engine",
+            json!({"inference_engine": "hodges_lehmann"}),
+            "set_inference_engine",
+            json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"}),
+        ),
+    ] {
+        let (st, b) = rest.call(m, p, Some(&body), &hp).await;
+        assert_eq!(st, 403, "no-prereg REST {tool}: {b}");
+        assert_runner_refusal(tool, &b["error"]);
+        let (st, b) = mcp_call(&w.s, tool, mcp_args, &w.token).await;
+        assert!(st == 200 || st == 403, "no-prereg MCP {tool}: {st} {b}");
+        assert_runner_refusal(tool, &error_of(&b));
+    }
+
+    // 2. Runner token CANNOT self-approve PREREG: closing PREREG via runner token without an owner plan_decision
+    //    must still refuse all three benchmark updates.
+    applied_rest(
+        "create_experiment_plan (wave-only)",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan",
+            Some(&json!({
+                "playbook": "wave-only",
+                "wave": "w1",
+                "benchmarks": ["bm"],
+                "model": "gemini-x",
+                "arms": ["CONTROL", "TH-1"]
+            })),
+            &jwt,
+        )
+        .await,
+    );
+    let prereg_updates = json!([
+        {"benchmark_id": "bm", "operation": "create_benchmark_version", "version": "v2"},
+        {"benchmark_id": "bm", "operation": "set_delta_min", "delta_min": 0.2, "delta_min_mode": "relative"},
+        {"benchmark_id": "bm", "operation": "set_inference_engine", "inference_engine": "hodges_lehmann"}
+    ]);
+    applied_rest(
+        "complete Q1 W1-LIT",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan/nodes/W1-LIT/complete",
+            Some(&json!({"outcome_note": "lit review done", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q1 W1-THEORIES",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan/nodes/W1-THEORIES/complete",
+            Some(&json!({"outcome_note": "TH-1 bound in wave w1", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete PREREG via runner token",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan/nodes/W1-PREREG/complete",
+            Some(&json!({
+                "outcome_note": "runner froze PREREG",
+                "outcome": "passed",
+                "evidence": {"benchmark_updates": prereg_updates}
+            })),
+            &hp,
+        )
+        .await,
+    );
+    for (m, p, body, tool) in [
+        ("POST", "/api/v1/benchmarks/bm/versions", json!({"version": "v2", "reason": "self-approved?"}), "create_benchmark_version"),
+        ("PATCH", "/api/v1/benchmarks/bm/delta-min", json!({"delta_min": 0.2, "mode": "relative"}), "set_delta_min"),
+        ("PATCH", "/api/v1/benchmarks/bm/inference-engine", json!({"inference_engine": "hodges_lehmann"}), "set_inference_engine"),
+    ] {
+        let (st, b) = rest.call(m, p, Some(&body), &hp).await;
+        assert_eq!(st, 403, "runner self-closed PREREG must refuse {tool}: {b}");
+        assert_runner_refusal(tool, &b["error"]);
+    }
+
+    // 3. Rejected owner decision on PREREG keeps it refused; approving owner decision unlocks exact updates.
+    let d1 = applied_rest(
+        "raise_plan_decision (d1)",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan/decisions",
+            Some(&json!({
+                "decision_id": "Q1-DEC-1",
+                "node_id": "W1-PREREG",
+                "question_text": "Approve wave w1 benchmark updates?",
+                "options": [
+                    {"key": "approve", "label": "Approve"},
+                    {"key": "reject", "label": "Reject"}
+                ]
+            })),
+            &hp,
+        )
+        .await,
+    );
+    let d1_id = d1["decision_id"].as_str().unwrap().to_string();
+    // Runner token cannot answer the decision itself.
+    let (st, b) = rest
+        .call(
+            "POST",
+            &format!("/api/v1/questions/Q1/plan/decisions/{d1_id}/answer"),
+            Some(&json!({"answer_key": "approve"})),
+            &hp,
+        )
+        .await;
+    assert_eq!(st, 403, "runner cannot answer plan_decision: {b}");
+    assert_runner_refusal("answer_plan_decision", &b["error"]);
+
+    // Owner rejects d1 -> still refused.
+    applied_rest(
+        "answer_plan_decision (reject)",
+        rest.call(
+            "POST",
+            &format!("/api/v1/questions/Q1/plan/decisions/{d1_id}/answer"),
+            Some(&json!({"answer_key": "reject", "answer_note": "wait"})),
+            &jwt,
+        )
+        .await,
+    );
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/benchmarks/bm/delta-min", Some(&json!({"delta_min": 0.2, "mode": "relative"})), &hp)
+        .await;
+    assert_eq!(st, 403, "rejected PREREG decision must refuse: {b}");
+    assert_runner_refusal("set_delta_min", &b["error"]);
+
+    // Owner approves a fresh decision on W1-PREREG -> exact declared updates now succeed!
+    let d2 = applied_rest(
+        "raise_plan_decision (d2)",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q1/plan/decisions",
+            Some(&json!({
+                "decision_id": "Q1-DEC-2",
+                "node_id": "W1-PREREG",
+                "question_text": "Approve wave w1 benchmark updates (rev 2)?",
+                "options": [
+                    {"key": "approve", "label": "Approve"},
+                    {"key": "reject", "label": "Reject"}
+                ]
+            })),
+            &hp,
+        )
+        .await,
+    );
+    let d2_id = d2["decision_id"].as_str().unwrap().to_string();
+    applied_rest(
+        "answer_plan_decision (approve)",
+        rest.call(
+            "POST",
+            &format!("/api/v1/questions/Q1/plan/decisions/{d2_id}/answer"),
+            Some(&json!({"answer_key": "approve", "answer_note": "approved for wave w1"})),
+            &jwt,
+        )
+        .await,
+    );
+
+    // Exact matches succeed over REST and MCP.
+    let v_res = applied_rest(
+        "create_benchmark_version via runner token (approved prereg, REST)",
+        rest.call("POST", "/api/v1/benchmarks/bm/versions", Some(&json!({"version": "v2", "reason": "prereg v2"})), &hp).await,
+    );
+    assert_eq!(v_res["current_version"], "v2", "{v_res}");
+    let (st, b) = mcp_call(
+        &w.s,
+        "set_delta_min",
+        json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "prereg"}),
+        &w.token,
+    )
+    .await;
+    let dm_res = applied("set_delta_min via runner token (approved prereg, MCP)", st, &b);
+    assert_eq!((dm_res["delta_min"].clone(), dm_res["mode"].clone()), (json!(0.2), json!("relative")), "{dm_res}");
+    let (st, b) = mcp_call(
+        &w.s,
+        "set_inference_engine",
+        json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"}),
+        &w.token,
+    )
+    .await;
+    let eng_res = applied("set_inference_engine via runner token (approved prereg, MCP)", st, &b);
+    assert_eq!(eng_res["inference_engine"], "hodges_lehmann", "{eng_res}");
+
+    // 4. Parameter mismatches are STILL refused with 403 RUNNER_TOKEN_FORBIDDEN.
+    for (m, p, body, tool) in [
+        ("POST", "/api/v1/benchmarks/bm/versions", json!({"version": "v3", "reason": "undeclared"}), "create_benchmark_version"),
+        ("PATCH", "/api/v1/benchmarks/bm/delta-min", json!({"delta_min": 0.25, "mode": "relative"}), "set_delta_min"),
+        ("PATCH", "/api/v1/benchmarks/bm/delta-min", json!({"delta_min": 0.2, "mode": "absolute"}), "set_delta_min"),
+        ("PATCH", "/api/v1/benchmarks/bm/inference-engine", json!({"inference_engine": "cluster_bootstrap"}), "set_inference_engine"),
+    ] {
+        let (st, b) = rest.call(m, p, Some(&body), &hp).await;
+        assert_eq!(st, 403, "mismatched {tool} ({body}) must refuse: {b}");
+        assert_runner_refusal(tool, &b["error"]);
+    }
+
+    // 5. Owner-closed PREREG (JWT session, no plan_decision needed) authorizes exact updates on bm2,
+    //    while undeclared benchmarks remain refused.
+    applied_rest("create_benchmark (bm2)", rest.call("POST", "/api/v1/benchmarks", Some(&bench_req("bm2", "alice")), &jwt).await);
+    applied_rest("create_question (Q2)", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q2", "title": "Q2"})), &jwt).await);
+    applied_rest("set_question_links (Q2 -> bm2)", rest.call("PUT", "/api/v1/questions/Q2/links", Some(&json!({"benchmark_ids": ["bm2"]})), &jwt).await);
+
+    // Before Q2's PREREG is closed, bm2 is refused even though bm was approved on Q1.
+    let (st, b) = rest
+        .call("PATCH", "/api/v1/benchmarks/bm2/delta-min", Some(&json!({"delta_min": 0.15, "mode": "absolute"})), &hp)
+        .await;
+    assert_eq!(st, 403, "bm2 without PREREG must refuse: {b}");
+    assert_runner_refusal("set_delta_min", &b["error"]);
+
+    applied_rest(
+        "create_experiment_plan (Q2)",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q2/plan",
+            Some(&json!({
+                "playbook": "wave-only",
+                "wave": "q2w1",
+                "benchmarks": ["bm2"],
+                "model": "gemini-x",
+                "arms": ["CONTROL"]
+            })),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q2 Q2W1-LIT",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q2/plan/nodes/Q2W1-LIT/complete",
+            Some(&json!({"outcome_note": "Q2 lit done", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q2 Q2W1-THEORIES",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q2/plan/nodes/Q2W1-THEORIES/complete",
+            Some(&json!({"outcome_note": "Q2 theories ready", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q2 PREREG via owner JWT",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q2/plan/nodes/Q2W1-PREREG/complete",
+            Some(&json!({
+                "outcome_note": "alice froze Q2 PREREG",
+                "outcome": "passed",
+                "evidence": {
+                    "benchmark_updates": [
+                        {"benchmark_id": "bm2", "operation": "create_benchmark_version", "version": "v2"},
+                        {"benchmark_id": "bm2", "operation": "set_delta_min", "delta_min": 0.15, "delta_min_mode": "absolute"},
+                        {"benchmark_id": "bm2", "operation": "set_inference_engine", "inference_engine": "hodges_lehmann"}
+                    ]
+                }
+            })),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "bm2 create_benchmark_version via runner token (owner-closed PREREG)",
+        rest.call("POST", "/api/v1/benchmarks/bm2/versions", Some(&json!({"version": "v2", "reason": "owner prereg"})), &hp).await,
+    );
+    applied_rest(
+        "bm2 set_delta_min via runner token (owner-closed PREREG)",
+        rest.call("PATCH", "/api/v1/benchmarks/bm2/delta-min", Some(&json!({"delta_min": 0.15, "mode": "absolute"})), &hp).await,
+    );
+    applied_rest(
+        "bm2 set_inference_engine via runner token (owner-closed PREREG)",
+        rest.call("PATCH", "/api/v1/benchmarks/bm2/inference-engine", Some(&json!({"inference_engine": "hodges_lehmann"})), &hp).await,
+    );
+
+    // 6. Benchmark owned by a different user (bob) is ALWAYS refused 403, even if linked to alice's question
+    //    and declared in alice's owner-closed PREREG.
+    applied_rest("create_benchmark (bm-bob)", rest.call("POST", "/api/v1/benchmarks", Some(&bench_req("bm-bob", "bob")), &hb).await);
+    applied_rest("create_question (Q3)", rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q3", "title": "Q3"})), &jwt).await);
+    applied_rest("set_question_links (Q3 -> bm-bob)", rest.call("PUT", "/api/v1/questions/Q3/links", Some(&json!({"benchmark_ids": ["bm-bob"]})), &jwt).await);
+    applied_rest(
+        "create_experiment_plan (Q3)",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q3/plan",
+            Some(&json!({
+                "playbook": "wave-only",
+                "wave": "q3w1",
+                "benchmarks": ["bm-bob"],
+                "model": "gemini-x",
+                "arms": ["CONTROL"]
+            })),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q3 Q3W1-LIT",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q3/plan/nodes/Q3W1-LIT/complete",
+            Some(&json!({"outcome_note": "Q3 lit done", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q3 Q3W1-THEORIES",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q3/plan/nodes/Q3W1-THEORIES/complete",
+            Some(&json!({"outcome_note": "Q3 theories ready", "outcome": "passed"})),
+            &jwt,
+        )
+        .await,
+    );
+    applied_rest(
+        "complete Q3 PREREG via alice JWT",
+        rest.call(
+            "POST",
+            "/api/v1/questions/Q3/plan/nodes/Q3W1-PREREG/complete",
+            Some(&json!({
+                "outcome_note": "alice tried to declare update on bob's bm",
+                "outcome": "passed",
+                "evidence": {
+                    "benchmark_updates": [
+                        {"benchmark_id": "bm-bob", "operation": "set_delta_min", "delta_min": 0.1, "delta_min_mode": "absolute"},
+                        {"benchmark_id": "bm-bob", "operation": "set_inference_engine", "inference_engine": "hodges_lehmann"},
+                        {"benchmark_id": "bm-bob", "operation": "create_benchmark_version", "version": "v2"}
+                    ]
+                }
+            })),
+            &jwt,
+        )
+        .await,
+    );
+    for (m, p, body, tool) in [
+        ("PATCH", "/api/v1/benchmarks/bm-bob/delta-min", json!({"delta_min": 0.1, "mode": "absolute"}), "set_delta_min"),
+        ("PATCH", "/api/v1/benchmarks/bm-bob/inference-engine", json!({"inference_engine": "hodges_lehmann"}), "set_inference_engine"),
+        ("POST", "/api/v1/benchmarks/bm-bob/versions", json!({"version": "v2", "reason": "nope"}), "create_benchmark_version"),
+    ] {
+        let (st, b) = rest.call(m, p, Some(&body), &hp).await;
+        assert_eq!(st, 403, "bob's benchmark must refuse {tool}: {b}");
+        assert_runner_refusal(tool, &b["error"]);
+    }
+
     w.s.stop().await;
 }
