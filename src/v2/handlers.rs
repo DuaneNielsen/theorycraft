@@ -482,8 +482,89 @@ async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark 
     |s, c, i| s.create_benchmark_as(i, c));
 sync_handler!(write SetBenchmarkStatus, "set_benchmark_status", "Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason). Benchmark owner only (not_owner).", OK, Bench<SetBenchmarkStatusReq>,
     |s, c, i| s.set_benchmark_status_as(&i.benchmark_id, i.req, c));
-sync_handler!(write CreateBenchmarkVersion, "create_benchmark_version", "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Benchmark owner only (not_owner).", CREATED, Bench<CreateBenchmarkVersionReq>,
-    |s, c, i| s.create_benchmark_version_as(&i.benchmark_id, i.req, c));
+/// A benchmark-configuration write (`create_benchmark_version`, `set_delta_min`, `set_inference_engine`) that a
+/// signed-in owner may always call, and a runner token may call ONLY when the exact update is declared in an
+/// approved wave's frozen `PREREG` step (`evidence.benchmark_updates`) on a linked question owned by the token's
+/// minter (else `403 RUNNER_TOKEN_FORBIDDEN`).
+macro_rules! prereg_bench_handler {
+    ($ty:ident, $name:literal, $desc:literal, $status:ident, $input:ty, |$i_req:ident| $req_expr:expr, |$s:ident, $c:ident, $i:ident| $body:expr) => {
+        pub struct $ty(pub Shared);
+        impl Handler for $ty {
+            type Input = $input;
+            type Output = Value;
+            const NAME: &'static str = $name;
+            const DESCRIPTION: &'static str = $desc;
+            const SESSION: SessionUse = SessionUse::None;
+            const REST_SUCCESS_STATUS: StatusCode = StatusCode::$status;
+            const REQUIRES_AUTH: bool = true;
+            fn rest_status(&self, out: &Value) -> StatusCode {
+                if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::$status }
+            }
+            async fn call(&self, ctx: &RequestContext, $i: $input) -> AppResult<Value> {
+                let $s = self.0.svc()?;
+                let p = ctx.principal();
+                let caller = p.authenticated.then(|| p.subject.clone());
+                let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
+                let named = signed_in_name(ctx);
+                let r = tokio::task::spawn_blocking(move || -> Result<crate::models::LedgerResult<Value>, AppError> {
+                    remember_caller(&$s, named);
+                    if let Some(minter) = &token_minter {
+                        let requested = {
+                            let $i_req = &$i;
+                            $req_expr
+                        };
+                        match crate::planner::authorize_prereg_benchmark_update(
+                            &$s.db,
+                            minter,
+                            &$i.benchmark_id,
+                            &requested,
+                        )
+                        .map_err(AppError::internal)?
+                        {
+                            Ok(()) => {}
+                            Err(reason) => {
+                                return Err(runner_prereg_refusal($name, minter, &$i.benchmark_id, &reason));
+                            }
+                        }
+                    }
+                    let $c = caller.as_deref();
+                    Ok($body)
+                })
+                .await
+                .map_err(AppError::internal)??;
+                lift(r)
+            }
+        }
+    };
+}
+
+fn runner_prereg_refusal(tool: &str, minter: &str, benchmark_id: &str, reason: &str) -> AppError {
+    AppError::domain(
+        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
+        format!(
+            "{tool} is refused for an API token on benchmark {benchmark_id}: {reason}. Declare the exact update in an \
+             approved PREREG step's evidence.benchmark_updates on a linked question owned by {minter}, or call {tool} \
+             signed in as the user instead."
+        ),
+    )
+    .with_details(json!({
+        "tool": tool,
+        "benchmark_id": benchmark_id,
+        "minter": minter,
+        "reason": reason,
+    }))
+    .with_http_status(StatusCode::FORBIDDEN)
+}
+
+prereg_bench_handler!(
+    CreateBenchmarkVersion,
+    "create_benchmark_version",
+    "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN).",
+    CREATED,
+    Bench<CreateBenchmarkVersionReq>,
+    |i| crate::planner::RequestedBenchmarkUpdate::CreateBenchmarkVersion { version: i.req.version.clone() },
+    |s, c, i| s.create_benchmark_version_as(&i.benchmark_id, i.req, c)
+);
 async_handler!(ListRerunCandidates, "list_rerun_candidates", "List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model.", OK, RerunIn,
     |s, i| s.list_rerun_candidates(&i.benchmark_id, i.from_version.as_deref(), i.model.as_deref()));
 async_handler!(write RegisterScorer, "register_scorer", "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like submit_run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found).", CREATED, Bench<RegisterScorerReq>,
@@ -504,12 +585,26 @@ async_handler!(CompareBenchmarks, "compare_benchmarks", "Use this for \"which be
     |s, i| s.compare_benchmarks(i.model.as_deref()));
 sync_handler!(write SetControlType, "set_control_type", "Say whether a benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed reference program).", OK, Bench<SetControlTypeReq>,
     |s, c, i| s.set_control_type_as(&i.benchmark_id, i.req, c));
-sync_handler!(write SetInferenceEngine, "set_inference_engine", "Choose the engine that turns a cell's runs into its interval: welch_t (default), hodges_lehmann, cluster_bootstrap, or the 1-sample twins for a deterministic control.", OK, Bench<SetInferenceEngineReq>,
-    |s, c, i| s.set_inference_engine_as(&i.benchmark_id, i.req, c));
+prereg_bench_handler!(
+    SetInferenceEngine,
+    "set_inference_engine",
+    "Choose the engine that turns a cell's runs into its interval: welch_t (default), hodges_lehmann, cluster_bootstrap, or the 1-sample twins for a deterministic control. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"set_inference_engine\", inference_engine} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN).",
+    OK,
+    Bench<SetInferenceEngineReq>,
+    |i| crate::planner::RequestedBenchmarkUpdate::SetInferenceEngine { inference_engine: i.req.inference_engine.clone() },
+    |s, c, i| s.set_inference_engine_as(&i.benchmark_id, i.req, c)
+);
 sync_handler!(write SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).", OK, Bench<SetMeasurementClassReq>,
     |s, c, i| s.set_measurement_class_as(&i.benchmark_id, i.req, c));
-sync_handler!(write SetBenchmarkDeltaMin, "set_delta_min", "Pre-register a benchmark's minimum practically significant effect: delta_min (null clears it), mode absolute (default, in the official scorer's unit) or relative (a fraction of each cell's CONTROL median, 0 < x < 10), and an optional note. Benchmark owner only (not_owner).", OK, Bench<SetDeltaMinReq>,
-    |s, c, i| s.set_benchmark_delta_min_as(&i.benchmark_id, i.req, c));
+prereg_bench_handler!(
+    SetBenchmarkDeltaMin,
+    "set_delta_min",
+    "Pre-register a benchmark's minimum practically significant effect: delta_min (null clears it), mode absolute (default, in the official scorer's unit) or relative (a fraction of each cell's CONTROL median, 0 < x < 10), and an optional note. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"set_delta_min\", delta_min, delta_min_mode} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN).",
+    OK,
+    Bench<SetDeltaMinReq>,
+    |i| crate::planner::RequestedBenchmarkUpdate::SetDeltaMin { delta_min: i.req.delta_min, mode: i.req.mode.clone() },
+    |s, c, i| s.set_benchmark_delta_min_as(&i.benchmark_id, i.req, c)
+);
 
 // ---- runs ----
 
@@ -1131,7 +1226,7 @@ macro_rules! plan_owned_handler {
 }
 
 macro_rules! plan_owned_async_handler {
-    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident| $body:expr) => {
+    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident, $via:ident| $body:expr) => {
         pub struct $name(pub Shared);
         impl Handler for $name {
             type Input = $input;
@@ -1159,6 +1254,7 @@ macro_rules! plan_owned_async_handler {
                     }
                 }
                 let $c = caller.as_deref();
+                let $via = token_minter.is_some();
                 lift($body.await)
             }
         }
@@ -1173,8 +1269,8 @@ plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a qu
     |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
 plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
     |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
-plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive/imported), and optional verified evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids). Checks live run targets, derived calibration band, and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
-    |s, c, i| s.complete_experiment_step(&i.question_id, &i.node_id, i.req, c));
+plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive/imported), and optional verified evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids, benchmark_updates). Checks live run targets, derived calibration band, and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions (runner-closed PREREG steps still require an owner-answered plan_decision before benchmark_updates are authorized).", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
+    |s, c, i, via_runner| s.complete_experiment_step_with_auth(&i.question_id, &i.node_id, i.req, c, via_runner));
 plan_owned_handler!(AmendExperimentPlan, "amend_experiment_plan", "Amend an active experiment plan: append a new wave sub-playbook, bind arms to registered theories via arm_theories (object mapping arm name -> theory_id, e.g. {\"H1\": \"TH-167\"}), or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions.", OK, QuestionOf<crate::planner::AmendPlanReq>,
     |s, c, i| s.amend_experiment_plan(&i.question_id, i.req, c));
 plan_owned_handler!(RaisePlanDecision, "raise_plan_decision", "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::RaiseDecisionReq>,
@@ -1802,6 +1898,15 @@ pub const RUNNER_OWNED_WRITES: &[&str] = &[
     "raise_plan_decision",
 ];
 
+/// Benchmark-configuration writes a runner token may make ONLY when the exact update is declared in an approved
+/// wave's frozen `PREREG` step (`evidence.benchmark_updates`) on a linked question owned by the token's minter.
+/// The authorizer lets them through to the handler, which refuses `403 RUNNER_TOKEN_FORBIDDEN` unless matched.
+pub const RUNNER_PREREG_WRITES: &[&str] = &[
+    "create_benchmark_version",
+    "set_delta_min",
+    "set_inference_engine",
+];
+
 /// The framework's token management writes (`auth.api_tokens`); the framework itself refuses them for a token caller.
 pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];
 
@@ -1809,8 +1914,9 @@ pub const TOKEN_MANAGEMENT: &[&str] = &["create_api_token", "revoke_api_token"];
 pub const RUNNER_TOKEN_FORBIDDEN: &str = "RUNNER_TOKEN_FORBIDDEN";
 
 /// The ledger's `AppBuilder::authorizer`: a request authenticated by an API token (`principal.api_token`) may read
-/// anything, write `RUNNER_WRITES`, and write `RUNNER_OWNED_WRITES` on its minter's own work (checked by the handler).
-/// Every other write (`writes`: the REQUIRES_AUTH handlers, plus token
+/// anything, write `RUNNER_WRITES`, write `RUNNER_OWNED_WRITES` on its minter's own work, and apply
+/// `RUNNER_PREREG_WRITES` when matched by an approved `PREREG` step's `evidence.benchmark_updates` (checked by the
+/// handler). Every other write (`writes`: the REQUIRES_AUTH handlers, plus token
 /// minting and revocation) is denied 403 with code `RUNNER_TOKEN_FORBIDDEN`, a message that names
 /// the tool and details `{tool}`, on the REST route and the MCP tool alike, before the handler runs. The token acts as its minter, who may
 /// own benchmarks; without this a runner token could certify or invalidate runs. JWT and local callers are untouched.
@@ -1821,6 +1927,7 @@ pub fn runner_token_policy(writes: Vec<&'static str>) -> impl Fn(&emcp::Principa
             || call.name == "get_pull_request"
             || RUNNER_WRITES.contains(&call.name)
             || RUNNER_OWNED_WRITES.contains(&call.name)
+            || RUNNER_PREREG_WRITES.contains(&call.name)
         {
             return emcp::AuthDecision::Allow;
         }

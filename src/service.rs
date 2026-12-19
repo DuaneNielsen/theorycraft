@@ -4359,6 +4359,18 @@ impl LedgerService {
         req: crate::planner::CompleteStepReq,
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
+        self.complete_experiment_step_with_auth(question_id, node_id, req, caller, false)
+            .await
+    }
+
+    pub async fn complete_experiment_step_with_auth(
+        &self,
+        question_id: &str,
+        node_id: &str,
+        req: crate::planner::CompleteStepReq,
+        caller: Option<&str>,
+        via_runner: bool,
+    ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
         if let Some(r) = self.question_guard(&qid, caller, "completes steps on its experiment plan")? {
             return Ok(r);
@@ -4383,7 +4395,7 @@ impl LedgerService {
                 return Ok(refusal);
             }
         }
-        let res = crate::planner::complete_step(&self.db, &qid, node_id.trim(), &req, caller)?;
+        let res = crate::planner::complete_step_with_auth(&self.db, &qid, node_id.trim(), &req, caller, via_runner)?;
         if res.get("ok") == Some(&Value::Bool(true)) {
             self.emit(
                 "plan.updated",
