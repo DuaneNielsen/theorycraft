@@ -853,3 +853,351 @@ async fn patch_run_and_set_run_theory_enforce_ownership_and_runner_tokens() {
 
     s.stop().await;
 }
+
+#[tokio::test]
+async fn delete_question_with_runs_preserves_records_detaches_runs_and_tombstones_id() {
+    use futures::StreamExt;
+
+    let code = CodeMock::start().await;
+    let issuer = Issuer::start().await;
+    let s = auth_ledger(&code, &issuer).await;
+    let rest = s.rest();
+
+    let alice_jwt = issuer.token("alice");
+    let bob_jwt = issuer.token("bob");
+    let alice_auth = format!("Bearer {alice_jwt}");
+    let bob_auth = format!("Bearer {bob_jwt}");
+    let alice_h = [("authorization", alice_auth.as_str())];
+    let bob_h = [("authorization", bob_auth.as_str())];
+
+    let (_, tok_a) = mcp_call(&s, "create_api_token", json!({"label": "alice-runner"}), Some(&alice_jwt)).await;
+    let alice_runner_tok = tok_a["result"]["structuredContent"]["token"].as_str().unwrap().to_string();
+    let alice_runner_auth = format!("Bearer {alice_runner_tok}");
+    let alice_runner_h = [("authorization", alice_runner_auth.as_str())];
+
+    // 1. Seed benchmark, question (owned by alice), theory, links, repo link, plan, 2 runs, and 1 reanalysis.
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/benchmarks",
+            Some(&json!({
+                "benchmark_id": "bm-keep-del",
+                "type": "spec_fidelity",
+                "version": "v1",
+                "measurement_class": "binary_battery",
+                "official_scorer": "jeffreys_net_bits",
+                "official_scorer_direction": "higher",
+                "official_scorer_unit": "bits",
+                "github_repo": "https://gitlab.example/alice/bm"
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/questions",
+            Some(&json!({
+                "question_id": "Q-KEEP",
+                "title": "Question With Runs",
+                "question": "Does treatment improve score?",
+                "benchmark_ids": ["bm-keep-del"]
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/theories/submit",
+            Some(&json!({
+                "theory_id": "TH-KEEP",
+                "name": "Kept Theory",
+                "hypothesis": "Stays intact when Q-KEEP is deleted",
+                "question_id": "Q-KEEP"
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    // Auto-initialize question_repos DB row for Q-KEEP.
+    let (st, repo) = rest.get("/api/v1/questions/Q-KEEP/repo", None).await;
+    assert_eq!(st, 200, "{repo}");
+
+    // Create an experiment plan on Q-KEEP.
+    let (st, plan) = rest
+        .call(
+            "POST",
+            "/api/v1/questions/Q-KEEP/plan",
+            Some(&json!({
+                "playbook": "standard-research-loop-v1",
+                "wave": "qkeepw1",
+                "benchmarks": ["bm-keep-del"],
+                "model": "claude-sonnet-5",
+                "arms": ["CONTROL", "TH-KEEP"],
+                "n": 1,
+                "calibration_n": 1
+            })),
+            &alice_h,
+        )
+        .await;
+    assert_eq!(st, 201, "{plan}");
+
+    // Record 2 runs (CONTROL + treatment).
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/runs",
+            Some(&json!({
+                "run_id": "r-keep-ctrl",
+                "benchmark_id": "bm-keep-del",
+                "arm": "CONTROL",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-KEEP", "wave": "qkeepw1"},
+                "code_ref": {"repo": "alice/lab", "commit": "abc1234"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}]
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/runs",
+            Some(&json!({
+                "run_id": "r-keep-th",
+                "benchmark_id": "bm-keep-del",
+                "arm": "TH-KEEP",
+                "theory_id": "TH-KEEP",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-KEEP", "wave": "qkeepw1"},
+                "code_ref": {"repo": "alice/lab", "commit": "abc1234"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}]
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    // Record 1 reanalysis on Q-KEEP.
+    let (st, ra) = rest
+        .call(
+            "POST",
+            "/api/v1/questions/Q-KEEP/reanalyses",
+            Some(&json!({
+                "reanalysis_id": "RA-KEEP",
+                "theory_id": "TH-KEEP",
+                "title": "Bootstrap reanalysis",
+                "method": "stratified bootstrap",
+                "findings": "Consistent positive signal",
+                "source_run_ids": ["r-keep-ctrl", "r-keep-th"],
+                "code_ref": {"repo": "alice/lab", "commit": "abc1234"}
+            })),
+            &alice_h,
+        )
+        .await;
+    assert_eq!(st, 201, "{ra}");
+
+    // 2. Owner DELETE without confirm -> 409 DELETE_CONFIRM_REQUIRED with counts & hint.
+    let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-KEEP", None, &alice_h).await;
+    assert_eq!(st, 409, "{b}");
+    assert_eq!(b["error"]["code"], "DELETE_CONFIRM_REQUIRED", "{b}");
+    let details = &b["error"]["details"];
+    assert_eq!(details["question_id"], "Q-KEEP");
+    assert_eq!(details["run_count"], 2);
+    assert_eq!(details["reanalysis_count"], 1);
+    assert_eq!(details["theory_count"], 1);
+    assert_eq!(details["benchmark_count"], 1);
+    let hint = details["hint"].as_str().unwrap_or("");
+    assert!(hint.contains("confirm='Q-KEEP'") && hint.contains("archived"), "unexpected hint: {hint}");
+
+    // 3. Owner DELETE with wrong confirm -> 409 DELETE_CONFIRM_REQUIRED.
+    let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-KEEP?confirm=Q-WRONG", None, &alice_h).await;
+    assert_eq!(st, 409, "{b}");
+    assert_eq!(b["error"]["code"], "DELETE_CONFIRM_REQUIRED", "{b}");
+
+    // 4. Non-owner or runner token with valid confirm -> 403.
+    let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-KEEP?confirm=Q-KEEP", None, &bob_h).await;
+    assert_eq!(st, 403, "non-owner with valid confirm must still 403: {b}");
+    assert_eq!(b["error"]["code"], "NOT_OWNER", "{b}");
+
+    let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-KEEP?confirm=Q-KEEP", None, &alice_runner_h).await;
+    assert_eq!(st, 403, "runner token with valid confirm must still 403: {b}");
+    assert_eq!(b["error"]["code"], "RUNNER_TOKEN_FORBIDDEN", "{b}");
+
+    // Subscribe to SSE before deleting so we verify the `question.deleted` audit event.
+    let sse_resp = reqwest::Client::new()
+        .get(format!("{}/api/v1/events?question_id=Q-KEEP", s.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), 200);
+    let mut sse_stream = sse_resp.bytes_stream();
+
+    // 5. Owner DELETE with matching confirm (case-insensitive) -> 200 OK with exact counts.
+    let (st, del) = rest.call("DELETE", "/api/v1/questions/Q-KEEP?confirm=q-keep", None, &alice_h).await;
+    assert_eq!(st, 200, "{del}");
+    assert_eq!(del["ok"], true);
+    assert_eq!(del["deleted"], true);
+    assert_eq!(del["question_id"], "Q-KEEP");
+    assert_eq!(del["detached_run_count"], 2);
+    assert_eq!(del["preserved_reanalysis_count"], 1);
+    assert_eq!(del["unlinked_theory_count"], 1);
+    assert_eq!(del["unlinked_benchmark_count"], 1);
+    assert_eq!(del["unlinked_repo_count"], 1);
+
+    // 6. Question & plan are gone.
+    assert_eq!(rest.get("/api/v1/questions/Q-KEEP", None).await.0, 404);
+    assert_eq!(rest.get("/api/v1/questions/Q-KEEP/plan", None).await.0, 404);
+
+    // 7. Runs remain readable by ID & in list_runs, with tags.question removed and tags.former_question set.
+    let (st, r_ctrl) = rest.get("/api/v1/runs/r-keep-ctrl", None).await;
+    assert_eq!(st, 200, "{r_ctrl}");
+    assert!(r_ctrl["tags"].get("question").is_none(), "tags.question must be removed: {r_ctrl}");
+    assert_eq!(r_ctrl["tags"]["former_question"], "Q-KEEP");
+    assert_eq!(r_ctrl["tags"]["wave"], "qkeepw1");
+
+    let (st, r_th) = rest.get("/api/v1/runs/r-keep-th", None).await;
+    assert_eq!(st, 200, "{r_th}");
+    assert!(r_th["tags"].get("question").is_none(), "tags.question must be removed: {r_th}");
+    assert_eq!(r_th["tags"]["former_question"], "Q-KEEP");
+    assert_eq!(r_th["theory_id"], "TH-KEEP");
+
+    let (st, q_runs) = rest.get("/api/v1/runs?question=Q-KEEP", None).await;
+    assert_eq!(st, 200, "{q_runs}");
+    assert_eq!(q_runs["total"], 0, "detached runs must not match ?question=Q-KEEP: {q_runs}");
+
+    let (st, all_runs) = rest.get("/api/v1/runs", None).await;
+    assert_eq!(st, 200, "{all_runs}");
+    let run_ids: Vec<&str> = all_runs["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["run_id"].as_str())
+        .collect();
+    assert!(run_ids.contains(&"r-keep-ctrl") && run_ids.contains(&"r-keep-th"), "detached runs must remain in list_runs: {run_ids:?}");
+
+    // 8. Theory and benchmark remain intact.
+    let (st, ths) = rest.get("/api/v1/theories", None).await;
+    assert_eq!(st, 200, "{ths}");
+    let has_th = ths["theories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["theory_id"] == "TH-KEEP");
+    assert!(has_th, "TH-KEEP must still exist: {ths}");
+
+    assert_eq!(rest.get("/api/v1/benchmarks/bm-keep-del", None).await.0, 200);
+
+    // 9. Audit event `question.deleted` emitted on SSE stream.
+    let mut sse_buf = String::new();
+    let mut found_event = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(std::time::Duration::from_millis(500), sse_stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                sse_buf.push_str(&String::from_utf8_lossy(&chunk));
+                if sse_buf.contains("event: question.deleted") && sse_buf.contains("\"detached_run_count\":2") {
+                    found_event = true;
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    assert!(found_event, "expected question.deleted SSE event with detached_run_count=2, got:\n{sse_buf}");
+
+    // 10. Tombstone blocks ID reuse via POST /api/v1/questions (case-insensitive) -> 409 QUESTION_ID_TOMBSTONED.
+    let (st, reuse) = rest
+        .call(
+            "POST",
+            "/api/v1/questions",
+            Some(&json!({"question_id": "Q-KEEP", "title": "Reused"})),
+            &alice_h,
+        )
+        .await;
+    assert_eq!(st, 409, "reusing deleted question_id must 409: {reuse}");
+    assert_eq!(reuse["error"]["code"], "QUESTION_ID_TOMBSTONED", "{reuse}");
+    assert_eq!(reuse["error"]["details"]["detached_run_count"], 2);
+    assert_eq!(reuse["error"]["details"]["preserved_reanalysis_count"], 1);
+    assert!(reuse["error"]["details"]["deleted_at"].as_str().is_some());
+
+    let (st, reuse_ci) = rest
+        .call(
+            "POST",
+            "/api/v1/questions",
+            Some(&json!({"question_id": "q-keep", "title": "Reused Lower"})),
+            &alice_h,
+        )
+        .await;
+    assert_eq!(st, 409, "case-insensitive reuse of deleted question_id must 409: {reuse_ci}");
+    assert_eq!(reuse_ci["error"]["code"], "QUESTION_ID_TOMBSTONED", "{reuse_ci}");
+
+    // 11. MCP `delete_question` with `confirm` works end-to-end on a question with a run,
+    //     and empty question delete without `confirm` remains backwards-compatible.
+    assert_eq!(
+        rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q-MCP-DEL", "title": "MCP Del"})), &alice_h)
+            .await
+            .0,
+        201
+    );
+    assert_eq!(
+        rest.call(
+            "POST",
+            "/api/v1/runs",
+            Some(&json!({
+                "run_id": "r-mcp-del",
+                "benchmark_id": "bm-keep-del",
+                "arm": "CONTROL",
+                "model": "claude-sonnet-5",
+                "status": "ok",
+                "tags": {"question": "Q-MCP-DEL"},
+                "code_ref": {"repo": "alice/lab", "commit": "abc1234"},
+                "outcomes": [{"item_id": "i1", "status": "passed"}]
+            })),
+            &alice_h
+        )
+        .await
+        .0,
+        201
+    );
+    let (st, mcp_res) = mcp_call(
+        &s,
+        "delete_question",
+        json!({"question_id": "Q-MCP-DEL", "confirm": "Q-MCP-DEL"}),
+        Some(&alice_jwt),
+    )
+    .await;
+    assert_eq!(st, 200, "{mcp_res}");
+    let sc = &mcp_res["result"]["structuredContent"];
+    assert_eq!(sc["deleted"], true, "{mcp_res}");
+    assert_eq!(sc["detached_run_count"], 1, "{mcp_res}");
+
+    // Empty question delete without confirm still succeeds.
+    assert_eq!(
+        rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q-EMPTY-OK", "title": "Empty"})), &alice_h)
+            .await
+            .0,
+        201
+    );
+    let (st, empty_del) = rest.call("DELETE", "/api/v1/questions/Q-EMPTY-OK", None, &alice_h).await;
+    assert_eq!(st, 200, "{empty_del}");
+    assert_eq!(empty_del["deleted"], true);
+    assert_eq!(empty_del["detached_run_count"], 0);
+
+    s.stop().await;
+}
