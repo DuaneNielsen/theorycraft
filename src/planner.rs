@@ -2619,7 +2619,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 .map(|(bm, w)| format!("({bm}, wave={w})"))
                 .collect();
             plan_warnings.push(format!(
-                "{} ungated scored cell(s) on {qid} have no passing smoke gate and will silently drop out of leaderboards/pooled lift: {}; run record_gate (kind='smoke', passed=true) for each affected (benchmark_id, wave).",
+                "{} ungated scored cell(s) on {qid} have no passing smoke gate and are reported ungated by question_answer/theory_rule_advice and left out of theory verdicts: {}; once a real smoke run has passed, record it with record_gate (kind='smoke', passed=true, citing those runs) for each affected (benchmark_id, wave).",
                 ungated_cells.len(),
                 cell_list.join(", ")
             ));
@@ -2840,7 +2840,9 @@ struct BenchWaveDelivery {
     unlinked_theories: BTreeSet<String>,
     off_revision: BTreeSet<String>,
     /// (theory, model family, instrument, task subset) -> (matched run ids, how many the ledger's validity rules cover).
-    cells: BTreeMap<(String, String, String, String), DeliveryCell>,
+    /// Keyed by (theory, model family, instrument, subset, the run's own wave): a prior-data import from another wave
+    /// is judged on its own wave's cell and can never cover this wave's fresh runs.
+    cells: BTreeMap<(String, String, String, String, String), DeliveryCell>,
 }
 
 fn run_id_list(ids: impl IntoIterator<Item = String>) -> String {
@@ -3016,7 +3018,7 @@ fn verify_verdict_wave_delivery(
             let group = crate::service::CellGroup::for_run(&run, true);
             let cell = entry
                 .cells
-                .entry((tid, group.family, group.instrument, group.task_subset))
+                .entry((tid, group.family, group.instrument, group.task_subset, run.wave.clone().unwrap_or_else(|| "<unwaved>".to_string())))
                 .or_default();
             cell.0.push(run_id);
             if covered {
@@ -3062,16 +3064,17 @@ fn verify_verdict_wave_delivery(
             ));
             reported = true;
         }
-        for ((tid, family, instrument, subset), (ids, covered, missing)) in &d.cells {
+        for ((tid, family, instrument, subset, cw), (ids, covered, missing)) in &d.cells {
             if *covered == 0 {
                 // Name what is actually missing (ValidityRules::missing): smoke, canary for a tool-mediated theory, or both.
                 let kinds: Vec<&str> = if missing.is_empty() { vec!["smoke"] } else { missing.iter().copied().collect() };
                 let advice = kinds.iter().map(|k| format!("record_gate (kind=\"{k}\", passed=true)")).collect::<Vec<_>>().join(" and ");
                 unmet.push(format!(
-                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {w} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={w}) — the cell will silently drop out of leaderboards/pooled lift; run {advice}",
+                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {cw} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={cw}); question_answer and theory_rule_advice report such a cell as ungated and leave it out of the theory's verdict, so the question page would not credit this wave. If a real {} run did pass for these runs, {advice} citing them; never record a gate that did not pass",
                     ids.len(),
                     run_id_list(ids.iter().cloned()),
                     kinds.join(" and "),
+                    kinds.join("/"),
                 ));
                 reported = true;
             }
