@@ -25,14 +25,14 @@ link or unlink benchmarks on the question (PUT /api/v1/questions/{id}/links)";
 
 // The enclosing benchmark loop already selects its current revision.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct CellGroup {
-    family: String,
-    instrument: String,
-    task_subset: String,
+pub(crate) struct CellGroup {
+    pub(crate) family: String,
+    pub(crate) instrument: String,
+    pub(crate) task_subset: String,
 }
 
 impl CellGroup {
-    fn for_run(r: &RunRecord, versioned: bool) -> Self {
+    pub(crate) fn for_run(r: &RunRecord, versioned: bool) -> Self {
         let tag = |name: &str, default: &str| {
             r.tags[name].as_str().filter(|s| versioned && !s.trim().is_empty()).unwrap_or(default).to_owned()
         };
@@ -44,7 +44,7 @@ impl CellGroup {
     }
 }
 
-fn excluded_stage(r: &RunRecord, smoke_counts: bool) -> Option<&str> {
+pub(crate) fn excluded_stage(r: &RunRecord, smoke_counts: bool) -> Option<&str> {
     match r.tags["stage"].as_str()? {
         stage @ ("screener" | "pilot") => Some(stage),
         "smoke" if !smoke_counts => Some("smoke"),
@@ -52,7 +52,7 @@ fn excluded_stage(r: &RunRecord, smoke_counts: bool) -> Option<&str> {
     }
 }
 
-struct ValidityRules {
+pub(crate) struct ValidityRules {
     gates: Vec<crate::models::GateRecord>,
     legacy_waves: BTreeSet<(String, String, String, CellGroup)>,
     mechanism_runs: BTreeSet<String>,
@@ -61,7 +61,7 @@ struct ValidityRules {
 }
 
 impl ValidityRules {
-    fn legacy(&self, r: &RunRecord) -> bool {
+    pub(crate) fn legacy(&self, r: &RunRecord) -> bool {
         r.created_at.as_str() < "2026-12-08" || r.wave.as_ref().is_some_and(|w|
             self.legacy_waves.contains(&(r.benchmark_id.clone(), r.benchmark_rev.clone(), w.clone(), CellGroup::for_run(r, true))))
     }
@@ -100,7 +100,7 @@ impl ValidityRules {
         (kinds, failed)
     }
 
-    fn covers(&self, r: &RunRecord) -> bool {
+    pub(crate) fn covers(&self, r: &RunRecord) -> bool {
         self.missing(r).0.is_empty()
     }
 
@@ -809,8 +809,15 @@ impl LedgerService {
 
     fn validity_rules(&self, theory: &TheoryRecord, tool_mediated: Option<bool>, smoke_counts: bool) -> LedgerResult<Option<ValidityRules>> {
         if !self.enforce_validity { return Ok(None); }
+        ValidityRules::load(&self.db, theory, tool_mediated, smoke_counts).map(Some)
+    }
+}
+
+impl ValidityRules {
+    /// The ledger's validity rules for one theory, read from the database alone (the planner's delivery check shares them).
+    pub(crate) fn load(db: &LedgerDb, theory: &TheoryRecord, tool_mediated: Option<bool>, smoke_counts: bool) -> LedgerResult<Self> {
         let mut gates = Vec::new();
-        for gate in self.db.list_gates()? {
+        for gate in db.list_gates()? {
             if gate.benchmark_rev.is_some() || gate.run_ids.is_empty() {
                 gates.push(gate);
                 continue;
@@ -819,7 +826,7 @@ impl LedgerService {
             // cells from the cited runs, including old wave gates citing several cells.
             let mut covered = BTreeSet::new();
             for id in &gate.run_ids {
-                if let Some(run) = self.db.get_run(id)? {
+                if let Some(run) = db.get_run(id)? {
                     covered.insert((CellGroup::for_run(&run, true), run.benchmark_rev));
                 }
             }
@@ -832,18 +839,21 @@ impl LedgerService {
                 gates.push(scoped);
             }
         }
-        Ok(Some(ValidityRules {
+        Ok(ValidityRules {
             gates,
-            legacy_waves: self.db.legacy_wave_runs()?.into_iter().filter(|r| excluded_stage(r, smoke_counts).is_none()).map(|r| {
+            legacy_waves: db.legacy_wave_runs()?.into_iter().filter(|r| excluded_stage(r, smoke_counts).is_none()).map(|r| {
                 let group = CellGroup::for_run(&r, true);
                 (r.benchmark_id, r.benchmark_rev, r.wave.expect("query selects waves"), group)
             }).collect(),
-            mechanism_runs: self.db.list_theory_logs(&theory.theory_id)?.into_iter()
+            mechanism_runs: db.list_theory_logs(&theory.theory_id)?.into_iter()
                 .filter(|log| log.kind == "mechanism").flat_map(|log| log.run_ids).collect(),
             theory_id: theory.theory_id.clone(),
             tool_mediated: tool_mediated.unwrap_or(theory.tool_mediated),
-        }))
+        })
     }
+}
+
+impl LedgerService {
 
     /// A theory's relevance: each of its questions on record with that question's current benchmark_ids.
     pub fn relevance(&self, theory: &TheoryRecord) -> LedgerResult<Relevance> {
@@ -4815,7 +4825,7 @@ impl LedgerService {
                 return Ok(refusal);
             }
         }
-        let res = crate::planner::complete_step_with_auth(&self.db, &qid, node_id.trim(), &req, caller, via_runner)?;
+        let res = crate::planner::complete_step_with_auth(&self.db, &qid, node_id.trim(), &req, caller, via_runner, self.enforce_validity)?;
         if res.get("ok") == Some(&Value::Bool(true)) {
             self.emit(
                 "plan.updated",

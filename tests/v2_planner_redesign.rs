@@ -1610,7 +1610,7 @@ async fn verdict_delivery_check_a_healthy_attributed_and_gated_wave_passes() {
     create_theory(&http, base, "TH-11501-A", "Q11501A", "Healthy theory").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501A/links"))
-        .json(&json!({"benchmarks": ["bm-11501-a"], "theories": ["TH-11501-A"]}))
+        .json(&json!({"benchmark_ids": ["bm-11501-a"], "theory_ids": ["TH-11501-A"]}))
         .send()
         .await
         .unwrap();
@@ -1688,7 +1688,7 @@ async fn verdict_delivery_check_b_unattributed_w2_refused_despite_healthy_w1() {
     create_theory(&http, base, "TH-11501-B", "Q11501B", "Wave 1 theory").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501B/links"))
-        .json(&json!({"benchmarks": ["bm-11501-b"], "theories": ["TH-11501-B"]}))
+        .json(&json!({"benchmark_ids": ["bm-11501-b"], "theory_ids": ["TH-11501-B"]}))
         .send()
         .await
         .unwrap();
@@ -1796,7 +1796,7 @@ async fn verdict_delivery_check_c_ungated_w2_refused_despite_gated_w1() {
     create_theory(&http, base, "TH-11501-C", "Q11501C", "Theory C").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501C/links"))
-        .json(&json!({"benchmarks": ["bm-11501-c"], "theories": ["TH-11501-C"]}))
+        .json(&json!({"benchmark_ids": ["bm-11501-c"], "theory_ids": ["TH-11501-C"]}))
         .send()
         .await
         .unwrap();
@@ -1914,7 +1914,7 @@ async fn verdict_delivery_check_d_saturated_benchmark_passes_cleanly() {
     create_theory(&http, base, "TH-11501-D", "Q11501D", "Theory D").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501D/links"))
-        .json(&json!({"benchmarks": ["bm-11501-d"], "theories": ["TH-11501-D"]}))
+        .json(&json!({"benchmark_ids": ["bm-11501-d"], "theory_ids": ["TH-11501-D"]}))
         .send()
         .await
         .unwrap();
@@ -1990,7 +1990,7 @@ async fn verdict_delivery_check_e_control_only_and_allow_unattributed_ablations_
     create_question(&http, base, "Q11501E1", "Q11501E1 control-only").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501E1/links"))
-        .json(&json!({"benchmarks": ["bm-11501-e"], "theories": []}))
+        .json(&json!({"benchmark_ids": ["bm-11501-e"], "theory_ids": []}))
         .send()
         .await
         .unwrap();
@@ -2030,7 +2030,7 @@ async fn verdict_delivery_check_e_control_only_and_allow_unattributed_ablations_
     create_question(&http, base, "Q11501E2", "Q11501E2 intentional ablation").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501E2/links"))
-        .json(&json!({"benchmarks": ["bm-11501-e"], "theories": []}))
+        .json(&json!({"benchmark_ids": ["bm-11501-e"], "theory_ids": []}))
         .send()
         .await
         .unwrap();
@@ -2094,7 +2094,7 @@ async fn verdict_delivery_check_f_inconclusive_outcome_passes_without_attributab
     create_theory(&http, base, "TH-11501-F", "Q11501F", "Theory F").await;
     let r = http
         .put(format!("{base}/api/v1/questions/Q11501F/links"))
-        .json(&json!({"benchmarks": ["bm-11501-f"], "theories": ["TH-11501-F"]}))
+        .json(&json!({"benchmark_ids": ["bm-11501-f"], "theory_ids": ["TH-11501-F"]}))
         .send()
         .await
         .unwrap();
@@ -2142,4 +2142,195 @@ async fn verdict_delivery_check_f_inconclusive_outcome_passes_without_attributab
     assert_eq!(inconclusive["applied"], true, "{inconclusive}");
     assert_eq!(inconclusive["status"], "done", "{inconclusive}");
     assert_eq!(inconclusive["outcome"], "inconclusive", "{inconclusive}");
+}
+
+
+async fn vd_setup(http: &reqwest::Client, base: &str, q: &str, bench: &str, th: &str, link_bench: bool, plan: Value) {
+    create_bench(http, base, bench).await;
+    create_question(http, base, q, &format!("{q} verdict delivery")).await;
+    create_theory(http, base, th, q, "Theory").await;
+    let benches: Vec<&str> = if link_bench { vec![bench] } else { vec![] };
+    let r = http
+        .put(format!("{base}/api/v1/questions/{q}/links"))
+        .json(&json!({"benchmark_ids": benches, "theory_ids": [th]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let r = http.post(format!("{base}/api/v1/questions/{q}/plan")).json(&plan).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+}
+
+async fn vd_complete(http: &reqwest::Client, base: &str, q: &str, nid: &str) -> Value {
+    http.post(format!("{base}/api/v1/questions/{q}/plan/nodes/{nid}/complete"))
+        .json(&json!({"outcome_note": "closing", "outcome": "passed"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// TC-M-11501 (g): an UNLABELLED WRITEUP over W1 (healthy, gated) and W2 (attributed but ungated) must not pool
+/// the two waves by benchmark: W2's gap is refused and names w2, then passing once W2 is gated.
+#[tokio::test]
+async fn verdict_delivery_check_g_unlabelled_writeup_does_not_pool_waves() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    let target = |node: &str| json!({"node_id": node, "benchmark_id": "bm-11501-g", "model": "claude-sonnet-5", "arm": "TH-11501-G", "theory_id": "TH-11501-G", "stage": "scored", "target_n": 1, "requires_smoke_gate": false});
+    vd_setup(&http, base, "Q11501G", "bm-11501-g", "TH-11501-G", true, json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": "Q11501G-W1-BATCH", "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": "Q11501G-W2-BATCH", "wave": "w2", "kind": "scored_wave", "title": "w2"},
+            {"node_id": "Q11501G-WRITEUP", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [
+            {"from_node_id": "Q11501G-W1-BATCH", "to_node_id": "Q11501G-WRITEUP", "edge_kind": "blocks"},
+            {"from_node_id": "Q11501G-W2-BATCH", "to_node_id": "Q11501G-WRITEUP", "edge_kind": "blocks"}
+        ],
+        "run_targets": [target("Q11501G-W1-BATCH"), target("Q11501G-W2-BATCH")]
+    })).await;
+    let tags = json!({"question": "Q11501G", "stage": "scored"});
+    record_run(&http, base, "r-g-w1", "bm-11501-g", "TH-11501-G", Some("TH-11501-G"), "claude-sonnet-5", Some("w1"), "ok", tags.clone()).await;
+    record_run(&http, base, "r-g-w2", "bm-11501-g", "TH-11501-G", Some("TH-11501-G"), "claude-sonnet-5", Some("w2"), "ok", tags.clone()).await;
+    record_smoke_gate(&http, base, "g-g-w1", "bm-11501-g", "w1", &["r-g-w1"]).await;
+    for nid in ["Q11501G-W1-BATCH", "Q11501G-W2-BATCH"] {
+        assert_eq!(vd_complete(&http, base, "Q11501G", nid).await["applied"], true);
+    }
+    let refused = vd_complete(&http, base, "Q11501G", "Q11501G-WRITEUP").await;
+    assert_eq!(refused["applied"], false, "{refused}");
+    let unmet = refused["unmet"].to_string();
+    assert!(unmet.contains("wave w2") && unmet.contains("no passing smoke gate") && unmet.contains("r-g-w2"), "{refused}");
+    assert!(!unmet.contains("wave w1"), "w1 is healthy and must not be reported: {refused}");
+    record_smoke_gate(&http, base, "g-g-w2", "bm-11501-g", "w2", &["r-g-w2"]).await;
+    let ok = vd_complete(&http, base, "Q11501G", "Q11501G-WRITEUP").await;
+    assert_eq!(ok["applied"], true, "{ok}");
+}
+
+/// TC-M-11501 (h): runs of another model, or another instrument, on the same benchmark and wave are not the
+/// target's matched runs: the wave delivered nothing the target named, so the closing is refused.
+#[tokio::test]
+async fn verdict_delivery_check_h_other_model_or_instrument_is_not_delivery() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501H", "bm-11501-h", "TH-11501-H", true, json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": "Q11501H-W1-BATCH", "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": "Q11501H-W1-WRITEUP", "wave": "w1", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [{"from_node_id": "Q11501H-W1-BATCH", "to_node_id": "Q11501H-W1-WRITEUP", "edge_kind": "blocks"}],
+        "run_targets": [
+            {"node_id": "Q11501H-W1-BATCH", "benchmark_id": "bm-11501-h", "model": "claude-sonnet-5", "arm": "TH-11501-H", "theory_id": "TH-11501-H", "stage": "scored", "target_n": 1, "requires_smoke_gate": false, "instrument": "inst-a"}
+        ]
+    })).await;
+    // Healthy-looking runs, but on another model and on another instrument than the target names.
+    record_run(&http, base, "r-h-opus", "bm-11501-h", "TH-11501-H", Some("TH-11501-H"), "claude-opus-5", Some("w1"), "ok", json!({"question": "Q11501H", "stage": "scored", "instrument": "inst-a"})).await;
+    record_run(&http, base, "r-h-instb", "bm-11501-h", "TH-11501-H", Some("TH-11501-H"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501H", "stage": "scored", "instrument": "inst-b"})).await;
+    let _ = http.post(format!("{base}/api/v1/questions/Q11501H/plan/nodes/Q11501H-W1-BATCH/complete")).json(&json!({"outcome_note": "x", "outcome": "inconclusive"})).send().await.unwrap();
+    let refused = vd_complete(&http, base, "Q11501H", "Q11501H-W1-WRITEUP").await;
+    assert_eq!(refused["applied"], false, "{refused}");
+    assert!(refused["unmet"].to_string().contains("0 attributed scored treatment runs"), "{refused}");
+}
+
+/// TC-M-11501 (i): a benchmark the question does not link never reaches its page, so its delivery is refused.
+#[tokio::test]
+async fn verdict_delivery_check_i_unlinked_benchmark_is_refused() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501I", "bm-11501-i", "TH-11501-I", false, json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": "Q11501I-W1-BATCH", "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": "Q11501I-W1-WRITEUP", "wave": "w1", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [{"from_node_id": "Q11501I-W1-BATCH", "to_node_id": "Q11501I-W1-WRITEUP", "edge_kind": "blocks"}],
+        "run_targets": [
+            {"node_id": "Q11501I-W1-BATCH", "benchmark_id": "bm-11501-i", "model": "claude-sonnet-5", "arm": "TH-11501-I", "theory_id": "TH-11501-I", "stage": "scored", "target_n": 1, "requires_smoke_gate": false}
+        ]
+    })).await;
+    record_run(&http, base, "r-i", "bm-11501-i", "TH-11501-I", Some("TH-11501-I"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501I", "stage": "scored"})).await;
+    record_smoke_gate(&http, base, "g-i", "bm-11501-i", "w1", &["r-i"]).await;
+    let refused = vd_complete(&http, base, "Q11501I", "Q11501I-W1-WRITEUP").await;
+    assert_eq!(refused["applied"], false, "{refused}");
+    assert!(refused["unmet"].to_string().contains("is not linked to Q11501I"), "{refused}");
+}
+
+/// TC-M-11501 (k): a smoke gate for another instrument does not cover the run's cell (the ledger's own
+/// ValidityRules scope), so the page would drop it and the closing is refused.
+#[tokio::test]
+async fn verdict_delivery_check_k_gate_for_another_instrument_does_not_cover() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501K", "bm-11501-k", "TH-11501-K", true, json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": "Q11501K-W1-BATCH", "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": "Q11501K-W1-WRITEUP", "wave": "w1", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [{"from_node_id": "Q11501K-W1-BATCH", "to_node_id": "Q11501K-W1-WRITEUP", "edge_kind": "blocks"}],
+        "run_targets": [
+            {"node_id": "Q11501K-W1-BATCH", "benchmark_id": "bm-11501-k", "model": "claude-sonnet-5", "arm": "TH-11501-K", "theory_id": "TH-11501-K", "stage": "scored", "target_n": 1, "requires_smoke_gate": false}
+        ]
+    })).await;
+    record_run(&http, base, "r-k", "bm-11501-k", "TH-11501-K", Some("TH-11501-K"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501K", "stage": "scored", "instrument": "inst-a"})).await;
+    // A second, untagged run lets a smoke gate exist in wave w1, but only for instrument "unversioned".
+    record_run(&http, base, "r-k-plain", "bm-11501-k", "TH-11501-K", Some("TH-11501-K"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501K", "stage": "scored"})).await;
+    record_smoke_gate(&http, base, "g-k", "bm-11501-k", "w1", &["r-k-plain"]).await;
+    let refused = vd_complete(&http, base, "Q11501K", "Q11501K-W1-WRITEUP").await;
+    assert_eq!(refused["applied"], false, "{refused}");
+    assert!(refused["unmet"].to_string().contains("no passing smoke gate"), "{refused}");
+}
+
+/// TC-M-11501 (l): a saturated benchmark is judged before attribution, so unattributed treatment runs on it
+/// do not block the closing.
+#[tokio::test]
+async fn verdict_delivery_check_l_saturation_precedes_missing_attribution() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("ledger.sqlite");
+    let yaml = format!(
+        "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\", db_file: \"{}\"}}\n",
+        root().join("scorers").display(),
+        root().join("ui").display(),
+        db_path.display(),
+    );
+    let s = TestServer::start(emcp_ledger::v2::build_app(), TestConfig::default().yaml(&yaml)).await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501L", "bm-11501-l", "TH-11501-L", true, json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": "Q11501L-W1-BATCH", "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": "Q11501L-W1-WRITEUP", "wave": "w1", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [{"from_node_id": "Q11501L-W1-BATCH", "to_node_id": "Q11501L-W1-WRITEUP", "edge_kind": "blocks"}],
+        "run_targets": [
+            {"node_id": "Q11501L-W1-BATCH", "benchmark_id": "bm-11501-l", "model": "claude-sonnet-5", "arm": "H1", "stage": "scored", "target_n": 1, "requires_smoke_gate": false}
+        ]
+    })).await;
+    let r = http
+        .patch(format!("{base}/api/v1/benchmarks/bm-11501-l/status"))
+        .json(&json!({"status": "saturated", "reason": "ceiling"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            r#"INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, wave, status, tokens, agent_time_s, tags_json, created_at, completed_at, timed_out)
+             VALUES ('r-l', 'bm-11501-l', 'v1', 'H1', NULL, 'claude-sonnet-5', 'w1', 'ok', 100, 1.0, '{"question":"Q11501L","stage":"scored"}', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', 0)"#,
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(vd_complete(&http, base, "Q11501L", "Q11501L-W1-BATCH").await["applied"], true);
+    let ok = vd_complete(&http, base, "Q11501L", "Q11501L-W1-WRITEUP").await;
+    assert_eq!(ok["applied"], true, "{ok}");
 }

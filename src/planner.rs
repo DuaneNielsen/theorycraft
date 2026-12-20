@@ -2819,72 +2819,44 @@ fn is_non_scored_stage(stage: &str) -> bool {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn smoke_gate_covers(
-    g: &GateRecord,
-    benchmark_id: &str,
-    benchmark_rev: &str,
-    model: &str,
-    run_wave: Option<&str>,
-    run_id: &str,
-    tags: &Value,
-    theory_id: &str,
-) -> bool {
-    if !g.passed || !g.kind.eq_ignore_ascii_case("smoke") || g.benchmark_id != benchmark_id {
-        return false;
-    }
-    if g.theory_id.as_deref().is_some_and(|gt| gt != theory_id) {
-        return false;
-    }
-    let r_instrument = tags
-        .get("instrument")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("unversioned");
-    if g.instrument.as_deref().unwrap_or("unversioned") != r_instrument {
-        return false;
-    }
-    let r_task_subset = tags
-        .get("task_subset")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("all");
-    if g.task_subset.as_deref().unwrap_or("all") != r_task_subset {
-        return false;
-    }
-    if g.benchmark_rev.as_deref().is_some_and(|v| v != benchmark_rev) {
-        return false;
-    }
-    let r_family = crate::advice::model_family(model);
-    if g.model_family.as_deref().is_some_and(|f| f != r_family) {
-        return false;
-    }
-    match g.wave.as_deref() {
-        Some(gw) => run_wave == Some(gw),
-        None => g.run_ids.iter().any(|id| id == run_id),
-    }
+/// What one (wave, benchmark) of a closing wave delivered to the question page, from the runs its scored targets
+/// matched. Keyed per wave so that one wave's healthy runs never cover another wave's gaps.
+#[derive(Default)]
+struct BenchWaveDelivery {
+    wave_label: Option<String>,
+    matched: usize,
+    unattributed: BTreeSet<String>,
+    unattributed_arms: BTreeSet<String>,
+    unlinked_theories: BTreeSet<String>,
+    off_revision: BTreeSet<String>,
+    /// (theory, model family, instrument, task subset) -> (matched run ids, how many the ledger's validity rules cover).
+    cells: BTreeMap<(String, String, String, String), (Vec<String>, usize)>,
 }
 
-#[derive(Default)]
-struct BenchWaveDeliveryStats {
-    total_matched: usize,
-    attributed_count: usize,
-    linked_count: usize,
-    gated_count: usize,
-    unlinked_theories: BTreeSet<String>,
-    wave_label: Option<String>,
-    seen_run_ids: HashSet<String>,
+fn run_id_list(ids: impl IntoIterator<Item = String>) -> String {
+    let all: Vec<String> = ids.into_iter().collect();
+    let shown: Vec<&str> = all.iter().take(5).map(String::as_str).collect();
+    if all.len() > shown.len() {
+        format!("{} (+{} more)", shown.join(", "), all.len() - shown.len())
+    } else {
+        shown.join(", ")
+    }
 }
 
 /// Bounded, read-only, wave-scoped delivery verification for `verdict` (`WRITEUP`) steps closing
 /// with `outcome == "passed"`. Verifies that this wave's scored treatment runs actually reach the
-/// Theorycraft question page (`pooled-lift` / `answer`) rather than silently dropping out due to
-/// missing `theory_id`, unlinked `question_theories`, or missing smoke gates.
+/// Theorycraft question page, using the page's own rules: the run must be one the target names (benchmark,
+/// model, arm, wave, instrument, task subset, the benchmark's current revision, this question), carry a
+/// theory the question links, sit on a benchmark the question links, and, when the ledger enforces
+/// validity, be covered by a valid passing gate or the legacy exemption (`ValidityRules::covers`).
+/// Each (wave, benchmark) is judged on its own, so an unlabelled WRITEUP over several waves never lets
+/// one wave's healthy runs cover another's. A saturated benchmark is skipped before anything else.
 fn verify_verdict_wave_delivery(
     ledger_db: &LedgerDb,
     qid: &str,
     plan: &PlanView,
     node: &PlanNodeView,
+    enforce_validity: bool,
     unmet: &mut Vec<String>,
 ) -> LedgerResult<()> {
     let verdict_wave = node.wave.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -2946,37 +2918,40 @@ fn verify_verdict_wave_delivery(
     }
 
     let db = ledger_db.raw_db();
-    let all_gates = ledger_db.list_gates()?;
     let linked_theories: HashSet<String> = ledger_db.theories_of_question(qid)?.into_iter().collect();
+    let linked_benchmarks: HashSet<String> = ledger_db.list_question_benchmarks(qid)?.into_iter().collect();
 
-    let wave_label = verdict_wave
-        .map(String::from)
-        .or_else(|| {
-            let ws: BTreeSet<&str> = active_targets.iter().filter_map(|(w, _)| *w).collect();
-            if ws.len() == 1 {
-                ws.into_iter().next().map(String::from)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "<unscoped>".to_string());
+    let wave_label_of = |w: Option<&str>| -> String {
+        w.map(String::from)
+            .or_else(|| verdict_wave.map(String::from))
+            .unwrap_or_else(|| "<unscoped>".to_string())
+    };
 
-    let mut unattributed_run_ids: BTreeSet<String> = BTreeSet::new();
-    let mut unattributed_arms: BTreeSet<String> = BTreeSet::new();
-    let mut stats_by_bench: BTreeMap<String, BenchWaveDeliveryStats> = BTreeMap::new();
+    let mut saturated: HashMap<String, Option<crate::models::BenchmarkRecord>> = HashMap::new();
+    let mut rules_by_theory: HashMap<String, Option<crate::service::ValidityRules>> = HashMap::new();
+    let mut by_cell: BTreeMap<(String, String), BenchWaveDelivery> = BTreeMap::new();
 
     for (sw_wave, t) in &active_targets {
-        let entry = stats_by_bench.entry(t.benchmark_id.clone()).or_default();
-        if entry.wave_label.is_none() {
-            entry.wave_label = sw_wave.map(String::from);
+        let bench = match saturated.entry(t.benchmark_id.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(ledger_db.get_benchmark(&t.benchmark_id)?).clone(),
+        };
+        // A saturated benchmark never reaches the page by design: no delivery is expected of it.
+        if bench.as_ref().is_some_and(|b| b.status.eq_ignore_ascii_case("saturated")) {
+            continue;
         }
+        let current_rev = bench.as_ref().map(|b| b.current_version.clone());
+        let want_rev = t.benchmark_rev.clone().or_else(|| current_rev.clone());
+        let label = wave_label_of(*sw_wave);
+        let entry = by_cell.entry((label.clone(), t.benchmark_id.clone())).or_default();
+        entry.wave_label = Some(label);
 
         let rows = db.query(
-            "SELECT run_id, wave, benchmark_rev, model, theory_id, tags_json, created_at
+            "SELECT run_id, wave, benchmark_rev, tags_json
              FROM runs
-             WHERE benchmark_id = ? AND arm = ? AND status = 'ok' AND timed_out = 0
+             WHERE benchmark_id = ? AND arm = ? AND model = ? AND status = 'ok' AND timed_out = 0
              ORDER BY created_at ASC, run_id ASC",
-            args![t.benchmark_id.clone(), t.arm.clone()],
+            args![t.benchmark_id.clone(), t.arm.clone(), t.model.clone()],
         )?;
 
         for r in rows {
@@ -2989,8 +2964,8 @@ fn verify_verdict_wave_delivery(
                 continue;
             }
             let r_rev: String = r.get("benchmark_rev")?;
-            if let Some(ref want_rev) = t.benchmark_rev
-                && &r_rev != want_rev
+            if let Some(ref want) = want_rev
+                && &r_rev != want
             {
                 continue;
             }
@@ -3013,92 +2988,114 @@ fn verify_verdict_wave_delivery(
             {
                 continue;
             }
-            if !entry.seen_run_ids.insert(run_id.clone()) {
+            if let Some(ref want) = t.instrument
+                && tags.get("instrument").and_then(Value::as_str) != Some(want.as_str())
+            {
                 continue;
             }
+            if let Some(ref want) = t.task_subset
+                && tags.get("task_subset").and_then(Value::as_str).unwrap_or("all") != want.as_str()
+            {
+                continue;
+            }
+            let Some(run) = ledger_db.get_run(&run_id)? else { continue };
+            if entry.cells.values().any(|(ids, _)| ids.contains(&run_id))
+                || entry.unattributed.contains(&run_id)
+                || entry.off_revision.contains(&run_id)
+            {
+                continue;
+            }
+            entry.matched += 1;
 
-            entry.total_matched += 1;
-            let theory_id: Option<String> = r
-                .get::<Option<String>>("theory_id")?
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            match theory_id {
-                None => {
-                    unattributed_run_ids.insert(run_id);
-                    unattributed_arms.insert(t.arm.trim().to_string());
-                }
-                Some(tid) => {
-                    entry.attributed_count += 1;
-                    if !linked_theories.contains(&tid) {
-                        entry.unlinked_theories.insert(tid);
-                    } else {
-                        entry.linked_count += 1;
-                        let r_model: String = r.get("model")?;
-                        let created_at: String = r.get("created_at")?;
-                        let is_legacy = crate::db::before_validity_cutoff(&created_at);
-                        let has_smoke = is_legacy
-                            || all_gates.iter().any(|g| {
-                                smoke_gate_covers(
-                                    g,
-                                    &t.benchmark_id,
-                                    &r_rev,
-                                    &r_model,
-                                    r_wave.as_deref(),
-                                    &run_id,
-                                    &tags,
-                                    &tid,
-                                )
-                            });
-                        if has_smoke {
-                            entry.gated_count += 1;
+            // The page reads each benchmark at its current revision only.
+            if current_rev.as_deref().is_some_and(|c| c != r_rev) {
+                entry.off_revision.insert(run_id);
+                continue;
+            }
+            let Some(tid) = run.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from) else {
+                entry.unattributed.insert(run_id);
+                entry.unattributed_arms.insert(t.arm.trim().to_string());
+                continue;
+            };
+            if !linked_theories.contains(&tid) {
+                entry.unlinked_theories.insert(tid);
+                continue;
+            }
+            let covered = if enforce_validity {
+                if !rules_by_theory.contains_key(&tid) {
+                    let rules = match ledger_db.get_theory(&tid)? {
+                        Some(th) => {
+                            let smoke_counts = ledger_db.get_theory_scope(&tid)?.and_then(|s| s.smoke_counts).unwrap_or(true);
+                            Some(crate::service::ValidityRules::load(ledger_db, &th, None, smoke_counts)?)
                         }
-                    }
+                        None => None,
+                    };
+                    rules_by_theory.insert(tid.clone(), rules);
                 }
+                rules_by_theory.get(&tid).and_then(Option::as_ref).is_none_or(|rules| rules.covers(&run))
+            } else {
+                true
+            };
+            let group = crate::service::CellGroup::for_run(&run, true);
+            let cell = entry
+                .cells
+                .entry((tid, group.family, group.instrument, group.task_subset))
+                .or_default();
+            cell.0.push(run_id);
+            if covered {
+                cell.1 += 1;
             }
         }
     }
 
-    // 1. Report any unattributed scored treatment runs in this wave.
-    if !unattributed_run_ids.is_empty() {
-        let arms_list: Vec<String> = unattributed_arms.into_iter().collect();
-        unmet.push(format!(
-            "verdict step {} (wave {wave_label}) cannot pass: {} scored treatment run(s) have no theory_id (arms: {}) and will not reach the {qid} question page; attribute them with set_run_theory or PATCH /api/v1/runs/{{run_id}}",
-            node.node_id,
-            unattributed_run_ids.len(),
-            arms_list.join(", "),
-        ));
-    }
-
-    // 2. Check benchmark saturation and question-page delivery for each non-saturated benchmark.
-    for (bm, stats) in &stats_by_bench {
-        let is_saturated = ledger_db
-            .get_benchmark(bm)?
-            .is_some_and(|b| b.status.eq_ignore_ascii_case("saturated"));
-        if is_saturated {
-            continue;
-        }
-        if stats.gated_count > 0 {
-            continue;
-        }
-        let bm_wave = stats.wave_label.as_deref().unwrap_or(&wave_label);
-        if stats.linked_count > 0 {
+    for ((_, bm), d) in &by_cell {
+        let w = d.wave_label.as_deref().unwrap_or("<unscoped>");
+        let nid = &node.node_id;
+        let mut reported = false;
+        if !linked_benchmarks.contains(bm) && d.matched > 0 {
             unmet.push(format!(
-                "verdict step {} (wave {bm_wave}) cannot pass: benchmark {bm} has {} attributed treatment run(s) in wave {bm_wave} but no passing smoke gate covering ({bm}, wave={bm_wave}) — cells will silently drop out of leaderboards/pooled lift; run record_gate (kind=\"smoke\", passed=true)",
-                node.node_id,
-                stats.linked_count,
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} is not linked to {qid}, so its {} scored treatment run(s) in wave {w} never reach the {qid} question page; link it via set_question_links before closing",
+                d.matched,
             ));
-        } else if stats.attributed_count > 0 {
-            let tids: Vec<String> = stats.unlinked_theories.iter().cloned().collect();
+            reported = true;
+        }
+        if !d.unattributed.is_empty() {
             unmet.push(format!(
-                "verdict step {} (wave {bm_wave}) cannot pass: benchmark {bm} has {} attributed treatment run(s) in wave {bm_wave}, but theory_id(s) ({}) are not linked to {qid} in question_theories; link them via set_question_links before closing",
-                node.node_id,
-                stats.attributed_count,
-                tids.join(", "),
+                "verdict step {nid} (wave {w}) cannot pass: {} scored treatment run(s) on {bm} have no theory_id (arms: {}; runs: {}) and will not reach the {qid} question page; attribute them with set_run_theory or PATCH /api/v1/runs/{{run_id}}",
+                d.unattributed.len(),
+                d.unattributed_arms.iter().cloned().collect::<Vec<_>>().join(", "),
+                run_id_list(d.unattributed.iter().cloned()),
             ));
-        } else if stats.total_matched == 0 {
+            reported = true;
+        }
+        if !d.unlinked_theories.is_empty() {
             unmet.push(format!(
-                "verdict step {} (wave {bm_wave}) cannot pass: benchmark {bm} has 0 attributed scored treatment runs in wave {bm_wave} reaching the {qid} question page",
-                node.node_id,
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has attributed treatment run(s) in wave {w} whose theory_id(s) ({}) are not linked to {qid} in question_theories; link them via set_question_links before closing",
+                d.unlinked_theories.iter().cloned().collect::<Vec<_>>().join(", "),
+            ));
+            reported = true;
+        }
+        if !d.off_revision.is_empty() {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: {} scored treatment run(s) on {bm} (runs: {}) are not on the benchmark's current revision, which is the only one the {qid} question page reads",
+                d.off_revision.len(),
+                run_id_list(d.off_revision.iter().cloned()),
+            ));
+            reported = true;
+        }
+        for ((tid, family, instrument, subset), (ids, covered)) in &d.cells {
+            if *covered == 0 {
+                unmet.push(format!(
+                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {w} (cell {family}/{instrument}/{subset}; runs: {}) but no passing smoke gate covering them ({bm}, wave={w}) — the cell will silently drop out of leaderboards/pooled lift; run record_gate (kind=\"smoke\", passed=true)",
+                    ids.len(),
+                    run_id_list(ids.iter().cloned()),
+                ));
+                reported = true;
+            }
+        }
+        if !reported && d.matched == 0 {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has 0 attributed scored treatment runs in wave {w} reaching the {qid} question page",
             ));
         }
     }
@@ -3113,7 +3110,7 @@ pub fn complete_step(
     req: &CompleteStepReq,
     actor: Option<&str>,
 ) -> LedgerResult<Value> {
-    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false)
+    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false, true)
 }
 
 pub fn complete_step_with_auth(
@@ -3123,6 +3120,7 @@ pub fn complete_step_with_auth(
     req: &CompleteStepReq,
     actor: Option<&str>,
     via_runner: bool,
+    enforce_validity: bool,
 ) -> LedgerResult<Value> {
     if req.outcome_note.trim().is_empty() {
         return Err(LedgerError::BadRequest("outcome_note must be non-empty".into()));
@@ -3436,7 +3434,7 @@ pub fn complete_step_with_auth(
         // VERDICT (WRITEUP) wave-scoped delivery check: refuse outcome="passed" when this wave's
         // scored treatment runs do not reach the question page (unattributed, unlinked, or ungated).
         if outcome == "passed" && node.kind == "verdict" {
-            verify_verdict_wave_delivery(ledger_db, qid, &plan, node, &mut unmet)?;
+            verify_verdict_wave_delivery(ledger_db, qid, &plan, node, enforce_validity, &mut unmet)?;
         }
     }
 
