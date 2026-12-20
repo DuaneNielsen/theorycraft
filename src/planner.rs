@@ -2812,12 +2812,22 @@ fn spec_unattributed_arms(spec: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A run stage the question page never scores. Smoke is not one of them: a clean smoke run is scored evidence
+/// unless the step opts out (credit_smoke_to_scored=false, already applied to the target's matched runs) or the
+/// theory's scope sets smoke_counts=false (applied below).
+fn is_non_scored_run_stage(stage: &str) -> bool {
+    matches!(stage.trim().to_ascii_lowercase().as_str(), "pilot" | "screener" | "calibration")
+}
+
 fn is_non_scored_stage(stage: &str) -> bool {
     matches!(
         stage.trim().to_ascii_lowercase().as_str(),
         "smoke" | "pilot" | "screener" | "calibration"
     )
 }
+
+/// (matched run ids, how many the validity rules cover, the gate kinds the uncovered ones lack).
+type DeliveryCell = (Vec<String>, usize, BTreeSet<&'static str>);
 
 /// What one (wave, benchmark) of a closing wave delivered to the question page, from the runs its scored targets
 /// matched. Keyed per wave so that one wave's healthy runs never cover another wave's gaps.
@@ -2830,7 +2840,7 @@ struct BenchWaveDelivery {
     unlinked_theories: BTreeSet<String>,
     off_revision: BTreeSet<String>,
     /// (theory, model family, instrument, task subset) -> (matched run ids, how many the ledger's validity rules cover).
-    cells: BTreeMap<(String, String, String, String), (Vec<String>, usize)>,
+    cells: BTreeMap<(String, String, String, String), DeliveryCell>,
 }
 
 fn run_id_list(ids: impl IntoIterator<Item = String>) -> String {
@@ -2917,7 +2927,6 @@ fn verify_verdict_wave_delivery(
         return Ok(());
     }
 
-    let db = ledger_db.raw_db();
     let linked_theories: HashSet<String> = ledger_db.theories_of_question(qid)?.into_iter().collect();
     let linked_benchmarks: HashSet<String> = ledger_db.list_question_benchmarks(qid)?.into_iter().collect();
 
@@ -2941,65 +2950,20 @@ fn verify_verdict_wave_delivery(
             continue;
         }
         let current_rev = bench.as_ref().map(|b| b.current_version.clone());
-        let want_rev = t.benchmark_rev.clone().or_else(|| current_rev.clone());
         let label = wave_label_of(*sw_wave);
         let entry = by_cell.entry((label.clone(), t.benchmark_id.clone())).or_default();
         entry.wave_label = Some(label);
 
-        let rows = db.query(
-            "SELECT run_id, wave, benchmark_rev, tags_json
-             FROM runs
-             WHERE benchmark_id = ? AND arm = ? AND model = ? AND status = 'ok' AND timed_out = 0
-             ORDER BY created_at ASC, run_id ASC",
-            args![t.benchmark_id.clone(), t.arm.clone(), t.model.clone()],
-        )?;
-
-        for r in rows {
-            let run_id: String = r.get("run_id")?;
-            let r_wave: Option<String> = r
-                .get::<Option<String>>("wave")?
-                .map(|w| w.trim().to_string())
-                .filter(|w| !w.is_empty());
-            if r_wave.as_deref() != *sw_wave {
-                continue;
-            }
-            let r_rev: String = r.get("benchmark_rev")?;
-            if let Some(ref want) = want_rev
-                && &r_rev != want
-            {
-                continue;
-            }
-            let tags_raw: Option<String> = r.get("tags_json")?;
-            let tags: Value = tags_raw
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_else(|| json!({}));
-            if let Some(rq) = tags
-                .get("question")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                && !rq.eq_ignore_ascii_case(qid)
-            {
-                continue;
-            }
-            if let Some(st) = tags.get("stage").and_then(Value::as_str)
-                && is_non_scored_stage(st)
-            {
-                continue;
-            }
-            if let Some(ref want) = t.instrument
-                && tags.get("instrument").and_then(Value::as_str) != Some(want.as_str())
-            {
-                continue;
-            }
-            if let Some(ref want) = t.task_subset
-                && tags.get("task_subset").and_then(Value::as_str).unwrap_or("all") != want.as_str()
-            {
-                continue;
-            }
+        // The target's own observations decide eligibility: compute_target_progress already applied the wave,
+        // model, arm, benchmark revision, instrument, task subset, question tag (an untagged run only when the step
+        // cites it as a source) and stage rules, including credit_smoke_to_scored. Reuse them, not a second copy.
+        for m in t.matched_runs.iter().filter(|m| m.status == "ok") {
+            let run_id = m.run_id.clone();
             let Some(run) = ledger_db.get_run(&run_id)? else { continue };
-            if entry.cells.values().any(|(ids, _)| ids.contains(&run_id))
+            if run.tags.get("stage").and_then(Value::as_str).is_some_and(is_non_scored_run_stage) {
+                continue;
+            }
+            if entry.cells.values().any(|(ids, _, _)| ids.contains(&run_id))
                 || entry.unattributed.contains(&run_id)
                 || entry.off_revision.contains(&run_id)
             {
@@ -3008,7 +2972,7 @@ fn verify_verdict_wave_delivery(
             entry.matched += 1;
 
             // The page reads each benchmark at its current revision only.
-            if current_rev.as_deref().is_some_and(|c| c != r_rev) {
+            if current_rev.as_deref().is_some_and(|c| c != run.benchmark_rev) {
                 entry.off_revision.insert(run_id);
                 continue;
             }
@@ -3021,6 +2985,13 @@ fn verify_verdict_wave_delivery(
                 entry.unlinked_theories.insert(tid);
                 continue;
             }
+            if run.tags.get("stage").and_then(Value::as_str) == Some("smoke")
+                && ledger_db.get_theory_scope(&tid)?.and_then(|s| s.smoke_counts) == Some(false)
+            {
+                entry.matched -= 1;
+                continue;
+            }
+            let mut missing_kinds: Vec<&'static str> = Vec::new();
             let covered = if enforce_validity {
                 if !rules_by_theory.contains_key(&tid) {
                     let rules = match ledger_db.get_theory(&tid)? {
@@ -3032,7 +3003,13 @@ fn verify_verdict_wave_delivery(
                     };
                     rules_by_theory.insert(tid.clone(), rules);
                 }
-                rules_by_theory.get(&tid).and_then(Option::as_ref).is_none_or(|rules| rules.covers(&run))
+                match rules_by_theory.get(&tid).and_then(Option::as_ref) {
+                    Some(rules) => {
+                        missing_kinds = rules.missing(&run).0;
+                        missing_kinds.is_empty()
+                    }
+                    None => true,
+                }
             } else {
                 true
             };
@@ -3044,6 +3021,8 @@ fn verify_verdict_wave_delivery(
             cell.0.push(run_id);
             if covered {
                 cell.1 += 1;
+            } else {
+                cell.2.extend(missing_kinds);
             }
         }
     }
@@ -3083,12 +3062,16 @@ fn verify_verdict_wave_delivery(
             ));
             reported = true;
         }
-        for ((tid, family, instrument, subset), (ids, covered)) in &d.cells {
+        for ((tid, family, instrument, subset), (ids, covered, missing)) in &d.cells {
             if *covered == 0 {
+                // Name what is actually missing (ValidityRules::missing): smoke, canary for a tool-mediated theory, or both.
+                let kinds: Vec<&str> = if missing.is_empty() { vec!["smoke"] } else { missing.iter().copied().collect() };
+                let advice = kinds.iter().map(|k| format!("record_gate (kind=\"{k}\", passed=true)")).collect::<Vec<_>>().join(" and ");
                 unmet.push(format!(
-                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {w} (cell {family}/{instrument}/{subset}; runs: {}) but no passing smoke gate covering them ({bm}, wave={w}) — the cell will silently drop out of leaderboards/pooled lift; run record_gate (kind=\"smoke\", passed=true)",
+                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {w} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={w}) — the cell will silently drop out of leaderboards/pooled lift; run {advice}",
                     ids.len(),
                     run_id_list(ids.iter().cloned()),
+                    kinds.join(" and "),
                 ));
                 reported = true;
             }

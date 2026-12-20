@@ -2334,3 +2334,98 @@ async fn verdict_delivery_check_l_saturation_precedes_missing_attribution() {
     let ok = vd_complete(&http, base, "Q11501L", "Q11501L-W1-WRITEUP").await;
     assert_eq!(ok["applied"], true, "{ok}");
 }
+
+fn vd_plan(q: &str, bench: &str, th: &str, extra_target: Value) -> Value {
+    let mut target = json!({"node_id": format!("{q}-W1-BATCH"), "benchmark_id": bench, "model": "claude-sonnet-5", "arm": th, "theory_id": th, "stage": "scored", "target_n": 1, "requires_smoke_gate": false});
+    for (k, v) in extra_target.as_object().cloned().unwrap_or_default() {
+        target[k] = v;
+    }
+    json!({
+        "playbook": "custom",
+        "nodes": [
+            {"node_id": format!("{q}-W1-BATCH"), "wave": "w1", "kind": "scored_wave", "title": "w1"},
+            {"node_id": format!("{q}-W1-WRITEUP"), "wave": "w1", "kind": "verdict", "title": "writeup"}
+        ],
+        "edges": [{"from_node_id": format!("{q}-W1-BATCH"), "to_node_id": format!("{q}-W1-WRITEUP"), "edge_kind": "blocks"}],
+        "run_targets": [target]
+    })
+}
+
+/// TC-M-11501 (m): a credited smoke run alone satisfies the batch (target_n 1) and so must satisfy the WRITEUP.
+#[tokio::test]
+async fn verdict_delivery_check_m_credited_smoke_run_is_delivery() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501M", "bm-11501-m", "TH-11501-M", true, vd_plan("Q11501M", "bm-11501-m", "TH-11501-M", json!({}))).await;
+    record_run(&http, base, "r-m", "bm-11501-m", "TH-11501-M", Some("TH-11501-M"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501M", "stage": "smoke"})).await;
+    record_smoke_gate(&http, base, "g-m", "bm-11501-m", "w1", &["r-m"]).await;
+    assert_eq!(vd_complete(&http, base, "Q11501M", "Q11501M-W1-BATCH").await["applied"], true);
+    let ok = vd_complete(&http, base, "Q11501M", "Q11501M-W1-WRITEUP").await;
+    assert_eq!(ok["applied"], true, "{ok}");
+}
+
+/// TC-M-11501 (n): an untagged run of an unrelated, unlinked theory on the same benchmark, model and wave is not
+/// one of the target's observations (the batch ignores it as a missing link), so it cannot block a healthy verdict.
+#[tokio::test]
+async fn verdict_delivery_check_n_untagged_unrelated_run_does_not_block() {
+    let s = open_ledger_allowing_legacy_runs().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501N", "bm-11501-n", "TH-11501-N", true, vd_plan("Q11501N", "bm-11501-n", "TH-11501-N", json!({}))).await;
+    create_question(&http, base, "Q11501N2", "other question").await;
+    create_theory(&http, base, "TH-11501-N-OTHER", "Q11501N2", "other").await;
+    record_run(&http, base, "r-n", "bm-11501-n", "TH-11501-N", Some("TH-11501-N"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501N", "stage": "scored"})).await;
+    // Same benchmark/arm/model/wave, no tags.question, a theory this question does not link.
+    record_run(&http, base, "r-n-stray", "bm-11501-n", "TH-11501-N", Some("TH-11501-N-OTHER"), "claude-sonnet-5", Some("w1"), "ok", json!({"stage": "scored"})).await;
+    record_smoke_gate(&http, base, "g-n", "bm-11501-n", "w1", &["r-n"]).await;
+    assert_eq!(vd_complete(&http, base, "Q11501N", "Q11501N-W1-BATCH").await["applied"], true);
+    let ok = vd_complete(&http, base, "Q11501N", "Q11501N-W1-WRITEUP").await;
+    assert_eq!(ok["applied"], true, "{ok}");
+}
+
+/// TC-M-11501 (o): outcome "imported" cannot close a verdict (existing guard), so it is no bypass of the delivery check.
+#[tokio::test]
+async fn verdict_delivery_check_o_imported_outcome_does_not_bypass() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501O", "bm-11501-o", "TH-11501-O", true, vd_plan("Q11501O", "bm-11501-o", "TH-11501-O", json!({}))).await;
+    record_run(&http, base, "r-o", "bm-11501-o", "TH-11501-O", Some("TH-11501-O"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501O", "stage": "scored"})).await;
+    assert_eq!(vd_complete(&http, base, "Q11501O", "Q11501O-W1-BATCH").await["applied"], true);
+    let res: Value = http
+        .post(format!("{base}/api/v1/questions/Q11501O/plan/nodes/Q11501O-W1-WRITEUP/complete"))
+        .json(&json!({"outcome_note": "claiming imported", "outcome": "imported"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // The ledger already refuses "imported" off the pre-batch gate steps, so it cannot close a verdict at all.
+    assert!(res["error"]["message"].to_string().contains("only allowed on pre-batch gate steps"), "{res}");
+    assert!(res["applied"] != true, "{res}");
+}
+
+/// TC-M-11501 (p): smoke exists but a tool-mediated theory lacks its canary: the refusal names canary.
+#[tokio::test]
+async fn verdict_delivery_check_p_missing_canary_is_named() {
+    let s = open_ledger().await;
+    let http = reqwest::Client::new();
+    let base = &s.base_url;
+    vd_setup(&http, base, "Q11501P", "bm-11501-p", "TH-11501-P", true, vd_plan("Q11501P", "bm-11501-p", "TH-11501-P", json!({}))).await;
+    let r = http
+        .post(format!("{base}/api/v1/theories"))
+        .json(&json!({"theory_id": "TH-11501-P", "name": "Theory", "hypothesis": "Hypothesis for TH-11501-P", "owner_question_id": "Q11501P", "tool_mediated": true}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    record_run(&http, base, "r-p", "bm-11501-p", "TH-11501-P", Some("TH-11501-P"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501P", "stage": "scored"})).await;
+    record_smoke_gate(&http, base, "g-p", "bm-11501-p", "w1", &["r-p"]).await;
+    assert_eq!(vd_complete(&http, base, "Q11501P", "Q11501P-W1-BATCH").await["applied"], true);
+    let refused = vd_complete(&http, base, "Q11501P", "Q11501P-W1-WRITEUP").await;
+    assert_eq!(refused["applied"], false, "{refused}");
+    let unmet = refused["unmet"].to_string();
+    assert!(unmet.contains("canary") && !unmet.contains("no passing smoke gate"), "{refused}");
+}

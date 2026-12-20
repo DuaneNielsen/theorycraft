@@ -82,7 +82,7 @@ impl ValidityRules {
 
     /// The gate kinds a run still needs (smoke, then canary for a tool_mediated theory), with the ids of gates in
     /// its scope that were recorded as not passed. Empty kinds: the run is covered.
-    fn missing(&self, r: &RunRecord) -> (Vec<&'static str>, Vec<String>) {
+    pub(crate) fn missing(&self, r: &RunRecord) -> (Vec<&'static str>, Vec<String>) {
         if self.legacy(r) { return (Vec::new(), Vec::new()); }
         let group = CellGroup::for_run(r, true);
         let (mut smoke, mut canary, mut failed) = (false, false, Vec::new());
