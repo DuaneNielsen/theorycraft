@@ -2619,7 +2619,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 .map(|(bm, w)| format!("({bm}, wave={w})"))
                 .collect();
             plan_warnings.push(format!(
-                "{} ungated scored cell(s) on {qid} have no passing smoke gate and will silently drop out of leaderboards/pooled lift: {}; run record_gate (kind='smoke', passed=true) for each affected (benchmark_id, wave).",
+                "{} ungated scored cell(s) on {qid} have no passing smoke gate and are reported ungated by question_answer/theory_rule_advice and left out of theory verdicts: {}; once a real smoke run has passed, record it with record_gate (kind='smoke', passed=true, citing those runs) for each affected (benchmark_id, wave).",
                 ungated_cells.len(),
                 cell_list.join(", ")
             ));
@@ -2794,6 +2794,301 @@ pub fn update_step(
     Ok(serde_json::to_value(node)?)
 }
 
+fn spec_allows_unattributed_ablations(spec: &Value) -> bool {
+    spec.get("allow_unattributed_ablations").and_then(Value::as_bool) == Some(true)
+}
+
+fn spec_unattributed_arms(spec: &Value) -> Vec<String> {
+    spec.get("unattributed_arms")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A run stage the question page never scores. Smoke is not one of them: a clean smoke run is scored evidence
+/// unless the step opts out (credit_smoke_to_scored=false, already applied to the target's matched runs) or the
+/// theory's scope sets smoke_counts=false (applied below).
+fn is_non_scored_run_stage(stage: &str) -> bool {
+    matches!(stage.trim().to_ascii_lowercase().as_str(), "pilot" | "screener" | "calibration")
+}
+
+fn is_non_scored_stage(stage: &str) -> bool {
+    matches!(
+        stage.trim().to_ascii_lowercase().as_str(),
+        "smoke" | "pilot" | "screener" | "calibration"
+    )
+}
+
+/// (matched run ids, how many the validity rules cover, the gate kinds the uncovered ones lack).
+type DeliveryCell = (Vec<String>, usize, BTreeSet<&'static str>);
+
+/// What one (wave, benchmark) of a closing wave delivered to the question page, from the runs its scored targets
+/// matched. Keyed per wave so that one wave's healthy runs never cover another wave's gaps.
+#[derive(Default)]
+struct BenchWaveDelivery {
+    wave_label: Option<String>,
+    matched: usize,
+    unattributed: BTreeSet<String>,
+    unattributed_arms: BTreeSet<String>,
+    unlinked_theories: BTreeSet<String>,
+    off_revision: BTreeSet<String>,
+    /// (theory, model family, instrument, task subset) -> (matched run ids, how many the ledger's validity rules cover).
+    /// Keyed by (theory, model family, instrument, subset, the run's own wave): a prior-data import from another wave
+    /// is judged on its own wave's cell and can never cover this wave's fresh runs.
+    cells: BTreeMap<(String, String, String, String, String), DeliveryCell>,
+}
+
+fn run_id_list(ids: impl IntoIterator<Item = String>) -> String {
+    let all: Vec<String> = ids.into_iter().collect();
+    let shown: Vec<&str> = all.iter().take(5).map(String::as_str).collect();
+    if all.len() > shown.len() {
+        format!("{} (+{} more)", shown.join(", "), all.len() - shown.len())
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// Bounded, read-only, wave-scoped delivery verification for `verdict` (`WRITEUP`) steps closing
+/// with `outcome == "passed"`. Verifies that this wave's scored treatment runs actually reach the
+/// Theorycraft question page, using the page's own rules: the run must be one the target names (benchmark,
+/// model, arm, wave, instrument, task subset, the benchmark's current revision, this question), carry a
+/// theory the question links, sit on a benchmark the question links, and, when the ledger enforces
+/// validity, be covered by a valid passing gate or the legacy exemption (`ValidityRules::covers`).
+/// Each (wave, benchmark) is judged on its own, so an unlabelled WRITEUP over several waves never lets
+/// one wave's healthy runs cover another's. A saturated benchmark is skipped before anything else.
+fn verify_verdict_wave_delivery(
+    ledger_db: &LedgerDb,
+    qid: &str,
+    plan: &PlanView,
+    node: &PlanNodeView,
+    enforce_validity: bool,
+    unmet: &mut Vec<String>,
+) -> LedgerResult<()> {
+    let verdict_wave = node.wave.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let wave_scored_nodes: Vec<&PlanNodeView> = if let Some(w) = verdict_wave {
+        plan.nodes
+            .iter()
+            .filter(|n| n.kind == "scored_wave" && n.wave.as_deref().map(str::trim) == Some(w))
+            .collect()
+    } else {
+        let by_id: HashMap<&str, &PlanNodeView> = plan.nodes.iter().map(|n| (n.node_id.as_str(), n)).collect();
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut queue: VecDeque<&str> = node.depends_on.iter().map(String::as_str).collect();
+        let mut found = Vec::new();
+        while let Some(id) = queue.pop_front() {
+            if !visited.insert(id) {
+                continue;
+            }
+            if let Some(anc) = by_id.get(id) {
+                if anc.kind == "scored_wave" {
+                    found.push(*anc);
+                }
+                for dep in &anc.depends_on {
+                    if !visited.contains(dep.as_str()) {
+                        queue.push_back(dep.as_str());
+                    }
+                }
+            }
+        }
+        found
+    };
+
+    let verdict_allows_all = spec_allows_unattributed_ablations(&node.spec);
+    let verdict_unattr_arms = spec_unattributed_arms(&node.spec);
+
+    let mut active_targets: Vec<(Option<&str>, &RunTargetView)> = Vec::new();
+    for sw in &wave_scored_nodes {
+        if verdict_allows_all || spec_allows_unattributed_ablations(&sw.spec) {
+            continue;
+        }
+        let sw_unattr_arms = spec_unattributed_arms(&sw.spec);
+        let sw_wave = sw.wave.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        for t in &sw.run_targets {
+            let arm = t.arm.trim();
+            if arm.eq_ignore_ascii_case("CONTROL") || is_non_scored_stage(&t.stage) {
+                continue;
+            }
+            if verdict_unattr_arms.iter().any(|a| a.eq_ignore_ascii_case(arm))
+                || sw_unattr_arms.iter().any(|a| a.eq_ignore_ascii_case(arm))
+            {
+                continue;
+            }
+            active_targets.push((sw_wave, t));
+        }
+    }
+
+    // Control-only waves, calibration-only waves, and explicitly exempted ablations pass cleanly.
+    if active_targets.is_empty() {
+        return Ok(());
+    }
+
+    let linked_theories: HashSet<String> = ledger_db.theories_of_question(qid)?.into_iter().collect();
+    let linked_benchmarks: HashSet<String> = ledger_db.list_question_benchmarks(qid)?.into_iter().collect();
+
+    let wave_label_of = |w: Option<&str>| -> String {
+        w.map(String::from)
+            .or_else(|| verdict_wave.map(String::from))
+            .unwrap_or_else(|| "<unscoped>".to_string())
+    };
+
+    let mut saturated: HashMap<String, Option<crate::models::BenchmarkRecord>> = HashMap::new();
+    let mut rules_by_theory: HashMap<String, Option<crate::service::ValidityRules>> = HashMap::new();
+    let mut by_cell: BTreeMap<(String, String), BenchWaveDelivery> = BTreeMap::new();
+
+    for (sw_wave, t) in &active_targets {
+        let bench = match saturated.entry(t.benchmark_id.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(ledger_db.get_benchmark(&t.benchmark_id)?).clone(),
+        };
+        // A saturated benchmark never reaches the page by design: no delivery is expected of it.
+        if bench.as_ref().is_some_and(|b| b.status.eq_ignore_ascii_case("saturated")) {
+            continue;
+        }
+        let current_rev = bench.as_ref().map(|b| b.current_version.clone());
+        let label = wave_label_of(*sw_wave);
+        let entry = by_cell.entry((label.clone(), t.benchmark_id.clone())).or_default();
+        entry.wave_label = Some(label);
+
+        // The target's own observations decide eligibility: compute_target_progress already applied the wave,
+        // model, arm, benchmark revision, instrument, task subset, question tag (an untagged run only when the step
+        // cites it as a source) and stage rules, including credit_smoke_to_scored. Reuse them, not a second copy.
+        for m in t.matched_runs.iter().filter(|m| m.status == "ok") {
+            let run_id = m.run_id.clone();
+            let Some(run) = ledger_db.get_run(&run_id)? else { continue };
+            if run.tags.get("stage").and_then(Value::as_str).is_some_and(is_non_scored_run_stage) {
+                continue;
+            }
+            if entry.cells.values().any(|(ids, _, _)| ids.contains(&run_id))
+                || entry.unattributed.contains(&run_id)
+                || entry.off_revision.contains(&run_id)
+            {
+                continue;
+            }
+            entry.matched += 1;
+
+            // The page reads each benchmark at its current revision only.
+            if current_rev.as_deref().is_some_and(|c| c != run.benchmark_rev) {
+                entry.off_revision.insert(run_id);
+                continue;
+            }
+            let Some(tid) = run.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from) else {
+                entry.unattributed.insert(run_id);
+                entry.unattributed_arms.insert(t.arm.trim().to_string());
+                continue;
+            };
+            if !linked_theories.contains(&tid) {
+                entry.unlinked_theories.insert(tid);
+                continue;
+            }
+            if run.tags.get("stage").and_then(Value::as_str) == Some("smoke")
+                && ledger_db.get_theory_scope(&tid)?.and_then(|s| s.smoke_counts) == Some(false)
+            {
+                entry.matched -= 1;
+                continue;
+            }
+            let mut missing_kinds: Vec<&'static str> = Vec::new();
+            let covered = if enforce_validity {
+                if !rules_by_theory.contains_key(&tid) {
+                    let rules = match ledger_db.get_theory(&tid)? {
+                        Some(th) => {
+                            let smoke_counts = ledger_db.get_theory_scope(&tid)?.and_then(|s| s.smoke_counts).unwrap_or(true);
+                            Some(crate::service::ValidityRules::load(ledger_db, &th, None, smoke_counts)?)
+                        }
+                        None => None,
+                    };
+                    rules_by_theory.insert(tid.clone(), rules);
+                }
+                match rules_by_theory.get(&tid).and_then(Option::as_ref) {
+                    Some(rules) => {
+                        missing_kinds = rules.missing(&run).0;
+                        missing_kinds.is_empty()
+                    }
+                    None => true,
+                }
+            } else {
+                true
+            };
+            let group = crate::service::CellGroup::for_run(&run, true);
+            let cell = entry
+                .cells
+                .entry((tid, group.family, group.instrument, group.task_subset, run.wave.clone().unwrap_or_else(|| "<unwaved>".to_string())))
+                .or_default();
+            cell.0.push(run_id);
+            if covered {
+                cell.1 += 1;
+            } else {
+                cell.2.extend(missing_kinds);
+            }
+        }
+    }
+
+    for ((_, bm), d) in &by_cell {
+        let w = d.wave_label.as_deref().unwrap_or("<unscoped>");
+        let nid = &node.node_id;
+        let mut reported = false;
+        if !linked_benchmarks.contains(bm) && d.matched > 0 {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} is not linked to {qid}, so its {} scored treatment run(s) in wave {w} never reach the {qid} question page; link it via set_question_links before closing",
+                d.matched,
+            ));
+            reported = true;
+        }
+        if !d.unattributed.is_empty() {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: {} scored treatment run(s) on {bm} have no theory_id (arms: {}; runs: {}) and will not reach the {qid} question page; attribute them with set_run_theory or PATCH /api/v1/runs/{{run_id}}",
+                d.unattributed.len(),
+                d.unattributed_arms.iter().cloned().collect::<Vec<_>>().join(", "),
+                run_id_list(d.unattributed.iter().cloned()),
+            ));
+            reported = true;
+        }
+        if !d.unlinked_theories.is_empty() {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has attributed treatment run(s) in wave {w} whose theory_id(s) ({}) are not linked to {qid} in question_theories; link them via set_question_links before closing",
+                d.unlinked_theories.iter().cloned().collect::<Vec<_>>().join(", "),
+            ));
+            reported = true;
+        }
+        if !d.off_revision.is_empty() {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: {} scored treatment run(s) on {bm} (runs: {}) are not on the benchmark's current revision, which is the only one the {qid} question page reads",
+                d.off_revision.len(),
+                run_id_list(d.off_revision.iter().cloned()),
+            ));
+            reported = true;
+        }
+        for ((tid, family, instrument, subset, cw), (ids, covered, missing)) in &d.cells {
+            if *covered == 0 {
+                // Name what is actually missing (ValidityRules::missing): smoke, canary for a tool-mediated theory, or both.
+                let kinds: Vec<&str> = if missing.is_empty() { vec!["smoke"] } else { missing.iter().copied().collect() };
+                let advice = kinds.iter().map(|k| format!("record_gate (kind=\"{k}\", passed=true)")).collect::<Vec<_>>().join(" and ");
+                unmet.push(format!(
+                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {cw} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={cw}); question_answer and theory_rule_advice report such a cell as ungated and leave it out of the theory's verdict, so the question page would not credit this wave. If a real {} run did pass for these runs, {advice} citing them; never record a gate that did not pass",
+                    ids.len(),
+                    run_id_list(ids.iter().cloned()),
+                    kinds.join(" and "),
+                    kinds.join("/"),
+                ));
+                reported = true;
+            }
+        }
+        if !reported && d.matched == 0 {
+            unmet.push(format!(
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has 0 attributed scored treatment runs in wave {w} reaching the {qid} question page",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub fn complete_step(
     ledger_db: &LedgerDb,
     qid: &str,
@@ -2801,7 +3096,7 @@ pub fn complete_step(
     req: &CompleteStepReq,
     actor: Option<&str>,
 ) -> LedgerResult<Value> {
-    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false)
+    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false, true)
 }
 
 pub fn complete_step_with_auth(
@@ -2811,6 +3106,7 @@ pub fn complete_step_with_auth(
     req: &CompleteStepReq,
     actor: Option<&str>,
     via_runner: bool,
+    enforce_validity: bool,
 ) -> LedgerResult<Value> {
     if req.outcome_note.trim().is_empty() {
         return Err(LedgerError::BadRequest("outcome_note must be non-empty".into()));
@@ -3120,6 +3416,11 @@ pub fn complete_step_with_auth(
                     ));
                 }
             }
+        }
+        // VERDICT (WRITEUP) wave-scoped delivery check: refuse outcome="passed" when this wave's
+        // scored treatment runs do not reach the question page (unattributed, unlinked, or ungated).
+        if outcome == "passed" && node.kind == "verdict" {
+            verify_verdict_wave_delivery(ledger_db, qid, &plan, node, enforce_validity, &mut unmet)?;
         }
     }
 

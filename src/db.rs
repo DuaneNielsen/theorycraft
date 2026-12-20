@@ -1079,7 +1079,7 @@ fn write_run_row(tx: &DbTx, run: &RunRecord, tags_json: &str) -> DbResult<u64> {
 
 /// Before 2026-12-08 (UTC), as SQLite's julianday read the stored text: an ISO-8601 date or date-time with an optional
 /// zone (Z or +hh:mm); anything else is no date and never before the cutoff.
-fn before_validity_cutoff(created_at: &str) -> bool {
+pub(crate) fn before_validity_cutoff(created_at: &str) -> bool {
     use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let s = created_at.trim();
     let cutoff = NaiveDate::from_ymd_opt(2026, 12, 8).and_then(|d| d.and_hms_opt(0, 0, 0)).expect("valid cutoff");
