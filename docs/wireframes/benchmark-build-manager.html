@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Benchmark build manager: wireframe</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0b0f17;--card:#141c2b;--elev:#111827;--input:#0e1420;--border:#223047;--sub:#1b2538;--text:#e6edf7;--muted:#8fa3bf;--dim:#607491;--accent:#38bdf8;--green:#22c55e;--red:#f87171;--amber:#f59e0b;--purple:#a78bfa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+.page{max-width:1180px;margin:0 auto;padding:28px 24px 60px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:0}h3{font-size:12px;margin:0 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.lede{color:var(--muted);margin:0 0 22px;max-width:820px}
+.frame{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:18px;margin:0 0 26px;align-items:start}
+.screen{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--elev);border-bottom:1px solid var(--border)}
+.body{padding:14px}
+.note{border-left:2px solid var(--accent);padding:2px 0 2px 12px;color:var(--muted);font-size:13px}
+.note b{color:var(--text)}.num{display:inline-block;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#04121c;font-weight:700;text-align:center;line-height:22px;margin-right:8px;font-size:12px}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;white-space:nowrap;border:1px solid rgba(148,163,184,.25);background:rgba(15,23,42,.7);color:var(--muted)}
+.done{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.12);color:#86efac}
+.now{border-color:rgba(56,189,248,.65);background:rgba(56,189,248,.16);color:#bae6fd;font-weight:600}
+.ready{border-color:rgba(250,204,21,.5);background:rgba(250,204,21,.1);color:#fde047}
+.bad{border-color:rgba(248,113,113,.6);background:rgba(248,113,113,.14);color:#fca5a5}
+.stale{border-color:rgba(251,146,60,.6);background:rgba(251,146,60,.14);color:#fdba74}
+.stepper{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.arrow{color:var(--dim);font-size:11px}
+.rows{display:flex;flex-direction:column;gap:7px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;padding:7px 10px;border:1px solid var(--sub);border-radius:6px;background:rgba(15,23,42,.45)}
+.row small{color:var(--dim)}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.box{border:1px solid var(--sub);border-radius:8px;padding:11px;background:rgba(15,23,42,.45)}
+.field{border:1px dashed var(--border);border-radius:6px;background:var(--input);padding:7px 9px;color:var(--muted);font-size:12.5px;margin:0 0 8px}
+.field label{display:block;color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}
+.btn{display:inline-block;padding:6px 12px;border-radius:6px;border:1px solid var(--border);background:var(--elev);color:var(--text);font-size:12.5px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#04121c;font-weight:600}.btn.g{border-color:rgba(34,197,94,.5);color:#86efac}.btn.r{border-color:rgba(248,113,113,.5);color:#fca5a5}.btn.a{border-color:rgba(245,158,11,.5);color:#fcd34d}
+.track{height:8px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;position:relative}.fill{height:100%;background:var(--accent);border-radius:999px}.fill.ok{background:var(--green)}
+.gauge{height:14px;border-radius:999px;background:rgba(148,163,184,.14);position:relative;margin:8px 0 4px}.band{position:absolute;top:0;bottom:0;left:20%;width:55%;background:rgba(34,197,94,.22);border-left:1px solid var(--green);border-right:1px solid var(--green)}.mark{position:absolute;top:-4px;width:3px;height:22px;background:var(--text);border-radius:2px}
+.items{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;align-items:end;height:92px}.col{display:flex;flex-direction:column;justify-content:flex-end;height:100%;gap:4px;text-align:center;font-size:10.5px;color:var(--dim)}.colbar{background:var(--accent);border-radius:4px 4px 0 0;min-height:2px}.colbar.zero{background:var(--red)}.colbar.full{background:var(--slate,#94a3b8)}
+.transcript{background:var(--input);border:1px solid var(--sub);border-radius:6px;padding:10px;min-height:168px;color:var(--muted)}
+.tabs{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}.k{color:var(--dim);font-size:12px}.v{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--sub)}th{color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}
+@media (max-width:900px){.frame{grid-template-columns:1fr}.grid2,.grid3{grid-template-columns:1fr}}
+</style></head><body><div class="page">
+<h1>Benchmark build manager</h1>
+<p class="lede">Wireframe of the flow from "I have tasks and a grader" to a complete version 1 benchmark. Same visual language as the experiment plan tracker: a pill stepper per benchmark, with the ledger filling in what it can measure. Example benchmark: <span class="mono">promql-fix</span>, 6 items, test-battery grader.</p>
+<div class="legend"><span class="pill done">✓ met</span><span class="pill now">● in progress</span><span class="pill ready">○ ready to start</span><span class="pill">· not started</span><span class="pill stale">↻ stale (new version)</span><span class="pill bad">✕ failed the bar</span><span class="pill" style="border-style:dashed">auto = measured by the ledger</span></div>
+
+<!-- 1 -->
+<div class="frame"><div class="screen"><div class="bar"><h2><span class="mono">promql-fix</span> · v1 · build</h2><span class="pill">draft</span></div><div class="body">
+<div class="stepper"><span class="pill ready">○ 1 Write-up</span><span class="arrow">→</span><span class="pill">· 2 Tasks</span><span class="arrow">→</span><span class="pill">· 3 Grader</span><span class="arrow">→</span><span class="pill">· 4 Pilot runs</span><span class="arrow">→</span><span class="pill">· 5 Human review</span><span class="arrow">→</span><span class="pill">· 6 Sensitivity</span><span class="arrow">→</span><span class="pill">· 7 Version 1</span></div>
+<div class="rows" style="margin-top:12px">
+<div class="row"><span>Hidden split exists <small>· 4 of 6 items hidden</small></span><span class="pill done" style="border-style:dashed">✓ auto</span></div>
+<div class="row"><span>Version pinned to a commit, owner named <small>· duane/promql-fix@a1b2c3d</small></span><span class="pill done" style="border-style:dashed">✓ auto</span></div>
+<div class="row"><span>What the benchmark measures (write-up)</span><span class="pill ready">○ next</span></div>
+<div class="row"><span>9 more criteria</span><span class="pill">· waiting</span></div></div>
+<div style="margin-top:12px"><span class="btn pri">Start write-up</span></div></div></div>
+<div class="note"><span class="num">1</span><b>Start a build.</b> One click (or one agent call) on a benchmark turns the standard into this checklist. Anything the ledger already knows is ticked on the spot and marked auto. The page always names the next step.</div></div>
+
+<!-- 2 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>1 · Write-up</h2><span class="pill now">● in progress</span></div><div class="body">
+<div class="field"><label>What capability does this measure?</label>Repairing a broken PromQL query so it returns the intended series</div>
+<div class="field"><label>What is out of scope?</label>Writing queries from scratch; dashboard design</div>
+<div class="grid2"><div class="field"><label>How general is the claim?</label>◉ this task &nbsp; ○ this domain &nbsp; ○ general</div><div class="field"><label>File in the benchmark repo</label><span class="mono">docs/CONSTRUCT.md</span></div></div>
+<div class="field"><label>How may a score be read, and how not?</label>More repaired queries. Says nothing about query authoring.</div>
+<span class="btn pri">Save write-up</span> <span class="k">&nbsp;All five fields are required.</span></div></div>
+<div class="note"><span class="num">2</span><b>The write-up.</b> A short form, not an essay. The agent can draft it from the repo and the owner edits. It is the one step that carries over unchanged when a new version is published.</div></div>
+
+<!-- 3 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>2 · Tasks &nbsp;and&nbsp; 3 · Grader</h2><span class="pill now">● in progress</span></div><div class="body"><div class="grid2">
+<div class="box"><h3>Tasks</h3><div class="rows">
+<div class="row"><span>Reference solution passes <small>· 6 of 6 items</small></span><span class="pill done">✓</span></div>
+<div class="row"><span>Agent cannot reach the answers</span><span class="pill done">✓</span></div>
+<div class="row"><span>Each item reviewed by a person <small>· 4 of 6</small></span><span class="pill now">● review queue</span></div></div></div>
+<div class="box"><h3>Grader controls</h3><table><tr><th>Input</th><th>Must score</th><th>Scored</th></tr>
+<tr><td>Reference solution</td><td>1.00</td><td style="color:#86efac">1.00 ✓</td></tr>
+<tr><td>Do-nothing agent</td><td>0.00</td><td style="color:#fca5a5">0.17 ✕</td></tr>
+<tr><td>Valid alternative</td><td>1.00</td><td style="color:#86efac">1.00 ✓</td></tr>
+<tr><td>Lazy patch</td><td>0.00</td><td style="color:#86efac">0.00 ✓</td></tr></table>
+<p class="k" style="margin:8px 0 0">One item passes with no work done. Fix the grader, then re-run the four controls.</p></div></div></div></div>
+<div class="note"><span class="num">3</span><b>Tasks and grader.</b> Four fixed inputs go through the grader; any wrong score blocks the step and says which. This is the check that catches a benchmark an agent can pass without solving anything. Runs before any real trial is spent.</div></div>
+
+<!-- 4 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>4 · Pilot runs</h2><span class="pill done" style="border-style:dashed">✓ auto</span></div><div class="body"><div class="grid2">
+<div class="box"><h3>Baseline runs (Sonnet, out of the box)</h3><div style="display:flex;justify-content:space-between;font-size:12.5px"><span>CONTROL · pilot</span><span class="v">10 / 10 ok</span></div><div class="track" style="margin:6px 0 12px"><div class="fill ok" style="width:100%"></div></div>
+<h3>Headroom</h3><div class="gauge"><div class="band"></div><div class="mark" style="left:50%"></div></div><div style="display:flex;justify-content:space-between" class="k"><span>0</span><span>band 0.20 to 0.75</span><span>1</span></div><p class="k" style="margin:6px 0 0">Mean pass rate <span class="v" style="color:var(--text)">0.50</span>, inside the band.</p></div>
+<div class="box"><h3>Pass rate per item, over 10 baseline runs</h3><div class="items">
+<div class="col"><div class="colbar full" style="height:100%;background:#94a3b8"></div>vis_01<br>10/10</div><div class="col"><div class="colbar" style="height:50%"></div>vis_02<br>5/10</div><div class="col"><div class="colbar" style="height:50%"></div>hid_01<br>5/10</div><div class="col"><div class="colbar" style="height:50%"></div>hid_02<br>5/10</div><div class="col"><div class="colbar" style="height:50%"></div>hid_03<br>5/10</div><div class="col"><div class="colbar zero" style="height:3%"></div>hid_04<br>0/10</div></div>
+<p class="k" style="margin:8px 0 0"><span style="color:#fca5a5">hid_04</span> was never passed. It goes to human review: hard, or broken?</p></div></div></div></div>
+<div class="note"><span class="num">4</span><b>Pilot runs.</b> Nothing to fill in. As baseline runs land, the ledger draws the progress bar, the headroom gauge and a bar per item. Items nobody passed are flagged and sent to the review queue. Smoke gates still say "the pipeline ran"; this says "the numbers are usable".</div></div>
+
+<!-- 5 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>5 · Human review</h2><span class="pill now">● 4 of 7 reviewed</span></div><div class="body">
+<div class="tabs"><span class="pill now">Pilot transcripts · 4/6</span><span class="pill ready">Never-passed items · 0/1</span><span class="pill done">Item review · 6/6</span><span class="pill" style="border-style:dashed">Judge labels · n/a</span></div>
+<div class="grid2"><div><div class="transcript mono">run pilot-3 · item hid_02 · <span style="color:#fca5a5">failed</span><br><br>&gt; agent: reading query.promql<br>&gt; agent: rate() over a gauge, switching to deriv()<br>&gt; tool: promtool check ... ok<br>&gt; agent: done<br><br>grader: expected 3 series, got 0<br>grader: label matcher job="api" missing</div><div class="k" style="margin-top:6px">Transcript 5 of 6 · one full baseline run</div></div>
+<div><h3>Why did this fail?</h3><div class="rows"><div class="row"><span class="btn g">Agent got it wrong</span><small>the benchmark is doing its job</small></div><div class="row"><span class="btn r">Grader got it wrong</span><small>blocks until fixed</small></div><div class="row"><span class="btn a">Infrastructure</span><small>excluded, not scored</small></div></div>
+<div class="field" style="margin-top:10px"><label>Note (optional)</label>dropped the job label when rewriting</div><span class="btn">← Back</span> <span class="btn pri">Next →</span></div></div></div></div>
+<div class="note"><span class="num">5</span><b>Human review, one queue.</b> The same screen serves four jobs, as tabs: classify pilot failures, decide whether a never-passed item is hard or broken, review each item for fairness, and label outputs for a judge. One click per transcript. The ledger tallies the verdicts, so nobody types in a result.</div></div>
+
+<!-- 6 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>5 · Human review · judge labels <span class="k">(judge-scored benchmarks only, shown for <span class="mono">lit-review</span>)</span></h2><span class="pill now">● 27 of 30</span></div><div class="body"><div class="grid2">
+<div><div class="transcript">Output 28 of 30<br><br><b style="color:var(--text)">Summary under review</b><br>"The paper reports a 12% gain from retrieval, measured on three held-out sets, and attributes it to..."<br><br><b style="color:var(--text)">Rubric</b><br>Names the main result · states how it was measured · no invented claims</div><div class="k" style="margin-top:6px">The judge's own verdict is hidden until you answer.</div></div>
+<div><h3>Your verdict</h3><span class="btn g">Pass</span> <span class="btn r">Fail</span> <span class="btn">Can't tell</span>
+<div class="box" style="margin-top:12px"><h3>Agreement so far</h3><table><tr><th></th><th>Judge pass</th><th>Judge fail</th></tr><tr><td>You: pass</td><td>15</td><td>1</td></tr><tr><td>You: fail</td><td>2</td><td>9</td></tr></table><p class="k" style="margin:8px 0 0">24 of 27 agree · kappa 0.77 · final at 30 labels</p></div></div></div></div></div>
+<div class="note"><span class="num">6</span><b>Checking the judge.</b> The owner acts as the judge on 30 sampled outputs, blind. The ledger compares the two and shows where they disagree. This tab only appears for judge-scored benchmarks.</div></div>
+
+<!-- 7 -->
+<div class="frame"><div class="screen"><div class="bar"><h2>6 · Sensitivity</h2><span class="pill done" style="border-style:dashed">✓ auto</span></div><div class="body"><div class="grid3">
+<div class="box"><h3>Items that can move</h3><div class="v" style="font-size:22px">4 of 6</div><p class="k" style="margin:4px 0 0">passed sometimes, not always, by the baseline</p></div>
+<div class="box"><h3>Run-to-run noise</h3><div class="v" style="font-size:22px">± 0.04</div><p class="k" style="margin:4px 0 0">spread of the score across 10 baseline runs</p></div>
+<div class="box"><h3>Smallest effect to detect</h3><div class="v" style="font-size:22px">0.9 bits</div><p class="k" style="margin:4px 0 0">set by owner · needs 5 runs per theory</p></div></div>
+<div class="row" style="margin-top:12px"><span>Optional: stronger model check <small>· Opus baseline 0.71 vs Sonnet 0.50, not at ceiling</small></span><span class="pill done" style="border-style:dashed">✓ auto</span></div></div></div>
+<div class="note"><span class="num">7</span><b>Sensitivity.</b> Can this benchmark show a difference at all? Read from the pilot: how many items are neither always passed nor never passed, how noisy a run is, and what that means for runs per theory. The stronger-model comparison is an optional extra signal.</div></div>
+
+<!-- 8 -->
+<div class="frame"><div class="screen"><div class="bar"><h2><span class="mono">promql-fix</span> · v1 · build</h2><span class="pill done">✓ version 1 complete · ready for scored waves</span></div><div class="body">
+<div class="stepper"><span class="pill done">✓ 1 Write-up</span><span class="arrow">→</span><span class="pill done">✓ 2 Tasks</span><span class="arrow">→</span><span class="pill done">✓ 3 Grader</span><span class="arrow">→</span><span class="pill done">✓ 4 Pilot runs</span><span class="arrow">→</span><span class="pill done">✓ 5 Human review</span><span class="arrow">→</span><span class="pill done">✓ 6 Sensitivity</span><span class="arrow">→</span><span class="pill done">✓ 7 Version 1</span></div>
+<div class="grid2" style="margin-top:12px"><div class="box"><h3>On the leaderboard</h3><p style="margin:0">Runs on this benchmark carry a <span class="pill done">meets standard</span> badge. Runs on a benchmark still in draft are accepted and shown with <span class="pill">below standard</span>.</p></div>
+<div class="box"><h3>If you publish v2</h3><div class="stepper"><span class="pill done">✓ Write-up</span><span class="pill stale">↻ Tasks</span><span class="pill stale">↻ Grader</span><span class="pill stale">↻ Pilot</span><span class="pill stale">↻ Review</span></div><p class="k" style="margin:8px 0 0">Evidence belongs to the version it was gathered on.</p></div></div></div></div>
+<div class="note"><span class="num">8</span><b>Version 1 complete.</b> Every pill is green and the benchmark is marked ready. Readiness is a badge that pages can filter on, not a lock. Changing the tasks or grader later means a new version, and the measured steps go stale until redone.</div></div>
+</div></body></html>
