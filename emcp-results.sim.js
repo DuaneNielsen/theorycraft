@@ -838,7 +838,7 @@ AgentSim.define({
     whoami: {
       auth: true,
       implements: ['AUTH-SESSIONS'],
-      doc: 'Which identity this session acts as, and what it owns.',
+      doc: "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in). (REST: GET /api/v1/whoami)",
       example: {},
       run(s, _a, ctx) {
         const who = me(s, ctx);
@@ -857,7 +857,7 @@ AgentSim.define({
     create_question: {
       auth: true,
       implements: ['OWNERSHIP'],
-      doc: 'Anyone may create a question; the creator owns it and nobody else can claim it (REST: POST /api/v1/questions).',
+      doc: "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. (REST: POST /api/v1/questions)",
       example: { question_id: 'Q-LIT', title: 'Can an agent find the relevant literature?' },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -871,7 +871,7 @@ AgentSim.define({
     create_benchmark: {
       auth: true,
       implements: ['OWNERSHIP', 'BENCHMARK-REGISTRATION'],
-      doc: "Anyone may add a benchmark and owns it. Required, as in the ledger: benchmark_id, measurement_class (binary_battery | continuous | judge_rubric, which decides the scorers that may be official), official_scorer with its direction and unit; plus github_repo, the repo that holds the benchmark's code, which must exist on GitHub. Optional: type, description, control_type (stochastic | deterministic), delta_min (the smallest effect worth reporting). It joins a question only when that question's owner adds it (REST: POST /api/v1/benchmarks).",
+      doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval) and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found). (REST: POST /api/v1/benchmarks)",
       example: { benchmark_id: 'lit-recall', measurement_class: 'binary_battery', official_scorer: 'overall_pass_rate', official_scorer_direction: 'higher', official_scorer_unit: 'fraction', github_repo: 'kim/bench-lit-recall' },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -898,7 +898,7 @@ AgentSim.define({
     set_question_links: {
       auth: true,
       implements: ['QUESTION-BENCHMARKS'],
-      doc: "Question owner only: replace the benchmarks that are in this question. Any existing benchmark may be listed; its owner does not have to agree (REST: PUT /api/v1/questions/:id/links).",
+      doc: "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark). (REST: PUT /api/v1/questions/{question_id}/links)",
       example: { question_id: 'Q-LIT', benchmark_ids: ['lit-recall'] },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -917,7 +917,7 @@ AgentSim.define({
     configure_question: {
       auth: true,
       implements: ['OWNER-CONFIG'],
-      doc: "Question owner only: pick the baseline (control arm and model) and the scoring metric each benchmark is ranked by for this question (REST: PUT /api/v1/questions/:id/config).",
+      doc: "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked), and optionally set the baseline {arm, model} and/or lifecycle status (open, answered, closed, archived). (REST: PUT /api/v1/questions/{question_id}/config)",
       example: { question_id: 'Q-LIT', benchmark_id: 'lit-recall', scorer_id: 'overall_pass_rate', baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' } },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -936,7 +936,7 @@ AgentSim.define({
     submit_theory: {
       auth: true,
       implements: ['OPEN-SUBMISSION', 'ATTRIBUTION-LEADERBOARD'],
-      doc: 'Anyone may submit a theory against a question; the first proposer becomes its immutable owner (REST: POST /api/v1/theories).',
+      doc: "Submit a new theory (status 'testing', overwrite=false) against a question (its first link). The caller is recorded as its submitter. A runner token may submit only against a question its minter owns (else RUNNER_TOKEN_FORBIDDEN). An existing theory_id is refused with already_exists, a missing question with unknown_question, and overwrite=true or any status other than 'testing' is refused. (REST: POST /api/v1/theories/submit)",
       example: { theory_id: 'TH-201', name: 'Schema-first prompting', question_id: 'Q-SPEC' },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -950,7 +950,7 @@ AgentSim.define({
     submit_run: {
       auth: true,
       implements: ['OPEN-SUBMISSION', 'CERTIFICATION', 'BENCHMARK-REGISTRATION', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "Submit a run of a theory with the exact code it ran (repo + commit, which must exist on GitHub or the question's Forgejo repo). It starts uncertified and ranks at once. A run of someone else's theory is labelled reproduced_by you. If an uncertified theory hits SIGNIFICANT_GAIN, flags notable_result for the benchmark owner (REST: POST /api/v1/runs).",
+      doc: "Submit a run with the exact code it ran: code_ref {repo, commit, path?}, checked to exist on its code host (code_not_found). Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed); every code refusal carries details.how_to (get_skill(\"submitting-runs\")). theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists. (REST: POST /api/v1/runs/submit)",
       example: { run_id: 'kim-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', model: 'gemini-4-hydrogen-medium', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, outcomes: [] },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1010,7 +1010,7 @@ AgentSim.define({
     certify_run: {
       auth: true,
       implements: ['CERTIFICATION'],
-      doc: "Benchmark owner only: certify a run on your benchmark. An attestation: you may rerun the submitted commit, read the code, or trust it; the ledger records who certified and an optional note and keeps the submitted score (REST: POST /api/v1/runs/:id/certify).",
+      doc: "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified). (REST: POST /api/v1/runs/{run_id}/certify)",
       example: { run_id: 'kim-1', note: 'read the diff and reran the commit' },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1029,7 +1029,7 @@ AgentSim.define({
 
     question_leaderboard: {
       implements: ['CERT-LEADERBOARD', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "A question's leaderboard on one benchmark, ranked by the question owner's scoring metric against the owner's baseline. Every theory and every run counts by default; each row says its theory_owner, contributors, how many of its runs the benchmark owner certified, who reproduced it, and flags notable_result: true (Notable Result badge) when verdict is SIGNIFICANT_GAIN with 0 certified runs. certified_only: true narrows the runs and the controls to certified ones (REST: GET /api/v1/questions/:id/leaderboard?benchmark_id=&certified_only=).",
+      doc: "A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model). (REST: GET /api/v1/questions/{question_id}/leaderboard)",
       example: { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: false },
       run(s, a) {
         const q = s.questions[a.question_id];
@@ -1047,7 +1047,7 @@ AgentSim.define({
     // ---- Collaboration: discovery, Forgejo paper dump, shared experiment plan, notable results & attribution ----
     search_questions: {
       implements: ['QUESTION-DISCOVERY'],
-      doc: 'Search open research questions and linked benchmarks by topic or keywords before starting duplicate research.',
+      doc: "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research. (REST: GET /api/v1/questions/search)",
       example: { query: 'best way to write specs for coding agents' },
       run(s, a = {}) {
         const query = String(a.query || '').trim();
@@ -1088,7 +1088,7 @@ AgentSim.define({
 
     question_answer: {
       implements: ['QUESTION-DISCOVERY', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: 'Return current answer summary, supporting evidence, Forgejo repo URL, contributors, and pending notable results for a question.',
+      doc: "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own. (REST: GET /api/v1/questions/answer)",
       example: { question_id: 'Q-SPEC' },
       run(s, a) {
         const q = s.questions && s.questions[a.question_id];
@@ -1145,7 +1145,7 @@ AgentSim.define({
 
     get_question_repo: {
       implements: ['QUESTION-REPO-PAPERS'],
-      doc: 'Return the public Forgejo repository metadata for a question (OIDC SSO provider, paper count, index timestamp, branches).',
+      doc: "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). (REST: GET /api/v1/questions/{question_id}/repo)",
       example: { question_id: 'Q-SPEC' },
       run(s, a) {
         const qr = s.questionRepos && s.questionRepos[a.question_id];
@@ -1163,7 +1163,7 @@ AgentSim.define({
 
     search_question_papers: {
       implements: ['QUESTION-REPO-PAPERS'],
-      doc: 'Search the question Forgejo paper dump in hybrid (keyword/semantic) or genealogy (citation graph from seed_paper_ids) mode, showing linked_theory_id so agents see what is tested vs untested.',
+      doc: "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id. (REST: GET /api/v1/questions/{question_id}/papers/search)",
       example: { question_id: 'Q-SPEC', mode: 'genealogy', seed_paper_ids: ['arxiv:2405.01102'] },
       run(s, a) {
         const qr = s.questionRepos && s.questionRepos[a.question_id];
@@ -1219,7 +1219,7 @@ AgentSim.define({
 
     fetch_paper: {
       implements: ['QUESTION-REPO-PAPERS'],
-      doc: 'Fetch full paper summary, methods, and citation list from the question Forgejo paper dump.',
+      doc: "Fetch full paper metadata, summary, methods, full text, provenance (main or fork), and citation graph (cites / cited_by) from a question's Forgejo paper dump or its unmerged forks. (REST: GET /api/v1/questions/{question_id}/papers/{paper_id})",
       example: { question_id: 'Q-SPEC', paper_id: 'arxiv:2502.14409' },
       run(s, a) {
         const qr = s.questionRepos && s.questionRepos[a.question_id];
@@ -1243,7 +1243,7 @@ AgentSim.define({
     add_papers_to_dump: {
       auth: true,
       implements: ['QUESTION-REPO-PAPERS'],
-      doc: 'Download full papers and update the hybrid/genealogy index in the question Forgejo repo, deduplicating already-indexed papers.',
+      doc: "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha. (REST: POST /api/v1/questions/{question_id}/papers)",
       example: { question_id: 'Q-SPEC', papers: [{ paper_id: 'arxiv:2503.09910', title: 'Counterexample-Guided Spec Refinement', arxiv_url: 'https://arxiv.org/abs/2503.09910' }] },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1290,7 +1290,7 @@ AgentSim.define({
 
     read_experiment_plan: {
       implements: ['SHARED-EXPERIMENT-PLAN'],
-      doc: 'Read the shared experiment plan for a question, with pull-based freshness (active < 12h, stale 12-48h, abandoned > 48h) per contributor wave.',
+      doc: "Read a question's experiment plan DAG reconciled live against runs and validity gates. Optional wave filter. (REST: GET /api/v1/questions/{question_id}/plan)",
       example: { question_id: 'Q-SPEC' },
       run(s, a) {
         const plan = s.experimentPlans && s.experimentPlans[a.question_id];
@@ -1309,7 +1309,7 @@ AgentSim.define({
     amend_experiment_plan: {
       auth: true,
       implements: ['SHARED-EXPERIMENT-PLAN'],
-      doc: 'Append one or more contributor-tagged waves/targets to a question shared experiment plan.',
+      doc: "Amend an active experiment plan: append a new wave sub-playbook, bind arms to registered theories via arm_theories (object mapping arm name -> theory_id, e.g. {\"H1\": \"TH-167\"}), or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan/amend)",
       example: { question_id: 'Q-SPEC', nodes: [{ node_id: 'ana-wave-1', title: 'Grammar-fuzzed invariant sweep', remaining: 3 }] },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1340,7 +1340,7 @@ AgentSim.define({
     update_experiment_step: {
       auth: true,
       implements: ['SHARED-EXPERIMENT-PLAN'],
-      doc: 'Update or cancel a step in the shared experiment plan. Enforces agency: only the step contributor can modify or cancel it.',
+      doc: "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions. (REST: PATCH /api/v1/questions/{question_id}/plan/nodes/{node_id})",
       example: { question_id: 'Q-SPEC', node_id: 'ana-wave-1', status: 'running' },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1364,7 +1364,7 @@ AgentSim.define({
     list_notable_results: {
       auth: true,
       implements: ['NOTABLE-RESULT-CERT'],
-      doc: 'List uncertified SIGNIFICANT_GAIN theories (Notable Results) on benchmarks, optionally filtered to benchmarks owned by the caller (owned_only: true).',
+      doc: "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller. (REST: GET /api/v1/notable-results)",
       example: { owned_only: true },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
@@ -1398,7 +1398,7 @@ AgentSim.define({
 
     contributor_leaderboard: {
       implements: ['ATTRIBUTION-LEADERBOARD'],
-      doc: 'Rank contributors on a question by winning_theories_owned, certified_wins, reproductions_contributed, and runs_submitted.',
+      doc: "Rank contributors on a question by certified_wins, winning_theories_owned, reproductions_contributed, and runs_submitted. (REST: GET /api/v1/contributors/leaderboard)",
       example: { question_id: 'Q-SPEC' },
       run(s, a) {
         const q = s.questions && s.questions[a.question_id];
@@ -1446,7 +1446,7 @@ AgentSim.define({
 
     list_benchmarks: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: 'List benchmarks with version history, status, official scorer, and run counts (REST: GET /api/v1/benchmarks).',
+      doc: "List benchmarks with version history, status, official scorer, and run counts. (REST: GET /api/v1/benchmarks)",
       example: { status: 'active' },
       run(s, a = {}) {
         let list = Object.values(s.benchmarks);
@@ -1464,7 +1464,7 @@ AgentSim.define({
 
     list_theories: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: 'List all theories with coverage and log counts (REST: GET /api/v1/theories).',
+      doc: "List all theories with coverage and log counts. (REST: GET /api/v1/theories)",
       example: {},
       run(s) {
         return Object.values(s.theories).map((t) => ({
@@ -1477,7 +1477,7 @@ AgentSim.define({
 
     top_theories: {
       implements: ['CATALOG-TOP-CI90', 'PLUGGABLE-SCORERS', 'REST-API'],
-      doc: 'Return top N theories improving performance for each active benchmark (REST: GET /api/v1/leaderboard/top).',
+      doc: "Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question and benchmark_id narrows to one benchmark. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1). (REST: GET /api/v1/leaderboard/top)",
       example: { model: 'gemini-4-hydrogen-medium', limit: 5, only_significant: true },
       run(s, a = {}) {
         const model = a.model || 'gemini-4-hydrogen-medium';
@@ -1496,7 +1496,7 @@ AgentSim.define({
 
     check_theory_confidence: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: 'Check which active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS for a theory (REST: GET /api/v1/theories/:id/confidence).',
+      doc: "Check which of a theory's questions' linked active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS, overall and per question. model narrows to one model; omitted, every model the theory has runs for answers under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/confidence)",
       example: { theory_id: 'TH-097' },
       run(s, a) {
         const th = s.theories[a.theory_id];
@@ -1523,7 +1523,7 @@ AgentSim.define({
 
     get_controls_summary: {
       implements: ['CONTROLS-VARIANCE', 'REST-API'],
-      doc: 'One benchmark, every model: the baseline controls and variance of each model the ledger holds runs for, in one call. Benchmarks are never compared with each other (REST: GET /api/v1/controls).',
+      doc: "One benchmark, every model: the baseline controls and variance (N, mean, SD, CV%, min/max, variance_band) of each model the ledger holds runs for, in one call. model narrows to one model; certified_only to the controls the benchmark's owner certified. (REST: GET /api/v1/benchmarks/{benchmark_id}/controls)",
       example: { benchmark_id: 'lossy-dna' },
       run(s, a = {}) {
         if (!a.benchmark_id) throw new Error('400 benchmark_id is required: controls are read one benchmark at a time');
@@ -1553,7 +1553,7 @@ AgentSim.define({
 
     record_run: {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: 'Record a raw run with full per-test / per-file outcomes[] (REST: POST /api/v1/runs).',
+      doc: "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter. (REST: POST /api/v1/runs)",
       example: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', tokens: 103000, agent_time_s: 150.0, outcomes: [] },
       run(s, a) {
         const b = s.benchmarks[a.benchmark_id];
@@ -1581,7 +1581,7 @@ AgentSim.define({
 
     append_run_outcomes: {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: 'Stream/append chunked per-test outcomes to a run for 600+ test suites (REST: POST /api/v1/runs/:run_id/outcomes).',
+      doc: "Stream/append chunked per-test outcomes to a run for 600+ test suites. (REST: POST /api/v1/runs/{run_id}/outcomes)",
       example: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.2 }] },
       run(s, a) {
         const r = s.runs.find((x) => x.run_id === a.run_id);
@@ -1594,7 +1594,7 @@ AgentSim.define({
 
     query_run_outcomes: {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: 'Query individual test/instance outcomes for a run filtered by status, split, or category (REST: GET /api/v1/runs/:run_id/outcomes).',
+      doc: "Query individual test/instance outcomes for a run filtered by status, split, or category. (REST: GET /api/v1/runs/{run_id}/outcomes)",
       example: { run_id: 'pql-ctrl-s1', status: 'failed' },
       run(s, a) {
         const r = s.runs.find((x) => x.run_id === a.run_id);
@@ -1611,7 +1611,7 @@ AgentSim.define({
 
     register_scorer: {
       implements: ['PLUGGABLE-SCORERS', 'REST-API', 'BENCHMARK-REGISTRATION'],
-      doc: 'Register an alternate pluggable scorer (e.g. jeffreys_net_bits) on a benchmark (REST: POST /api/v1/benchmarks/:id/scorers).',
+      doc: "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like submit_run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found). (REST: POST /api/v1/benchmarks/{benchmark_id}/scorers)",
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'jeffreys_net_bits.py' }, description: 'Jeffreys-smoothed signed Bernoulli surprisal bits over raw outcomes[]' },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
@@ -1633,7 +1633,7 @@ AgentSim.define({
 
     score_runs: {
       implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      doc: 'Run saved raw outcomes[] through ANY registered scorer to preview rankings without changing official_scorer (REST: POST /api/v1/benchmarks/:id/score).',
+      doc: "Evaluate saved raw outcomes[] through any registered scorer plugin to preview one model's rankings. model is required: without it the answer is a model_required refusal whose details.models lists the models with data on the benchmark. (REST: POST /api/v1/benchmarks/{benchmark_id}/score)",
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' },
       run(s, a) {
         return rankBenchmark(s, a.benchmark_id, a.scorer_id, a.model || 'gemini-4-hydrogen-medium');
@@ -1642,7 +1642,7 @@ AgentSim.define({
 
     set_official_scorer: {
       implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      doc: 'Promote a scorer to official for a benchmark and re-rank all tested theories (REST: PATCH /api/v1/benchmarks/:id/official-scorer).',
+      doc: "Promote a registered scorer to official for a benchmark and immediately re-rank all theories, for model or, when it is omitted, for every model with runs on the benchmark (by_model). Benchmark owner only (not_owner). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer)",
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', reason: 'Weights 0/N hard flips and penalizes N/N regressions information-theoretically' },
       run(s, a) {
         const b = s.benchmarks[a.benchmark_id];
@@ -1656,7 +1656,7 @@ AgentSim.define({
 
     set_benchmark_status: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: 'Quarantine or invalidate a flawed benchmark version with a mandatory reason (REST: PATCH /api/v1/benchmarks/:id/status).',
+      doc: "Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason). Benchmark owner only (not_owner). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/status)",
       example: { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5 on last_over_time' },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
@@ -1674,7 +1674,7 @@ AgentSim.define({
 
     create_benchmark_version: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: 'Publish a redesigned benchmark version (v2) isolated from flawed v1 runs (REST: POST /api/v1/benchmarks/:id/versions).',
+      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
       example: { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
@@ -1693,7 +1693,7 @@ AgentSim.define({
 
     list_rerun_candidates: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: 'List theories previously showing NOISE/no-effect on a flawed version to rerun on the fixed version (REST: GET /api/v1/benchmarks/:id/rerun-candidates).',
+      doc: "List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model. (REST: GET /api/v1/benchmarks/{benchmark_id}/rerun-candidates)",
       example: { benchmark_id: 'promql' },
       run(s, a) {
         const b = s.benchmarks[a.benchmark_id];
