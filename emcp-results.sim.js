@@ -1330,6 +1330,7 @@ AgentSim.define({
     'ATTRIBUTION-LEADERBOARD': 'Each theory has one immutable owner (first proposer); multiple contributors can submit runs/reproductions; question contributors and a contributor leaderboard track both theory proposers and reproducers.',
     'SERVER-TOOLS': "Every MCP tool the server implements is defined here with the server's own description and input schema (74 tools, src/v2/handlers.rs). Tools no workflow in this sim exercises answer a plain reading of the sim state; they are here so the tool definitions can be reviewed, and do not model the server's statistics.",
     'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (set_inference_engine) and pre-registers delta_min (set_delta_min); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
+    'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
     'BUILD-CREATE': "NEW. A benchmark is created the ordinary way (create_benchmark: id, measurement type, official scorer, code), and its owner starts a build on it, optionally with a sentence on what it should measure. From the app's New benchmark form the two happen together, so a new benchmark has a build from the start.",
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
     'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. Review steps are the owner's turn unless handed to an agent.",
@@ -2639,7 +2640,7 @@ AgentSim.define({
       inputSchema: {"type":"object","properties":{"name":{"type":"string"}},"required":["name"]},
       example: { name: 'integrate-runner' },
       run(s, a = {}, ctx) {
-        const names = ['integrate-runner', 'build-scorer', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue'];
+        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue'];
         if (!names.includes(a.name)) throw new Error('404 unknown skill: ' + a.name);
         return { name: a.name, uri: 'skill://theorycraft/' + a.name + '/SKILL.md', skills: names };
       },
@@ -3087,6 +3088,33 @@ AgentSim.define({
   resources: {},
 
   skills: {
+    'build-benchmark': {
+      implements: ['BUILD-SKILL', 'BUILD-TURN', 'BUILD-PRESENCE'],
+      summary: 'How to build a benchmark to the minimum standard: read the build, do the current step (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), record the evidence, and stop when it is the owner\'s turn.',
+      body: [
+        "# Building a benchmark to the minimum standard",
+        "A build takes a benchmark from an idea to a pinned version 1 in seven steps: write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity. The ledger keeps the checklist; you do the work. Whoever told you to work on the build is the benchmark owner unless they say otherwise.",
+        "## The loop",
+        "1. Call `read_benchmark_build {benchmark_id}`. `now` says which step the build is on and whose turn it is; `next` names the criterion to work on; `blocks` lists what stops the next readiness level. Reading the build marks you as the agent working on it.",
+        "2. If `now.state` is `your_turn`, the step waits for the owner. Tell them what it needs and stop. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). A review queue is yours only when the owner handed it to you.",
+        "3. Otherwise do the step. Call `set_build_activity {benchmark_id, note}` when you start and whenever what you are doing changes: the owner's screen shows that line.",
+        "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
+        "## The steps",
+        "1. **Write-up.** Draft from the repo and the owner's one-line statement of what it should measure: what is measured, what is out of scope, how far the claim generalises, how to read a score. Record it with `record_build_evidence {benchmark_id, criterion_id: \"CONSTRUCT\", evidence}`. It then waits for the owner. When they ask for a change it arrives as `writeup.pending`; revise, record again, and it goes back to them.",
+        "2. **Scoring setup.** The measurement type, official scorer and control type were set when the benchmark was created. The owner chooses the pilot model (`configure_benchmark_build`). If no built-in scorer fits, build one with the build-scorer skill, `register_scorer`, then `set_official_scorer`; the build picks it up.",
+        "3. **Tasks.** Every item needs a sealed reference solution that passes its grader (`REFERENCE-SOLUTIONS`), a sandbox the answers cannot be read from (`ISOLATION`), a hidden split, and a version pinned to a commit. Hidden split and pin are read from the ledger; record evidence for the other two.",
+        "4. **Grader.** Run the four grader controls on every item and record them as `GRADER-CONTROLS`: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails. For a judge-scored benchmark the judge check comes in step 6.",
+        "5. **Pilot runs.** Run at least 10 CONTROL runs on the pilot model, out of the box. For each: `record_run` with `status: \"running\"`, `tags.stage: \"pilot\"` and the `code_ref`; `report_run_progress` every so often and whenever something changes; `append_run_outcomes`; `complete_run`. A run that goes quiet for 10 minutes shows as stalled.",
+        "6. **Review.** `read_review_queue {benchmark_id, queue}` lists what to review: `item_review`, `pilot_audit` (one whole control run), `dead_items` (items no control run passed), and `judge_labels` (30 outputs labelled blind; the judge's verdicts stay hidden until all 30 are in). Give verdicts with `submit_review`; a verdict that blocks needs a note. Review only queues the owner handed to you, and never label for the judge check as if you were the person.",
+        "7. **Sensitivity.** With the pilot in, the owner confirms the inference engine (`set_inference_engine`) and the smallest effect worth reporting (`set_delta_min`); see the benchmark-calibration skill for how to choose them. Record the remaining measured criteria the build lists.",
+        "## Rules",
+        "- Evidence is recorded against the current benchmark version. A new version (`create_benchmark_version`) reopens the criteria that depend on the items.",
+        "- Measured evidence is checked against the bar: record what you measured, not what would pass.",
+        "- A criterion that cannot be met is the owner's to waive (`waive_build_criterion`, with a reason). Say why it cannot be met and ask.",
+        "- Runs recorded before the build is ready are kept and labelled below standard; they are not thrown away.",
+        "- If you are signed out or disconnected, the owner sees that no agent is on the build and gets a line to paste into a new session. Picking the build up again is step 1 of the loop.",
+      ].join('\n'),
+    },
     'integrate-runner': {
       implements: ['SKILLS', 'HIGH-RES-OUTCOMES', 'LIVE-EVENTS'],
       summary: 'How to integrate a benchmark runner or CLI directly with the Theorycraft HTTP REST API and SSE lifecycle events.',
@@ -4077,6 +4105,8 @@ AgentSim.define({
           expect('BUILD-CREATE', 'the benchmark exists with rae as owner, created with the ledger\'s required fields, and its build has started and holds what it should measure', (s) => s.benchmarks['sql-tune'].owner === 'rae' && s.benchmarks['sql-tune'].measurement_class === 'continuous' && s.benchmarks['sql-tune'].official_scorer === 'speedup_eval' && !!s.builds['sql-tune'] && /speed up a slow SQL query/.test(s.builds['sql-tune'].measures)),
           expect('BUILD-PRESENCE', 'the first step is the agent\'s but no agent has touched the build: the state is no_agent, never picked up, with a line to paste', (s) => { const n = turnState(s, 'sql-tune'); return n.state === 'no_agent' && n.reason === 'never' && n.step === 'writeup' && /benchmark build for sql-tune/.test(n.paste); }),
           user('Work on the Theorycraft benchmark build for sql-tune: read the build and do the next step.'),
+          loadSkill('build-benchmark'),
+          expect('BUILD-SKILL', 'the pasted line is enough for the agent to load the build-benchmark skill before it touches the build', () => true),
           call('read_benchmark_build', { benchmark_id: 'sql-tune' }),
           expect('BUILD-PRESENCE', 'the agent\'s first call flips the build to agent_working, by rae\'s agent, since 10:42', (_s, last) => last.now.state === 'agent_working' && last.now.by === 'rae' && last.now.since === '10:42'),
           expect('BUILD-TURN', 'the read names the current step (1, write-up) and what to do on it', (_s, last) => last.now.step === 'writeup' && last.now.step_no === 1 && /Draft the write-up/.test(last.now.doing) && stepOf(last, 'writeup').status === 'current' && stepOf(last, 'scoring').status === 'todo'),
