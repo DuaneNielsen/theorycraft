@@ -2700,7 +2700,7 @@ AgentSim.define({
         const build = needBuild(s, b);
         touch(s, b, a, ctx);
         build.agent.note = String(a.note || '');
-        return { ok: true, applied: true, ...view(s, b, { receipt: true }) };
+        return { ok: true, applied: true, benchmark_id: b.benchmark_id, note: build.agent.note };
       },
     },
     submit_writeup: {
@@ -2813,7 +2813,7 @@ AgentSim.define({
         const queues = names.filter((n) => { const c = criterion(QUEUES[n].criterion); return !c.applies || c.applies(b); }).map((n) => {
           const q = queueState(s, b, build, n);
           return {
-            queue: n, criterion_id: QUEUES[n].criterion, verdicts: QUEUES[n].verdicts, pending: q.open.length, handed_to_agent: !!build.handed[n], ...q.observed,
+            queue: n, criterion_id: QUEUES[n].criterion, ...(a.queue ? { how_to_review: { title: BRIEF[QUEUES[n].criterion].title, what_you_need_to_know: BRIEF[QUEUES[n].criterion].instructions, success: BRIEF[QUEUES[n].criterion].done_when, then: 'Send verdicts with submit_review { benchmark_id, queue: "' + n + '", reviews: [{ entry_id, verdict, note }] }, as you go or in batches.' } } : {}), verdicts: QUEUES[n].verdicts, pending: q.open.length, handed_to_agent: !!build.handed[n], ...q.observed,
             entries: q.entries.map((e) => {
               const r = q.reviews[e.entry_id];
               const out = { ...e, reviewed: !!r };
@@ -2851,8 +2851,11 @@ AgentSim.define({
         }
         build.reviews[a.queue] = build.reviews[a.queue] || {};
         for (const r of list) build.reviews[a.queue][r.entry_id] = { verdict: r.verdict, note: r.note || null, by: me(s, ctx), by_kind: kind, benchmark_rev: b.benchmark_rev, at: s.now };
-        const v = view(s, b, { criterion_id: c.id });
-        return { ok: true, applied: true, queue: a.queue, recorded: list.length, by_kind: kind, ...view(s, b, { receipt: true }) };
+        const rec = view(s, b, { receipt: true });
+        const left = rowsOf(s, b.benchmark_id).find((r) => r.criterion_id === c.id);
+        // A review that is not finished sends the reviewer back to its queue, not on to another task.
+        if (left && blocks(left)) rec.next = 'This review is not finished: ' + left.why + '. Call read_review_queue { benchmark_id: "' + b.benchmark_id + '", queue: "' + a.queue + '" } for what is left.';
+        return { ok: true, applied: true, queue: a.queue, recorded: list.length, by_kind: kind, ...rec };
       },
     },
     hand_review_to_agent: {
@@ -4734,16 +4737,25 @@ AgentSim.define({
           scene(
             'Finish version 1: the agent does both reviews and the owner\'s settings go in',
             [
-              user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits.'),
-              call('set_build_activity', { benchmark_id: 'promql-fix', note: 'Checking the grader on pilot-1 and looking at hid_04' }),
+              user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run.'),
+              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Check the grader against one whole run", (_s, last) => /^Step 6 of 7: Review, task 1 of 2$/.test(last.task.step) && last.task.title === "Check the grader against one whole run" && last.turn === 'owner' && (true)),
               call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'pilot_audit' }),
               expect('BUILD-REVIEW', 'the grader check holds the six outcomes of one full baseline run, passes and failures alike', (_s, last) => last.queues[0].entries.length === 6 && last.queues[0].entries.every((e) => e.run_id === 'pilot-1') && last.queues[0].entries.filter((e) => e.outcome === 'passed').length === 3),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               expect('BUILD-REVIEW', 'with all six outcomes judged right the grader check is met: 6 right, no grader errors', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.grader_right === 6 && crit(s, last).observed.grader_errors.length === 0),
+              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Decide on the items no baseline run passed", (_s, last) => /^Step 6 of 7: Review, task 2 of 2$/.test(last.task.step) && last.task.title === "Decide on the items no baseline run passed" && last.turn === 'owner' && (/Run its reference solution through the grader again/.test(last.task.what_you_need_to_know))),
+              call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'dead_items' }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
               expect('BUILD-ITEM-TRIAGE', 'triaged as hard_but_valid with a note, hid_04 stops blocking and stays listed as never passed', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.never_passed.join() === 'hid_04'),
               expect('BUILD-TURN', 'with review done the build moves to step 7 and it is the owner\'s turn for the two settings', (s, last) => full(s, last).now.state === 'your_turn' && full(s, last).now.step === 'sensitivity' && full(s, last).now.can_hand_to_agent === false),
+              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Choose how results are compared", (_s, last) => /^Step 7 of 7: Sensitivity, task 2 of 3$/.test(last.task.step) && last.task.title === "Choose how results are compared" && last.turn === 'owner' && (true)),
+              call('get_controls_summary', { benchmark_id: 'promql-fix' }),
               call('set_inference_engine', { benchmark_id: 'promql-fix', inference_engine: 'hodges_lehmann' }),
+              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Set the smallest effect worth reporting", (_s, last) => /^Step 7 of 7: Sensitivity, task 3 of 3$/.test(last.task.step) && last.task.title === "Set the smallest effect worth reporting" && last.turn === 'owner' && (true)),
               call('set_delta_min', { benchmark_id: 'promql-fix', delta_min: 0.9, mode: 'absolute', note: 'Pre-registered after the pilot, before any scored wave' }),
               call('get_benchmark', { benchmark_id: 'promql-fix' }),
               expect('BENCHMARK-CONFIG', 'the benchmark itself now carries the engine and delta_min, set with the ledger\'s existing tools', (_s, last) => last.inference_engine === 'hodges_lehmann' && last.delta_min === 0.9 && last.delta_min_mode === 'absolute'),
