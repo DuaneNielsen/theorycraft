@@ -1131,7 +1131,7 @@ AgentSim.define({
       },
       {
         name: 'Benchmark Runner / Scorer Designer',
-        avatar: 'agent',
+        avatar: 'robot',
         role: 'Automation and agents using the ledger (robots)',
         description: 'Runs benchmark batteries and streams the per-test outcomes into the ledger over REST. The same automation, or an agent working as a statistician, designs scorers over the saved experimental data and previews them without rerunning anything.',
         goals: [
@@ -1176,7 +1176,7 @@ AgentSim.define({
       },
       {
         name: 'Benchmark Builder / Reviewer',
-        avatar: 'agent',
+        avatar: 'robot',
         role: 'An agent building a benchmark, or reviewing another agent\'s work on it (robot)',
         description: 'Drafts the write-up, builds the tasks and the grader, runs the pilot and works the review queues. A second agent looking at the judge often spots problems the builder missed.',
         goals: ['Know exactly what the current step of a build needs', 'Give verdicts through the same queue a person would use', 'Show the owner it is still working, and what on'],
@@ -2718,7 +2718,7 @@ AgentSim.define({
       implements: ["SERVER-TOOLS","HIGH-RES-OUTCOMES"],
       doc: "List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}. (REST: GET /api/v1/runs)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string","description":"Benchmark version (v1, v2, ...)."},"model":{"type":"string"},"arm":{"type":"string","description":"CONTROL or a theory id."},"theory_id":{"type":"string"},"question":{"type":"string","description":"Filter strictly by `tags.question` (case-insensitive, e.g. `Q6` or `q6`). Does not infer from shared benchmarks."},"question_id":{"type":"string","description":"Alias for `question`."},"status":{"type":"string","description":"running, ok, invalid or timeout."},"wave":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"},"fields":{"type":"string"},"order":{"type":"string"}}},
-      example: { benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', limit: 20 },
+      example: { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-093', limit: 20 },
       run(s, a = {}, ctx) {
         if (a.order && !['asc', 'desc'].includes(a.order)) return refuse('RUNS_QUERY_INVALID', "list_runs: order must be asc or desc, not '" + a.order + "'", { order: a.order });
         const q = a.question || a.question_id;
@@ -3489,14 +3489,16 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('Is the ledger up, and what questions and control runs does it hold?'),
+          user('Is the ledger up, and what questions and runs does it hold?'),
           call('health'),
           expect('SERVER-TOOLS', 'health answers without a question or a benchmark in hand', (_s, last) => last.status === 'ok' && last.benchmarks === 3),
           call('list_questions'),
           expect('SERVER-TOOLS', 'list_questions lists the open questions with their owner and linked benchmarks', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.questions[0].owner === 'rae'),
-          call('list_runs', { benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', limit: 2 }),
-          expect('SERVER-TOOLS', 'list_runs filters and pages the run ledger', (_s, last) => last.runs.length === 2 && last.total > 2 && last.runs.every((r) => r.arm === 'CONTROL')),
-          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON, and several control runs on frontier-spec-ab; I listed the first two.'),
+          call('list_runs', { benchmark_id: 'frontier-spec-ab', limit: 6 }),
+          expect('SERVER-TOOLS', 'list_runs filters and pages the run ledger: the first page holds the control runs and the first theory\'s runs', (_s, last) => last.runs.length === 6 && last.total > 6 && last.runs.filter((r) => r.arm === 'CONTROL').length === 3 && last.runs.filter((r) => r.theory_id === 'TH-093').length === 3),
+          call('list_runs', { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-104' }),
+          expect('SERVER-TOOLS', 'filtered by theory, list_runs answers only that theory\'s runs', (_s, last) => last.total === 3 && last.runs.every((r) => r.theory_id === 'TH-104' && r.arm === 'TH-104')),
+          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab the first page of runs is the three control runs and the three runs of TH-093; TH-104 has three runs of its own.'),
           stop(),
         ],
       ),
