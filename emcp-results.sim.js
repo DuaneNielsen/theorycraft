@@ -1345,7 +1345,7 @@ const EVIDENCE = {
 };
 const FAIR = ITEMS.map((id) => ({ entry_id: id, verdict: 'fair' }));
 const stamp = (e, rev) => ({ ...e, benchmark_rev: 'v1', recorded_by: 'rae', revision: rev || 1 });
-const pilotRun = (i) => ({ run_id: 'pilot-' + (i + 1), benchmark_id: 'promql-fix', benchmark_rev: 'v1', arm: 'CONTROL', theory_id: null, model: PILOT_MODEL, stage: 'pilot', status: 'ok', failure_reason: null, tokens: 60000, agent_time_s: 90, paired_control_run_id: null, outcomes: pilotOutcomes(i), partial: [], phase: 'done', items_done: 6, last_update: 775, submitted_by: 'rae', code_ref: PILOT_CODE, certification: 'uncertified' });
+const pilotRun = (i, bid = 'promql-fix', pre = 'pilot-') => ({ run_id: pre + (i + 1), benchmark_id: bid, benchmark_rev: 'v1', arm: 'CONTROL', theory_id: null, model: PILOT_MODEL, stage: 'pilot', status: 'ok', failure_reason: null, tokens: 60000, agent_time_s: 90, paired_control_run_id: null, outcomes: pilotOutcomes(i), partial: [], phase: 'done', items_done: 6, last_update: 775, submitted_by: 'rae', code_ref: bid === 'promql-fix' ? PILOT_CODE : { repo: 'rae/' + bid, commit: 'e4f5a6b' }, certification: 'uncertified' });
 
 // 13:00. promql-fix is built to pilot-ready and its 10 baseline runs are in.
 function pilotedWorld() {
@@ -1358,6 +1358,17 @@ function pilotedWorld() {
   build.agent = { by: 'rae', since: 665, last_seen: 780, note: 'Running the pilot' };
   build.reviews.item_review = Object.fromEntries(ITEMS.map((id) => [id, { verdict: 'fair', note: null, by: 'rae', by_kind: 'agent', benchmark_rev: 'v1', at: 700 }]));
   for (let i = 0; i < MIN_CONTROLS; i++) s.runs.push(pilotRun(i));
+  // lit-review, the judge-scored one, is further on: built, piloted, its grader check and never-passed item decided by
+  // rae in the app. What is left of its review is the judge check.
+  const lit = (s.builds['lit-review'] = newBuild());
+  lit.pilot_model = PILOT_MODEL;
+  for (const [id, e] of Object.entries(EVIDENCE)) lit.evidence[id] = stamp({ ...e, ref: String(e.ref).replace('rae/promql-fix@a1b2c3d', 'rae/lit-review@e4f5a6b') });
+  lit.writeup.accepted = true;
+  const human = (verdict, note) => ({ verdict, note: note || null, by: 'rae', by_kind: 'human', benchmark_rev: 'v1', at: 760 });
+  lit.reviews.item_review = Object.fromEntries(ITEMS.map((id) => [id, human('fair')]));
+  for (let i = 0; i < MIN_CONTROLS; i++) s.runs.push(pilotRun(i, 'lit-review', 'lit-pilot-'));
+  lit.reviews.pilot_audit = Object.fromEntries(ITEMS.map((id) => ['lit-pilot-1/' + id, human('outcome_right')]));
+  lit.reviews.dead_items = { hid_04: human('hard_but_valid', 'Reference summary passes the rubric; no baseline run found the second source') };
   return s;
 }
 
@@ -1735,8 +1746,8 @@ AgentSim.define({
     create_benchmark: {
       auth: true,
       implements: ['OWNERSHIP', 'BENCHMARK-REGISTRATION'],
-      doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval) and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found). (REST: POST /api/v1/benchmarks)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"type":{"type":"string","description":"(alias: bench_type)"},"version":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string","description":"(alias: status_reason)"},"description":{"type":"string"},"official_scorer":{"type":"string","description":"Official scorer plugin id; must fit `measurement_class` (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval)."},"official_scorer_direction":{"type":"string"},"official_scorer_unit":{"type":"string"},"official_scorer_description":{"type":"string"},"delta_min":{"type":"number","description":"Pre-registered minimum practically significant effect, in official-scorer units (null = unset)."},"delta_min_mode":{"type":"string","description":"\"absolute\" (scorer units, default) or \"relative\" (a fraction of each cell's CONTROL median)."},"delta_min_note":{"type":"string"},"measurement_class":{"type":"string","description":"binary_battery | continuous | judge_rubric. Decides which scorers may be official (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval)."},"control_type":{"type":"string","description":"stochastic (default) | deterministic: the benchmark's control type (as set_control_type)."},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark, or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit."},"github_repo":{"type":"string","description":"The repo alone (the older form of code_ref, no commit or path): \"owner/name\" on GitHub, or a repo on a configured GitLab by URL (\"git@forge:group/name\"). Checked to exist (code_not_found). Ignored when code_ref is given."}},"required":["benchmark_id","official_scorer"]},
+      doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found). (REST: POST /api/v1/benchmarks)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"type":{"type":"string","description":"(alias: bench_type)"},"version":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string","description":"(alias: status_reason)"},"description":{"type":"string"},"official_scorer":{"type":"string","description":"Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows."},"official_scorer_direction":{"type":"string"},"official_scorer_unit":{"type":"string"},"official_scorer_description":{"type":"string"},"delta_min":{"type":"number","description":"Pre-registered minimum practically significant effect, in official-scorer units (null = unset)."},"delta_min_mode":{"type":"string","description":"\"absolute\" (scorer units, default) or \"relative\" (a fraction of each cell's CONTROL median)."},"delta_min_note":{"type":"string"},"measurement_class":{"type":"string","description":"binary_battery | continuous | judge_rubric. Decides which scorers may be official; list_scorers says which."},"control_type":{"type":"string","description":"stochastic (default) | deterministic: the benchmark's control type (as set_control_type)."},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark, or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit."},"github_repo":{"type":"string","description":"The repo alone (the older form of code_ref, no commit or path): \"owner/name\" on GitHub, or a repo on a configured GitLab by URL (\"git@forge:group/name\"). Checked to exist (code_not_found). Ignored when code_ref is given."}},"required":["benchmark_id","official_scorer"]},
       example: { benchmark_id: 'lit-recall', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', code_ref: { repo: 'kim/bench-lit-recall', commit: 'main' } },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -2940,7 +2951,7 @@ AgentSim.define({
     },
     list_scorers: {
       implements: ['BENCHMARK-CONFIG', 'PLUGGABLE-SCORERS'],
-      doc: "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, meaningful zero and the benchmarks using it. (REST: GET /api/v1/scorers)",
+      doc: "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, meaningful zero and the benchmarks using it, and which scorers each measurement_class allows as official (measurement_classes). Read this before choosing a scorer: the lists change without the tool descriptions changing. (REST: GET /api/v1/scorers)",
       inputSchema: {"type":"object","properties":{}},
       example: {},
       run(s) {
@@ -2949,7 +2960,7 @@ AgentSim.define({
           const row = (byId[sc.scorer_id] = byId[sc.scorer_id] || { scorer_id: sc.scorer_id, direction: sc.direction, unit: sc.unit || '', explanation: sc.description || '', ...boundsOf(sc.scorer_id), ...(sc.floor_kind ? { floor_kind: sc.floor_kind, floor: sc.floor, ceiling: sc.ceiling } : {}), benchmarks: [] });
           row.benchmarks.push({ benchmark_id: b.benchmark_id, official: b.official_scorer === sc.scorer_id });
         }
-        return { scorers: Object.values(byId) };
+        return { measurement_classes: MEASUREMENT_CLASSES, scorers: Object.values(byId) };
       },
     },
     set_inference_engine: {
@@ -3913,11 +3924,9 @@ AgentSim.define({
           expect('SERVER-TOOLS', 'health answers without a question or a benchmark in hand', (_s, last) => last.status === 'ok' && last.benchmarks === 3),
           call('list_questions'),
           expect('SERVER-TOOLS', 'list_questions lists the open questions with their owner and linked benchmarks', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.questions[0].owner === 'rae'),
-          call('list_runs', { benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', limit: 1 }),
-          expect('SERVER-TOOLS', 'list_runs answers one page: one control run, how many there are, and where the next page starts', (_s, last) => last.runs.length === 1 && last.runs[0].arm === 'CONTROL' && last.runs[0].theory_id === null && last.total === 4 && last.next === 1),
-          call('list_runs', { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-093', limit: 1 }),
-          expect('SERVER-TOOLS', 'filtered by theory, the page holds one of that theory\'s runs', (_s, last) => last.runs.length === 1 && last.runs[0].theory_id === 'TH-093' && last.total === 3),
-          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab there are four control runs and three runs of TH-093; I pulled one of each.'),
+          call('list_runs', { benchmark_id: 'frontier-spec-ab', offset: 2, limit: 2 }),
+          expect('SERVER-TOOLS', 'list_runs answers one short page with one run of each kind, a control run and a theory run, plus how many there are and where the next page starts', (_s, last) => last.runs.length === 2 && last.runs[0].arm === 'CONTROL' && last.runs[0].theory_id === null && last.runs[1].theory_id === 'TH-093' && last.total === 15 && last.next === 4),
+          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab I pulled one short page of runs: a control run and a TH-093 run.'),
           stop(),
         ],
       ),
@@ -4704,36 +4713,14 @@ AgentSim.define({
               call('set_official_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', reason: 'The owner\'s own scorer for this benchmark', model: 'claude-sonnet-5' }),
               expect('BUILD-SCORING', 'the agent promotes it straight away, so it is the selected scorer without the owner picking it', (s, last) => last.previous_official_scorer === 'jeffreys_net_bits' && s.benchmarks['promql-fix'].official_scorer === 'promql_repair_bits'),
               call('list_scorers'),
-              expect('BENCHMARK-CONFIG', 'list_scorers shows the new scorer with its bounds and that promql-fix uses it as official', (_s, last) => { const x = last.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.benchmarks.some((y) => y.benchmark_id === 'promql-fix' && y.official); }),
+              expect('BENCHMARK-CONFIG', 'list_scorers also says which scorers each measurement type allows, so nobody has to rely on a list frozen into a tool description', (_s, last) => last.measurement_classes.binary_battery.join() === 'jeffreys_net_bits' && last.measurement_classes.judge_rubric.join() === 'lit_discovery_eval'),
+                      expect('BENCHMARK-CONFIG', 'list_scorers shows the new scorer with its bounds and that promql-fix uses it as official', (_s, last) => { const x = last.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.benchmarks.some((y) => y.benchmark_id === 'promql-fix' && y.official); }),
               call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
               expect('BUILD-SCORING', 'the scoring step shows the new scorer and no complaint about it; only the pilot model is still missing', (s, last) => row(s, last, 'SCORING-SETUP').observed.official_scorer === 'promql_repair_bits' && row(s, last, 'SCORING-SETUP').why === 'the pilot model is not chosen'),
               say('Your scorer is registered as promql_repair_bits and is already selected on promql-fix; the app shows it in the scoring step. Its floor and ceiling depend on the data, which the plugin now declares. One choice is still yours in that step: the model the pilot runs on.'),
               stop(),
             ],
           ),
-        ],
-      ),
-      scene(
-        'Checking the judge: 30 blind labels, with the judge\'s verdicts hidden until the end',
-        [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Start a build for lit-review and check its judge for me.'),
-          call('create_benchmark_build', { benchmark_id: 'lit-review' }),
-          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s, last) => row(s, last, 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(row(s, last, 'JUDGE-LABELS').why)),
-          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
-          expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, takes pass, fail or cant_tell, and shows no judge verdict', (_s, last) => last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e))),
-          call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', reviews: labels(1, 12) }),
-          expect('BUILD-JUDGE-CHECK', 'after 12 outputs, one of them a cannot-tell, 11 count: the check is unmet at 11 of 30 and no agreement is shown yet', (s, last) => crit(s, last).status === 'unmet' && /11 of 30/.test(crit(s, last).why) && crit(s, last).observed.skipped === 1 && crit(s, last).observed.agree === null && crit(s, last).observed.disagreements === null),
-          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
-          expect('BUILD-JUDGE-CHECK', 'the judge\'s verdicts stay hidden on the outputs already labelled', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).length === 12 && last.queues[0].entries.every((e) => !('judge_verdict' in e))),
-          call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', reviews: labels(13, 31) }),
-          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.labelled === 30 && crit(s, last).observed.agree === 27 && crit(s, last).observed.kappa > 0.7 && crit(s, last).observed.disagreements.join() === 'out-03,out-11,out-25'),
-          expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by an agent', (s, last) => crit(s, last).observed.by_kind.agent === 31 && crit(s, last).observed.by_kind.human === 0),
-          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
-          expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'out-03').judge_verdict === 'pass'),
-          say('I labelled 30 sampled lit-review outputs without seeing the judge\'s verdicts, and skipped one I could not call. We agree on 27 of 30, so the judge check is met.\n\nThe three disagreements are worth a look:\n\n- **out-03 and out-11:** the judge passed them; I failed both because the summary states a result the paper does not report.\n- **out-25:** the judge failed it; I passed it, since it names the result and how it was measured.\n\nThe first two suggest the judge is lenient on invented claims. The labels are mine, an agent\'s; you can re-label any of them in the app.'),
-          stop(),
         ],
       ),
     ],
@@ -4881,6 +4868,30 @@ AgentSim.define({
           call('waive_build_criterion', { benchmark_id: 'promql-fix', criterion_id: 'PILOT-AUDIT', reason: 'In a hurry' }),
           expect('BUILD-WAIVER', 'ana is refused with not_owner and no waiver is stored', (s, last) => last.ok === false && last.code === 'not_owner' && last.details.owner === 'rae' && !s.builds['promql-fix'].waivers['PILOT-AUDIT']),
           say('I can\'t waive that. promql-fix belongs to rae, and only the owner waives a criterion.'),
+          stop(),
+        ],
+      ),
+      scene(
+        'Checking the judge: 30 blind labels, with the judge\'s verdicts hidden until the end',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('The judge check on lit-review is what is left of its review. Do it for me.'),
+          call('read_benchmark_build', { benchmark_id: 'lit-review' }),
+          expect('BUILD-BRIEF', 'the build is at the review step and the task in hand is the judge check: label 30 outputs, with the queue calls to make', (_s, last) => last.steps[5] === '6. Review (now)' && /^Step 6 of 7: Review, task 3 of 3$/.test(last.task.step) && last.task.title === 'Label 30 outputs to check the judge' && last.task.calls_to_make.map((c) => c.tool).join() === 'read_review_queue,submit_review'),
+          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s, last) => row(s, last, 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(row(s, last, 'JUDGE-LABELS').why)),
+          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
+          expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, takes pass, fail or cant_tell, and shows no judge verdict', (_s, last) => last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e))),
+          call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', reviews: labels(1, 12) }),
+          expect('BUILD-JUDGE-CHECK', 'after 12 outputs, one of them a cannot-tell, 11 count: the check is unmet at 11 of 30 and no agreement is shown yet', (s, last) => crit(s, last).status === 'unmet' && /11 of 30/.test(crit(s, last).why) && crit(s, last).observed.skipped === 1 && crit(s, last).observed.agree === null && crit(s, last).observed.disagreements === null),
+          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
+          expect('BUILD-JUDGE-CHECK', 'the judge\'s verdicts stay hidden on the outputs already labelled', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).length === 12 && last.queues[0].entries.every((e) => !('judge_verdict' in e))),
+          call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', reviews: labels(13, 31) }),
+          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.labelled === 30 && crit(s, last).observed.agree === 27 && crit(s, last).observed.kappa > 0.7 && crit(s, last).observed.disagreements.join() === 'out-03,out-11,out-25'),
+          expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by an agent', (s, last) => crit(s, last).observed.by_kind.agent === 31 && crit(s, last).observed.by_kind.human === 0),
+          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
+          expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'out-03').judge_verdict === 'pass'),
+          say('I labelled 30 sampled lit-review outputs without seeing the judge\'s verdicts, and skipped one I could not call. We agree on 27 of 30, so the judge check is met.\n\nThe three disagreements are worth a look:\n\n- **out-03 and out-11:** the judge passed them; I failed both because the summary states a result the paper does not report.\n- **out-25:** the judge failed it; I passed it, since it names the result and how it was measured.\n\nThe first two suggest the judge is lenient on invented claims. The labels are mine, an agent\'s; you can re-label any of them in the app.'),
           stop(),
         ],
       ),
