@@ -2625,6 +2625,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-CREATE', 'BUILD-STANDARD', 'BUILD-OBSERVED', 'BUILD-READINESS'],
       doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps.',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"measures":{"type":"string","description":"The owner's one line on what the benchmark should measure. The agent writes the write-up from it."},"pilot_model":{"type":"string","description":"The model the trial runs use. Can be set later."},"standard":{"type":"string","description":"The build standard. Default mvb-v1."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2643,6 +2644,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-SCORING', 'BUILD-OBSERVED'],
       doc: 'Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark\'s own configuration and is set with the existing tools: set_official_scorer, set_inference_engine, set_delta_min, and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type.',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"pilot_model":{"type":"string","description":"The model the trial runs use."},"measures":{"type":"string","description":"The owner's one line on what the benchmark should measure."}}},
       example: { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2660,6 +2662,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-BRIEF', 'BUILD-TURN', 'BUILD-PRESENCE', 'BUILD-OBSERVED', 'BUILD-READINESS', 'BUILD-REV-SCOPED', 'BUILD-ITEM-TRIAGE', 'BUILD-RUN-STATUS'],
       doc: 'Read a build and get the task to do now. Three things come back: steps (the seven step titles, marked done or now), turn (agent or owner) and task, for the step in hand only. task has what_you_need_to_know (the goal and why it matters, what to do, what every field means with examples, what a bad one looks like), success (what done looks like) and calls_to_make (the calls expected, filled in with a worked example). Calls that record work answer with a short receipt and no task: call this again for the next one. Optional: criterion_id for one check with its evidence; detail: "full" for everything the app\'s screen shows (who is on the build, the write-up\'s history, readiness and every check).',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"detail":{"type":"string","description":"Leave out for the task in hand. \"full\" adds who is on the build, the write-up's history, readiness and every check.","enum":["full"]},"criterion_id":{"type":"string","description":"Add one check with its evidence to the answer."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2673,6 +2676,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-PRESENCE'],
       doc: 'Say in a few words what you are doing on the current step. The app shows it in the agent-working box.',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"note":{"type":"string","description":"One line on what you are doing now. Shown to the owner in the app."}}},
       example: { benchmark_id: 'promql-fix', note: 'Writing reference solutions' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2706,6 +2710,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-EVIDENCE', 'BUILD-WRITEUP', 'BUILD-OBSERVED'],
       doc: 'Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept.',
+      inputSchema: {"type":"object","required":["benchmark_id","criterion_id","evidence"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"criterion_id":{"type":"string","description":"The check this is evidence for.","enum":["REFERENCE-SOLUTIONS","ISOLATION","GRADER-CONTROLS"]},"evidence":{"type":"object","description":"The fields the check asks for; the task for that check lists them with an example. Always includes ref: where the artifact is, as a repo path and commit."}}},
       example: { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: EVIDENCE['GRADER-CONTROLS'] },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2732,6 +2737,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-WRITEUP', 'BUILD-TURN'],
       doc: 'Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send.',
+      inputSchema: {"type":"object","required":["benchmark_id","text"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"text":{"type":"string","description":"What to change, in the owner's own words."},"as":{"type":"string","description":"Who is asking. Default agent; the app sends human.","enum":["human","agent"]}}},
       example: { benchmark_id: 'promql-fix', text: 'Alerting rules should be out of scope too.', as: 'human' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2748,6 +2754,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-WRITEUP'],
       doc: 'Owner only: accept the current draft write-up ("Looks right"). The write-up step is then done.',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2764,6 +2771,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
       doc: 'List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge\'s verdicts stay hidden until 30 outputs are labelled.',
+      inputSchema: {"type":"object","required":["benchmark_id","queue"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"Which review.","enum":["item_review","pilot_audit","dead_items","judge_labels"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2793,6 +2801,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
       doc: 'Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict.',
+      inputSchema: {"type":"object","required":["benchmark_id","queue","reviews"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"Which review.","enum":["item_review","pilot_audit","dead_items","judge_labels"]},"reviews":{"type":"array","description":"One per entry reviewed.","items":{"type":"object","required":["entry_id","verdict"],"properties":{"entry_id":{"type":"string","description":"The entry, as read_review_queue names it."},"verdict":{"type":"string","description":"item_review: fair, unfair. pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell."},"note":{"type":"string","description":"Why. Required for unfair, grader_error, infra_error, hard_but_valid and broken."}}}},"as":{"type":"string","description":"Who is reviewing. Default agent; the app sends human.","enum":["human","agent"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes' }] },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2821,6 +2830,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-TURN'],
       doc: 'Owner only: hand one review queue to an agent ("Hand to an agent" in the app). That review is then the agent\'s turn; the owner can still review any entry.',
+      inputSchema: {"type":"object","required":["benchmark_id","queue"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"The review to hand over.","enum":["item_review","pilot_audit","dead_items","judge_labels"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2836,6 +2846,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-WAIVER'],
       doc: 'Owner only: waive one criterion with a reason. It stops blocking and reads as waived.',
+      inputSchema: {"type":"object","required":["benchmark_id","criterion_id","reason"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"criterion_id":{"type":"string","description":"The check to waive."},"reason":{"type":"string","description":"Why this benchmark can do without it. Shown wherever its readiness is shown."}}},
       example: { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2852,6 +2863,7 @@ AgentSim.define({
       auth: true,
       implements: ['BUILD-RUN-STATUS', 'BUILD-PRESENCE'],
       doc: 'A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run\'s heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out.',
+      inputSchema: {"type":"object","required":["run_id"],"properties":{"run_id":{"type":"string","description":"The running run."},"phase":{"type":"string","description":"Where the run is, in a few words."},"items_done":{"type":"integer","description":"Items finished so far."},"outcomes":{"type":"array","description":"Outcomes graded since the last report: {item_id, split, status}.","items":{"type":"object"}}}},
       example: { run_id: 'pilot-1', phase: 'agent working', items_done: 3, outcomes: [{ item_id: 'vis_01', status: 'passed' }] },
       run(s, a, ctx) {
         const run = s.runs.find((r) => r.run_id === a.run_id);
