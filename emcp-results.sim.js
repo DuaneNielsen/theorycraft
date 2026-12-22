@@ -19,8 +19,9 @@
 //      steps against a minimum standard, review queues a person or an agent works, and a build that always says
 //      whether an agent is working, it is the owner's turn, or no agent is there
 //
-// Tool docs quote the server's own tool descriptions (src/v2/handlers.rs). A doc that starts 'New with the benchmark
-// build manager' is a proposed tool the server does not have.
+// Tool docs quote the server's own tool descriptions (src/v2/handlers.rs). The tools under the
+// 'benchmark build manager' heading are proposed: the server does not have them yet, and their docs are the
+// descriptions they are meant to ship with.
 
 const {
   start,
@@ -2112,7 +2113,7 @@ AgentSim.define({
     record_run: {
       auth: true,
       implements: ['HIGH-RES-OUTCOMES', 'REST-API', 'BUILD-FILTER', 'BUILD-RUN-STATUS'],
-      doc: "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter. (REST: POST /api/v1/runs) New with the benchmark build manager: when the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way.",
+      doc: "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter. (REST: POST /api/v1/runs) When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way.",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string"},"arm":{"type":"string"},"theory_id":{"type":"string"},"model":{"type":"string"},"wave":{"type":"string"},"status":{"type":"string"},"failure_reason":{"type":"string"},"failure_category":{"type":"string"},"cause":{"type":"string"},"analysis_ref":{"type":"string","description":"Reference to the analysis supporting an instrument defect."},"timed_out":{"type":"boolean"},"tokens":{"type":"integer"},"agent_time_s":{"type":"number"},"overwrite":{"type":"boolean"},"paired_control_run_id":{"type":"string"},"evidence_path":{"type":"string"},"tags":{"type":"object"},"question":{"type":"string","description":"Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."},"outcomes":{"type":"array","items":{"type":"object"}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The exact code the run ran {repo, commit, path?, host?}, as submit_run's: push it first, then cite the commit. Required for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md)."}},"required":["benchmark_id","arm"]},
       example: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', tags: { question: 'Q-SPEC' }, code_ref: { repo: 'acme/bench-frontier-spec-ab', commit: 'seed' }, tokens: 103000, agent_time_s: 150.0, outcomes: [] },
       run(s, a, ctx) {
@@ -2311,7 +2312,7 @@ AgentSim.define({
     create_benchmark_build: {
       auth: true,
       implements: ['BUILD-CREATE', 'BUILD-STANDARD', 'BUILD-OBSERVED', 'BUILD-READINESS'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers the seven steps and the full checklist, with what the ledger already observes.',
+      doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers the seven steps and the full checklist, with what the ledger already observes.',
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2329,7 +2330,7 @@ AgentSim.define({
     configure_benchmark_build: {
       auth: true,
       implements: ['BUILD-SCORING', 'BUILD-OBSERVED'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark\'s own configuration and is set with the existing tools: set_official_scorer, set_inference_engine, set_delta_min, and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type.',
+      doc: 'Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark\'s own configuration and is set with the existing tools: set_official_scorer, set_inference_engine, set_delta_min, and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type.',
       example: { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2346,7 +2347,7 @@ AgentSim.define({
     read_benchmark_build: {
       auth: true,
       implements: ['BUILD-TURN', 'BUILD-PRESENCE', 'BUILD-OBSERVED', 'BUILD-READINESS', 'BUILD-REV-SCOPED', 'BUILD-ITEM-TRIAGE', 'BUILD-RUN-STATUS'],
-      doc: 'New with the benchmark build manager (not on the server yet). Read a build: the current step and whose turn it is (now), each step\'s status, the write-up\'s revision and any change the owner asked for, every criterion with its status and evidence, reviews or live observation, derived readiness and what blocks.',
+      doc: 'Read a build: the current step and whose turn it is (now), each step\'s status, the write-up\'s revision and any change the owner asked for, every criterion with its status and evidence, reviews or live observation, derived readiness and what blocks.',
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2358,7 +2359,7 @@ AgentSim.define({
     set_build_activity: {
       auth: true,
       implements: ['BUILD-PRESENCE'],
-      doc: 'New with the benchmark build manager (not on the server yet). Say in a few words what you are doing on the current step. The app shows it in the agent-working box.',
+      doc: 'Say in a few words what you are doing on the current step. The app shows it in the agent-working box.',
       example: { benchmark_id: 'promql-fix', note: 'Writing reference solutions' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2371,7 +2372,7 @@ AgentSim.define({
     record_build_evidence: {
       auth: true,
       implements: ['BUILD-EVIDENCE', 'BUILD-WRITEUP', 'BUILD-OBSERVED'],
-      doc: 'New with the benchmark build manager (not on the server yet). Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept.',
+      doc: 'Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept.',
       example: { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: EVIDENCE['GRADER-CONTROLS'] },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2397,7 +2398,7 @@ AgentSim.define({
     request_writeup_change: {
       auth: true,
       implements: ['BUILD-WRITEUP', 'BUILD-TURN'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send.',
+      doc: 'Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send.',
       example: { benchmark_id: 'promql-fix', text: 'Alerting rules should be out of scope too.', as: 'human' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2413,7 +2414,7 @@ AgentSim.define({
     accept_writeup: {
       auth: true,
       implements: ['BUILD-WRITEUP'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: accept the current draft write-up ("Looks right"). The write-up step is then done.',
+      doc: 'Owner only: accept the current draft write-up ("Looks right"). The write-up step is then done.',
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2429,7 +2430,7 @@ AgentSim.define({
     read_review_queue: {
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
-      doc: 'New with the benchmark build manager (not on the server yet). List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge\'s verdicts stay hidden until 30 outputs are labelled.',
+      doc: 'List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge\'s verdicts stay hidden until 30 outputs are labelled.',
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2458,7 +2459,7 @@ AgentSim.define({
     submit_review: {
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
-      doc: 'New with the benchmark build manager (not on the server yet). Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict.',
+      doc: 'Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict.',
       example: { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes' }] },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2486,7 +2487,7 @@ AgentSim.define({
     hand_review_to_agent: {
       auth: true,
       implements: ['BUILD-TURN'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: hand one review queue to an agent ("Hand to an agent" in the app). That review is then the agent\'s turn; the owner can still review any entry.',
+      doc: 'Owner only: hand one review queue to an agent ("Hand to an agent" in the app). That review is then the agent\'s turn; the owner can still review any entry.',
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2501,7 +2502,7 @@ AgentSim.define({
     waive_build_criterion: {
       auth: true,
       implements: ['BUILD-WAIVER'],
-      doc: 'New with the benchmark build manager (not on the server yet). Owner only: waive one criterion with a reason. It stops blocking and reads as waived.',
+      doc: 'Owner only: waive one criterion with a reason. It stops blocking and reads as waived.',
       example: { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2517,7 +2518,7 @@ AgentSim.define({
     report_run_progress: {
       auth: true,
       implements: ['BUILD-RUN-STATUS', 'BUILD-PRESENCE'],
-      doc: 'New with the benchmark build manager (not on the server yet). A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run\'s heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out.',
+      doc: 'A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run\'s heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out.',
       example: { run_id: 'pilot-1', phase: 'agent working', items_done: 3, outcomes: [{ item_id: 'vis_01', status: 'passed' }] },
       run(s, a, ctx) {
         const run = s.runs.find((r) => r.run_id === a.run_id);
