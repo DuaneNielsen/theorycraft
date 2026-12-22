@@ -968,25 +968,68 @@ function touch(s, b, a, ctx) {
   build.signed_out = null;
 }
 
+// What each criterion asks of whoever holds the turn: the task, why it matters, the steps, how to record it, when it
+// is done and what happens next. read_benchmark_build answers the one for the current step as `task`.
+const BRIEF = {
+  CONSTRUCT: { title: 'Draft the write-up', why: 'Everything later is judged against what the benchmark claims to measure, so that claim is written down first and the owner agrees to it.', do: ['Read the repo (README, the task files) and the owner\'s one line on what the benchmark should measure (measures).', 'Write five fields: definition (the capability under test), exclusions (what it does not measure), claimed_generality (one of ' + GENERALITY.join(', ') + '), interpretation (how a score may be read), ref (where this comes from).', 'Record them. The draft then goes to the owner.'], tool: 'record_build_evidence', done_when: 'The owner has accepted the draft.', then: 'The owner reads it and accepts it or asks for a change. A change comes back to you as writeup.pending: revise and record again.' },
+  'SCORING-SETUP': { title: 'Confirm how the benchmark is scored', why: 'The scorer decides what a result means; it has to fit the measurement type and say what its lowest and highest scores are before anything is run.', do: ['Check the measurement type, official scorer, its bounds and the control type shown under observed.', 'Choose the model the pilot runs use.', 'If no built-in scorer fits, ask your agent to build one (build-scorer skill); once it is registered and made official this step picks it up.'], tool: 'configure_benchmark_build', done_when: 'The scorer fits the measurement type and declares its bounds, the control type is set and the pilot model is chosen.', then: 'The agent builds the tasks.' },
+  'REFERENCE-SOLUTIONS': { title: 'Give every item a reference solution', why: 'An item nobody has solved may be unsolvable. A sealed reference solution that passes the grader proves each item can be done.', do: ['Write a reference solution for every item and keep it where the agent under test cannot read it.', 'Run each one through the item\'s grader.', 'Record how many items have a passing reference solution (items_with_reference) and where they are (ref).'], tool: 'record_build_evidence', done_when: 'Every item in this version has a reference solution that passes its grader.', then: 'Check that the answers cannot be reached from the sandbox.' },
+  ISOLATION: { title: 'Check the answers cannot be reached', why: 'If the agent under test can read the answers or the tests, or write what the grader reads, a pass means nothing.', do: ['From inside the sandbox the agent runs in, try to read the reference solutions, the hidden tests and the grader\'s inputs.', 'Check the grader reads nothing the agent could have written to fake a pass.', 'Record what you tried and found (how_checked) and where (ref).'], tool: 'record_build_evidence', done_when: 'You have recorded how isolation was checked for this version.', then: 'The ledger checks the hidden split and the pinned commit by itself.' },
+  HOLDOUT: { title: 'Label a hidden split', why: 'Scores are computed on items the agent under test never sees, so a result cannot come from tuning to the visible ones.', do: ['Label the items the score is computed on with split: hidden in the outcomes the runner reports.', 'Publish a version if the item list changed (create_benchmark_version).'], tool: null, done_when: 'The ledger sees at least one item labelled hidden. Nothing to record: it is read from the runs.', then: 'The version pin is checked next.' },
+  'RELEASE-PIN': { title: 'Pin the version to a commit', why: 'A result can only be repeated if the benchmark it ran on is a fixed commit with a named owner.', do: ['Push the benchmark code and cite the commit on the benchmark (code_ref) or publish a version from it.'], tool: null, done_when: 'The current version has a repo commit and an owner. Nothing to record: it is read from the benchmark.', then: 'Every item is reviewed.' },
+  'ITEM-REVIEW': { title: 'Review every item', why: 'An underspecified item, or a test that rejects valid solutions, adds noise that no number of runs removes.', do: ['Open the queue: read_review_queue with queue item_review.', 'For each item read the task and its tests, and give a verdict: fair, or unfair with a note saying why.', 'Fix or drop an unfair item and publish a version.'], tool: 'submit_review', done_when: 'Every item in this version is reviewed and none is still marked unfair.', then: 'The grader is checked with four controls.' },
+  'GRADER-CONTROLS': { title: 'Run the four grader controls', why: 'These show the grader passes right answers and fails wrong ones, whoever wrote them.', do: ['On every item run: the reference solution (must pass), a do-nothing agent (must fail), a valid alternative solution (must pass) and a lazy patch that games the tests (must fail).', 'Record the four pass rates and where the runs are: oracle_pass_rate, noop_pass_rate, valid_alternative_pass_rate, lazy_patch_pass_rate, ref.'], tool: 'record_build_evidence', done_when: 'The pass rates are 1, 0, 1 and 0. Anything else is refused: fix the grader, not the number.', then: 'The pilot runs start.' },
+  'CONTROL-N': { title: 'Run the pilot', why: 'Ten baseline runs show how much the score moves by chance, which everything after this is measured against.', do: ['Run ' + MIN_CONTROLS + ' CONTROL runs on the pilot model: the agent out of the box, a plain prompt, nothing added.', 'For each run: record_run with status running, tags.stage pilot and the code_ref; report_run_progress as it goes; append_run_outcomes; complete_run.'], tool: 'record_run', done_when: MIN_CONTROLS + ' CONTROL runs are complete on this version. Nothing else to record: the ledger counts them.', then: 'The ledger checks the baseline sits where a gain and a harm can both be seen.' },
+  HEADROOM: { title: 'Bring the baseline into the working range', why: 'A baseline that passes nearly everything or nearly nothing leaves no room to see a gain or a harm.', do: ['Look at the CONTROL mean under observed against the band ' + BAND.join(' to ') + '.', 'Too high: add harder items or drop the ones every run passes. Too low: fix or drop the ones no run passes.', 'Publish a version and run the pilot again.'], tool: null, done_when: 'The CONTROL mean is inside the band. Nothing to record: it is read from the runs.', then: 'A person or an agent reviews the pilot.' },
+  'PILOT-AUDIT': { title: 'Check the grader against one whole run', why: 'Reading every outcome of one baseline run is the cheapest way to catch a grader that passes or fails the wrong things.', do: ['Open the queue: read_review_queue with queue pilot_audit.', 'For each outcome read what the agent did and what the grader said, and give a verdict: outcome_right, grader_error or infra_error, with a note on anything that is not right.'], tool: 'submit_review', done_when: 'Every outcome of the run is reviewed and none is a grader error.', then: 'A grader error means fixing the grader and publishing a version. Otherwise the never-passed items are next.' },
+  'DEAD-ITEMS': { title: 'Decide on the items no baseline run passed', why: 'An item nothing ever passes is either hard or broken, and only a look tells which.', do: ['Open the queue: read_review_queue with queue dead_items.', 'For each item try the reference solution and read the task, then give a verdict: hard_but_valid, or broken with a note.', 'Fix or drop a broken item and publish a version.'], tool: 'submit_review', done_when: 'Every never-passed item has a verdict and none is still marked broken.', then: 'For a judge-scored benchmark the judge is checked next; otherwise sensitivity.' },
+  'JUDGE-LABELS': { title: 'Label ' + MIN_JUDGE_LABELS + ' outputs to check the judge', why: 'A model that grades has to agree with a careful person before its scores are trusted.', do: ['Open the queue: read_review_queue with queue judge_labels.', 'Label the outputs one at a time, pass or fail by the rubric, without seeing the judge\'s verdict. Use cant_tell to skip one; a spare takes its place.', 'After ' + MIN_JUDGE_LABELS + ' labels the ledger shows how often the judge agreed and which outputs it got differently.'], tool: 'submit_review', done_when: MIN_JUDGE_LABELS + ' outputs are labelled.', then: 'Read the disagreements: they say whether the rubric or the judge needs work.' },
+  'ITEM-SPREAD': { title: 'Make sure enough items can move', why: 'Only an item the baseline passes sometimes can show a change; items that always pass or always fail carry no signal.', do: ['Look at movable_items under observed.', 'If fewer than half can move, replace always-pass and always-fail items, publish a version and run the pilot again.'], tool: null, done_when: 'At least half the items are passed by some baseline runs and not others. Nothing to record: it is read from the runs.', then: 'The owner chooses how results are compared.' },
+  ENGINE: { title: 'Choose how results are compared', why: 'The right comparison depends on the shape of the pilot scores, so it is chosen after seeing them, not left at the default.', do: ['Look at the pilot scores (get_controls_summary): are they roughly bell-shaped, or lumpy with crashes?', 'Choose the engine: welch_t for roughly normal scores, hodges_lehmann for skewed or heavy-tailed ones, cluster_bootstrap when items cluster (benchmark-calibration skill).'], tool: 'set_inference_engine', done_when: 'The owner has set the inference engine, even if it is the default.', then: 'The smallest effect worth reporting is set.' },
+  'DELTA-MIN': { title: 'Set the smallest effect worth reporting', why: 'Deciding this before any scored run stops a tiny difference being called a win afterwards.', do: ['Look at the run-to-run spread of the pilot.', 'Choose the smallest difference from the baseline you would act on, as an absolute value or relative to the baseline.'], tool: 'set_delta_min', done_when: 'delta_min is set.', then: 'The build is done: the benchmark is ready for scored runs.' },
+};
+
+// The task for whoever holds the turn, written so it can be done cold.
+function taskOf(s, b, build, rows, now) {
+  const r = rows.find(blocks);
+  if (!r) return { title: 'Nothing to do', for: 'nobody', do: [], done_when: 'All seven steps are done: ' + b.benchmark_id + ' ' + b.benchmark_rev + ' is ready for scored runs.' };
+  const c = criterion(r.criterion_id);
+  let t = { ...BRIEF[c.id] };
+  if (c.id === 'CONSTRUCT' && build.writeup.pending) t = { ...t, title: 'Apply the owner\'s change to the write-up', do: ['The owner asked: "' + build.writeup.pending.text + '"', 'Revise the write-up and record all five fields again.'] };
+  else if (c.id === 'CONSTRUCT' && build.evidence.CONSTRUCT) t = { ...t, title: 'Read the draft write-up', do: ['Read what it says the benchmark measures, what is out of scope, how far the claim goes and how to read a score.', 'If it is right, accept it. If not, say what to change in your own words; the agent revises it and it comes back to you.'], tool: 'accept_writeup, or request_writeup_change' };
+  const out = { step: 'Step ' + stepNo(r.stage) + ' of ' + STANDARD.steps.length + ': ' + STANDARD.steps[stepNo(r.stage) - 1].title, title: t.title, for: now.state === 'your_turn' ? 'owner' : 'agent', why: t.why, do: t.do, record_with: t.tool, done_when: t.done_when, right_now: r.why, then: t.then };
+  if (c.fields && out.for === 'agent') out.record_with = { tool: t.tool, args: { benchmark_id: b.benchmark_id, criterion_id: c.id, evidence: Object.fromEntries(c.fields.map((f) => [f, '...'])) } };
+  if (c.queue) out.record_with = { tool: t.tool, args: { benchmark_id: b.benchmark_id, queue: c.queue, reviews: [{ entry_id: '...', verdict: '...', note: '...' }] } };
+  if (r.observed) out.observed = r.observed;
+  return out;
+}
+
 function stepsOf(rows) {
   const first = rows.find(blocks);
   return STANDARD.steps.map((st) => {
     const open = rows.filter((r) => r.stage === st.step && blocks(r));
-    return { step: st.step, title: st.title, status: !open.length ? 'done' : first && first.stage === st.step ? 'current' : 'todo' };
+    const mine = rows.filter((r) => r.stage === st.step && r.status !== 'n/a');
+    return { step_no: stepNo(st.step), step: st.step, title: st.title, status: !open.length ? 'done' : first && first.stage === st.step ? 'current' : 'todo', checks: mine.length - open.length + ' of ' + mine.length };
   });
 }
 
-function view(s, b) {
+// The answer to "where is this build and what do I do": the task for the current step first, the seven steps in one
+// line each, and the full checklist only when asked for (detail: 'full') or one criterion (criterion_id).
+function view(s, b, opts = {}) {
   const build = s.builds[b.benchmark_id];
   const rows = evaluate(s, b, build);
   const rev = build.evidence.CONSTRUCT ? build.evidence.CONSTRUCT.revision : 0;
-  return {
+  const now = turnOf(s, b, build, rows);
+  const out = {
+    task: taskOf(s, b, build, rows, now), now, steps: stepsOf(rows),
     benchmark_id: b.benchmark_id, benchmark_rev: b.benchmark_rev, owner: b.owner, measures: build.measures, pilot_model: build.pilot_model, standard: build.standard, ...readiness(rows),
-    now: turnOf(s, b, build, rows), steps: stepsOf(rows),
     writeup: { revision: rev, rounds_of_changes: Math.max(0, rev - 1), accepted: build.writeup.accepted, pending: build.writeup.pending },
-    criteria: rows,
   };
+  if (opts.criterion_id) out.criterion = rows.find((r) => r.criterion_id === opts.criterion_id) || null;
+  if (opts.detail === 'full') out.criteria = rows;
+  return out;
 }
+const rowsOf = (s, id) => evaluate(s, s.benchmarks[id], s.builds[id]);
 const turnState = (s, id) => view(s, s.benchmarks[id]).now;
 
 function need(s, a) {
@@ -1085,7 +1128,8 @@ function troubleWorld() {
   return s;
 }
 
-const row = (last, id) => (last.criteria || []).find((c) => c.criterion_id === id) || {};
+// A criterion's row. The default answer carries only the current task, so checks read the row from the ledger state.
+const row = (s, last, id) => (last.criteria || rowsOf(s, last.benchmark_id)).find((c) => c.criterion_id === id) || {};
 const stepOf = (last, step) => (last.steps || []).find((x) => x.step === step) || {};
 const ev = (id, evidence) => ({ benchmark_id: 'promql-fix', criterion_id: id, evidence: evidence || EVIDENCE[id] });
 
@@ -1331,6 +1375,7 @@ AgentSim.define({
     'SERVER-TOOLS': "Every MCP tool the server implements is defined here with the server's own description and input schema (74 tools, src/v2/handlers.rs). Tools no workflow in this sim exercises answer a plain reading of the sim state; they are here so the tool definitions can be reviewed, and do not model the server's statistics.",
     'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (set_inference_engine) and pre-registers delta_min (set_delta_min); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
     'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
+    'BUILD-BRIEF': "NEW. Reading a build answers with the task to do now, written so it can be done cold: which step it is, what to do and why, the steps to take, the tool and arguments that record it, when it is done, what is missing right now and what happens next; then the seven steps in one line each. The full checklist is given only when asked for.",
     'BUILD-CREATE': "NEW. A benchmark is created the ordinary way (create_benchmark: id, measurement type, official scorer, code), and its owner starts a build on it, optionally with a sentence on what it should measure. From the app's New benchmark form the two happen together, so a new benchmark has a build from the start.",
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
     'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. Review steps are the owner's turn unless handed to an agent.",
@@ -2313,7 +2358,7 @@ AgentSim.define({
     create_benchmark_build: {
       auth: true,
       implements: ['BUILD-CREATE', 'BUILD-STANDARD', 'BUILD-OBSERVED', 'BUILD-READINESS'],
-      doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers the seven steps and the full checklist, with what the ledger already observes.',
+      doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps.',
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2347,14 +2392,15 @@ AgentSim.define({
     },
     read_benchmark_build: {
       auth: true,
-      implements: ['BUILD-TURN', 'BUILD-PRESENCE', 'BUILD-OBSERVED', 'BUILD-READINESS', 'BUILD-REV-SCOPED', 'BUILD-ITEM-TRIAGE', 'BUILD-RUN-STATUS'],
-      doc: 'Read a build: the current step and whose turn it is (now), each step\'s status, the write-up\'s revision and any change the owner asked for, every criterion with its status and evidence, reviews or live observation, derived readiness and what blocks.',
+      implements: ['BUILD-BRIEF', 'BUILD-TURN', 'BUILD-PRESENCE', 'BUILD-OBSERVED', 'BUILD-READINESS', 'BUILD-REV-SCOPED', 'BUILD-ITEM-TRIAGE', 'BUILD-RUN-STATUS'],
+      doc: 'Read a build and get the task to do now. task says, for the current step: what to do and why, the steps to take, the tool and arguments to record it with, when it is done, what is missing right now and what happens next. now says whose turn it is. steps lists the seven steps with their status. Also: readiness, what blocks it, and the write-up\'s revision and any change the owner asked for. Optional: criterion_id for one criterion with its evidence; detail: "full" for the whole checklist (every criterion with its status, evidence, reviews or live observation).',
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
         needBuild(s, b);
         touch(s, b, a, ctx);
-        return view(s, b);
+        if (a.criterion_id && !criterion(a.criterion_id)) return refuse('unknown_criterion', 'no criterion ' + a.criterion_id + ' in ' + STANDARD.id, {});
+        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id });
       },
     },
     set_build_activity: {
@@ -2481,8 +2527,8 @@ AgentSim.define({
         }
         build.reviews[a.queue] = build.reviews[a.queue] || {};
         for (const r of list) build.reviews[a.queue][r.entry_id] = { verdict: r.verdict, note: r.note || null, by: me(s, ctx), by_kind: kind, benchmark_rev: b.benchmark_rev, at: s.now };
-        const v = view(s, b);
-        return { ok: true, applied: true, queue: a.queue, recorded: list.length, by_kind: kind, criterion: v.criteria.find((x) => x.criterion_id === c.id), readiness: v.readiness, blocking: v.blocking, next: v.next, now: v.now };
+        const v = view(s, b, { criterion_id: c.id });
+        return { ok: true, applied: true, benchmark_id: b.benchmark_id, queue: a.queue, recorded: list.length, by_kind: kind, criterion: v.criterion, readiness: v.readiness, blocking: v.blocking, next: v.next, now: v.now, task: v.task };
       },
     },
     hand_review_to_agent: {
@@ -3095,7 +3141,7 @@ AgentSim.define({
         "# Building a benchmark to the minimum standard",
         "A build takes a benchmark from an idea to a pinned version 1 in seven steps: write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity. The ledger keeps the checklist; you do the work. Whoever told you to work on the build is the benchmark owner unless they say otherwise.",
         "## The loop",
-        "1. Call `read_benchmark_build {benchmark_id}`. `now` says which step the build is on and whose turn it is; `next` names the criterion to work on; `blocks` lists what stops the next readiness level. Reading the build marks you as the agent working on it.",
+        "1. Call `read_benchmark_build {benchmark_id}`. `task` is what to do now: the steps to take, the tool and arguments to record it with, and when it is done. `now` says whose turn it is and `steps` shows where the build is. Ask for `detail: \"full\"` only when you need the whole checklist. Reading the build marks you as the agent working on it.",
         "2. If `now.state` is `your_turn`, the step waits for the owner. Tell them what it needs and stop. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). A review queue is yours only when the owner handed it to you.",
         "3. Otherwise do the step. Call `set_build_activity {benchmark_id, note}` when you start and whenever what you are doing changes: the owner's screen shows that line.",
         "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
@@ -4123,9 +4169,11 @@ AgentSim.define({
           signIn('rae'),
           user('I want to turn promql-fix into a proper benchmark. Where do we start?'),
           call('create_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-STANDARD', 'mvb-v1 arrives as 16 criteria in seven steps, each citing its source; the judge check is n/a for a test battery', (_s, last) => last.standard === 'mvb-v1' && last.criteria.length === 16 && last.steps.map((x) => x.step).join() === 'writeup,scoring,tasks,grader,pilot,review,sensitivity' && last.criteria.every((c) => has(c.source)) && row(last, 'JUDGE-LABELS').status === 'n/a'),
-          expect('BUILD-OBSERVED', 'the hidden split and the pinned version are already met, read from the ledger with no evidence recorded', (s, last) => row(last, 'HOLDOUT').status === 'met' && row(last, 'HOLDOUT').observed.hidden_items === 4 && row(last, 'RELEASE-PIN').status === 'met' && Object.keys(s.builds['promql-fix'].evidence).length === 0),
-          expect('BUILD-SCORING', 'scoring setup reads the class, scorer, its bounds and the control type from the benchmark, and says the one thing missing: the pilot model', (_s, last) => row(last, 'SCORING-SETUP').status === 'unmet' && row(last, 'SCORING-SETUP').why === 'the pilot model is not chosen' && row(last, 'SCORING-SETUP').observed.official_scorer === 'jeffreys_net_bits' && row(last, 'SCORING-SETUP').observed.scorer_bounds.floor_kind === 'data_dependent' && row(last, 'SCORING-SETUP').observed.control_type === 'stochastic'),
+          expect('BUILD-STANDARD', 'mvb-v1 arrives as 16 criteria in seven steps, each citing its source; the judge check is n/a for a test battery', (s, last) => last.standard === 'mvb-v1' && rowsOf(s, 'promql-fix').length === 16 && last.steps.map((x) => x.step).join() === 'writeup,scoring,tasks,grader,pilot,review,sensitivity' && rowsOf(s, 'promql-fix').every((c) => has(c.source)) && row(s, last, 'JUDGE-LABELS').status === 'n/a'),
+          expect('BUILD-BRIEF', 'the answer leads with the task, not the checklist: step 1 of 7, draft the write-up, for the agent, with why, what to do, the tool and fields to record it with, when it is done and what happens next', (_s, last) => last.task.step === 'Step 1 of 7: Write-up' && last.task.title === 'Draft the write-up' && last.task.for === 'agent' && has(last.task.why) && last.task.do.length === 3 && last.task.record_with.tool === 'record_build_evidence' && last.task.record_with.args.criterion_id === 'CONSTRUCT' && Object.keys(last.task.record_with.args.evidence).join() === 'definition,exclusions,claimed_generality,interpretation,ref' && has(last.task.done_when) && has(last.task.then) && last.criteria === undefined),
+          expect('BUILD-BRIEF', 'the seven steps come as one line each: number, title, status and how many of its checks are done', (_s, last) => last.steps.length === 7 && last.steps[0].status === 'current' && last.steps[2].title === 'Tasks' && last.steps[2].checks === '2 of 5'),
+          expect('BUILD-OBSERVED', 'the hidden split and the pinned version are already met, read from the ledger with no evidence recorded', (s, last) => row(s, last, 'HOLDOUT').status === 'met' && row(s, last, 'HOLDOUT').observed.hidden_items === 4 && row(s, last, 'RELEASE-PIN').status === 'met' && Object.keys(s.builds['promql-fix'].evidence).length === 0),
+          expect('BUILD-SCORING', 'scoring setup reads the class, scorer, its bounds and the control type from the benchmark, and says the one thing missing: the pilot model', (s, last) => row(s, last, 'SCORING-SETUP').status === 'unmet' && row(s, last, 'SCORING-SETUP').why === 'the pilot model is not chosen' && row(s, last, 'SCORING-SETUP').observed.official_scorer === 'jeffreys_net_bits' && row(s, last, 'SCORING-SETUP').observed.scorer_bounds.floor_kind === 'data_dependent' && row(s, last, 'SCORING-SETUP').observed.control_type === 'stochastic'),
           expect('BUILD-TURN', 'the build is on step 1 with the agent working', (_s, last) => last.now.state === 'agent_working' && last.now.step === 'writeup'),
           expect('BUILD-READINESS', 'readiness is draft and the next step is the write-up', (_s, last) => last.readiness === 'draft' && last.next.criterion_id === 'CONSTRUCT' && last.next.step === 'writeup'),
           say('I started a build for promql-fix against the minimum standard. It has seven steps: write-up, scoring setup, tasks, grader, pilot runs, review and sensitivity. Two things are already ticked from the ledger, the hidden split and the pinned version. I am on step 1 now, drafting the write-up from the repo.'),
@@ -4139,7 +4187,8 @@ AgentSim.define({
               call('set_build_activity', { benchmark_id: 'promql-fix', note: 'Drafting the write-up from README.md and tasks/' }),
               expect('BUILD-PRESENCE', 'the agent-working box carries the note of what the agent is doing', (_s, last) => last.now.state === 'agent_working' && /Drafting the write-up/.test(last.now.note)),
               call('record_build_evidence', ev('CONSTRUCT')),
-              expect('BUILD-WRITEUP', 'the draft is recorded as revision 1 with all five fields, and is not met yet: it awaits the owner', (_s, last) => row(last, 'CONSTRUCT').status === 'unmet' && /awaits the owner/.test(row(last, 'CONSTRUCT').why) && row(last, 'CONSTRUCT').evidence.revision === 1 && has(row(last, 'CONSTRUCT').evidence.interpretation)),
+              expect('BUILD-WRITEUP', 'the draft is recorded as revision 1 with all five fields, and is not met yet: it awaits the owner', (s, last) => row(s, last, 'CONSTRUCT').status === 'unmet' && /awaits the owner/.test(row(s, last, 'CONSTRUCT').why) && row(s, last, 'CONSTRUCT').evidence.revision === 1 && has(row(s, last, 'CONSTRUCT').evidence.interpretation)),
+              expect('BUILD-BRIEF', 'the task is now the owner\'s: read the draft, then accept it or say what to change', (_s, last) => last.task.for === 'owner' && last.task.title === 'Read the draft write-up' && /accept_writeup/.test(last.task.record_with) && /accept it/.test(last.task.do[1])),
               expect('BUILD-TURN', 'the state is now your_turn on the write-up, with the default action to read the draft; it cannot be handed to an agent', (_s, last) => last.now.state === 'your_turn' && last.now.step === 'writeup' && /ask for a change, or accept it/.test(last.now.action) && last.now.can_hand_to_agent === false),
               say('The draft write-up for promql-fix is ready for you:\n\n- **Measures:** repairing a broken PromQL query so it returns the intended series.\n- **Out of scope:** writing queries from scratch; dashboard design.\n- **Claim:** this task only.\n- **Reading a score:** more repaired queries; it says nothing about query authoring.\n\nIt is your turn: tell me what to change, here or in the app, or accept it.'),
               stop(),
@@ -4156,7 +4205,7 @@ AgentSim.define({
                   call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
                   expect('BUILD-WRITEUP', 'the agent reads the pending change with who asked and when', (_s, last) => last.writeup.pending.text === 'Alerting rules should be out of scope too.' && last.writeup.pending.by === 'rae' && last.writeup.pending.at === '10:42'),
                   call('record_build_evidence', ev('CONSTRUCT', { ...EVIDENCE.CONSTRUCT, exclusions: 'Writing queries from scratch; dashboard design; alerting rules' })),
-                  expect('BUILD-WRITEUP', 'the revised draft is revision 2 after 1 round of changes, the instruction is cleared, and it awaits the owner again', (_s, last) => row(last, 'CONSTRUCT').evidence.revision === 2 && /alerting rules/.test(row(last, 'CONSTRUCT').evidence.exclusions) && last.writeup.rounds_of_changes === 1 && last.writeup.pending === null && row(last, 'CONSTRUCT').status === 'unmet'),
+                  expect('BUILD-WRITEUP', 'the revised draft is revision 2 after 1 round of changes, the instruction is cleared, and it awaits the owner again', (s, last) => row(s, last, 'CONSTRUCT').evidence.revision === 2 && /alerting rules/.test(row(s, last, 'CONSTRUCT').evidence.exclusions) && last.writeup.rounds_of_changes === 1 && last.writeup.pending === null && row(s, last, 'CONSTRUCT').status === 'unmet'),
                   expect('BUILD-TURN', 'it is the owner\'s turn again, with the same action as before', (_s, last) => last.now.state === 'your_turn' && /ask for a change, or accept it/.test(last.now.action)),
                   say('Done: alerting rules are now out of scope. The revised write-up is back with you to read; ask for another change or accept it.'),
                   stop(),
@@ -4167,21 +4216,21 @@ AgentSim.define({
                     [
                       user('Looks right. Run the pilot on Sonnet. Then build the rest and start the pilot.'),
                       call('accept_writeup', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-WRITEUP', 'accepting meets the write-up criterion and the step is done', (_s, last) => row(last, 'CONSTRUCT').status === 'met' && last.writeup.accepted === true && stepOf(last, 'writeup').status === 'done'),
+                      expect('BUILD-WRITEUP', 'accepting meets the write-up criterion and the step is done', (s, last) => row(s, last, 'CONSTRUCT').status === 'met' && last.writeup.accepted === true && stepOf(last, 'writeup').status === 'done'),
                       call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }),
                       call('record_build_evidence', ev('REFERENCE-SOLUTIONS')),
-                      expect('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (_s, last) => row(last, 'SCORING-SETUP').status === 'met' && row(last, 'SCORING-SETUP').observed.pilot_model === 'claude-sonnet-5' && stepOf(last, 'scoring').status === 'done'),
+                      expect('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (s, last) => row(s, last, 'SCORING-SETUP').status === 'met' && row(s, last, 'SCORING-SETUP').observed.pilot_model === 'claude-sonnet-5' && stepOf(last, 'scoring').status === 'done'),
                       call('record_build_evidence', ev('ISOLATION')),
                       call('submit_review', { benchmark_id: 'promql-fix', queue: 'item_review', reviews: FAIR }),
                       expect('BUILD-REVIEW', 'the agent reviews all six items for fairness through the queue; the criterion reports six reviews by an agent, none by a person', (_s, last) => last.ok === true && last.by_kind === 'agent' && last.criterion.status === 'met' && last.criterion.observed.by_kind.agent === 6 && last.criterion.observed.by_kind.human === 0),
                       call('record_build_evidence', ev('GRADER-CONTROLS')),
-                      expect('BUILD-EVIDENCE', 'each built criterion is met by evidence that names its artifact and the version it was gathered on', (_s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(last, id).status === 'met' && has(row(last, id).evidence.ref) && row(last, id).evidence.benchmark_rev === 'v1')),
+                      expect('BUILD-EVIDENCE', 'each built criterion is met by evidence that names its artifact and the version it was gathered on', (s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(s, last, id).status === 'met' && has(row(s, last, id).evidence.ref) && row(s, last, id).evidence.benchmark_rev === 'v1')),
                       expect('BUILD-READINESS', 'with write-up, scoring, tasks and grader met the build is pilot_ready, on step 5 with the agent working', (_s, last) => last.readiness === 'pilot_ready' && last.next.criterion_id === 'CONTROL-N' && last.now.state === 'agent_working' && last.now.step === 'pilot'),
                       call('record_run', { run_id: 'pilot-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', status: 'running', tags: { stage: 'pilot' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' } }),
                       call('report_run_progress', { run_id: 'pilot-1', phase: 'agent working', items_done: 3, outcomes: pilotOutcomes(0).slice(0, 3) }),
                       call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-RUN-STATUS', 'the pilot step shows pilot-1 running: its phase, 3 of 6 items done, 2 passed so far, last report 10:42, not stalled', (_s, last) => { const r = row(last, 'CONTROL-N').observed.running[0]; return r.run_id === 'pilot-1' && r.phase === 'agent working' && r.items_done === 3 && r.items_total === 6 && r.passed_so_far === 2 && r.last_update === '10:42' && r.stalled === false; }),
-                      expect('BUILD-RUN-STATUS', 'the outcomes so far count towards nothing: there are still 0 CONTROL runs and no headroom reading', (_s, last) => row(last, 'CONTROL-N').observed.controls === 0 && row(last, 'HEADROOM').observed.controls === 0),
+                      expect('BUILD-RUN-STATUS', 'the pilot step shows pilot-1 running: its phase, 3 of 6 items done, 2 passed so far, last report 10:42, not stalled', (s, last) => { const r = row(s, last, 'CONTROL-N').observed.running[0]; return r.run_id === 'pilot-1' && r.phase === 'agent working' && r.items_done === 3 && r.items_total === 6 && r.passed_so_far === 2 && r.last_update === '10:42' && r.stalled === false; }),
+                      expect('BUILD-RUN-STATUS', 'the outcomes so far count towards nothing: there are still 0 CONTROL runs and no headroom reading', (s, last) => row(s, last, 'CONTROL-N').observed.controls === 0 && row(s, last, 'HEADROOM').observed.controls === 0),
                       call('append_run_outcomes', { run_id: 'pilot-1', outcomes: pilotOutcomes(0) }),
                       call('complete_run', { run_id: 'pilot-1' }),
                       expect('BUILD-RUN-STATUS', 'once its outcomes are appended and the run completes it counts: 1 CONTROL run on v1', (s, last) => last.status === 'ok' && last.outcome_count === 6 && controlsOf(s, s.benchmarks['promql-fix']).length === 1),
@@ -4248,7 +4297,7 @@ AgentSim.define({
               call('list_scorers'),
               expect('BENCHMARK-CONFIG', 'list_scorers shows the new scorer with its bounds and that promql-fix uses it as official', (_s, last) => { const x = last.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.benchmarks.some((y) => y.benchmark_id === 'promql-fix' && y.official); }),
               call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-SCORING', 'the scoring step shows the new scorer and no complaint about it; only the pilot model is still missing', (_s, last) => row(last, 'SCORING-SETUP').observed.official_scorer === 'promql_repair_bits' && row(last, 'SCORING-SETUP').why === 'the pilot model is not chosen'),
+              expect('BUILD-SCORING', 'the scoring step shows the new scorer and no complaint about it; only the pilot model is still missing', (s, last) => row(s, last, 'SCORING-SETUP').observed.official_scorer === 'promql_repair_bits' && row(s, last, 'SCORING-SETUP').why === 'the pilot model is not chosen'),
               say('Your scorer is registered as promql_repair_bits and is already selected on promql-fix; the app shows it in the scoring step. Its floor and ceiling depend on the data, which the plugin now declares. One choice is still yours in that step: the model the pilot runs on.'),
               stop(),
             ],
@@ -4262,7 +4311,7 @@ AgentSim.define({
           signIn('rae'),
           user('Start a build for lit-review and check its judge for me.'),
           call('create_benchmark_build', { benchmark_id: 'lit-review' }),
-          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (_s, last) => row(last, 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(row(last, 'JUDGE-LABELS').why)),
+          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s, last) => row(s, last, 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(row(s, last, 'JUDGE-LABELS').why)),
           call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
           expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, takes pass, fail or cant_tell, and shows no judge verdict', (_s, last) => last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e))),
           call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', reviews: labels(1, 12) }),
@@ -4287,8 +4336,8 @@ AgentSim.define({
           signIn('rae'),
           user('The 10 baseline runs on promql-fix are in. Where does the build stand?'),
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-OBSERVED', 'CONTROL count, headroom and item spread are met from the 10 pilot runs (mean 0.5 in band, 4 of 6 items can move) with no evidence recorded', (s, last) => row(last, 'CONTROL-N').status === 'met' && row(last, 'HEADROOM').observed.control_mean === 0.5 && row(last, 'ITEM-SPREAD').status === 'met' && row(last, 'ITEM-SPREAD').observed.movable_items === 4 && !s.builds['promql-fix'].evidence.HEADROOM),
-          expect('BUILD-ITEM-TRIAGE', 'hid_04, which 0 of 10 CONTROL runs passed, is listed as untriaged and blocks', (_s, last) => row(last, 'DEAD-ITEMS').status === 'unmet' && row(last, 'DEAD-ITEMS').observed.untriaged.join() === 'hid_04'),
+          expect('BUILD-OBSERVED', 'CONTROL count, headroom and item spread are met from the 10 pilot runs (mean 0.5 in band, 4 of 6 items can move) with no evidence recorded', (s, last) => row(s, last, 'CONTROL-N').status === 'met' && row(s, last, 'HEADROOM').observed.control_mean === 0.5 && row(s, last, 'ITEM-SPREAD').status === 'met' && row(s, last, 'ITEM-SPREAD').observed.movable_items === 4 && !s.builds['promql-fix'].evidence.HEADROOM),
+          expect('BUILD-ITEM-TRIAGE', 'hid_04, which 0 of 10 CONTROL runs passed, is listed as untriaged and blocks', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'unmet' && row(s, last, 'DEAD-ITEMS').observed.untriaged.join() === 'hid_04'),
           expect('BUILD-TURN', 'the build is on step 6, review, and it is the owner\'s turn; this one can be handed to an agent', (_s, last) => last.now.state === 'your_turn' && last.now.step === 'review' && last.now.step_no === 6 && last.now.can_hand_to_agent === true && stepOf(last, 'pilot').status === 'done'),
           expect('BUILD-READINESS', 'the build is pilot_ready with four criteria blocking, checking the grader first', (_s, last) => last.readiness === 'pilot_ready' && last.blocking.join() === 'PILOT-AUDIT,DEAD-ITEMS,ENGINE,DELTA-MIN' && last.next.criterion_id === 'PILOT-AUDIT'),
           say('promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.'),
@@ -4313,7 +4362,7 @@ AgentSim.define({
               expect('BENCHMARK-CONFIG', 'the benchmark itself now carries the engine and delta_min, set with the ledger\'s existing tools', (_s, last) => last.inference_engine === 'hodges_lehmann' && last.delta_min === 0.9 && last.delta_min_mode === 'absolute'),
               call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
               expect('BUILD-READINESS', 'nothing is unmet or stale, so the build is scored_ready, every step is done and the state is done', (_s, last) => last.readiness === 'scored_ready' && last.blocking.length === 0 && last.next === null && last.steps.every((x) => x.status === 'done') && last.now.state === 'done'),
-              expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s, last) => row(last, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(last, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
+              expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s, last) => row(s, last, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(s, last, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
               call('record_run', { run_id: 'w1-control-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', tags: { stage: 'scored' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' }, outcomes: pilotOutcomes(0) }),
               expect('BUILD-FILTER', 'a scored run on the scored_ready benchmark carries below_standard: false', (_s, last) => last.ok === true && last.below_standard === false && last.build_readiness === 'scored_ready'),
               say('promql-fix **version 1 is complete** and ready for scored waves: all 15 applicable criteria are met, none waived.\n\n- **Grader check:** I read all six outcomes of pilot-1; each pass and each failure was the right call.\n- **hid_04:** hard but valid. The reference solution passes; it needs a subquery rewrite no baseline run tried.\n- **Settings:** hodges_lehmann, delta_min 0.9 bits.\n\nBoth reviews are recorded as mine, an agent\'s. The first scored baseline run is in and counts in full.'),
@@ -4326,9 +4375,9 @@ AgentSim.define({
                   user('I tightened two task prompts. Publish that as v2.'),
                   call('create_benchmark_version', { benchmark_id: 'promql-fix', version: 'v2', reason: 'Tightened two task prompts' }),
                   call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                  expect('BUILD-REV-SCOPED', 'evidence gathered on v1 reads as stale on v2, while the accepted write-up and the scoring setup carry over', (_s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(last, id).status === 'stale') && row(last, 'CONSTRUCT').status === 'met' && row(last, 'SCORING-SETUP').status === 'met'),
-                  expect('BUILD-REV-SCOPED', 'reviews given on v1 no longer count: item review is back to 0 of 6', (_s, last) => row(last, 'ITEM-REVIEW').status === 'unmet' && row(last, 'ITEM-REVIEW').observed.reviewed === 0),
-                  expect('BUILD-REV-SCOPED', 'observed criteria read only v2 runs: there are none, so CONTROL count and headroom are unmet again', (_s, last) => row(last, 'CONTROL-N').status === 'unmet' && row(last, 'CONTROL-N').observed.controls === 0 && row(last, 'HEADROOM').status === 'unmet'),
+                  expect('BUILD-REV-SCOPED', 'evidence gathered on v1 reads as stale on v2, while the accepted write-up and the scoring setup carry over', (s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(s, last, id).status === 'stale') && row(s, last, 'CONSTRUCT').status === 'met' && row(s, last, 'SCORING-SETUP').status === 'met'),
+                  expect('BUILD-REV-SCOPED', 'reviews given on v1 no longer count: item review is back to 0 of 6', (s, last) => row(s, last, 'ITEM-REVIEW').status === 'unmet' && row(s, last, 'ITEM-REVIEW').observed.reviewed === 0),
+                  expect('BUILD-REV-SCOPED', 'observed criteria read only v2 runs: there are none, so CONTROL count and headroom are unmet again', (s, last) => row(s, last, 'CONTROL-N').status === 'unmet' && row(s, last, 'CONTROL-N').observed.controls === 0 && row(s, last, 'HEADROOM').status === 'unmet'),
                   expect('BUILD-READINESS', 'readiness falls back to draft and the build is back on step 3 with the agent working', (_s, last) => last.readiness === 'draft' && last.now.state === 'agent_working' && last.now.step === 'tasks' && stepOf(last, 'writeup').status === 'done' && stepOf(last, 'scoring').status === 'done'),
                   say('v2 is published, and the build is back to **draft** at step 3. The write-up and scoring setup carry over. Everything gathered on v1 has to be redone on v2: reference solutions, isolation, the item review, grader controls, the baseline runs and the reviews that follow them. I am starting on the tasks now.'),
                   stop(),
@@ -4378,7 +4427,7 @@ AgentSim.define({
               }),
               user('I looked at hid_04 in the app. What is left?'),
               call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-REVIEW', 'the never-passed item is met by a review recorded as given by a person', (_s, last) => row(last, 'DEAD-ITEMS').status === 'met' && row(last, 'DEAD-ITEMS').observed.by_kind.human === 1 && row(last, 'DEAD-ITEMS').observed.by_kind.agent === 0),
+              expect('BUILD-REVIEW', 'the never-passed item is met by a review recorded as given by a person', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'met' && row(s, last, 'DEAD-ITEMS').observed.by_kind.human === 1 && row(s, last, 'DEAD-ITEMS').observed.by_kind.agent === 0),
               say('Your decision on hid_04 is in: hard but valid, recorded as yours. Three things are left: the grader check on one baseline run, the inference engine and delta_min.'),
               stop(),
             ],
@@ -4398,7 +4447,7 @@ AgentSim.define({
             [
               user('Waive the never-passed item check. hid_04 is a deliberate stretch item.'),
               call('waive_build_criterion', { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' }),
-              expect('BUILD-WAIVER', 'DEAD-ITEMS reads as waived by rae with the reason, is listed under waived, and no longer blocks', (_s, last) => row(last, 'DEAD-ITEMS').status === 'waived' && row(last, 'DEAD-ITEMS').waived_by === 'rae' && last.waived.join() === 'DEAD-ITEMS' && !last.blocking.includes('DEAD-ITEMS')),
+              expect('BUILD-WAIVER', 'DEAD-ITEMS reads as waived by rae with the reason, is listed under waived, and no longer blocks', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'waived' && row(s, last, 'DEAD-ITEMS').waived_by === 'rae' && last.waived.join() === 'DEAD-ITEMS' && !last.blocking.includes('DEAD-ITEMS')),
               say('The never-passed item check is waived on promql-fix, with your reason on record. It shows as waived, not as met, wherever readiness is shown.'),
               stop(),
             ],
@@ -4427,9 +4476,9 @@ AgentSim.define({
           expect('BUILD-PRESENCE', 'at 11:33, 14 minutes after the agent\'s last call, the build reads no_agent: gone quiet, last seen 11:19, with what it was doing and a line to paste', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'no_agent' && n.reason === 'quiet' && n.last_seen === '11:19' && /Writing reference solutions/.test(n.was_doing) && n.step === 'tasks' && /carry on from step 3/.test(n.paste); }),
           user('Resume the Theorycraft benchmark build for promql-fix: read the build and carry on from step 3.'),
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-PRESENCE', 'the first call makes it agent_working again, since 11:33, with the earlier work still recorded', (_s, last) => last.now.state === 'agent_working' && last.now.since === '11:33' && last.now.step === 'tasks' && row(last, 'CONSTRUCT').status === 'met'),
+          expect('BUILD-PRESENCE', 'the first call makes it agent_working again, since 11:33, with the earlier work still recorded', (s, last) => last.now.state === 'agent_working' && last.now.since === '11:33' && last.now.step === 'tasks' && row(s, last, 'CONSTRUCT').status === 'met'),
           call('record_build_evidence', ev('REFERENCE-SOLUTIONS')),
-          expect('BUILD-EVIDENCE', 'the resumed agent records the reference solutions and the criterion is met', (_s, last) => row(last, 'REFERENCE-SOLUTIONS').status === 'met'),
+          expect('BUILD-EVIDENCE', 'the resumed agent records the reference solutions and the criterion is met', (s, last) => row(s, last, 'REFERENCE-SOLUTIONS').status === 'met'),
           say('I have picked the build for promql-fix back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. All six reference solutions now pass; the sandbox check and the fairness review are next.'),
           stop(),
         ],
