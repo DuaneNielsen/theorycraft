@@ -280,6 +280,12 @@ const SIM_ISS = 'https://login.theorycraft.example';
 // A user signs in at the identity provider (browser, consent); the token's subject is who the server sees.
 const signIn = (subject, session) => authorize({ server: SIM_SERVER, scope: 'theorycraft', prm: { authorization_servers: [SIM_ISS] }, as: { issuer: SIM_ISS, client_id_metadata_document_supported: true }, principal: { subject }, ...(session ? { session } : {}) });
 
+// Which scorers may be official for each measurement class (src/service.rs MEASUREMENT_CLASSES).
+const MEASUREMENT_CLASSES = { binary_battery: ['jeffreys_net_bits'], continuous: ['speedup_eval', 'bpb_weighted_eval', 'log_gap_score', 'lit_discovery_eval', 'theories_extracted'], judge_rubric: ['lit_discovery_eval'] };
+const SCORER_PLUGINS = ['bpb_weighted_eval', 'hidden_s_test', 'jeffreys_net_bits', 'lit_discovery_eval', 'log_gap_score', 'oracle_pass_rate', 'overall_pass_rate', 'recall_gold', 'speedup_eval', 'theories_extracted'];
+// Bounds each scorer plugin declares about itself (the ledger reads them from the plugin when it is registered).
+const SCORER_BOUNDS = { jeffreys_net_bits: { floor_kind: 'data_dependent', floor: null, ceiling: null }, lit_discovery_eval: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, speedup_eval: { floor_kind: 'fixed', floor: 0, ceiling: null }, overall_pass_rate: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, hidden_s_test: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, log_gap_score: { floor_kind: 'fixed', floor: 0, ceiling: 1 } };
+const boundsOf = (id) => SCORER_BOUNDS[id] || { floor_kind: 'none', floor: null, ceiling: null };
 const refuse = (code, reason, details = {}) => ({ ok: false, applied: false, code, reason, details });
 
 // The caller is the subject of the bearer token on the connection (rehearsal binds it as ctx.principal).
@@ -836,15 +842,16 @@ AgentSim.define({
   tools: {
     // ---- multi-user: identity, ownership, certification --------------------------------------------
     whoami: {
-      auth: true,
       implements: ['AUTH-SESSIONS'],
       doc: "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in). (REST: GET /api/v1/whoami)",
       example: {},
       run(s, _a, ctx) {
-        const who = me(s, ctx);
+        const who = ctx.principal ? ctx.principal.subject : null;
         return {
           identity: who,
-          issuer: ctx.principal.issuer,
+          issuer: ctx.principal ? ctx.principal.issuer : null,
+          authenticated: Boolean(who),
+          multi_user: Boolean(s.multiUser),
           session: ctx.session,
           owns: {
             questions: Object.values(s.questions).filter((q) => q.owner === who).map((q) => q.question_id),
@@ -872,25 +879,31 @@ AgentSim.define({
       auth: true,
       implements: ['OWNERSHIP', 'BENCHMARK-REGISTRATION'],
       doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval) and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found). (REST: POST /api/v1/benchmarks)",
-      example: { benchmark_id: 'lit-recall', measurement_class: 'binary_battery', official_scorer: 'overall_pass_rate', official_scorer_direction: 'higher', official_scorer_unit: 'fraction', github_repo: 'kim/bench-lit-recall' },
+      example: { benchmark_id: 'lit-recall', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', code_ref: { repo: 'kim/bench-lit-recall', commit: 'main' } },
       run(s, a, ctx) {
         const who = me(s, ctx);
         const have = s.benchmarks[a.benchmark_id];
         if (have) return refuse('already_owned', `${a.benchmark_id} already exists and is owned by ${have.owner}`, { benchmark_id: a.benchmark_id, owner: have.owner });
-        for (const k of ['benchmark_id', 'measurement_class', 'official_scorer', 'github_repo']) if (!a[k]) throw new Error(`400 ${k} is required`);
-        if (!['binary_battery', 'continuous', 'judge_rubric'].includes(a.measurement_class)) throw new Error(`400 measurement_class must be binary_battery, continuous or judge_rubric (got ${a.measurement_class})`);
-        if (!SCORER_FNS[a.official_scorer]) throw new Error(`400 unknown scorer: ${a.official_scorer}`);
-        if (a.control_type && !['stochastic', 'deterministic'].includes(a.control_type)) throw new Error('400 control_type must be stochastic or deterministic');
-        if (!onGitHub(s, a.github_repo)) return codeNotFound('the benchmark', a.github_repo);
+        for (const k of ['benchmark_id', 'official_scorer']) if (!a[k]) return refuse('FIELD_REQUIRED', `${k} is required`, { field: k });
+        if (!a.measurement_class) return refuse('class_required', 'measurement_class is required: binary_battery, continuous or judge_rubric', { classes: Object.keys(MEASUREMENT_CLASSES) });
+        if (!MEASUREMENT_CLASSES[a.measurement_class]) return refuse('class_invalid', `measurement_class must be one of binary_battery, continuous, judge_rubric (got ${a.measurement_class})`, { classes: Object.keys(MEASUREMENT_CLASSES) });
+        if (!SCORER_PLUGINS.includes(a.official_scorer)) return refuse('SCORER_PLUGIN_UNKNOWN', `unknown scorer plugin: ${a.official_scorer}`, { scorer_id: a.official_scorer });
+        if (!MEASUREMENT_CLASSES[a.measurement_class].includes(a.official_scorer)) return refuse('class_scorer_mismatch', `${a.official_scorer} cannot be the official scorer of a ${a.measurement_class} benchmark`, { measurement_class: a.measurement_class, official_scorer: a.official_scorer, allowed: MEASUREMENT_CLASSES[a.measurement_class] });
+        if (a.control_type && !['stochastic', 'deterministic'].includes(a.control_type)) return refuse('control_type_invalid', 'control_type must be stochastic or deterministic', { control_type: a.control_type });
+        // Signed in, the benchmark's code is required: code_ref {repo, commit, path?}, or github_repo naming the repo alone.
+        const code = a.code_ref && a.code_ref.repo ? { repo: String(a.code_ref.repo), commit: a.code_ref.commit || null, path: a.code_ref.path || null } : a.github_repo ? { repo: String(a.github_repo), commit: null, path: null } : null;
+        if (!code) return refuse('FIELD_REQUIRED', 'code_ref {repo, commit, path?} (or github_repo) is required: push the benchmark code first and cite it', { field: 'code_ref' });
+        if (!onGitHub(s, code.repo, code.commit)) return codeNotFound('the benchmark', code.repo, code.commit);
+        const version = String(a.version || 'v1');
         s.benchmarks[a.benchmark_id] = {
-          benchmark_id: a.benchmark_id, type: String(a.type || 'custom'), benchmark_rev: 'v1', description: String(a.description || ''),
-          versions: [{ version: 'v1', status: 'active', reason: 'created' }], status: 'active', status_reason: 'created',
-          measurement_class: a.measurement_class, control_type: a.control_type || 'stochastic', delta_min: a.delta_min ?? null,
+          benchmark_id: a.benchmark_id, type: String(a.type || 'custom'), benchmark_rev: version, description: String(a.description || ''),
+          versions: [{ version, status: 'active', reason: 'created' }], status: 'active', status_reason: 'created',
+          measurement_class: a.measurement_class, control_type: a.control_type || 'stochastic', inference_engine: 'welch_t', delta_min: a.delta_min ?? null, delta_min_mode: a.delta_min_mode || 'absolute',
           official_scorer: a.official_scorer,
-          scorers: [{ scorer_id: a.official_scorer, direction: a.official_scorer_direction || 'higher', unit: a.official_scorer_unit || '', description: a.official_scorer }],
-          owner: who, github_repo: a.github_repo,
+          scorers: [{ scorer_id: a.official_scorer, direction: a.official_scorer_direction || 'higher', unit: a.official_scorer_unit || '', description: a.official_scorer_description || a.official_scorer, ...boundsOf(a.official_scorer) }],
+          owner: who, github_repo: code.repo, code_ref: code,
         };
-        return { ok: true, applied: true, benchmark_id: a.benchmark_id, owner: who, github_repo: a.github_repo, measurement_class: a.measurement_class, control_type: a.control_type || 'stochastic' };
+        return { ok: true, applied: true, benchmark_id: a.benchmark_id, version, owner: who, github_repo: code.repo, code_ref: code, measurement_class: a.measurement_class, official_scorer: a.official_scorer, control_type: a.control_type || 'stochastic' };
       },
     },
 
@@ -1362,18 +1375,17 @@ AgentSim.define({
     },
 
     list_notable_results: {
-      auth: true,
       implements: ['NOTABLE-RESULT-CERT'],
       doc: "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller. (REST: GET /api/v1/notable-results)",
       example: { owned_only: true },
       run(s, a = {}, ctx) {
-        const who = me(s, ctx);
+        const who = ctx.principal ? ctx.principal.subject : null;
         const ownedOnly = a.owned_only === true;
         const model = a.model || 'gemini-4-hydrogen-medium';
         const results = [];
         for (const b of Object.values(s.benchmarks)) {
           if (a.benchmark_id && b.benchmark_id !== a.benchmark_id) continue;
-          if (ownedOnly && b.owner !== who) continue;
+          if (ownedOnly && who && b.owner !== who) continue;
           const ranked = rankBenchmark(s, b.benchmark_id, b.official_scorer, model);
           for (const row of ranked.rankings) {
             if (!row.notable_result) continue;
@@ -1552,12 +1564,14 @@ AgentSim.define({
     },
 
     record_run: {
+      auth: true,
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
       doc: "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter. (REST: POST /api/v1/runs)",
       example: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', tokens: 103000, agent_time_s: 150.0, outcomes: [] },
       run(s, a) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        if (String(a.arm) !== 'CONTROL' && !a.theory_id) return refuse('TREATMENT_MISSING_THEORY_ID', 'a non-CONTROL (treatment) run requires a non-empty theory_id', { arm: a.arm });
         const rec = {
           run_id: String(a.run_id),
           benchmark_id: b.benchmark_id,
@@ -1580,6 +1594,7 @@ AgentSim.define({
     },
 
     append_run_outcomes: {
+      auth: true,
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
       doc: "Stream/append chunked per-test outcomes to a run for 600+ test suites. (REST: POST /api/v1/runs/{run_id}/outcomes)",
       example: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.2 }] },
@@ -1618,14 +1633,14 @@ AgentSim.define({
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
         const denied = benchmarkOwnerGuard(s, ctx, b);
         if (denied) return denied;
-        if (!SCORER_FNS[a.scorer_id]) throw new Error(`400 unknown scorer: ${a.scorer_id}`);
+        if (!SCORER_PLUGINS.includes(a.scorer_id)) return refuse('SCORER_PLUGIN_UNKNOWN', `unknown scorer plugin: ${a.scorer_id}`, { scorer_id: a.scorer_id });
         if (s.multiUser) {
-          if (!a.unit) throw new Error('400 unit is required');
-          if (!a.code_ref || !a.code_ref.repo || !a.code_ref.commit || !a.code_ref.path) throw new Error('400 code_ref {repo, commit, path} is required: it is the scorer plugin that computes the score');
+          if (!a.unit) return refuse('FIELD_REQUIRED', 'unit is required', { field: 'unit' });
+          if (!a.code_ref || !a.code_ref.repo || !a.code_ref.commit) return refuse('FIELD_REQUIRED', 'code_ref {repo, commit, path?} is required: it is the scorer plugin that computes the score', { field: 'code_ref' });
           if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the scorer', a.code_ref.repo, a.code_ref.commit);
         }
         if (!b.scorers.some((x) => x.scorer_id === a.scorer_id)) {
-          b.scorers.push({ scorer_id: a.scorer_id, direction: a.direction || 'higher', unit: a.unit || '', description: a.description || '', code_ref: a.code_ref || null });
+          b.scorers.push({ scorer_id: a.scorer_id, direction: a.direction || 'higher', unit: a.unit || '', description: a.description || '', code_ref: a.code_ref || null, ...boundsOf(a.scorer_id) });
         }
         return { benchmark_id: b.benchmark_id, official_scorer: b.official_scorer, scorers: b.scorers };
       },
@@ -1636,7 +1651,11 @@ AgentSim.define({
       doc: "Evaluate saved raw outcomes[] through any registered scorer plugin to preview one model's rankings. model is required: without it the answer is a model_required refusal whose details.models lists the models with data on the benchmark. (REST: POST /api/v1/benchmarks/{benchmark_id}/score)",
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' },
       run(s, a) {
-        return rankBenchmark(s, a.benchmark_id, a.scorer_id, a.model || 'gemini-4-hydrogen-medium');
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const models = [...new Set(s.runs.filter((r) => r.benchmark_id === b.benchmark_id).map((r) => r.model))];
+        if (!a.model) return refuse('model_required', 'model is required: scores of different models are never pooled', { models });
+        return rankBenchmark(s, a.benchmark_id, a.scorer_id, a.model);
       },
     },
 
@@ -1644,9 +1663,11 @@ AgentSim.define({
       implements: ['PLUGGABLE-SCORERS', 'REST-API'],
       doc: "Promote a registered scorer to official for a benchmark and immediately re-rank all theories, for model or, when it is omitted, for every model with runs on the benchmark (by_model). Benchmark owner only (not_owner). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer)",
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', reason: 'Weights 0/N hard flips and penalizes N/N regressions information-theoretically' },
-      run(s, a) {
+      run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
         if (!b.scorers.some((x) => x.scorer_id === a.scorer_id)) throw new Error(`404 scorer ${a.scorer_id} not registered`);
         const prev = b.official_scorer;
         b.official_scorer = a.scorer_id;
@@ -1663,7 +1684,7 @@ AgentSim.define({
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
         const denied = benchmarkOwnerGuard(s, ctx, b);
         if (denied) return denied;
-        if (!String(a.reason || '').trim()) throw new Error('400 reason is required');
+        if (!String(a.reason || '').trim()) return refuse('FIELD_REQUIRED', 'reason is required', { field: 'reason' });
         b.status = a.status;
         b.status_reason = String(a.reason).trim();
         const curV = b.versions.find((v) => v.version === b.benchmark_rev);
@@ -2041,7 +2062,7 @@ AgentSim.define({
           start('rae-laptop', { agent: 'rae-laptop' }),
           user('Who am I in Theorycraft?'),
           call('whoami'),
-          expect('AUTH-SESSIONS', 'with no token the server answers 401 and starts the sign-in; nothing is guessed about who is asking', (_s, _l, tool) => /^401/.test((tool && tool.error) || '')),
+          expect('AUTH-SESSIONS', 'with no token whoami answers identity null (a write would answer 401); nothing is guessed about who is asking, so the client starts the sign-in', (_s, last) => last.identity === null && last.authenticated === false),
           signIn('rae'),
           call('whoami'),
           expect('AUTH-SESSIONS', 'after the sign-in (register, pick the account at the identity provider, consent) the retried call acts as rae, the token\'s subject', (_s, last) => last.identity === 'rae'),
@@ -2067,7 +2088,7 @@ AgentSim.define({
           start('rae-desktop', { agent: 'rae-desktop' }),
           user('Who am I on this machine?'),
           call('whoami'),
-          expect('AUTH-SESSIONS', 'a new session holds no token yet: 401', (_s, _l, tool) => /^401/.test((tool && tool.error) || '')),
+          expect('AUTH-SESSIONS', 'a new session holds no token yet: identity null', (_s, last) => last.identity === null && last.authenticated === false),
           signIn('rae'),
           call('whoami'),
           expect('AUTH-SESSIONS', 'the desktop session, signed in with the same account, acts as rae', (_s, last) => last.identity === 'rae'),
@@ -2107,11 +2128,11 @@ AgentSim.define({
         [
           start('kim', { agent: 'kim' }),
           signIn('kim'),
-          user('Add my benchmark lit-recall: a pass/fail battery of literature lookups, scored by pass rate, higher is better. Its code is in kim/bench-lit-recall.'),
-          call('create_benchmark', { benchmark_id: 'lit-recall', type: 'recall', description: 'Pass/fail battery of literature lookups', measurement_class: 'binary_battery', official_scorer: 'overall_pass_rate', official_scorer_direction: 'higher', official_scorer_unit: 'fraction', control_type: 'stochastic', github_repo: 'kim/bench-lit-recall' }),
+          user('Add my benchmark lit-recall: a pass/fail battery of literature lookups, higher is better. Its code is in kim/bench-lit-recall.'),
+          call('create_benchmark', { benchmark_id: 'lit-recall', type: 'recall', description: 'Pass/fail battery of literature lookups', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', control_type: 'stochastic', code_ref: { repo: 'kim/bench-lit-recall', commit: 'main' } }),
           expect('OWNERSHIP', 'kim owns lit-recall', (_s, last) => last.owner === 'kim'),
-          expect('BENCHMARK-REGISTRATION', "the ledger records its measurement class, official scorer with direction and unit, and the GitHub repo that holds its code (checked to exist)", (s) => s.benchmarks['lit-recall'].measurement_class === 'binary_battery' && s.benchmarks['lit-recall'].scorers[0].unit === 'fraction' && s.benchmarks['lit-recall'].github_repo === 'kim/bench-lit-recall'),
-          say('lit-recall is yours: a binary battery scored by overall pass rate (a fraction, higher is better), with stochastic controls. Its code is in kim/bench-lit-recall, which exists on GitHub.'),
+          expect('BENCHMARK-REGISTRATION', "the ledger records its measurement class, official scorer with direction and unit, and the GitHub repo that holds its code (checked to exist)", (s) => s.benchmarks['lit-recall'].measurement_class === 'binary_battery' && s.benchmarks['lit-recall'].scorers[0].unit === 'bits' && s.benchmarks['lit-recall'].github_repo === 'kim/bench-lit-recall'),
+          say('lit-recall is yours: a binary battery, so its official scorer is jeffreys_net_bits (bits, higher is better), the one scorer the ledger allows for that class; with stochastic controls. Its code is in kim/bench-lit-recall, which exists on GitHub.'),
           stop(),
         ],
         [
@@ -2120,10 +2141,10 @@ AgentSim.define({
             [
               loadSkill('build-scorer'),
               expect('SKILLS', 'build-scorer skill loads on demand', () => true),
-              user('Register the Jeffreys surprisal scorer on lit-recall too.'),
-              call('register_scorer', { benchmark_id: 'lit-recall', scorer_id: 'jeffreys_net_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'jeffreys_net_bits.py' }, description: 'Jeffreys signed Bernoulli surprisal bits over raw outcomes[]' }),
-              expect('BENCHMARK-REGISTRATION', 'the owner registers a scorer with its direction, unit and plugin code (repo, commit, path, checked on GitHub); the official scorer is unchanged', (s) => { const x = s.benchmarks['lit-recall'].scorers.find((y) => y.scorer_id === 'jeffreys_net_bits'); return x && x.unit === 'bits' && x.code_ref.commit === '9c8d7e6' && s.benchmarks['lit-recall'].official_scorer === 'overall_pass_rate'; }),
-              say('jeffreys_net_bits (bits, higher is better) is registered on lit-recall from acme/scorers at 9c8d7e6. The official scorer is still overall_pass_rate.'),
+              user('Register the hidden-test pass rate scorer on lit-recall too.'),
+              call('register_scorer', { benchmark_id: 'lit-recall', scorer_id: 'hidden_s_test', direction: 'higher', unit: 'fraction', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'hidden_s_test.mjs' }, description: 'Pass rate over the hidden split of outcomes[]' }),
+              expect('BENCHMARK-REGISTRATION', 'the owner registers a scorer with its direction, unit and plugin code (repo, commit, path, checked on GitHub); the official scorer is unchanged', (s) => { const x = s.benchmarks['lit-recall'].scorers.find((y) => y.scorer_id === 'hidden_s_test'); return x && x.unit === 'fraction' && x.code_ref.commit === '9c8d7e6' && s.benchmarks['lit-recall'].official_scorer === 'jeffreys_net_bits'; }),
+              say('hidden_s_test (a fraction, higher is better) is registered on lit-recall from acme/scorers at 9c8d7e6. The official scorer is still jeffreys_net_bits.'),
               stop(),
             ],
           ),
@@ -2135,7 +2156,7 @@ AgentSim.define({
           start('kim', { agent: 'kim' }),
           signIn('kim'),
           user('Add my benchmark lit-recall-2; its code is in kim/bench-lit-recall-2.'),
-          call('create_benchmark', { benchmark_id: 'lit-recall-2', measurement_class: 'binary_battery', official_scorer: 'overall_pass_rate', official_scorer_direction: 'higher', official_scorer_unit: 'fraction', github_repo: 'kim/bench-lit-recall-2' }),
+          call('create_benchmark', { benchmark_id: 'lit-recall-2', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', code_ref: { repo: 'kim/bench-lit-recall-2', commit: 'main' } }),
           expect('BENCHMARK-REGISTRATION', 'a benchmark naming a repo that is not on GitHub is refused and nothing is created', (s, last) => last.code === 'code_not_found' && !s.benchmarks['lit-recall-2']),
           say('kim/bench-lit-recall-2 is not on GitHub, so the benchmark was not created. Push the code first, or check the repo name.'),
           stop(),
@@ -2400,7 +2421,7 @@ AgentSim.define({
           expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => last.rankings.slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
           say("TH-300, ana's theory, ties TH-093 for first with a significant gain, but none of its two runs is certified yet."),
           user("That's very good. I'll rerun her code myself before I believe it."),
-          meanwhile('Rae runs ana/th-300 at b4d1e5f on his machine', () => {}),
+          meanwhile('Rae runs ana/th-300 at b4d1e5f on their machine', () => {}),
           call('submit_run', { run_id: 'rae-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', "rae's rerun is recorded as a reproduction by rae", (_s, last) => last.reproduced_by === 'rae'),
           user("My rerun matches hers. Certify ana's two runs and my reproduction."),
@@ -2475,7 +2496,7 @@ AgentSim.define({
           expect('SKILLS', 'build-scorer skill loads on demand', () => true),
           user('Would weighting the hard flips by how surprising they are change the ranking on frontier-spec-ab? Try Jeffreys surprisal bits on our saved outcomes.'),
           call('register_scorer', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'jeffreys_net_bits.py' }, description: 'Jeffreys signed Bernoulli surprisal bits over raw outcomes[]' }),
-          call('score_runs', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' }),
+          call('score_runs', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', model: 'gemini-4-hydrogen-medium' }),
           expect('PLUGGABLE-SCORERS', 'Previewing jeffreys_net_bits over saved raw outcomes[] ranks TH-093 and TH-300 level first, TH-104 next (all SIGNIFICANT_GAIN), TH-094 last (SIGNIFICANT_HARM); TH-300 shows 0 certified runs', (_s, last) => !last.is_official_scorer && last.rankings.slice(0, 2).map((r) => r.theory_id).sort().join() === 'TH-093,TH-300' && last.rankings[2].theory_id === 'TH-104' && last.rankings[3].theory_id === 'TH-094' && last.rankings[3].verdict === 'SIGNIFICANT_HARM' && last.rankings.find((r) => r.theory_id === 'TH-300').certified_runs === 0),
           say("Previewed on the saved outcomes, nothing rerun: TH-093 and ana's TH-300 are level first, TH-104 next (all significant gains), TH-094 last (a significant harm). TH-300's two runs are not certified yet. It is only a preview; the official scorer has not changed."),
           stop(),
