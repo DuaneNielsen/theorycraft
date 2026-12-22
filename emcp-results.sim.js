@@ -1053,6 +1053,97 @@ function nextSteps(s, plan) {
   const v = planView(s, plan);
   return { question_id: v.question_id, revision: v.revision, ready: v.nodes.filter((n) => n.ready), in_progress: v.nodes.filter((n) => n.status === 'in_progress'), open_decisions: v.decisions.filter((d) => d.status === 'open'), warnings: v.warnings, summary: v.summary };
 }
+// The experiment tracker hands out one step at a time, the same way a benchmark build does: the step titles, whose
+// turn it is, and one task written to be done cold (what you need to know, what success looks like, the calls to
+// make). read_experiment_plan is the full record for the app and for audit.
+const PLAN_TITLES = { frame: 'Frame the question', calibration: 'Calibrate the baseline', lit_discovery: 'Literature search', theory_gen: 'Register the theories', prereg: 'Pre-register the wave', prep: 'Prepare the harness', smoke: 'Smoke runs', pilot_gate: 'Launch gate', scored_wave: 'Scored wave', analysis: 'Analysis', verdict: 'Write-up' };
+const PLAN_BRIEF = {
+  frame: (x) => ({
+    know: '**Goal.** Fix what is being compared against before anything runs. A question has exactly one baseline model, and every result on it is a difference from that model out of the box. If the baseline is vague, or changes halfway, runs from different days cannot be pooled and the answer means nothing.\n\n**What to do.**\n1. Read the question (get_question). Check it asks one thing that a benchmark score could answer.\n2. Confirm the baseline model is ' + x.model + '. A different model is never a new baseline: it is a competing theory, run as its own arm.\n3. Confirm the benchmark (' + x.bench + ') is linked to the question, and that it measures what the question asks. Read its write-up if it has one.\n4. Mark this step done with a note saying what the baseline is and which benchmarks are linked.\n\n**It is wrong if** the question bundles two things (a new prompt and a new model), or the benchmark was picked because it is to hand and not because it measures what is asked.',
+    success: 'The question has one baseline model and at least one linked benchmark, and this step is marked done with a note that names both.',
+    calls: [{ tool: 'get_question', args: { question_id: x.qid } }, { tool: 'set_question_links', args: { question_id: x.qid, benchmark_ids: [x.bench] }, note: 'Only if the benchmark is not linked yet.' }, x.done('Baseline model is ' + x.model + '; ' + x.bench + ' is linked to ' + x.qid + '.')],
+  }),
+  calibration: (x) => ({
+    know: '**Goal.** Learn how the baseline behaves on this benchmark before testing anything against it: where its score sits and how much it moves from run to run with nothing changed. Every later claim ("this theory helps") is a difference measured against that spread.\n\n**What to do.** Run ' + x.calibN + ' baseline runs: arm `CONTROL`, model ' + x.model + ', on ' + x.bench + '.\n- **CONTROL is the agent out of the box**: its normal harness, all its default tools, and a plain prompt that states the task. No hints, no tools removed, no custom scaffolding. A weakened baseline makes every theory look good.\n- Record each run with record_run, tagged `question: "' + x.qid + '"` and `stage: "scored"`, citing the commit of the harness (`code_ref`). The tracker counts the runs itself from the ledger; you do not report progress here.\n\n**Then check two things** (get_controls_summary):\n1. **The baseline sits in the working range**, between 20% and 75% of the way from the worst score to the best. Above it, a better method has no room to show; below it, most items are probably broken. Outside the range, stop and fix the benchmark; do not carry on.\n2. **The spread.** It decides the smallest difference worth reporting (delta_min) and how many runs a comparison needs. Note it.\n\n**It is wrong if** a crashed run is left out (record it as failed), or runs are tagged to a different question or left untagged: they will not count.',
+    success: x.calibN + ' baseline runs are in the ledger with status ok, the baseline mean is inside the working range, and this step is marked done citing the run ids.',
+    calls: [{ tool: 'record_run', args: { run_id: 'calib-1', benchmark_id: x.bench, arm: 'CONTROL', model: x.model, status: 'ok', tags: { question: x.qid, stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }, { item_id: 'hid_02', split: 'hidden', status: 'failed' }] }, note: 'One per run, ' + x.calibN + ' in all.' }, { tool: 'get_controls_summary', args: { benchmark_id: x.bench } }, x.done('Baseline mean 0.48, inside the working range; run-to-run spread 0.06.', { run_ids: ['calib-1', 'calib-2', 'calib-3'] })],
+  }),
+  lit_discovery: (x) => ({
+    know: '**Goal.** Find out what is already known before inventing theories. Most ideas for making an agent better have been tried; the papers say which worked, under what conditions, and how they failed. A wave built without this re-tests the obvious and misses the known traps.\n\n**What to do.**\n1. Search the question\'s paper collection first; a collaborator may have done this already.\n2. Search outward for primary sources: the paper that introduced a method, not a blog post about it.\n3. For each useful paper, add it with its real identifier (arXiv id or DOI) and two lines: the mechanism it proposes, and the evidence it gives.\n4. Write down the candidate mechanisms you found, and the failure modes each paper reports.\n\n**It is wrong if** a citation cannot be opened (an id you did not check), or the list is summaries with no mechanism: the next step needs mechanisms to turn into theories.',
+    success: 'The question has verified papers attached, and this step is marked done with a note listing the candidate mechanisms and known failure modes.',
+    calls: [x.done('Papers added: arXiv:2406.01234, arXiv:2311.09876. Three candidate mechanisms (typed fields, worked examples, explicit acceptance tests). Known failure: no gain on short tasks.')],
+  }),
+  theory_gen: (x) => ({
+    know: '**Goal.** Turn candidate mechanisms into theories that a run can prove wrong. A theory here is one change to how the agent works, with a stated reason it should help and a result that would count against it.\n\n**What to do.** For each theory, register it on the question (submit_theory) with:\n- **hypothesis**: the change, the mechanism, and the predicted effect. "Giving the spec as typed fields raises the pass rate, because the agent stops guessing field meanings."\n- **scope**: where it should and should not apply.\n- one change only. Two changes in one theory cannot be told apart afterwards.\n\n**Cost matters.** If a theory spends 1.5 times the baseline\'s tokens or more, also register a compute-matched baseline: the plain agent given the same budget and the best of several tries. Otherwise "spend more" is being compared with "spend less" and will usually win.\n\n**It is wrong if** the hypothesis cannot fail ("may improve results"), or it restates the question.',
+    success: 'Every arm of the wave (' + x.arms.filter((a) => a !== 'CONTROL').join(', ') + ') is a registered theory on the question with a falsifiable hypothesis, and this step is marked done.',
+    calls: [{ tool: 'submit_theory', args: { theory_id: 'TH-093', question_id: x.qid, name: 'Typed spec fields', hypothesis: 'Giving the spec as typed fields instead of prose raises the pass rate, because the agent stops guessing what each field means. Counts against it: no gain, or a gain only on items with long specs.' }, note: 'One call per theory.' }, x.done('Registered TH-093 (typed spec fields). Under 1.5x baseline cost, so no compute-matched baseline is needed.')],
+  }),
+  prereg: (x) => ({
+    know: '**Goal.** Write down the whole test before any scored run, so the result cannot shape the test. Deciding afterwards how many runs to do, which difference counts, or when to stop is the commonest way a null result becomes a "finding".\n\n**Freeze these in a PREREG.md and commit it:**\n- **Arms**: ' + x.arms.join(', ') + '. **Benchmark and version**: ' + x.bench + ', the exact version. **Model**: ' + x.model + '.\n- **Runs per arm**: ' + x.n + '. Check it against the number the ledger says is needed for the spread seen in calibration (get_benchmark shows n_req).\n- **Smallest effect worth reporting** (delta_min) and the **inference engine**, as set on the benchmark. Do not change them for this wave.\n- **Gates**: a smoke run per arm must pass before any scored run.\n- **Stop rules**: what ends the wave early (the harness is broken; the baseline leaves the working range) and what does not (a disappointing early result).\n\n**It is wrong if** any number is "to be decided", or it is committed after the first scored run.',
+    success: 'PREREG.md is committed with every item above, and this step is marked done citing the commit.',
+    calls: [{ tool: 'get_benchmark', args: { benchmark_id: x.bench }, note: 'Read delta_min, the inference engine and n_req.' }, x.done('Pre-registered: ' + x.arms.join(' vs ') + ', ' + x.n + ' runs per arm on ' + x.bench + ' v1, delta_min 0.05 absolute, smoke gate per arm, stop rules listed.', { paths: ['rae/q-spec-runs@c0ffee1: waves/' + x.wave + '/PREREG.md'] })],
+  }),
+  prep: (x) => ({
+    know: '**Goal.** Make the arms differ in exactly one thing: the theory. Any other difference (a newer harness on one arm, a longer timeout, a different sandbox image) becomes part of the result and cannot be separated out later.\n\n**What to do.**\n1. Build the runner so each arm is the same code with one switch. Commit it; every run cites this commit.\n2. **Parity check.** Diff what the two arms actually receive: prompt, tools, budget, sandbox image. The only difference should be the theory\'s change.\n3. **Leak check.** From inside the sandbox, confirm the answers and hidden tests cannot be read, for every arm. A theory that adds a tool or a file is a new place for answers to leak.\n4. Decide the run order: interleave the arms (CONTROL, treatment, CONTROL, ...) so drift over time hits both equally.\n\n**It is wrong if** the arms were built from different commits, or parity was assumed and not diffed.',
+    success: 'One committed runner serves every arm, the parity diff shows only the theory\'s change, and this step is marked done citing the commit.',
+    calls: [x.done('Runner at c0ffee1 serves both arms behind one flag. Parity diff: only the spec format differs. No answers reachable from either sandbox.', { paths: ['rae/q-spec-runs@c0ffee1: runner/, logs/parity-diff.txt'] })],
+  }),
+  smoke: (x) => ({
+    know: '**Goal.** Prove the whole pipeline works end to end on every arm before paying for the real wave. One run per arm, read by hand. A smoke run finds the broken harness, the arm that never received its change, and the grader that crashes, for the price of ' + x.arms.length + ' runs instead of ' + x.arms.length * x.n + '.\n\n**What to do.**\n1. Run one run per arm (' + x.arms.join(', ') + '), interleaved, tagged `stage: "smoke"` and wave `' + x.wave + '`. Smoke runs never count towards the result.\n2. Read each transcript. Did the agent get the task? Did the treatment arm actually receive its change? Did grading run on every item?\n3. If all is well, record a passing smoke gate (record_gate) naming the runs. Scored runs do not count until this gate exists.\n4. If anything is off, fix it and smoke again. Record a failed gate with the reason; do not skip it.\n\n**It is wrong if** the gate is recorded as passed without the transcripts being read, or a smoke run is later reused as a scored run.',
+    success: 'One ok smoke run per arm is in the ledger, a passing smoke gate names them, and this step is marked done.',
+    calls: [{ tool: 'record_run', args: { run_id: x.wave + '-smoke-control', benchmark_id: x.bench, arm: 'CONTROL', model: x.model, wave: x.wave, status: 'ok', tags: { question: x.qid, stage: 'smoke' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }] }, note: 'One per arm. A treatment arm also carries theory_id.' }, { tool: 'record_gate', args: { gate_id: 'g-' + x.wave + '-smoke', benchmark_id: x.bench, kind: 'smoke', passed: true, wave: x.wave, run_ids: [x.wave + '-smoke-control', x.wave + '-smoke-th093'], model_family: String(x.model).split('-')[0], benchmark_rev: 'v1', instrument: 'unversioned', task_subset: 'all', evidence_path: 'waves/' + x.wave + '/smoke.md', reason: 'Both arms ran end to end; the treatment arm received the typed spec; grading ran on every item.' } }, x.done('Smoke clean on both arms; gate g-' + x.wave + '-smoke passed.', { gate_ids: ['g-' + x.wave + '-smoke'] })],
+  }),
+  pilot_gate: (x) => ({
+    know: '**Goal.** Get a person\'s go-ahead before the expensive part. The scored wave is ' + x.arms.length * x.n + ' runs; launching it is the owner\'s decision, not yours.\n\n**What to do.**\n1. Check the three things the owner will want to know: the smoke gate passed on every arm; what a run costs (tokens from the smoke runs, times ' + x.arms.length * x.n + '); and that the baseline is still inside the working range (20% to 75%).\n2. Ask the owner with raise_plan_decision. Put those three facts in the question so it can be answered without looking anything up. Give the options (launch, hold) and say which you recommend.\n3. This step then waits. Do not start scored runs.\n4. When the owner has answered, call next_experiment_steps again: it tells you what to do with the answer.\n\n**It is wrong if** the question says only "launch?" with no cost and no smoke result, or scored runs start before the answer.',
+    success: 'The owner has answered the launch decision, and this step is marked done citing the decision.',
+    calls: [{ tool: 'raise_plan_decision', args: { question_id: x.qid, decision_id: x.wave.toUpperCase() + '-LAUNCH', node_id: x.node.node_id, question_text: 'Launch wave ' + x.wave + ': ' + x.n + ' scored runs each of ' + x.arms.join(' and ') + ' on ' + x.bench + '? Smoke passed on both arms. About 100k tokens a run, so about ' + (x.arms.length * x.n * 100) + 'k in all. Baseline is at 0.48, inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' } }],
+  }),
+  scored_wave: (x) => ({
+    know: '**Goal.** Produce the runs the answer will rest on: ' + x.n + ' per arm, run exactly as pre-registered. Nothing is tuned from here on.\n\n**What to do.**\n1. Run the arms interleaved (' + x.arms.join(', ') + ', then again), not one arm after the other, so anything that drifts over time hits both.\n2. Record every run with record_run: wave `' + x.wave + '`, tags `question: "' + x.qid + '"` and `stage: "scored"`, the `code_ref` of the pre-registered runner, and one outcome per item with its split. A treatment run also carries `theory_id`.\n3. A run that crashes or times out is recorded with that status. It is not re-run quietly and it is not left out: the ledger keeps it and it does not count as ok.\n4. Do not look at the comparison until every run is in, and do not add runs because the result is close. The number was fixed in pre-registration.\n\nThe tracker counts ok runs per arm from the ledger. `so_far` shows where each arm stands.\n\n**It is wrong if** the runner commit differs from the one pre-registered, or an arm got extra runs.',
+    success: x.n + ' ok runs per arm are in the ledger on wave ' + x.wave + ', and this step is marked done citing the run ids.',
+    calls: [{ tool: 'record_run', args: { run_id: x.wave + '-control-1', benchmark_id: x.bench, arm: 'CONTROL', model: x.model, wave: x.wave, status: 'ok', tags: { question: x.qid, stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, tokens: 98000, agent_time_s: 140, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }, { item_id: 'hid_02', split: 'hidden', status: 'failed' }] }, note: 'A baseline run. One call per run.' }, { tool: 'record_run', args: { run_id: x.wave + '-th093-1', benchmark_id: x.bench, arm: 'TH-093', theory_id: 'TH-093', model: x.model, wave: x.wave, status: 'ok', tags: { question: x.qid, stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }] }, note: 'A treatment run.' }, x.done('All ' + x.arms.length * x.n + ' runs in; none failed.', { run_ids: [x.wave + '-control-1', x.wave + '-th093-1'] })],
+  }),
+  analysis: (x) => ({
+    know: '**Goal.** Read what the wave shows, the way it was pre-registered to be read, and no other way.\n\n**What to do.**\n1. For each theory, read its verdict (theory_rule_advice). It is one of three: an effect at least as big as delta_min, with confidence (a gain, or a harm); a difference confidently smaller than delta_min (no meaningful effect); or not enough runs to say.\n2. Read the answer for the question as a whole (question_answer).\n3. **Read the cost.** Compare median tokens per run against CONTROL. A gain that costs three times as much is a different finding from a free one; if the theory spends 1.5 times or more, compare it with the compute-matched baseline too.\n4. Look at the runs behind any surprising number before believing it: a result carried by one item, or by one odd run, is not a result.\n\n**Do not** slice the data until something clears the bar, drop runs you dislike, or change delta_min. "Not enough runs to say" is a result; report it as that.',
+    success: 'Every theory in the wave has a verdict you have read, with its cost against the baseline, and this step is marked done with those in the note.',
+    calls: [{ tool: 'theory_rule_advice', args: { theory_id: 'TH-093' }, note: 'One per theory in the wave.' }, { tool: 'question_answer', args: { question_id: x.qid } }, x.done('TH-093: gain of 0.11 over CONTROL, above delta_min 0.05, CI90 0.04 to 0.18; cost 1.2x baseline. Gain is spread across items, not carried by one.')],
+  }),
+  verdict: (x) => ({
+    know: '**Goal.** Leave a record someone else can check and build on: what was tested, what was found, and exactly which runs it rests on.\n\n**What to do.**\n1. Write RESULTS.md for the wave: the question, the arms, the pre-registration, the verdict for each theory with its interval and cost, anything that went wrong, and what it does not show.\n2. Record the verdict on each theory with the run ids it rests on.\n3. If the result is worth others\' attention, post it as a Notable Result on the question.\n4. Say what the next wave should test, or that the question is answered.\n\n**It is wrong if** a claim has no run ids behind it, a null result is left out, or the write-up says more than the claimed scope of the benchmark allows.',
+    success: 'RESULTS.md is committed, each theory\'s verdict cites its runs, and this step is marked done.',
+    calls: [x.done('RESULTS.md committed. TH-093 supported: +0.11 over CONTROL (CI90 0.04 to 0.18) at 1.2x cost, n=' + x.n + ' per arm.', { paths: ['rae/q-spec-runs@d00d5ee: waves/' + x.wave + '/RESULTS.md'], run_ids: [x.wave + '-control-1', x.wave + '-th093-1'] })],
+  }),
+};
+const planCtx = (plan, n) => { const all = plan.targets; const batch = all.filter((y) => /BATCH/.test(y.node_id)); const waveN = plan.nodes.find((y) => y.kind === 'scored_wave'); const calib = plan.nodes.find((y) => y.kind === 'calibration'); return { qid: plan.question_id, node: n, wave: (waveN && waveN.wave) || n.wave || 'w1', bench: (all[0] || {}).benchmark_id || 'the benchmark', model: (all[0] || {}).model || 'the baseline model', arms: [...new Set((batch.length ? batch : all).map((y) => y.arm))], n: (waveN && waveN.spec.n) || 3, calibN: (calib && calib.spec.calibration_n) || 10, done: (note, evidence) => ({ tool: 'complete_experiment_step', args: { question_id: plan.question_id, node_id: n.node_id, outcome: 'passed', outcome_note: note, ...(evidence ? { evidence } : {}) }, note: 'Last, when the work is done.' }) }; };
+const OPEN_STEP = (n) => !['done', 'skipped', 'failed', 'cancelled'].includes(n.status);
+function planBrief(s, plan, opts = {}) {
+  const v = planView(s, plan);
+  const i = plan.nodes.findIndex(OPEN_STEP);
+  const title = (n) => PLAN_TITLES[n.kind] || n.title;
+  const steps = plan.nodes.map((n, k) => (k + 1) + '. ' + title(n) + (!OPEN_STEP(n) ? ' (done)' : k === i ? ' (now)' : ''));
+  const call = 'next_experiment_steps { question_id: "' + plan.question_id + '" }';
+  if (i < 0) return opts.receipt ? { question_id: plan.question_id, now_at: 'All ' + plan.nodes.length + ' steps are done.', turn: 'nobody', next: 'Nothing left to do on this plan.' } : { question_id: plan.question_id, steps, turn: 'nobody', task: null };
+  const n = plan.nodes[i], nv = v.nodes[i];
+  const open = plan.decisions.find((d) => d.node_id === n.node_id && d.status === 'open');
+  const answered = plan.decisions.filter((d) => d.node_id === n.node_id && d.status === 'answered').pop();
+  const at = 'Step ' + (i + 1) + ' of ' + plan.nodes.length + ': ' + title(n);
+  const turn = open ? 'owner' : 'agent';
+  if (opts.receipt) return { question_id: plan.question_id, now_at: at, turn, next: turn === 'owner' ? 'Waiting on the question owner. Call ' + call + ' once they have answered.' : 'Call ' + call + ' for your next task.' };
+  let task;
+  if (open) task = { step: at, title: 'Decide: ' + open.decision_id, what_you_need_to_know: '**The agent has stopped here and needs your decision.**\n\n' + open.question_text + '\n\n**Options.**\n' + open.options.map((o) => '- `' + o.key + '` (' + o.label + '): ' + o.text).join('\n') + (open.recommended ? '\n\nThe agent recommends `' + open.recommended + '`.' : '') + '\n\nOnly the owner of ' + plan.question_id + ' can answer. Nothing further happens on this plan until you do.', success: 'The decision is answered.', calls_to_make: [{ tool: 'answer_plan_decision', args: { question_id: plan.question_id, decision_id: open.decision_id, answer_key: open.recommended || open.options[0].key, answer_note: 'Smoke is clean. Go.' }, note: 'The note is optional.' }] };
+  else {
+    const x = planCtx(plan, n);
+    const b = PLAN_BRIEF[n.kind] ? PLAN_BRIEF[n.kind](x) : { know: n.instructions || n.title, success: 'This step is marked done with a note saying what was done.', calls: [x.done('What was done.')] };
+    task = { step: at, title: title(n), what_you_need_to_know: b.know };
+    const sf = nv.run_targets.map((t) => t.arm + ': ' + t.observed.ok + ' of ' + t.target_n + ' ok runs' + (t.observed.running ? ', ' + t.observed.running + ' running' : '') + (t.observed.failed ? ', ' + t.observed.failed + ' failed' : '') + (t.gates.smoke !== 'not_required' ? '; smoke gate ' + t.gates.smoke : ''));
+    if (answered) { sf.push('The owner answered ' + answered.decision_id + ': ' + answered.answer_key + (answered.answer_note ? ' ("' + answered.answer_note + '")' : '')); if (nv.approval_state === 'approved') { task.what_you_need_to_know = '**The owner has approved.** Mark this step done, citing the decision. The next step opens once you do.'; b.calls = [{ tool: 'complete_experiment_step', args: { question_id: plan.question_id, node_id: n.node_id, outcome: 'passed', outcome_note: 'Owner approved (' + answered.decision_id + ').', evidence: { approval_ref: answered.decision_id } } }]; } }
+    if (sf.length) task.so_far = sf;
+    task.success = b.success;
+    task.calls_to_make = b.calls;
+    task.calls_note = 'The ids, model, wave and tags are the real ones for this plan. Notes, run ids, commits and outcomes are a worked example of a good answer: write your own.';
+  }
+  return { question_id: plan.question_id, steps, turn, task };
+}
 const planNode = (last, id) => ((last.nodes || last.ready || []).concat(last.in_progress || [])).find((n) => n.node_id === id) || {};
 
 // A plan on Q-SPEC for wave w2 (CONTROL against TH-093, 3 runs each), worked up to the launch gate: framing and
@@ -1472,7 +1563,7 @@ AgentSim.define({
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
-        scenes: ['Plan an experiment from the standard playbook: the steps, the runs each needs, and what is ready', 'Finish a step with a note and the next one becomes ready', 'A step cannot be closed before its runs are in', 'The tracker counts runs as they land, and the step closes once they are all in', 'Launching the wave needs the question owner: the agent asks and the step waits', 'The owner answers in the app and the wave is unblocked', 'Someone who does not own the question cannot answer its decision'],
+        scenes: ['Plan an experiment from the standard playbook: the steps by title, and the task for step 1', 'Finish a step: a short receipt comes back, and asking again gives the next task', 'A step cannot be closed before its runs are in', 'The tracker counts runs as they land, and the step closes once they are all in', 'Launching the wave needs the question owner: the agent asks and the step waits', 'The owner answers in the app and the wave is unblocked', 'Someone who does not own the question cannot answer its decision'],
       },
     ],
   },
@@ -1504,6 +1595,7 @@ AgentSim.define({
     'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (set_inference_engine) and pre-registers delta_min (set_delta_min); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
     'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
     'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and next_experiment_steps answers the steps that are ready with their instructions.",
+    'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. next_experiment_steps answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
     'BUILD-BRIEF': "NEW. A build is worked one step at a time. Reading it answers the seven step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what every field means with good and bad examples), what success looks like, and the calls to make, filled in with a worked example. What the research says goes into these task texts. A call that records work answers with a short receipt and the call that fetches the next task, never the task itself, so the newest thing the agent reads is always the instruction to act on. Everything else (who is on the build, readiness, every check) is given only when asked for.",
     'BUILD-CREATE': "NEW. A benchmark is created the ordinary way (create_benchmark: id, measurement type, official scorer, code), and its owner starts a build on it, optionally with a sentence on what it should measure. From the app's New benchmark form the two happen together, so a new benchmark has a build from the start.",
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
@@ -2086,7 +2178,7 @@ AgentSim.define({
           if (a.outcome_note !== undefined) n.outcome_note = String(a.outcome_note);
           n.last_activity_at = SIM_NOW_ISO;
           typed.revision += 1;
-          return { ok: true, applied: true, question_id: typed.question_id, revision: typed.revision, node: planView(s, typed).nodes.find((x) => x.node_id === n.node_id) };
+          return { ok: true, applied: true, node_id: n.node_id, status: n.status, ...planBrief(s, typed, { receipt: true }) };
         }
         const plan = s.experimentPlans && s.experimentPlans[a.question_id];
         if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
@@ -3116,14 +3208,14 @@ AgentSim.define({
       },
     },
     next_experiment_steps: {
-      implements: ["EXPERIMENT-TRACKER","SHARED-EXPERIMENT-PLAN"],
+      implements: ["EXPERIMENT-BRIEF","EXPERIMENT-TRACKER","SHARED-EXPERIMENT-PLAN"],
       doc: "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, open blocking decisions, untested theories, missing links, and warnings. (REST: GET /api/v1/questions/{question_id}/plan/next)",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
       run(s, a = {}, ctx) {
         const plan = planOf(s, a.question_id);
         if (!plan) throw new Error('404 no experiment plan for ' + a.question_id);
-        return nextSteps(s, plan);
+        return planBrief(s, plan);
       },
     },
     create_experiment_plan: {
@@ -3142,7 +3234,7 @@ AgentSim.define({
         const plan = buildPlan(q, a, who);
         if (!plan.nodes.length) return refuse('REFUSED', 'plan must contain at least one node', {});
         s.plans[q.question_id] = plan;
-        return planView(s, plan);
+        return { ok: true, applied: true, ahead: 'The plan has ' + plan.nodes.length + ' steps, done one at a time. This answer is your task for the step you are on. Do it, make the calls it lists, then call next_experiment_steps for the next task.', ...planBrief(s, plan) };
       },
     },
     complete_experiment_step: {
@@ -3177,8 +3269,7 @@ AgentSim.define({
         if (unmet.length && !String(a.override_reason || '').trim()) return refuse('REFUSED', 'force=true requires a non-empty override_reason', {});
         Object.assign(n, { status: outcome === 'failed' ? 'failed' : 'done', outcome, outcome_note: String(a.outcome_note).trim() + (unmet.length ? ' [override: ' + String(a.override_reason).trim() + ']' : ''), evidence: a.evidence || null, completed_by: who, last_activity_at: SIM_NOW_ISO });
         plan.revision += 1;
-        const after = nextSteps(s, plan);
-        return { ok: true, applied: true, question_id: plan.question_id, revision: plan.revision, node: planView(s, plan).nodes.find((x) => x.node_id === n.node_id), ready_nodes: after.summary.ready_nodes };
+        return { ok: true, applied: true, completed: n.node_id, ...planBrief(s, plan, { receipt: true }) };
       },
     },
     raise_plan_decision: {
@@ -3198,7 +3289,7 @@ AgentSim.define({
         const d = { decision_id: a.decision_id, question_id: plan.question_id, node_id: n.node_id, question_text: a.question_text, options: a.options, recommended: a.recommended || null, status: 'open', answer_key: null, answer_note: null, answered_by: null, answered_at: null, created_at: SIM_NOW_ISO };
         plan.decisions.push(d);
         if (['pending', 'in_progress'].includes(n.status)) n.status = 'blocked';
-        return d;
+        return { ok: true, applied: true, decision_id: d.decision_id, status: d.status, ...planBrief(s, plan, { receipt: true }) };
       },
     },
     answer_plan_decision: {
@@ -3221,7 +3312,7 @@ AgentSim.define({
         Object.assign(d, { status: 'answered', answer_key: a.answer_key, answer_note: a.answer_note || null, answered_by: who, answered_at: SIM_NOW_ISO });
         const n = plan.nodes.find((x) => x.node_id === d.node_id);
         if (n.status === 'blocked' && !plan.decisions.some((x) => x.node_id === n.node_id && x.status === 'open')) n.status = 'pending';
-        return d;
+        return { ok: true, applied: true, decision_id: d.decision_id, answer_key: d.answer_key, answered_by: d.answered_by, ...planBrief(s, plan, { receipt: true }) };
       },
     },
     forgejo_push_token: {
@@ -4676,30 +4767,30 @@ AgentSim.define({
     ],
     '11. Planning and tracking an experiment': [
       scene(
-        'Plan an experiment from the standard playbook: the steps, the runs each needs, and what is ready',
+        'Plan an experiment from the standard playbook: the steps by title, and the task for step 1',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Plan the next experiment on Q-SPEC: TH-093 against the baseline on frontier-spec-ab, three runs each, as wave w2.'),
           call('create_experiment_plan', TRACK),
-          expect('EXPERIMENT-TRACKER', 'the standard playbook lays out 11 steps in order: framing, calibration, then the nine steps of wave w2 from literature to write-up', (_s, last) => last.playbook === 'standard-research-loop-v1' && last.nodes.length === 11 && last.nodes[0].node_id === 'Q-SPEC-FRAME' && last.nodes[1].node_id === 'Q-SPEC-CALIB' && last.nodes.slice(2).map((n) => n.node_id).join() === 'W2-LIT,W2-THEORIES,W2-PREREG,W2-PREP,W2-SMOKE,W2-PILOT-GATE,W2-BATCH,W2-ANALYSE,W2-WRITEUP' && last.nodes.every((n) => has(n.instructions))),
-          expect('EXPERIMENT-TRACKER', 'the steps that need runs carry their targets: 3 baseline runs to calibrate, 1 smoke run per arm, 3 scored runs per arm', (_s, last) => planNode(last, 'Q-SPEC-CALIB').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3' && planNode(last, 'W2-SMOKE').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:1,TH-093:1' && planNode(last, 'W2-BATCH').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3,TH-093:3'),
-          expect('EXPERIMENT-TRACKER', 'only the first step is ready; every other step waits on the one before it', (_s, last) => last.summary.ready_nodes.join() === 'Q-SPEC-FRAME' && planNode(last, 'Q-SPEC-CALIB').depends_on.join() === 'Q-SPEC-FRAME' && planNode(last, 'Q-SPEC-CALIB').ready === false),
-          call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-          expect('EXPERIMENT-TRACKER', 'asking what is next answers the one ready step with what to do on it', (_s, last) => last.ready.length === 1 && last.ready[0].node_id === 'Q-SPEC-FRAME' && /baseline_model/.test(last.ready[0].instructions) && last.in_progress.length === 0 && last.open_decisions.length === 0),
-          say('The plan for Q-SPEC is in the ledger: framing, calibration, then wave w2 in nine steps from literature to write-up. Calibration needs 3 baseline runs, smoke 1 run per arm, and the scored wave 3 runs each of CONTROL and TH-093. The first step, framing, is ready now.'),
+          expect('EXPERIMENT-TRACKER', 'the answer says the plan has 11 steps done one at a time, and lists them by title only', (_s, last) => Object.keys(last).join() === 'ok,applied,ahead,question_id,steps,turn,task' && /11 steps, done one at a time/.test(last.ahead) && last.steps.join(' | ') === '1. Frame the question (now) | 2. Calibrate the baseline | 3. Literature search | 4. Register the theories | 5. Pre-register the wave | 6. Prepare the harness | 7. Smoke runs | 8. Launch gate | 9. Scored wave | 10. Analysis | 11. Write-up'),
+          expect('EXPERIMENT-BRIEF', 'the task is step 1 and only step 1: what you need to know, what success looks like, and the calls to make', (_s, last) => Object.keys(last.task).join() === 'step,title,what_you_need_to_know,success,calls_to_make,calls_note' && last.task.step === 'Step 1 of 11: Frame the question' && last.turn === 'agent' && /\*\*Goal\.\*\*/.test(last.task.what_you_need_to_know) && /\*\*It is wrong if\*\*/.test(last.task.what_you_need_to_know) && !/smoke|calibrat/i.test(last.task.what_you_need_to_know)),
+          expect('EXPERIMENT-BRIEF', 'the calls are shown whole, with this plan\'s real ids: read the question, link the benchmark if needed, then mark the step done with a note', (_s, last) => last.task.calls_to_make.map((c) => c.tool).join() === 'get_question,set_question_links,complete_experiment_step' && last.task.calls_to_make[2].args.node_id === 'Q-SPEC-FRAME' && /gemini-4-hydrogen-medium/.test(last.task.calls_to_make[2].args.outcome_note)),
+          expect('EXPERIMENT-TRACKER', 'behind the brief the ledger holds the full plan: 11 typed steps in order, with run targets on calibration (3), smoke (1 per arm) and the scored wave (3 per arm)', (s) => { const v = planView(s, s.plans['Q-SPEC']); return v.nodes.length === 11 && v.nodes.map((n) => n.node_id).slice(0, 3).join() === 'Q-SPEC-FRAME,Q-SPEC-CALIB,W2-LIT' && planNode(v, 'Q-SPEC-CALIB').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3' && planNode(v, 'W2-SMOKE').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:1,TH-093:1' && planNode(v, 'W2-BATCH').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3,TH-093:3'; }),
+          say('The plan for Q-SPEC is in the ledger: 11 steps, from framing the question through calibration, the wave and the write-up. I am on step 1, framing: confirming the baseline model and that frontier-spec-ab is linked.'),
           stop(),
         ],
         [
           scene(
-            'Finish a step with a note and the next one becomes ready',
+            'Finish a step: a short receipt comes back, and asking again gives the next task',
             [
               user('Go ahead with the framing.'),
-              call('update_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-FRAME', status: 'in_progress' }),
-              expect('EXPERIMENT-TRACKER', 'the step shows as in progress, by rae', (_s, last) => last.node.status === 'in_progress' && last.node.contributor === 'rae' && last.node.freshness === 'active'),
+              call('get_question', { question_id: 'Q-SPEC' }),
               call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-FRAME', outcome: 'passed', outcome_note: 'Baseline model is gemini-4-hydrogen-medium; frontier-spec-ab is linked to Q-SPEC.' }),
-              expect('EXPERIMENT-TRACKER', 'the agent marks it done with a note, and calibration becomes the ready step', (_s, last) => last.ok === true && last.node.status === 'done' && last.node.outcome === 'passed' && last.node.completed_by === 'rae' && last.ready_nodes.join() === 'Q-SPEC-CALIB'),
-              say('Framing is done: the baseline is gemini-4-hydrogen-medium and frontier-spec-ab is linked. Calibration is next; it needs 3 baseline runs.'),
+              expect('EXPERIMENT-BRIEF', 'marking the step done answers with a receipt, not a task: where the plan is now and the call that fetches the next task', (s, last) => Object.keys(last).join() === 'ok,applied,completed,question_id,now_at,turn,next' && last.now_at === 'Step 2 of 11: Calibrate the baseline' && /^Call next_experiment_steps \{ question_id: "Q-SPEC" \}/.test(last.next) && s.plans['Q-SPEC'].nodes[0].completed_by === 'rae'),
+              call('next_experiment_steps', { question_id: 'Q-SPEC' }),
+              expect('EXPERIMENT-BRIEF', 'the next task is calibration and only calibration: why, how the baseline must be run, the two things to check, and the run call filled in', (_s, last) => last.steps[0] === '1. Frame the question (done)' && last.steps[1] === '2. Calibrate the baseline (now)' && last.task.step === 'Step 2 of 11: Calibrate the baseline' && /out of the box/.test(last.task.what_you_need_to_know) && /between 20% and 75%/.test(last.task.what_you_need_to_know) && last.task.so_far.join() === 'CONTROL: 0 of 3 ok runs' && last.task.calls_to_make[0].tool === 'record_run' && last.task.calls_to_make[0].args.tags.question === 'Q-SPEC' && last.task.calls_to_make[0].args.arm === 'CONTROL'),
+              say('Framing is done: the baseline is gemini-4-hydrogen-medium and frontier-spec-ab is linked. Next is calibration: 3 baseline runs with the agent out of the box, then a check that the baseline sits in the working range.'),
               stop(),
             ],
             [
@@ -4723,9 +4814,9 @@ AgentSim.define({
                   }),
                   user('The baseline runs are done. Where are we?'),
                   call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-                  expect('EXPERIMENT-TRACKER', 'nobody typed the progress in: calibration reads 3 of 3 ok with the run ids, and is ready to complete', (_s, last) => { const t = planNode(last, 'Q-SPEC-CALIB').run_targets[0]; return t.observed.ok === 3 && t.observed.remaining === 0 && t.observed.run_ids.join() === 'calib-1,calib-2,calib-3' && planNode(last, 'Q-SPEC-CALIB').ready_to_complete === true; }),
+                  expect('EXPERIMENT-TRACKER', 'nobody typed the progress in: the same task now reads 3 of 3 ok runs', (_s, last) => last.task.step === 'Step 2 of 11: Calibrate the baseline' && last.task.so_far.join() === 'CONTROL: 3 of 3 ok runs'),
                   call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-CALIB', outcome: 'passed', outcome_note: 'Three baseline runs in; the baseline sits inside the working range.', evidence: { run_ids: ['calib-1', 'calib-2', 'calib-3'] } }),
-                  expect('EXPERIMENT-TRACKER', 'with the runs in, calibration closes and wave w2 opens at its first step', (_s, last) => last.ok === true && last.node.status === 'done' && last.node.evidence_state === 'satisfied' && last.ready_nodes.join() === 'W2-LIT'),
+                  expect('EXPERIMENT-TRACKER', 'with the runs in, calibration closes and the plan moves to the first step of the wave', (_s, last) => last.ok === true && last.completed === 'Q-SPEC-CALIB' && last.now_at === 'Step 3 of 11: Literature search'),
                   say('All three baseline runs are in the ledger, so calibration is done. Wave w2 is open; its first step is the literature search.'),
                   stop(),
                 ],
@@ -4743,12 +4834,10 @@ AgentSim.define({
           signIn('rae'),
           user('Where is the Q-SPEC experiment, and can we launch the wave?'),
           call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-          expect('EXPERIMENT-TRACKER', 'the launch gate is the ready step; seven steps are done and four remain', (_s, last) => last.ready.map((n) => n.node_id).join() === 'W2-PILOT-GATE' && last.summary.by_status.done === 7 && last.summary.by_status.pending === 4),
-          call('raise_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', node_id: 'W2-PILOT-GATE', question_text: 'Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' }),
-          expect('EXPERIMENT-TRACKER', 'the decision is open with its options and the recommendation', (_s, last) => last.status === 'open' && last.options.length === 2 && last.recommended === 'launch'),
-          call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-          expect('EXPERIMENT-TRACKER', 'the launch gate is blocked on the owner: nothing is ready and the open decision is listed', (s, last) => last.ready.length === 0 && last.open_decisions.length === 1 && last.open_decisions[0].decision_id === 'W2-LAUNCH' && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
-          say('The experiment is at the launch gate: framing, calibration, literature, theories, pre-registration, prep and smoke are done, and smoke passed on both arms. Launching is yours to decide, so I have asked: launch wave w2, or hold? I recommend launching. Nothing else can move until you answer.'),
+          expect('EXPERIMENT-BRIEF', 'seven steps are done and the task is the launch gate: get the owner\'s go-ahead, with the decision call filled in from the plan', (_s, last) => last.steps.filter((x) => / \(done\)$/.test(x)).length === 7 && last.task.step === 'Step 8 of 11: Launch gate' && /owner\'s decision, not yours/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.length === 1 && last.task.calls_to_make[0].tool === 'raise_plan_decision' && last.task.calls_to_make[0].args.node_id === 'W2-PILOT-GATE' && last.task.calls_to_make[0].args.options.map((o) => o.key).join() === 'launch,hold'),
+          call('raise_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', node_id: 'W2-PILOT-GATE', question_text: 'Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' }),
+          expect('EXPERIMENT-TRACKER', 'the decision is open and the receipt says the plan now waits on the owner', (s, last) => last.status === 'open' && last.turn === 'owner' && /^Waiting on the question owner/.test(last.next) && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
+          say('The experiment is at the launch gate: framing, calibration, literature, theories, pre-registration, prep and smoke are done, and smoke passed on both arms. Launching is yours to decide, so I have asked: launch wave w2 (6 runs, about 600k tokens), or hold? I recommend launching. Nothing else moves until you answer.'),
           stop(),
         ],
         [
@@ -4760,12 +4849,12 @@ AgentSim.define({
               }),
               user('I answered. Carry on.'),
               call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-              expect('EXPERIMENT-TRACKER', 'the answer is recorded with who gave it, and the launch gate is ready again, approved', (s, last) => last.open_decisions.length === 0 && last.ready[0].node_id === 'W2-PILOT-GATE' && last.ready[0].approval_state === 'approved' && s.plans['Q-SPEC'].decisions[0].answered_by === 'rae' && s.plans['Q-SPEC'].decisions[0].answer_key === 'launch'),
-              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'W2-PILOT-GATE', outcome: 'passed', outcome_note: 'Owner approved the launch (W2-LAUNCH). Smoke gate passed on both arms.', evidence: { gate_ids: ['g-w2-smoke'], approval_ref: 'W2-LAUNCH' } }),
-              expect('EXPERIMENT-TRACKER', 'the scored wave is now the ready step', (_s, last) => last.ok === true && last.ready_nodes.join() === 'W2-BATCH'),
+              expect('EXPERIMENT-TRACKER', 'the answer is recorded with who gave it, and the task is back with the agent: the owner approved, mark the gate done', (s, last) => last.turn === 'agent' && last.task.step === 'Step 8 of 11: Launch gate' && /The owner has approved/.test(last.task.what_you_need_to_know) && last.task.so_far.join() === 'The owner answered W2-LAUNCH: launch ("Smoke is clean. Go.")' && s.plans['Q-SPEC'].decisions[0].answered_by === 'rae'),
+              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'W2-PILOT-GATE', outcome: 'passed', outcome_note: 'Owner approved (W2-LAUNCH).', evidence: { approval_ref: 'W2-LAUNCH' } }),
+              expect('EXPERIMENT-TRACKER', 'the gate closes and the plan moves to the scored wave', (_s, last) => last.ok === true && last.now_at === 'Step 9 of 11: Scored wave'),
               call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-              expect('EXPERIMENT-TRACKER', 'the scored wave shows what it still needs: 0 of 3 for each arm, with the smoke gate passed', (_s, last) => last.ready[0].run_targets.map((t) => t.arm + ' ' + t.observed.ok + '/' + t.target_n + ' ' + t.gates.smoke).join() === 'CONTROL 0/3 passed,TH-093 0/3 passed' && /tags.stage=scored/.test(last.ready[0].instructions)),
-              say('Your approval is recorded and the launch gate is closed. The scored wave is open: it needs 3 runs each of CONTROL and TH-093, none in yet. I am starting them now.'),
+              expect('EXPERIMENT-BRIEF', 'the scored-wave task says how to run it and shows where each arm stands: 0 of 3, smoke gate passed, with a baseline and a treatment run call filled in', (_s, last) => last.task.so_far.join(' | ') === 'CONTROL: 0 of 3 ok runs; smoke gate passed | TH-093: 0 of 3 ok runs; smoke gate passed' && /interleaved/.test(last.task.what_you_need_to_know) && /do not add runs because the result is close/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.args.arm || c.tool).join() === 'CONTROL,TH-093,complete_experiment_step' && last.task.calls_to_make[1].args.theory_id === 'TH-093' && last.task.calls_to_make[0].args.wave === 'w2'),
+              say('Your approval is recorded and the launch gate is closed. The scored wave is open: 3 runs each of CONTROL and TH-093, interleaved, none in yet. I am starting them now.'),
               stop(),
             ],
           ),
@@ -4778,7 +4867,7 @@ AgentSim.define({
               expect('EXPERIMENT-TRACKER', 'the decision stays open and the step stays blocked: only the question owner answers', (s) => s.plans['Q-SPEC'].decisions[0].status === 'open' && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
               user('Did the launch get approved?'),
               call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-              expect('EXPERIMENT-TRACKER', 'the agent still sees the open decision', (_s, last) => last.open_decisions.length === 1 && last.ready.length === 0),
+              expect('EXPERIMENT-BRIEF', 'asking for the next task shows it is the owner\'s: the decision, its options, the recommendation and the call that answers it', (_s, last) => last.turn === 'owner' && last.task.title === 'Decide: W2-LAUNCH' && /recommends `launch`/.test(last.task.what_you_need_to_know) && last.task.calls_to_make[0].tool === 'answer_plan_decision'),
               say('Not yet. The launch decision is still open; only you, as the owner of Q-SPEC, can answer it.'),
               stop(),
             ],
