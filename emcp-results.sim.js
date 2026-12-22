@@ -292,7 +292,7 @@ const signIn = (subject, session) => authorize({ server: SIM_SERVER, scope: 'the
 const MEASUREMENT_CLASSES = { binary_battery: ['jeffreys_net_bits'], continuous: ['speedup_eval', 'bpb_weighted_eval', 'log_gap_score', 'lit_discovery_eval', 'theories_extracted'], judge_rubric: ['lit_discovery_eval'] };
 const SCORER_PLUGINS = ['bpb_weighted_eval', 'hidden_s_test', 'jeffreys_net_bits', 'lit_discovery_eval', 'log_gap_score', 'oracle_pass_rate', 'overall_pass_rate', 'recall_gold', 'speedup_eval', 'theories_extracted'];
 // Bounds each scorer plugin declares about itself (the ledger reads them from the plugin when it is registered).
-const SCORER_BOUNDS = { jeffreys_net_bits: { floor_kind: 'data_dependent', floor: null, ceiling: null }, lit_discovery_eval: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, speedup_eval: { floor_kind: 'fixed', floor: 0, ceiling: null }, overall_pass_rate: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, hidden_s_test: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, log_gap_score: { floor_kind: 'fixed', floor: 0, ceiling: 1 } };
+const SCORER_BOUNDS = { jeffreys_net_bits: { floor_kind: 'data_dependent', floor: null, ceiling: null }, theories_extracted: { floor_kind: 'data_dependent', floor: null, ceiling: null }, lit_discovery_eval: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, bpb_weighted_eval: { floor_kind: 'fixed', floor: 2, ceiling: 0 }, speedup_eval: { floor_kind: 'none', floor: null, ceiling: null }, overall_pass_rate: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, oracle_pass_rate: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, recall_gold: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, hidden_s_test: { floor_kind: 'fixed', floor: 0, ceiling: 1 }, log_gap_score: { floor_kind: 'fixed', floor: 0, ceiling: 1 } };
 const boundsOf = (id) => SCORER_BOUNDS[id] || { floor_kind: 'none', floor: null, ceiling: null };
 const refuse = (code, reason, details = {}) => ({ ok: false, applied: false, code, reason, details });
 
@@ -2725,7 +2725,7 @@ AgentSim.define({
         let rows = s.runs.filter((r) => (!a.benchmark_id || r.benchmark_id === a.benchmark_id) && (!a.benchmark_rev || r.benchmark_rev === a.benchmark_rev) && (!a.model || r.model === a.model) && (!a.arm || r.arm === a.arm) && (!a.theory_id || r.theory_id === a.theory_id) && (!a.status || r.status === a.status) && (!a.wave || r.wave === a.wave) && (!q || (r.tags && r.tags.question === q)));
         if (a.order === 'desc') rows = rows.slice().reverse();
         const total = rows.length, offset = Number(a.offset || 0), limit = Number(a.limit || 100);
-        return { total, offset, limit, runs: rows.slice(offset, offset + limit).map((r) => ({ run_id: r.run_id, benchmark_id: r.benchmark_id, benchmark_rev: r.benchmark_rev, arm: r.arm, theory_id: r.theory_id, model: r.model, status: r.status, outcome_count: (r.outcomes || []).length })) };
+        return { total, offset, limit, next: offset + limit < total ? offset + limit : null, runs: rows.slice(offset, offset + limit).map((r) => ({ run_id: r.run_id, benchmark_id: r.benchmark_id, benchmark_rev: r.benchmark_rev, arm: r.arm, theory_id: r.theory_id, model: r.model, status: r.status, outcome_count: (r.outcomes || []).length })) };
       },
     },
     invalidate_runs: {
@@ -3132,12 +3132,12 @@ AgentSim.define({
       body: [
         '# Building a Pluggable Scorer Plugin (Language-Agnostic JSON Stdio Protocol)',
         '1. Drop an executable script or binary into `scorers/<scorer_id>` (e.g. `.mjs`, `.py`, or compiled Rust binary).',
-        '2. `--describe` prints JSON metadata: `{ id, direction: "higher"|"lower", unit, applies_to, description }`.',
+        "2. `--describe` prints JSON metadata: `{ id, direction: \"higher\"|\"lower\", unit, applies_to, description, explanation, floor_kind, floor?, ceiling? }`. **The scorer owns its meaningful zero**, so it must say what a score of nothing is: `floor_kind: \"fixed\"` with `floor` and `ceiling` (e.g. 0 and 1 for a pass rate; 2.0 and 0.0 for bits per base, where lower is better, so the ceiling is the smaller number), or `\"data_dependent\"` when the floor and ceiling depend on the items scored (a bits scorer: every test failing .. every test passing), or `\"none\"` (the default) when the score has no meaningful zero or no ceiling (an unbounded speedup). The ledger draws progress bars only from what the scorer declares.",
         '3. Batch scoring via stdin/stdout (1 subprocess spawn per benchmark):',
         '   - stdin:  `{ benchmark, priors, control_runs, runs }` (each run carries full raw `outcomes[]`)',
-        '   - stdout: `{ scores: { "<run_id>": { value: <number>, details?: <object> } } }`',
-        '4. Register & cache: call `register_scorer` (POST /api/v1/benchmarks/:id/scorers). Scores are cached in SQLite keyed by `(run_id, scorer_id, plugin_sha256)` so editing a plugin auto-invalidates only its cached scores.',
-        '5. Preview safely with `score_runs` (POST /api/v1/benchmarks/:id/score), then promote with `set_official_scorer` (PATCH /api/v1/benchmarks/:id/official-scorer) to re-rank all tested theories.',
+        "   - stdout: `{ scores: { \"<run_id>\": { value: <number>, floor?: <number>, ceiling?: <number>, details?: <object> } } }`. A `data_dependent` scorer MUST return a finite `floor` and a different `ceiling` with every score, measured on one item set for all runs of a comparison (the control runs fix it); the ledger refuses the batch otherwise. Progress = (value - floor) / (ceiling - floor): 0 is the floor, 1 the ceiling.",
+        "4. Register & cache: call `register_scorer` (POST /api/v1/benchmarks/{benchmark_id}/scorers). Scores are cached in SQLite keyed by `(run_id, scorer_id, plugin_sha256)` so editing a plugin auto-invalidates only its cached scores.",
+        "5. Preview safely with `score_runs` (POST /api/v1/benchmarks/{benchmark_id}/score) for one model: pass `model`, or the answer is a `model_required` refusal whose `details.models` lists the models with data on the benchmark (the ledger never picks a default model). Then promote with `set_official_scorer` (PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer) to re-rank all tested theories (for `model`, or for every model with runs under `by_model` when it is omitted).",
       ].join('\n'),
     },
   },
@@ -3494,11 +3494,11 @@ AgentSim.define({
           expect('SERVER-TOOLS', 'health answers without a question or a benchmark in hand', (_s, last) => last.status === 'ok' && last.benchmarks === 3),
           call('list_questions'),
           expect('SERVER-TOOLS', 'list_questions lists the open questions with their owner and linked benchmarks', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.questions[0].owner === 'rae'),
-          call('list_runs', { benchmark_id: 'frontier-spec-ab', limit: 6 }),
-          expect('SERVER-TOOLS', 'list_runs filters and pages the run ledger: the first page holds the control runs and the first theory\'s runs', (_s, last) => last.runs.length === 6 && last.total > 6 && last.runs.filter((r) => r.arm === 'CONTROL').length === 3 && last.runs.filter((r) => r.theory_id === 'TH-093').length === 3),
-          call('list_runs', { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-104' }),
-          expect('SERVER-TOOLS', 'filtered by theory, list_runs answers only that theory\'s runs', (_s, last) => last.total === 3 && last.runs.every((r) => r.theory_id === 'TH-104' && r.arm === 'TH-104')),
-          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab the first page of runs is the three control runs and the three runs of TH-093; TH-104 has three runs of its own.'),
+          call('list_runs', { benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', limit: 1 }),
+          expect('SERVER-TOOLS', 'list_runs answers one page: one control run, how many there are, and where the next page starts', (_s, last) => last.runs.length === 1 && last.runs[0].arm === 'CONTROL' && last.runs[0].theory_id === null && last.total === 4 && last.next === 1),
+          call('list_runs', { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-093', limit: 1 }),
+          expect('SERVER-TOOLS', 'filtered by theory, the page holds one of that theory\'s runs', (_s, last) => last.runs.length === 1 && last.runs[0].theory_id === 'TH-093' && last.total === 3),
+          say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab there are four control runs and three runs of TH-093; I pulled one of each.'),
           stop(),
         ],
       ),
