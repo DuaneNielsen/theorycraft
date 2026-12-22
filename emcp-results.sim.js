@@ -481,13 +481,13 @@ function makeSeededWorld() {
 }
 
 
-// The seeded ledger, now with accounts: duane owns the seeded benchmarks and the spec question, so every
+// The seeded ledger, now with accounts: rae owns the seeded benchmarks and the spec question, so every
 // seeded run is one of his certified runs. ana and kim are other contributors with no work in it yet.
 function makeMultiUserWorld() {
   const s = makeSeededWorld();
   s.multiUser = true;
   // The identity provider's directory: the subjects it can sign in.
-  s.identities = { duane: { identity: 'duane' }, ana: { identity: 'ana' }, kim: { identity: 'kim' }, ben: { identity: 'ben' } };
+  s.identities = { rae: { identity: 'rae' }, ana: { identity: 'ana' }, kim: { identity: 'kim' }, ben: { identity: 'ben' } };
   s.certifications = [];
   s.questions = {
     'Q-SPEC': {
@@ -495,7 +495,7 @@ function makeMultiUserWorld() {
       title: 'Does a typed spec help an agent write a correct parser?',
       summary: 'Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.',
       keywords: ['spec', 'specs', 'coding', 'parser', 'hidden-test', 'correctness', 'invariants'],
-      owner: 'duane',
+      owner: 'rae',
       benchmark_ids: ['frontier-spec-ab'],
       baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' },
       scoring: { 'frontier-spec-ab': 'overall_pass_rate' },
@@ -503,22 +503,22 @@ function makeMultiUserWorld() {
     },
   };
   for (const b of Object.values(s.benchmarks)) {
-    b.owner = 'duane';
+    b.owner = 'rae';
     b.github_repo = `acme/bench-${b.benchmark_id}`;
   }
   for (const t of Object.values(s.theories)) {
-    t.submitted_by = 'duane';
-    t.owner = 'duane';
+    t.submitted_by = 'rae';
+    t.owner = 'rae';
   }
   for (const r of s.runs) {
-    r.submitted_by = 'duane';
+    r.submitted_by = 'rae';
     r.code_ref = { repo: `acme/bench-${r.benchmark_id}`, commit: 'seed' };
     r.certification = 'certified';
-    r.certified_by = 'duane';
+    r.certified_by = 'rae';
     r.certified_commit = 'seed';
   }
   // Other people's work already in the ledger, so each scenario can start from a fresh session:
-  // ana owns Q-REASON (which includes duane's frontier-spec-ab) and has a theory with two uncertified runs;
+  // ana owns Q-REASON (which includes rae's frontier-spec-ab) and has a theory with two uncertified runs;
   // kim has an uncertified control run on frontier-spec-ab.
   s.questions['Q-REASON'] = {
     question_id: 'Q-REASON',
@@ -548,7 +548,7 @@ function makeMultiUserWorld() {
       repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SPEC',
       sso_provider: SIM_ISS,
       indexed_at: '2026-12-16T18:00:00Z',
-      branches: ['main', 'exp/duane-th093', 'exp/ben-wave-1'],
+      branches: ['main', 'exp/rae-th093', 'exp/ben-wave-1'],
       commits: ['main', 'seed', 'c4f91a2', 'f7a29e1'],
       papers: [
         {
@@ -600,9 +600,9 @@ function makeMultiUserWorld() {
       revision: 2,
       nodes: [
         {
-          node_id: 'duane-wave-1',
+          node_id: 'rae-wave-1',
           title: 'Baseline + TH-093/TH-104 hidden-test verification',
-          contributor: 'duane',
+          contributor: 'rae',
           status: 'running',
           last_activity_at: '2026-12-16T17:00:00Z',
           ok: 6,
@@ -656,6 +656,7 @@ AgentSim.define({
     personas: [
       {
         name: 'Contributor',
+        avatar: 'human',
         role: 'Any signed-in identity (human)',
         description: 'Brings a theory, a question or a benchmark. Owns what they create and nothing else.',
         goals: ['Sign in once and be recognised on every machine', 'Open a question or a benchmark and be its only owner', 'Submit a theory against anyone\'s question and run it as often as they like', 'See their uncertified runs listed while waiting for certification'],
@@ -663,6 +664,7 @@ AgentSim.define({
       },
       {
         name: 'Benchmark Owner',
+        avatar: 'human',
         role: 'Owner of one or more benchmarks (human)',
         description: 'Owns a benchmark and the GitHub repo that holds its code: registers its scorers, publishes versions, quarantines a flawed one, and certifies the runs and controls on it, by whatever means they trust.',
         goals: ['Register scorers and controls on the benchmark', 'Certify runs on the benchmark, in every question that includes it', 'See how people are getting on, and spot a benchmark that nothing can move', 'Quarantine a broken version and publish a fixed v2'],
@@ -670,6 +672,7 @@ AgentSim.define({
       },
       {
         name: 'Question Owner',
+        avatar: 'human',
         role: 'Owner of one open research question (human)',
         description: 'Decides what the question is about: which benchmarks are in it, the baseline, and the metric each benchmark is ranked by.',
         goals: ['Choose the benchmarks for the question', 'Select the baseline and scoring metric'],
@@ -677,6 +680,7 @@ AgentSim.define({
       },
       {
         name: 'Benchmark Runner / Scorer Designer',
+        avatar: 'agent',
         role: 'Automation and agents using the ledger (robots)',
         description: 'Runs benchmark batteries and streams the per-test outcomes into the ledger over REST. The same automation, or an agent working as a statistician, designs scorers over the saved experimental data and previews them without rerunning anything.',
         goals: [
@@ -691,6 +695,7 @@ AgentSim.define({
       },
       {
         name: 'Research Lead',
+        avatar: 'human',
         role: 'Principal investigator across the field (human)',
         description: 'Looks across the research under way in several fields and the progress in each, wants pure statistical CI90 confidence without baked-in value judgements, and decides where to put effort.',
         goals: [
@@ -703,6 +708,7 @@ AgentSim.define({
       },
       {
         name: 'Collaborator',
+        avatar: 'human',
         role: 'External researcher joining an existing open question (human)',
         description: 'Searches open questions before starting duplicate work, extends the question Forgejo paper dump via OIDC SSO, appends their own waves to the shared experiment plan without disturbing others, and proposes new theories that surface as Notable Results for the benchmark owner to reproduce and certify.',
         goals: [
@@ -782,7 +788,7 @@ AgentSim.define({
       {
         title: 'Collaborating on a question: discovery, Forgejo paper dump, shared plan & notable results',
         persona: 'Collaborator',
-        narrative: 'Ana searches open questions before starting duplicate research, inspects Q-SPEC evidence, explores and extends its Forgejo paper dump via genealogy search, coordinates on the shared experiment plan (seeing Duane active and Ben abandoned without being able to cancel their steps), submits a new theory that hits SIGNIFICANT_GAIN as a Notable Result, and Duane is notified, reproduces it, certifies it, and both earn credit on the contributor leaderboard.',
+        narrative: 'Ana searches open questions before starting duplicate research, inspects Q-SPEC evidence, explores and extends its Forgejo paper dump via genealogy search, coordinates on the shared experiment plan (seeing Rae active and Ben abandoned without being able to cancel their steps), submits a new theory that hits SIGNIFICANT_GAIN as a Notable Result, and Rae is notified, reproduces it, certifies it, and both earn credit on the contributor leaderboard.',
         scenes: [
           '7.1 Discovery & existing evidence: Ana checks what is already known before investing',
           '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
@@ -2032,14 +2038,14 @@ AgentSim.define({
       scene(
         'Signing in: a call with no token starts the sign-in, and the retried call acts as you',
         [
-          start('duane-laptop', { agent: 'duane-laptop' }),
+          start('rae-laptop', { agent: 'rae-laptop' }),
           user('Who am I in Theorycraft?'),
           call('whoami'),
           expect('AUTH-SESSIONS', 'with no token the server answers 401 and starts the sign-in; nothing is guessed about who is asking', (_s, _l, tool) => /^401/.test((tool && tool.error) || '')),
-          signIn('duane'),
+          signIn('rae'),
           call('whoami'),
-          expect('AUTH-SESSIONS', 'after the sign-in (register, pick the account at the identity provider, consent) the retried call acts as duane, the token\'s subject', (_s, last) => last.identity === 'duane'),
-          say('You are duane, the account the identity provider signed in.'),
+          expect('AUTH-SESSIONS', 'after the sign-in (register, pick the account at the identity provider, consent) the retried call acts as rae, the token\'s subject', (_s, last) => last.identity === 'rae'),
+          say('You are rae, the account the identity provider signed in.'),
           stop(),
         ],
         [
@@ -2048,7 +2054,7 @@ AgentSim.define({
             [
               user('Which questions and benchmarks do I own?'),
               call('whoami'),
-              expect('OWNERSHIP', 'whoami lists what the signed-in identity owns: the seeded question and the three seeded benchmarks', (_s, last) => last.identity === 'duane' && last.owns.questions.join() === 'Q-SPEC' && last.owns.benchmarks.length === 3),
+              expect('OWNERSHIP', 'whoami lists what the signed-in identity owns: the seeded question and the three seeded benchmarks', (_s, last) => last.identity === 'rae' && last.owns.questions.join() === 'Q-SPEC' && last.owns.benchmarks.length === 3),
               say('You own the spec question, Q-SPEC, and the three seeded benchmarks: frontier-spec-ab, lossy-dna and promql.'),
               stop(),
             ],
@@ -2058,14 +2064,14 @@ AgentSim.define({
       scene(
         'A second session of the same account acts as the same identity',
         [
-          start('duane-desktop', { agent: 'duane-desktop' }),
+          start('rae-desktop', { agent: 'rae-desktop' }),
           user('Who am I on this machine?'),
           call('whoami'),
           expect('AUTH-SESSIONS', 'a new session holds no token yet: 401', (_s, _l, tool) => /^401/.test((tool && tool.error) || '')),
-          signIn('duane'),
+          signIn('rae'),
           call('whoami'),
-          expect('AUTH-SESSIONS', 'the desktop session, signed in with the same account, acts as duane', (_s, last) => last.identity === 'duane'),
-          say('Same account, second machine: you are duane here too.'),
+          expect('AUTH-SESSIONS', 'the desktop session, signed in with the same account, acts as rae', (_s, last) => last.identity === 'rae'),
+          say('Same account, second machine: you are rae here too.'),
           stop(),
         ],
       ),
@@ -2142,8 +2148,8 @@ AgentSim.define({
           signIn('ana'),
           user('Create a benchmark called frontier-spec-ab for me.'),
           call('create_benchmark', { benchmark_id: 'frontier-spec-ab', github_repo: 'ana/x', official_scorer: 'overall_pass_rate' }),
-          expect('OWNERSHIP', 'ana cannot claim a benchmark id that exists; duane stays the owner', (s, last) => last.code === 'already_owned' && s.benchmarks['frontier-spec-ab'].owner === 'duane'),
-          say('frontier-spec-ab already exists and belongs to duane, so I cannot create it.'),
+          expect('OWNERSHIP', 'ana cannot claim a benchmark id that exists; rae stays the owner', (s, last) => last.code === 'already_owned' && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
+          say('frontier-spec-ab already exists and belongs to rae, so I cannot create it.'),
           stop(),
         ],
       ),
@@ -2154,8 +2160,8 @@ AgentSim.define({
           signIn('ana'),
           user('Quarantine frontier-spec-ab.'),
           call('set_benchmark_status', { benchmark_id: 'frontier-spec-ab', status: 'quarantined', reason: 'I dislike it' }),
-          expect('OWNERSHIP', 'ana cannot change duane\'s benchmark; it stays active', (s, last) => last.code === 'not_owner' && s.benchmarks['frontier-spec-ab'].status === 'active'),
-          say('frontier-spec-ab belongs to duane, so I cannot quarantine it.'),
+          expect('OWNERSHIP', 'ana cannot change rae\'s benchmark; it stays active', (s, last) => last.code === 'not_owner' && s.benchmarks['frontier-spec-ab'].status === 'active'),
+          say('frontier-spec-ab belongs to rae, so I cannot quarantine it.'),
           stop(),
         ],
       ),
@@ -2168,15 +2174,15 @@ AgentSim.define({
           meanwhile('Kim runs the unmodified harness on her machine', () => {}),
           call('submit_run', { run_id: 'kim-ctrl-1', control: true, benchmark_id: 'frontier-spec-ab', code_ref: { repo: 'kim/ctrl', commit: 'c0ffee' }, outcomes: fsOutcomes(['hid_01_dag', 'hid_02_fmt', 'vis_01_parse']) }),
           expect('OPEN-SUBMISSION', 'a control run starts uncertified like any run', (s, last) => last.control === true && s.runs.find((r) => r.run_id === 'kim-ctrl-1').certification === 'uncertified'),
-          say("Your control run is recorded and counts in the frontier-spec-ab baseline straight away. If duane, who owns the benchmark, certifies it, it gets a certified badge: his word that the run is sound. That is all certification adds."),
+          say("Your control run is recorded and counts in the frontier-spec-ab baseline straight away. If rae, who owns the benchmark, certifies it, it gets a certified badge: his word that the run is sound. That is all certification adds."),
           stop(),
         ],
       ),
       scene(
         'An uncertified control counts by default and is flagged',
         [
-          start('duane', { agent: 'duane' }),
-          signIn('duane'),
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
           user('Show me the Q-SPEC leaderboard on frontier-spec-ab.'),
           call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
           expect('CERT-LEADERBOARD', "every control counts by default: the baseline is 4 controls, and kim's uncertified kim-ctrl-0 is flagged", (_s, last) => last.control_n === 4 && last.uncertified_controls.join() === 'kim-ctrl-0'),
@@ -2198,7 +2204,7 @@ AgentSim.define({
             'Once the benchmark owner certifies it, the control counts in the certified view too',
             [
               user("Kim's control uses the unmodified harness. Certify it."),
-              meanwhile('Duane reads the harness config in kim/ctrl on GitHub', () => {}),
+              meanwhile('Rae reads the harness config in kim/ctrl on GitHub', () => {}),
               call('certify_run', { run_id: 'kim-ctrl-0', note: 'read the harness config' }),
               call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
               expect('CERTIFICATION', 'once the benchmark owner certifies it, the control is in the certified baseline too (4 controls)', (_s, last) => last.control_n === 4),
@@ -2227,8 +2233,8 @@ AgentSim.define({
             [
               user('Put the spec-fidelity benchmark, frontier-spec-ab, into Q-LIT.'),
               call('set_question_links', { question_id: 'Q-LIT', benchmark_ids: ['frontier-spec-ab'] }),
-              expect('QUESTION-BENCHMARKS', 'the question owner puts frontier-spec-ab into Q-LIT without duane agreeing', (s, last) => last.ok && s.questions['Q-LIT'].benchmark_ids.join() === 'frontier-spec-ab' && s.benchmarks['frontier-spec-ab'].owner === 'duane'),
-              say('frontier-spec-ab is in Q-LIT now. Duane still owns the benchmark.'),
+              expect('QUESTION-BENCHMARKS', 'the question owner puts frontier-spec-ab into Q-LIT without rae agreeing', (s, last) => last.ok && s.questions['Q-LIT'].benchmark_ids.join() === 'frontier-spec-ab' && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
+              say('frontier-spec-ab is in Q-LIT now. Rae still owns the benchmark.'),
               stop(),
             ],
             [
@@ -2257,8 +2263,8 @@ AgentSim.define({
                     [
                       user('Rank it by jeffreys_net_bits instead.'),
                       call('configure_question', { question_id: 'Q-LIT', benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' }),
-                      expect('OWNER-CONFIG', 'a scorer must be registered on the benchmark first, by the benchmark owner', (_s, last) => last.code === 'scorer_not_registered' && last.details.owner === 'duane'),
-                      say('jeffreys_net_bits is not registered on frontier-spec-ab, and only duane can register it, so the ranking stays as it was.'),
+                      expect('OWNER-CONFIG', 'a scorer must be registered on the benchmark first, by the benchmark owner', (_s, last) => last.code === 'scorer_not_registered' && last.details.owner === 'rae'),
+                      say('jeffreys_net_bits is not registered on frontier-spec-ab, and only rae can register it, so the ranking stays as it was.'),
                       stop(),
                     ],
                   ),
@@ -2275,19 +2281,19 @@ AgentSim.define({
           signIn('kim'),
           user('Create a question called Q-SPEC for me.'),
           call('create_question', { question_id: 'Q-SPEC', title: 'mine' }),
-          expect('OWNERSHIP', 'a second claim on Q-SPEC is refused; duane stays the only owner', (s, last) => last.code === 'already_owned' && last.details.owner === 'duane' && s.questions['Q-SPEC'].owner === 'duane'),
-          say('Q-SPEC already exists and belongs to duane, so I cannot create it.'),
+          expect('OWNERSHIP', 'a second claim on Q-SPEC is refused; rae stays the only owner', (s, last) => last.code === 'already_owned' && last.details.owner === 'rae' && s.questions['Q-SPEC'].owner === 'rae'),
+          say('Q-SPEC already exists and belongs to rae, so I cannot create it.'),
           stop(),
         ],
       ),
       scene(
         'A benchmark owner cannot put the benchmark into someone else\'s question',
         [
-          start('duane', { agent: 'duane' }),
-          signIn('duane'),
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
           user('Put lossy-dna into ana\'s Q-REASON.'),
           call('set_question_links', { question_id: 'Q-REASON', benchmark_ids: ['frontier-spec-ab', 'lossy-dna'] }),
-          expect('QUESTION-BENCHMARKS', 'duane owns lossy-dna but not Q-REASON: refused with not_owner, Q-REASON unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].benchmark_ids.join() === 'frontier-spec-ab'),
+          expect('QUESTION-BENCHMARKS', 'rae owns lossy-dna but not Q-REASON: refused with not_owner, Q-REASON unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].benchmark_ids.join() === 'frontier-spec-ab'),
           say('Q-REASON is ana\'s, so I cannot change which benchmarks are in it.'),
           stop(),
         ],
@@ -2295,11 +2301,11 @@ AgentSim.define({
       scene(
         'Only the question owner changes its baseline',
         [
-          start('duane', { agent: 'duane' }),
-          signIn('duane'),
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
           user('Change the Q-REASON baseline to Luna.'),
           call('configure_question', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab', scorer_id: 'overall_pass_rate', baseline: { arm: 'CONTROL', model: 'gpt-6-luna' } }),
-          expect('OWNER-CONFIG', 'duane owns the benchmark but not the question: refused with not_owner, baseline unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].baseline.model === 'gemini-4-hydrogen-medium'),
+          expect('OWNER-CONFIG', 'rae owns the benchmark but not the question: refused with not_owner, baseline unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].baseline.model === 'gemini-4-hydrogen-medium'),
           say('The baseline is ana\'s to choose, so it stays on Hydrogen.'),
           stop(),
         ],
@@ -2379,31 +2385,31 @@ AgentSim.define({
           signIn('ana'),
           user('Certify my run ana-1 in Q-REASON.'),
           call('certify_run', { run_id: 'ana-1', note: 'looks fine to me' }),
-          expect('CERTIFICATION', "a question's owner cannot certify runs on someone else's benchmark", (s, last) => last.code === 'not_owner' && last.details.owner === 'duane' && s.runs.find((r) => r.run_id === 'ana-1').certification === 'uncertified'),
-          say('Q-REASON is yours, but duane owns frontier-spec-ab, so only he can certify runs on it. To certify runs yourself, create a benchmark of your own.'),
+          expect('CERTIFICATION', "a question's owner cannot certify runs on someone else's benchmark", (s, last) => last.code === 'not_owner' && last.details.owner === 'rae' && s.runs.find((r) => r.run_id === 'ana-1').certification === 'uncertified'),
+          say('Q-REASON is yours, but rae owns frontier-spec-ab, so only he can certify runs on it. To certify runs yourself, create a benchmark of your own.'),
           stop(),
         ],
       ),
       scene(
         'The question owner reproduces a strong uncertified theory, then certifies it',
         [
-          start('duane', { agent: 'duane' }),
-          signIn('duane'),
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
           user('Show me the Q-SPEC leaderboard on frontier-spec-ab.'),
           call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
           expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => last.rankings.slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
           say("TH-300, ana's theory, ties TH-093 for first with a significant gain, but none of its two runs is certified yet."),
           user("That's very good. I'll rerun her code myself before I believe it."),
-          meanwhile('Duane runs ana/th-300 at b4d1e5f on his machine', () => {}),
-          call('submit_run', { run_id: 'duane-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
-          expect('OPEN-SUBMISSION', "duane's rerun is recorded as a reproduction by duane", (_s, last) => last.reproduced_by === 'duane'),
+          meanwhile('Rae runs ana/th-300 at b4d1e5f on his machine', () => {}),
+          call('submit_run', { run_id: 'rae-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
+          expect('OPEN-SUBMISSION', "rae's rerun is recorded as a reproduction by rae", (_s, last) => last.reproduced_by === 'rae'),
           user("My rerun matches hers. Certify ana's two runs and my reproduction."),
-          call('certify_run', { run_id: 'ana-1', note: 'reproduced as duane-r1' }),
-          call('certify_run', { run_id: 'ana-2', note: 'reproduced as duane-r1' }),
-          call('certify_run', { run_id: 'duane-r1', note: 'my own rerun of b4d1e5f' }),
-          expect('CERTIFICATION', 'the three runs are certified by duane, the benchmark owner, with their notes', (s) => ['ana-1', 'ana-2', 'duane-r1'].every((id) => { const r = s.runs.find((x) => x.run_id === id); return r.certification === 'certified' && r.certified_by === 'duane' && r.certification_note; })),
+          call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-r1' }),
+          call('certify_run', { run_id: 'ana-2', note: 'reproduced as rae-r1' }),
+          call('certify_run', { run_id: 'rae-r1', note: 'my own rerun of b4d1e5f' }),
+          expect('CERTIFICATION', 'the three runs are certified by rae, the benchmark owner, with their notes', (s) => ['ana-1', 'ana-2', 'rae-r1'].every((id) => { const r = s.runs.find((x) => x.run_id === id); return r.certification === 'certified' && r.certified_by === 'rae' && r.certification_note; })),
           call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-          expect('CERT-LEADERBOARD', 'with certified runs only, TH-300 ranks on 3 certified runs, reproduced by duane', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.n_treatment === 3 && r.certified_runs === 3 && r.reproduced_by.join() === 'duane')),
+          expect('CERT-LEADERBOARD', 'with certified runs only, TH-300 ranks on 3 certified runs, reproduced by rae', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.n_treatment === 3 && r.certified_runs === 3 && r.reproduced_by.join() === 'rae')),
           say("Your rerun matched, so ana's two runs and yours are certified. TH-300 now ranks in the certified-only view on three runs, one of them your reproduction."),
           stop(),
         ],
@@ -2423,7 +2429,7 @@ AgentSim.define({
             [
               user("Does that count in ana's Q-REASON too?"),
               call('question_leaderboard', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-              expect('CERT-LEADERBOARD', "Q-REASON's certified view ranks the same three certified runs: the certification belongs to the benchmark, not to a question", (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3) && last.owner === 'ana' && last.benchmark_owner === 'duane'),
+              expect('CERT-LEADERBOARD', "Q-REASON's certified view ranks the same three certified runs: the certification belongs to the benchmark, not to a question", (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3) && last.owner === 'ana' && last.benchmark_owner === 'rae'),
               say("Yes. In ana's Q-REASON, TH-300 ranks on the same three certified runs, because a certification belongs to the benchmark."),
               stop(),
             ],
@@ -2436,7 +2442,7 @@ AgentSim.define({
           start('s0', { agent: 'analyst' }),
           loadSkill('integrate-runner'),
           expect('SKILLS', 'integrate-runner skill loads on demand', () => true),
-          signIn('duane'),
+          signIn('rae'),
           user('Tell me when the next frontier-spec-ab run completes.'),
           backgroundWatch('run.completed', { via: 'monitor', description: 'wait for the next frontier-spec-ab run to complete', command: "curl -N 'http://localhost:4190/api/v1/events?benchmark_id=frontier-spec-ab' | grep -m1 run.completed", endpoint: 'GET /api/v1/events' }),
           say('The ledger pushes nothing over MCP, so I started a Monitor on its SSE feed for frontier-spec-ab; it ends on the first run.completed.'),
@@ -2464,7 +2470,7 @@ AgentSim.define({
         'Try the Jeffreys surprisal scorer on frontier-spec-ab',
         [
           start('s1b', { agent: 'analyst' }),
-          signIn('duane'),
+          signIn('rae'),
           loadSkill('build-scorer'),
           expect('SKILLS', 'build-scorer skill loads on demand', () => true),
           user('Would weighting the hard flips by how surprising they are change the ranking on frontier-spec-ab? Try Jeffreys surprisal bits on our saved outcomes.'),
@@ -2504,7 +2510,7 @@ AgentSim.define({
         'None of the theories move promql: find out why',
         [
           start('s4', { agent: 'owner' }),
-          signIn('duane'),
+          signIn('rae'),
           user('None of our theories move promql. Find out why.'),
           call('query_run_outcomes', { run_id: 'pql-ctrl-s1', status: 'failed' }),
           expect('HIGH-RES-OUTCOMES', 'Surfaces exact failing test IDs and error tracebacks on promql v1', (_s, last) => last.total_matching === 2 && last.outcomes.some((o) => o.item_id === 'pql_last_over_time_1m' && o.error.includes('spec.md L180'))),
@@ -2519,7 +2525,7 @@ AgentSim.define({
             [
               user('Quarantine v1 and I will fix the spec.'),
               call('set_benchmark_status', { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.' }),
-              meanwhile('Duane fixes spec.md L180 in the promql repo on GitHub', () => {}),
+              meanwhile('Rae fixes spec.md L180 in the promql repo on GitHub', () => {}),
               user('The spec is fixed. Publish v2 and tell me what to rerun.'),
               call('create_benchmark_version', { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' }),
               call('list_rerun_candidates', { benchmark_id: 'promql' }),
@@ -2566,7 +2572,7 @@ AgentSim.define({
           call('search_questions', { query: 'best way to write specs for coding agents' }),
           expect('QUESTION-DISCOVERY', 'search_questions finds existing open question Q-SPEC linked to frontier-spec-ab before Ana duplicates research', (_s, last) => last.matches.length >= 1 && last.matches[0].question_id === 'Q-SPEC' && last.matches[0].benchmark_ids.includes('frontier-spec-ab')),
           call('question_answer', { question_id: 'Q-SPEC' }),
-          expect('QUESTION-DISCOVERY', 'question_answer surfaces current answer summary, supporting evidence (TH-093, TH-104), Forgejo repo URL, and contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.supporting_evidence.some((e) => e.theory_id === 'TH-093') && last.supporting_evidence.some((e) => e.theory_id === 'TH-104') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.includes('duane')),
+          expect('QUESTION-DISCOVERY', 'question_answer surfaces current answer summary, supporting evidence (TH-093, TH-104), Forgejo repo URL, and contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.supporting_evidence.some((e) => e.theory_id === 'TH-093') && last.supporting_evidence.some((e) => e.theory_id === 'TH-104') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.includes('rae')),
           say("Actually, yes — there's a small team already researching this openly on Theorycraft under Q-SPEC (frontier-spec-ab). Here's what their results show so far:\n\n• If you can exhaustively write out every case of your spec up front (e.g., hand-written Gherkin / typed invariants), that currently leads the board — TH-093 beats plain prose by +0.38 pass rate (3 certified runs).\n• When you can't specify everything exhaustively up front, requirements-by-simulation or an interactive Q&A pass like /grill-me is the strongest practical alternative — TH-104 beats plain prose by +0.26 pass rate (3 certified runs).\n\nIf you want, we can contribute to this question — I can pull the team's paper dump, search for other spec techniques they haven't tried yet, and test one against their benchmark."),
           stop(),
         ],
@@ -2592,10 +2598,10 @@ AgentSim.define({
               }),
               expect('QUESTION-REPO-PAPERS', 'add_papers_to_dump deduplicates the 1 overlapping paper, indexes the 2 new papers, and returns a Forgejo commit SHA', (_s, last) => last.added_count === 2 && last.skipped_duplicates.length === 1 && last.skipped_duplicates[0] === 'arxiv:2502.14409' && last.total_papers === 5 && Boolean(last.commit_sha)),
               call('read_experiment_plan', { question_id: 'Q-SPEC' }),
-              expect('SHARED-EXPERIMENT-PLAN', 'shared experiment plan shows duane-wave-1 as active (2h ago) and ben-wave-1 as abandoned (52h ago)', (_s, last) => {
-                const d = last.nodes.find((n) => n.node_id === 'duane-wave-1');
+              expect('SHARED-EXPERIMENT-PLAN', 'shared experiment plan shows rae-wave-1 as active (2h ago) and ben-wave-1 as abandoned (52h ago)', (_s, last) => {
+                const d = last.nodes.find((n) => n.node_id === 'rae-wave-1');
                 const b = last.nodes.find((n) => n.node_id === 'ben-wave-1');
-                return d && d.freshness === 'active' && d.contributor === 'duane' && b && b.freshness === 'abandoned' && b.contributor === 'ben';
+                return d && d.freshness === 'active' && d.contributor === 'rae' && b && b.freshness === 'abandoned' && b.contributor === 'ben';
               }),
               call('update_experiment_step', { question_id: 'Q-SPEC', node_id: 'ben-wave-1', status: 'cancelled' }),
               expect('SHARED-EXPERIMENT-PLAN', 'agency is enforced: Ana cannot cancel Ben\'s abandoned step (not_step_owner)', (s, last) => last.code === 'not_step_owner' && last.details.contributor === 'ben' && s.experimentPlans['Q-SPEC'].nodes.find((n) => n.node_id === 'ben-wave-1').status === 'running'),
@@ -2607,12 +2613,12 @@ AgentSim.define({
               call('submit_run', { run_id: 'ana-305-s1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 94000, agent_time_s: 142, outcomes: fsOutcomes() }),
               call('submit_run', { run_id: 'ana-305-s2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 96000, agent_time_s: 144, outcomes: fsOutcomes() }),
               call('submit_run', { run_id: 'ana-305-s3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
-              expect('NOTABLE-RESULT-CERT', 'hitting SIGNIFICANT_GAIN while uncertified flags notable_result and prepares benchmark.notable_result for benchmark owner duane', (_s, last) => last.notable_result === true && last.badge === 'Notable Result' && last.notable_event.benchmark_owner === 'duane'),
-              push('benchmark.notable_result', { benchmark_id: 'frontier-spec-ab', benchmark_owner: 'duane', theory_id: 'TH-305', theory_owner: 'ana', delta: 0.375 }),
-              expect('NOTABLE-RESULT-CERT', 'server emits benchmark.notable_result on the SSE feed for benchmark owner duane', (_s, _l, _t, _h, p) => Boolean(p)),
+              expect('NOTABLE-RESULT-CERT', 'hitting SIGNIFICANT_GAIN while uncertified flags notable_result and prepares benchmark.notable_result for benchmark owner rae', (_s, last) => last.notable_result === true && last.badge === 'Notable Result' && last.notable_event.benchmark_owner === 'rae'),
+              push('benchmark.notable_result', { benchmark_id: 'frontier-spec-ab', benchmark_owner: 'rae', theory_id: 'TH-305', theory_owner: 'ana', delta: 0.375 }),
+              expect('NOTABLE-RESULT-CERT', 'server emits benchmark.notable_result on the SSE feed for benchmark owner rae', (_s, _l, _t, _h, p) => Boolean(p)),
               call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
               expect('NOTABLE-RESULT-CERT', 'Q-SPEC leaderboard surfaces TH-305 with notable_result: true, badge Notable Result, and theory_owner ana while uncertified', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-305' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0 && r.notable_result === true && r.badge === 'Notable Result' && r.theory_owner === 'ana')),
-              say("Done! I indexed 2 new papers into Q-SPEC's Forgejo dump (1 duplicate skipped), appended your wave ana-wave-1 to the shared plan alongside Duane's active wave and Ben's abandoned wave (which stayed untouched), and submitted TH-305 with 3 runs from questions/Q-SPEC@f7a29e1. TH-305 hit SIGNIFICANT_GAIN (+0.375) and now carries a Notable Result badge on Q-SPEC; Duane has been notified as benchmark owner."),
+              say("Done! I indexed 2 new papers into Q-SPEC's Forgejo dump (1 duplicate skipped), appended your wave ana-wave-1 to the shared plan alongside Rae's active wave and Ben's abandoned wave (which stayed untouched), and submitted TH-305 with 3 runs from questions/Q-SPEC@f7a29e1. TH-305 hit SIGNIFICANT_GAIN (+0.375) and now carries a Notable Result badge on Q-SPEC; Rae has been notified as benchmark owner."),
               stop(),
             ],
           ),
@@ -2621,26 +2627,26 @@ AgentSim.define({
       scene(
         '7.3 Benchmark owner notified, reproduces & certifies',
         [
-          start('duane', { agent: 'duane' }),
-          signIn('duane'),
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
           user('Check my benchmarks for any notable results waiting on certification.'),
           call('list_notable_results', { owned_only: true }),
-          expect('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on duane\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'duane' && n.badge === 'Notable Result')),
+          expect('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on rae\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'rae' && n.badge === 'Notable Result')),
           say("Ana's theory TH-300 (Chain-of-verification) posted a Notable Result on your benchmark frontier-spec-ab (+0.375 pass rate across 2 uncertified runs at ana/th-300@b4d1e5f) — I'd like to inspect her commit and reproduce it to certify."),
           user("Go ahead: inspect her commit, run a reproduction, and if it matches, certify her runs and mine."),
-          meanwhile('Duane inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
-          call('submit_run', { run_id: 'duane-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
-          expect('ATTRIBUTION-LEADERBOARD', 'duane\'s rerun is labelled reproduced_by: duane while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'duane' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
-          call('certify_run', { run_id: 'ana-1', note: 'reproduced as duane-300-r1' }),
-          call('certify_run', { run_id: 'ana-2', note: 'reproduced as duane-300-r1' }),
-          call('certify_run', { run_id: 'duane-300-r1', note: 'independent reproduction of b4d1e5f' }),
+          meanwhile('Rae inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
+          call('submit_run', { run_id: 'rae-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
+          expect('ATTRIBUTION-LEADERBOARD', 'rae\'s rerun is labelled reproduced_by: rae while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'rae' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
+          call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-300-r1' }),
+          call('certify_run', { run_id: 'ana-2', note: 'reproduced as rae-300-r1' }),
+          call('certify_run', { run_id: 'rae-300-r1', note: 'independent reproduction of b4d1e5f' }),
           call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-          expect('NOTABLE-RESULT-CERT', 'once certified, TH-300 ranks in certified_only view with 3 certified runs, reproduced_by duane, and notable_result clears', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3 && r.notable_result === false && r.reproduced_by.includes('duane'))),
+          expect('NOTABLE-RESULT-CERT', 'once certified, TH-300 ranks in certified_only view with 3 certified runs, reproduced_by rae, and notable_result clears', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3 && r.notable_result === false && r.reproduced_by.includes('rae'))),
           call('contributor_leaderboard', { question_id: 'Q-SPEC' }),
-          expect('ATTRIBUTION-LEADERBOARD', 'contributor_leaderboard credits ana for winning_theories_owned & certified_wins and duane for reproductions_contributed', (_s, last) => {
+          expect('ATTRIBUTION-LEADERBOARD', 'contributor_leaderboard credits ana for winning_theories_owned & certified_wins and rae for reproductions_contributed', (_s, last) => {
             const ana = last.contributors.find((c) => c.contributor === 'ana');
-            const duane = last.contributors.find((c) => c.contributor === 'duane');
-            return ana && ana.winning_theories_owned >= 1 && ana.certified_wins >= 1 && duane && duane.reproductions_contributed >= 1;
+            const rae = last.contributors.find((c) => c.contributor === 'rae');
+            return ana && ana.winning_theories_owned >= 1 && ana.certified_wins >= 1 && rae && rae.reproductions_contributed >= 1;
           }),
           say("Your reproduction matched Ana's runs, so all three runs of TH-300 are now certified on frontier-spec-ab. On Q-SPEC's contributor leaderboard, Ana is credited as the owner of the certified winning theory TH-300, and you are credited as its reproducer."),
           stop(),
