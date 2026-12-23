@@ -1,0 +1,3975 @@
+{
+  "logSeq": 1,
+  "benchmarks": {
+    "frontier-spec-ab": {
+      "benchmark_id": "frontier-spec-ab",
+      "type": "spec_fidelity",
+      "benchmark_rev": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "status": "active",
+          "reason": "Reference 50/50; zero spec bugs."
+        }
+      ],
+      "status": "active",
+      "status_reason": "Reference 50/50; zero spec bugs.",
+      "official_scorer": "overall_pass_rate",
+      "scorers": [
+        {
+          "scorer_id": "overall_pass_rate",
+          "direction": "higher",
+          "description": "Unweighted pass rate across all outcomes[]"
+        },
+        {
+          "scorer_id": "hidden_s_test",
+          "direction": "higher",
+          "description": "Hidden split pass rate (s_test)"
+        }
+      ],
+      "owner": "rae",
+      "github_repo": "acme/bench-frontier-spec-ab"
+    },
+    "lossy-dna": {
+      "benchmark_id": "lossy-dna",
+      "type": "continuous_opt",
+      "benchmark_rev": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "status": "active",
+          "reason": "8/8 valid on held-out NCBI RefSeq DNA; 1.6% CV."
+        }
+      ],
+      "status": "active",
+      "status_reason": "8/8 valid on held-out NCBI RefSeq DNA; 1.6% CV.",
+      "official_scorer": "bpb_weighted_eval",
+      "scorers": [
+        {
+          "scorer_id": "bpb_weighted_eval",
+          "direction": "lower",
+          "description": "Base-weighted held-out bits per base across eval files"
+        }
+      ],
+      "owner": "rae",
+      "github_repo": "acme/bench-lossy-dna"
+    },
+    "promql": {
+      "benchmark_id": "promql",
+      "type": "oracle_conformance",
+      "benchmark_rev": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "status": "active",
+          "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        }
+      ],
+      "status": "active",
+      "status_reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall).",
+      "official_scorer": "oracle_pass_rate",
+      "scorers": [
+        {
+          "scorer_id": "oracle_pass_rate",
+          "direction": "higher",
+          "description": "Prometheus v3.13.5 conformance pass rate"
+        }
+      ],
+      "owner": "rae",
+      "github_repo": "acme/bench-promql"
+    },
+    "promql-fix": {
+      "benchmark_id": "promql-fix",
+      "type": "custom",
+      "benchmark_rev": "v1",
+      "description": "",
+      "versions": [
+        {
+          "version": "v1",
+          "status": "active",
+          "reason": "created"
+        }
+      ],
+      "status": "active",
+      "status_reason": "created",
+      "measurement_class": "binary_battery",
+      "control_type": "stochastic",
+      "inference_engine": "welch_t",
+      "delta_min": null,
+      "delta_min_mode": "absolute",
+      "official_scorer": "jeffreys_net_bits",
+      "scorers": [
+        {
+          "scorer_id": "jeffreys_net_bits",
+          "direction": "higher",
+          "unit": "bits",
+          "description": "jeffreys_net_bits",
+          "floor_kind": "data_dependent",
+          "floor": null,
+          "ceiling": null
+        }
+      ],
+      "owner": "rae",
+      "github_repo": "rae/promql-fix",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d",
+        "path": null
+      },
+      "items": [
+        {
+          "item_id": "vis_01",
+          "split": "visible"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden"
+        }
+      ]
+    },
+    "lit-review": {
+      "benchmark_id": "lit-review",
+      "type": "custom",
+      "benchmark_rev": "v1",
+      "description": "",
+      "versions": [
+        {
+          "version": "v1",
+          "status": "active",
+          "reason": "created"
+        }
+      ],
+      "status": "active",
+      "status_reason": "created",
+      "measurement_class": "judge_rubric",
+      "control_type": "stochastic",
+      "inference_engine": "welch_t",
+      "delta_min": null,
+      "delta_min_mode": "absolute",
+      "official_scorer": "lit_discovery_eval",
+      "scorers": [
+        {
+          "scorer_id": "lit_discovery_eval",
+          "direction": "higher",
+          "unit": "score",
+          "description": "lit_discovery_eval",
+          "floor_kind": "fixed",
+          "floor": 0,
+          "ceiling": 1
+        }
+      ],
+      "owner": "rae",
+      "github_repo": "rae/lit-review",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b",
+        "path": null
+      },
+      "items": [
+        {
+          "item_id": "vis_01",
+          "split": "visible"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden"
+        }
+      ]
+    }
+  },
+  "theories": {
+    "TH-093": {
+      "theory_id": "TH-093",
+      "name": "Typed Schema + Invariants TOML",
+      "status": "accepted",
+      "submitted_by": "rae",
+      "owner": "rae"
+    },
+    "TH-094": {
+      "theory_id": "TH-094",
+      "name": "Visible Unit Tests Only",
+      "status": "rejected",
+      "submitted_by": "rae",
+      "owner": "rae"
+    },
+    "TH-097": {
+      "theory_id": "TH-097",
+      "name": "Clean-Slate Distilled Restart w/ Public argmin",
+      "status": "testing",
+      "submitted_by": "rae",
+      "owner": "rae"
+    },
+    "TH-098": {
+      "theory_id": "TH-098",
+      "name": "Profile-Guided Iterative Search",
+      "status": "testing",
+      "submitted_by": "rae",
+      "owner": "rae"
+    },
+    "TH-104": {
+      "theory_id": "TH-104",
+      "name": "Readable Rehearsal Simulation Code (.sim.js)",
+      "status": "testing",
+      "submitted_by": "rae",
+      "owner": "rae"
+    },
+    "TH-300": {
+      "theory_id": "TH-300",
+      "name": "Chain-of-verification",
+      "status": "testing",
+      "owner": "ana",
+      "submitted_by": "ana",
+      "question_id": "Q-REASON"
+    }
+  },
+  "theoryLogs": [
+    {
+      "log_id": "log-1",
+      "theory_id": "TH-097",
+      "kind": "note",
+      "author": "analyst",
+      "run_ids": [
+        "dna-th097-s1",
+        "dna-th097-s2",
+        "dna-th097-s3"
+      ],
+      "body": "Strong paired gain on lossy-dna (-0.09 bpb).",
+      "created_at": "2026-12-06T10:00:00Z"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "fs-ctrl-s1",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 90263,
+      "agent_time_s": 146.5,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected R before H to parse; threw SyntaxError"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected FR202 diagnostic; leaked missing_t"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-ctrl-s2",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 104624,
+      "agent_time_s": 169.4,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Empty column padding mismatch"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected R before H to parse; threw SyntaxError"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected FR202 diagnostic; leaked missing_t"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-ctrl-s3",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 88520,
+      "agent_time_s": 150.3,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected R before H to parse; threw SyntaxError"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected FR202 diagnostic; leaked missing_t"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th093-s1",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-093",
+      "theory_id": "TH-093",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 138666,
+      "agent_time_s": 150.4,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th093-s2",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-093",
+      "theory_id": "TH-093",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 95510,
+      "agent_time_s": 155.3,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th093-s3",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-093",
+      "theory_id": "TH-093",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 83531,
+      "agent_time_s": 138.9,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th104-s1",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-104",
+      "theory_id": "TH-104",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 104000,
+      "agent_time_s": 152,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Minor trailing space in fmt"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th104-s2",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-104",
+      "theory_id": "TH-104",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 108500,
+      "agent_time_s": 158,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th104-s3",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-104",
+      "theory_id": "TH-104",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 102000,
+      "agent_time_s": 149,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Minor trailing space in fmt"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th094-s1",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-094",
+      "theory_id": "TH-094",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 55030,
+      "agent_time_s": 74.3,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Cycle BFS infinite loop"
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th094-s2",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-094",
+      "theory_id": "TH-094",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 63737,
+      "agent_time_s": 92.2,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Cycle BFS infinite loop"
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "fs-th094-s3",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-094",
+      "theory_id": "TH-094",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 63467,
+      "agent_time_s": 89.1,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "parser",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "linter",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "graph",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Cycle BFS infinite loop"
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "fmt",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "parser",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "linter",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Not implemented"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-frontier-spec-ab",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-ctrl-s1",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 280000,
+      "agent_time_s": 600,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.41,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.46,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-ctrl-s2",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 168787,
+      "agent_time_s": 601.2,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.42,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.47,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-ctrl-s3",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 351636,
+      "agent_time_s": 601.2,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.4,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.45,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-neon-s1",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-neon-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 160111,
+      "agent_time_s": 602.4,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.47,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.51,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-neon-s2",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-neon-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 178135,
+      "agent_time_s": 601.2,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.41,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.44,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-neon-s3",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-neon-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 138999,
+      "agent_time_s": 601.9,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.45,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.48,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-luna-s1",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gpt-6-luna",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 155402,
+      "agent_time_s": 598,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.31,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.37,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-luna-s2",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gpt-6-luna",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 171220,
+      "agent_time_s": 604.1,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.58,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.66,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-luna-s3",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gpt-6-luna",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 163877,
+      "agent_time_s": 601.5,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.36,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.52,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-th097-s1",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "TH-097",
+      "theory_id": "TH-097",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 510000,
+      "agent_time_s": 980,
+      "paired_control_run_id": "dna-ctrl-s1",
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.31,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.35,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-th097-s2",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "TH-097",
+      "theory_id": "TH-097",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 430000,
+      "agent_time_s": 950,
+      "paired_control_run_id": "dna-ctrl-s2",
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.33,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.37,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "dna-th097-s3",
+      "benchmark_id": "lossy-dna",
+      "benchmark_rev": "v1",
+      "arm": "TH-097",
+      "theory_id": "TH-097",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 580000,
+      "agent_time_s": 1010,
+      "paired_control_run_id": "dna-ctrl-s3",
+      "outcomes": [
+        {
+          "item_id": "ecoli_k12.fa",
+          "split": "eval",
+          "category": "bacteria",
+          "status": "passed",
+          "numeric_value": 1.3,
+          "weight": 900000,
+          "global_err": 0.0198,
+          "window_err": 0.049
+        },
+        {
+          "item_id": "human_chr22_slice.fa",
+          "split": "eval",
+          "category": "eukaryote",
+          "status": "passed",
+          "numeric_value": 1.36,
+          "weight": 819534,
+          "global_err": 0.02,
+          "window_err": 0.05
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-lossy-dna",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-ctrl-s1",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 180217,
+      "agent_time_s": 362.9,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-ctrl-s2",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 181699,
+      "agent_time_s": 397.1,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-ctrl-s3",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 181278,
+      "agent_time_s": 402.5,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-th098-s1",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "TH-098",
+      "theory_id": "TH-098",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 215000,
+      "agent_time_s": 420,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-th098-s2",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "TH-098",
+      "theory_id": "TH-098",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 212000,
+      "agent_time_s": 415,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "pql-th098-s3",
+      "benchmark_id": "promql",
+      "benchmark_rev": "v1",
+      "arm": "TH-098",
+      "theory_id": "TH-098",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 218000,
+      "agent_time_s": 425,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "pql_rate_5m",
+          "split": "eval",
+          "category": "rate",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_sum_by",
+          "split": "eval",
+          "category": "agg",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "pql_last_over_time_1m",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+        },
+        {
+          "item_id": "pql_count_over_time_1h",
+          "split": "eval",
+          "category": "over_time",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "1h range window mismatch vs Prometheus v3.13.5"
+        }
+      ],
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "acme/bench-promql",
+        "commit": "seed"
+      },
+      "certification": "certified",
+      "certified_by": "rae",
+      "certified_commit": "seed"
+    },
+    {
+      "run_id": "ana-1",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-300",
+      "theory_id": "TH-300",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 95000,
+      "agent_time_s": 140,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "ana",
+      "code_ref": {
+        "repo": "ana/th-300",
+        "commit": "b4d1e5f"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "ana-2",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "TH-300",
+      "theory_id": "TH-300",
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 95000,
+      "agent_time_s": 140,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        }
+      ],
+      "submitted_by": "ana",
+      "code_ref": {
+        "repo": "ana/th-300",
+        "commit": "b4d1e5f"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "kim-ctrl-0",
+      "benchmark_id": "frontier-spec-ab",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "gemini-4-hydrogen-medium",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 95000,
+      "agent_time_s": 140,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01_parse",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "vis_02_lint",
+          "split": "visible",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_01_dag",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_02_fmt",
+          "split": "hidden",
+          "category": "spec",
+          "status": "passed",
+          "duration_ms": 1.5,
+          "error": null
+        },
+        {
+          "item_id": "hid_03_r_before_h",
+          "split": "hidden",
+          "category": "spec",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "rerun failed here"
+        },
+        {
+          "item_id": "hid_18_fr202_cycle",
+          "split": "hidden",
+          "category": "spec",
+          "status": "failed",
+          "duration_ms": 1.5,
+          "error": "rerun failed here"
+        }
+      ],
+      "submitted_by": "kim",
+      "code_ref": {
+        "repo": "kim/ctrl",
+        "commit": "b4d1e5f"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-1",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-2",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-3",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-4",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-5",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-6",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-7",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-8",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-9",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "pilot-10",
+      "benchmark_id": "promql-fix",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/promql-fix",
+        "commit": "a1b2c3d"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-1",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-2",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-3",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-4",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-5",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-6",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-7",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-8",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-9",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    },
+    {
+      "run_id": "lit-pilot-10",
+      "benchmark_id": "lit-review",
+      "benchmark_rev": "v1",
+      "arm": "CONTROL",
+      "theory_id": null,
+      "model": "claude-sonnet-5",
+      "stage": "pilot",
+      "status": "ok",
+      "failure_reason": null,
+      "tokens": 60000,
+      "agent_time_s": 90,
+      "paired_control_run_id": null,
+      "outcomes": [
+        {
+          "item_id": "vis_01",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "vis_02",
+          "split": "visible",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_01",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_02",
+          "split": "hidden",
+          "status": "passed"
+        },
+        {
+          "item_id": "hid_03",
+          "split": "hidden",
+          "status": "failed"
+        },
+        {
+          "item_id": "hid_04",
+          "split": "hidden",
+          "status": "failed"
+        }
+      ],
+      "partial": [],
+      "phase": "done",
+      "items_done": 6,
+      "last_update": 775,
+      "submitted_by": "rae",
+      "code_ref": {
+        "repo": "rae/lit-review",
+        "commit": "e4f5a6b"
+      },
+      "certification": "uncertified"
+    }
+  ],
+  "multiUser": true,
+  "builds": {
+    "promql-fix": {
+      "standard": "mvb-v1",
+      "evidence": {
+        "CONSTRUCT": {
+          "definition": "Repairing a broken PromQL query so it returns the intended series",
+          "exclusions": "Writing queries from scratch; dashboard design",
+          "claimed_generality": "task",
+          "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+          "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "REFERENCE-SOLUTIONS": {
+          "solutions_written": 6,
+          "items_with_reference": 6,
+          "ref": "rae/promql-fix@a1b2c3d:solutions/",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "ISOLATION": {
+          "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+          "ref": "rae/promql-fix@a1b2c3d:docs/ISOLATION.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "GRADER-CONTROLS": {
+          "oracle_pass_rate": 1,
+          "noop_pass_rate": 0,
+          "valid_alternative_pass_rate": 1,
+          "lazy_patch_pass_rate": 0,
+          "ref": "rae/promql-fix@a1b2c3d:docs/GRADER-CONTROLS.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        }
+      },
+      "history": [],
+      "waivers": {},
+      "reviews": {
+        "item_review": {
+          "vis_01": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          },
+          "vis_02": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          },
+          "hid_01": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          },
+          "hid_02": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          },
+          "hid_03": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          },
+          "hid_04": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "agent",
+            "benchmark_rev": "v1",
+            "at": 700
+          }
+        }
+      },
+      "handed": {},
+      "writeup": {
+        "accepted": true,
+        "pending": null
+      },
+      "agent": {
+        "by": "rae",
+        "since": 665,
+        "last_seen": 780,
+        "note": "Running the pilot"
+      },
+      "signed_out": null,
+      "measures": null,
+      "pilot_model": "claude-sonnet-5"
+    },
+    "lit-review": {
+      "standard": "mvb-v1",
+      "evidence": {
+        "CONSTRUCT": {
+          "definition": "Repairing a broken PromQL query so it returns the intended series",
+          "exclusions": "Writing queries from scratch; dashboard design",
+          "claimed_generality": "task",
+          "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+          "ref": "rae/lit-review@e4f5a6b:docs/CONSTRUCT.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "REFERENCE-SOLUTIONS": {
+          "solutions_written": 6,
+          "items_with_reference": 6,
+          "ref": "rae/lit-review@e4f5a6b:solutions/",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "ISOLATION": {
+          "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+          "ref": "rae/lit-review@e4f5a6b:docs/ISOLATION.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        },
+        "GRADER-CONTROLS": {
+          "oracle_pass_rate": 1,
+          "noop_pass_rate": 0,
+          "valid_alternative_pass_rate": 1,
+          "lazy_patch_pass_rate": 0,
+          "ref": "rae/lit-review@e4f5a6b:docs/GRADER-CONTROLS.md",
+          "benchmark_rev": "v1",
+          "recorded_by": "rae",
+          "revision": 1
+        }
+      },
+      "history": [],
+      "waivers": {},
+      "reviews": {
+        "item_review": {
+          "vis_01": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "vis_02": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "hid_01": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "hid_02": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "hid_03": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "hid_04": {
+            "verdict": "fair",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          }
+        },
+        "pilot_audit": {
+          "lit-pilot-1/vis_01": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "lit-pilot-1/vis_02": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "lit-pilot-1/hid_01": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "lit-pilot-1/hid_02": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "lit-pilot-1/hid_03": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          },
+          "lit-pilot-1/hid_04": {
+            "verdict": "outcome_right",
+            "note": null,
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          }
+        },
+        "dead_items": {
+          "hid_04": {
+            "verdict": "hard_but_valid",
+            "note": "Reference summary passes the rubric; no baseline run found the second source",
+            "by": "rae",
+            "by_kind": "human",
+            "benchmark_rev": "v1",
+            "at": 760
+          }
+        }
+      },
+      "handed": {},
+      "writeup": {
+        "accepted": true,
+        "pending": null
+      },
+      "agent": null,
+      "signed_out": null,
+      "measures": null,
+      "pilot_model": "claude-sonnet-5"
+    }
+  },
+  "judgeSamples": {
+    "lit-review": [
+      {
+        "entry_id": "out-01",
+        "output": "Paper 1 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-02",
+        "output": "Paper 2 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-03",
+        "output": "Paper 3 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-04",
+        "output": "Paper 4 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-05",
+        "output": "Paper 5 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-06",
+        "output": "Paper 6 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-07",
+        "output": "Paper 7 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and on a second study that it describes but does not name.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-08",
+        "output": "Paper 8 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-09",
+        "output": "Paper 9 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-10",
+        "output": "Paper 10 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-11",
+        "output": "Paper 11 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-12",
+        "output": "Paper 12 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-13",
+        "output": "Paper 13 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-14",
+        "output": "Paper 14 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-15",
+        "output": "Paper 15 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-16",
+        "output": "Paper 16 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-17",
+        "output": "Paper 17 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-18",
+        "output": "Paper 18 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-19",
+        "output": "Paper 19 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-20",
+        "output": "Paper 20 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-21",
+        "output": "Paper 21 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-22",
+        "output": "Paper 22 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-23",
+        "output": "Paper 23 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-24",
+        "output": "Paper 24 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-25",
+        "output": "Paper 25 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-26",
+        "output": "Paper 26 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-27",
+        "output": "Paper 27 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-28",
+        "output": "Paper 28 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-29",
+        "output": "Paper 29 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-30",
+        "output": "Paper 30 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-31",
+        "output": "Paper 31 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-32",
+        "output": "Paper 32 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+        "judge_verdict": "pass"
+      },
+      {
+        "entry_id": "out-33",
+        "output": "Paper 33 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+        "judge_verdict": "fail"
+      },
+      {
+        "entry_id": "out-34",
+        "output": "Paper 34 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+        "judge_verdict": "fail"
+      }
+    ]
+  },
+  "pluginMeta": {
+    "rae/promql-fix@aaa1110": {
+      "promql_repair_bits": {
+        "floor_kind": "fixed",
+        "floor": 0,
+        "ceiling": null
+      }
+    },
+    "rae/promql-fix@bbb2220": {
+      "promql_repair_bits": {
+        "floor_kind": "data_dependent",
+        "floor": null,
+        "ceiling": null
+      }
+    }
+  },
+  "now": 780,
+  "identities": {
+    "rae": {
+      "identity": "rae"
+    },
+    "ana": {
+      "identity": "ana"
+    },
+    "kim": {
+      "identity": "kim"
+    },
+    "ben": {
+      "identity": "ben"
+    }
+  },
+  "certifications": [],
+  "questions": {
+    "Q-SPEC": {
+      "question_id": "Q-SPEC",
+      "title": "Does a typed spec help an agent write a correct parser?",
+      "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+      "keywords": [
+        "spec",
+        "specs",
+        "coding",
+        "parser",
+        "hidden-test",
+        "correctness",
+        "invariants"
+      ],
+      "owner": "rae",
+      "benchmark_ids": [
+        "frontier-spec-ab"
+      ],
+      "baseline": {
+        "arm": "CONTROL",
+        "model": "gemini-4-hydrogen-medium"
+      },
+      "scoring": {
+        "frontier-spec-ab": "overall_pass_rate"
+      },
+      "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC"
+    },
+    "Q-REASON": {
+      "question_id": "Q-REASON",
+      "title": "Does checking its own steps help an agent?",
+      "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+      "keywords": [
+        "reasoning",
+        "verification",
+        "self-check",
+        "steps"
+      ],
+      "owner": "ana",
+      "benchmark_ids": [
+        "frontier-spec-ab"
+      ],
+      "baseline": {
+        "arm": "CONTROL",
+        "model": "gemini-4-hydrogen-medium"
+      },
+      "scoring": {
+        "frontier-spec-ab": "overall_pass_rate"
+      },
+      "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON"
+    }
+  },
+  "questionRepos": {
+    "Q-SPEC": {
+      "question_id": "Q-SPEC",
+      "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+      "sso_provider": "https://login.theorycraft.example",
+      "indexed_at": "2026-12-16T18:00:00Z",
+      "branches": [
+        "main",
+        "exp/rae-th093",
+        "exp/ben-wave-1"
+      ],
+      "commits": [
+        "main",
+        "seed",
+        "c4f91a2",
+        "f7a29e1"
+      ],
+      "papers": [
+        {
+          "paper_id": "arxiv:2405.01102",
+          "title": "Typed Specifications Reduce Hidden-Test Hallucinations in Code Agents",
+          "arxiv_url": "https://arxiv.org/abs/2405.01102",
+          "cites": [
+            "arxiv:2401.08821"
+          ],
+          "cited_by": [
+            "arxiv:2502.14409"
+          ],
+          "linked_theory_id": "TH-093",
+          "summary": "Pairing prose specs with typed TOML invariants eliminates parser edge-case regressions on hidden tests.",
+          "methods": "Controlled A/B evaluation across 50 hidden parser and linter invariants."
+        },
+        {
+          "paper_id": "arxiv:2401.08821",
+          "title": "Executable Simulation Traces as Agentic Specifications",
+          "arxiv_url": "https://arxiv.org/abs/2401.08821",
+          "cites": [],
+          "cited_by": [
+            "arxiv:2405.01102"
+          ],
+          "linked_theory_id": "TH-104",
+          "summary": "Executable scenario simulations improve hidden-test pass rates over prose-only specifications.",
+          "methods": "Rehearsal trace compilation and hidden-test evaluation."
+        },
+        {
+          "paper_id": "arxiv:2502.14409",
+          "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+          "arxiv_url": "https://arxiv.org/abs/2502.14409",
+          "cites": [
+            "arxiv:2405.01102"
+          ],
+          "cited_by": [],
+          "linked_theory_id": null,
+          "summary": "Generates grammar-guided counterexamples from spec invariants before code submission to catch hidden-test edge cases.",
+          "methods": "Grammar-guided fuzz loop coupled to formal spec invariant checks."
+        }
+      ]
+    },
+    "Q-REASON": {
+      "question_id": "Q-REASON",
+      "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+      "sso_provider": "https://login.theorycraft.example",
+      "indexed_at": "2026-12-16T12:00:00Z",
+      "branches": [
+        "main"
+      ],
+      "commits": [
+        "main",
+        "seed"
+      ],
+      "papers": []
+    }
+  },
+  "experimentPlans": {
+    "Q-SPEC": {
+      "question_id": "Q-SPEC",
+      "revision": 2,
+      "nodes": [
+        {
+          "node_id": "rae-wave-1",
+          "title": "Baseline + TH-093/TH-104 hidden-test verification",
+          "contributor": "rae",
+          "status": "running",
+          "last_activity_at": "2026-12-16T17:00:00Z",
+          "ok": 6,
+          "running": 1,
+          "remaining": 2
+        },
+        {
+          "node_id": "ben-wave-1",
+          "title": "Grammar-guided invariant synthesis sweep",
+          "contributor": "ben",
+          "status": "running",
+          "last_activity_at": "2026-12-14T15:00:00Z",
+          "ok": 0,
+          "running": 0,
+          "remaining": 3
+        }
+      ]
+    }
+  },
+  "github": {
+    "kim/bench-lit-recall": [
+      "main"
+    ],
+    "kim/th-201": [
+      "a1b2c3d"
+    ],
+    "kim/ctrl": [
+      "c0ffee",
+      "b4d1e5f"
+    ],
+    "ana/th-300": [
+      "b4d1e5f"
+    ],
+    "acme/scorers": [
+      "9c8d7e6"
+    ],
+    "kim/scorers": [
+      "e5f6a7b"
+    ],
+    "acme/bench-frontier-spec-ab": [
+      "main",
+      "seed"
+    ],
+    "acme/bench-lossy-dna": [
+      "main",
+      "seed"
+    ],
+    "acme/bench-promql": [
+      "main",
+      "seed"
+    ],
+    "rae/promql-fix": [
+      "a1b2c3d",
+      "aaa1110",
+      "bbb2220"
+    ],
+    "rae/lit-review": [
+      "e4f5a6b"
+    ],
+    "rae/sql-tune": [
+      "main"
+    ]
+  }
+}

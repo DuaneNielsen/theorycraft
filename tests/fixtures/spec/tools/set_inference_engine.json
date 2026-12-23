@@ -1,0 +1,111 @@
+{
+  "tool": "set_inference_engine",
+  "cases": [
+    {
+      "id": "set_inference_engine-3241e220-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:28:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    }
+  ]
+}

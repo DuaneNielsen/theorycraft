@@ -49,6 +49,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -193,7 +194,9 @@ fn accepted(r: LedgerResult<Value>, what: &str) -> Value {
 const BENCHMARK_KEYS: &[&str] = &[
     "benchmark_id", "type", "benchmark_rev", "description", "versions", "status", "status_reason", "measurement_class",
     "control_type", "inference_engine", "delta_min", "delta_min_mode", "official_scorer", "scorers", "owner", "github_repo",
-    "code_ref", "prior_flawed_rev",
+    "code_ref", "prior_flawed_rev", "delta_min_note",
+    // the benchmark build's own (see UNCOVERED, builds): accepted and left out
+    "items", "inference_engine_chosen",
 ];
 const VERSION_KEYS: &[&str] = &["version", "status", "reason", "parent_version"];
 const SCORER_KEYS: &[&str] = &["scorer_id", "direction", "unit", "description", "code_ref", "floor_kind", "floor", "ceiling"];
@@ -205,6 +208,8 @@ const RUN_KEYS: &[&str] = &[
     "agent_time_s", "paired_control_run_id", "outcomes", "submitted_by", "code_ref", "certification", "certified_by",
     "certified_commit", "certification_note", "reproduced_by",
     "wave", "tags", "submitter",
+    // the benchmark build's own: stage is loaded as the tag of that name, the rest is left out
+    "stage", "partial", "phase", "items_done", "last_update", "below_standard",
 ];
 const OUTCOME_KEYS: &[&str] = &["item_id", "split", "category", "status", "numeric_value", "weight", "duration_ms", "error", "global_err", "window_err"];
 const CODE_REF_KEYS: &[&str] = &["repo", "commit", "path"];
@@ -295,11 +300,19 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
     known_keys(b, BENCHMARK_KEYS, &what);
     assert_eq!(b["benchmark_id"], json!(id), "{what}: the benchmark_id is its key");
     let owner = text(b, "owner", &what);
-    let official = text(b, "official_scorer", &what);
+    let final_official = text(b, "official_scorer", &what);
     let scorers = b["scorers"].as_array().unwrap_or_else(|| panic!("{what}/scorers must be an array"));
     for s in scorers {
         known_keys(s, SCORER_KEYS, &format!("{what}/scorers/*"));
     }
+    // A scorer whose code is in its owner's repo has no plugin on the server, which then refuses to register it or to make
+    // it official. The sim does both, so such a scorer is written as it stands, and made official last.
+    let no_plugin = |sid: &str| !Path::new(env!("CARGO_MANIFEST_DIR")).join("scorers").join(format!("{sid}.mjs")).is_file();
+    let official = if no_plugin(final_official) {
+        scorers.iter().filter_map(|s| s["scorer_id"].as_str()).find(|s| !no_plugin(s)).unwrap_or_else(|| panic!("{what}: none of its scorers has a plugin"))
+    } else {
+        final_official
+    };
     let official_entry = scorers.iter().find(|s| s["scorer_id"] == json!(official)).unwrap_or_else(|| panic!("{what}: the official scorer {official} is not among its scorers"));
     let versions = b["versions"].as_array().filter(|v| !v.is_empty()).unwrap_or_else(|| panic!("{what}/versions must be a non-empty array"));
     for v in versions {
@@ -318,7 +331,7 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
         "official_scorer_unit": official_entry.get("unit").cloned().unwrap_or(json!("")),
         "official_scorer_description": official_entry.get("description").cloned().unwrap_or(json!("")),
     });
-    for key in ["description", "measurement_class", "control_type", "delta_min", "delta_min_mode"] {
+    for key in ["description", "measurement_class", "control_type", "delta_min", "delta_min_mode", "delta_min_note"] {
         if let Some(v) = b.get(key).filter(|v| !v.is_null()) {
             req[key] = v.clone();
         }
@@ -352,6 +365,16 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
     for s in scorers.iter().filter(|s| s["scorer_id"] != json!(official)) {
         let sid = text(s, "scorer_id", &what);
         let swhat = format!("{what}/scorers/{sid}");
+        if no_plugin(sid) {
+            let row = [id.into(), sid.into(), text(s, "direction", &swhat).into(), text(s, "unit", &swhat).into(), text(s, "description", &swhat).into(),
+                text(s, "floor_kind", &swhat).into(), s["floor"].as_f64().into(), s["ceiling"].as_f64().into()];
+            world.service.db.db().execute("INSERT INTO scorers (benchmark_id, scorer_id, direction, unit, description, floor_kind, floor, ceiling) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", &row).unwrap();
+            if let Some(c) = code_ref_of(s, &swhat) {
+                world.service.db.set_scorer_code_ref(id, sid, &from(&c, &swhat)).unwrap();
+            }
+            world.direct_writes.push(format!("{swhat} (the server has no plugin of that name and refuses to register it: INSERT INTO scorers)"));
+            continue;
+        }
         let mut sreq = json!({"scorer_id": sid});
         for key in ["direction", "unit", "description"] {
             if let Some(v) = s.get(key).filter(|v| !v.is_null()) {
@@ -381,6 +404,11 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
             let sreq = json!({"status": v["status"], "reason": v["reason"]});
             accepted(world.service.set_benchmark_status_as(id, from(&sreq, &what), Some(owner)), &what);
         }
+    }
+    if official != final_official {
+        let n = world.service.db.db().execute("UPDATE benchmarks SET official_scorer = ? WHERE benchmark_id = ?", &[final_official.into(), id.into()]).unwrap();
+        assert_eq!(n, 1, "{what}: official_scorer");
+        world.direct_writes.push(format!("{what}/official_scorer = {final_official} (the server refuses a scorer without a plugin: UPDATE benchmarks)"));
     }
     if let Some(engine) = opt_text(b, "inference_engine") {
         let ereq = json!({"inference_engine": engine});
@@ -461,7 +489,10 @@ async fn seed_run(world: &mut SimWorld, what: &str, r: &Value, logged: &BTreeSet
         && r.get("wave").is_none_or(Value::is_null)
         && r["benchmark_rev"] == json!(current)
         && arm == theory.unwrap_or("CONTROL");
-    let tags = r.get("tags").cloned().unwrap_or_else(|| json!({}));
+    let mut tags = r.get("tags").cloned().unwrap_or_else(|| json!({}));
+    if let Some(stage) = r.get("stage").filter(|_| tags.get("stage").is_none()) {
+        tags["stage"] = stage.clone();
+    }
     if let Some(by) = r.get("submitter") {
         assert_eq!(by, &json!(who), "{what}: submitter is submitted_by again");
     }
@@ -532,7 +563,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
             .map(|v| json!({"version": v.version, "status": v.status, "reason": v.reason, "parent_version": v.parent_version}))
             .collect();
         let code = db.benchmark_code_ref(id).unwrap();
-        let (delta_min_mode, _, _) = db.get_delta_min_meta(id).unwrap();
+        let (delta_min_mode, delta_min_note, _) = db.get_delta_min_meta(id).unwrap();
         benchmarks.insert(
             id.to_string(),
             json!({
@@ -549,6 +580,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
                 "inference_engine": db.get_inference_engine(id).unwrap(),
                 "delta_min": db.get_delta_min(id).unwrap(),
                 "delta_min_mode": delta_min_mode,
+                "delta_min_note": delta_min_note,
                 "official_scorer": b.official_scorer,
                 "scorers": scorers,
                 "owner": db.benchmark_owner(id).unwrap().flatten(),

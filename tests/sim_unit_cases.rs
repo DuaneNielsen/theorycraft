@@ -36,6 +36,8 @@ use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, s
 const STATE: &str = include_str!("fixtures/spec/2-creating-a-benchmark-and-its-controls.json");
 const STATE_11: &str = include_str!("fixtures/spec/11-planning-and-tracking-an-experiment.json");
 const STATE_12: &str = include_str!("fixtures/spec/12-tracking-an-experiment-launching-the-wave.json");
+const STATE_8: &str = include_str!("fixtures/spec/8-building-a-benchmark-starting-the-build.json");
+const STATE_9: &str = include_str!("fixtures/spec/9-building-a-benchmark-from-pilot-to-version-1.json");
 /// The worlds covered, by the number in front of their name, how many cases each has, and the state it starts from.
 const WORLDS: &[(&str, usize, &str)] = &[
     ("1", 11, STATE),
@@ -45,6 +47,8 @@ const WORLDS: &[(&str, usize, &str)] = &[
     ("5", 6, STATE),
     ("6", 2, STATE),
     ("7", 21, STATE),
+    ("8", 9, STATE_8),
+    ("9", 7, STATE_9),
     ("11", 8, STATE_11),
     ("12", 6, STATE_12),
 ];
@@ -60,6 +64,14 @@ const DUMP_CODE: &str = "FINDING: the server refuses code_ref questions/Q-SPEC (
 const OUT_OF_BAND: &str = "FINDING: the server refuses to pass a calibration whose CONTROL passes 100% (band 20-75%); the sim passes it";
 /// Worlds 11 and 12 redesign the plan tools to hand an agent one task at a time. The server has none of it yet.
 const ONE_TASK: &str = "the one-task-at-a-time answer of worlds 11 and 12, which the server does not have yet";
+/// FINDING: a benchmark being built has no question yet, but the server takes no run without one, so the build's pilot and
+/// first control runs cannot be recorded with record_run.
+const NEEDS_QUESTION: &str = "FINDING: the server refuses a run without tags.question (question_required); the sim records a build's runs without";
+/// FINDING: in world 8 the owner registers a scorer from the benchmark's repo and makes it official. The server knows only
+/// its own scorers, and allows a binary_battery benchmark jeffreys_net_bits alone.
+const OWN_SCORER: &str = "FINDING: the server refuses a scorer it has no plugin for; the sim takes one from the owner's repo and lets it be official";
+/// Worlds 8 and 9 are the benchmark build, whose state (/builds, a run's progress) the server does not have yet.
+const NO_BUILDS: &str = "part of the benchmark build, which the server does not have yet";
 /// World 7's short plan states a step's run counts by hand.
 const COUNTS: &str = "the server counts a step's runs from the ledger, under observed; the sim states them on the step";
 
@@ -158,6 +170,49 @@ const DIFFERENCES: &[(&str, &str, DifferenceKind, &str)] = &[
     ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/outcome_note", OnlyExpected, OUT_OF_BAND),
     ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/evidence", OnlyExpected, OUT_OF_BAND),
     ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/completed_by", OnlyExpected, OUT_OF_BAND),
+    ("get_controls_summary-3241e220", "result/models/*/mean", Differs, HIDDEN_ONLY),
+    ("get_controls_summary-3241e220", "result/models/*/sd", Differs, HIDDEN_ONLY),
+    ("get_controls_summary-3241e220", "result/models/*/cv_pct", OnlyActual, HIDDEN_ONLY),
+    ("get_controls_summary-3241e220", "result/models/*/variance_band", Differs, HIDDEN_ONLY),
+    ("record_run", "result/ok", Differs, NEEDS_QUESTION),
+    ("record_run", "result/applied", Differs, NEEDS_QUESTION),
+    ("record_run", "result/run_id", OnlyExpected, NEEDS_QUESTION),
+    ("record_run", "result/status", OnlyExpected, NEEDS_QUESTION),
+    ("record_run", "result/benchmark_rev", OnlyExpected, NEEDS_QUESTION),
+    ("record_run", "result/outcome_count", OnlyExpected, NEEDS_QUESTION),
+    ("record_run", "state/runs/*", OnlyExpected, NEEDS_QUESTION),
+    ("record_run", "result/build_readiness", OnlyExpected, NO_BUILDS),
+    ("record_run", "result/below_standard", OnlyExpected, NO_BUILDS),
+    ("complete_run", "state/runs/*/partial", OnlyExpected, NO_BUILDS),
+    ("complete_run", "state/runs/*/phase", OnlyExpected, NO_BUILDS),
+    ("complete_run", "result/benchmark_id", OnlyExpected, "not in the server's answer"),
+    ("complete_run", "result/benchmark_rev", OnlyExpected, "as benchmark_id"),
+    ("complete_run", "result/outcome_count", OnlyExpected, "the server calls the field total_outcomes"),
+    ("append_run_outcomes", "state/runs/*/outcomes/*/category", OnlyActual, "the server gives an outcome without a category an empty one"),
+    ("create_benchmark_version", "result/build", OnlyExpected, NO_BUILDS),
+    ("set_inference_engine", "state/benchmarks/*/inference_engine_chosen", OnlyExpected, NO_BUILDS),
+    ("set_inference_engine", "result/ok", OnlyExpected, "the server answers with the setting itself"),
+    ("set_inference_engine", "result/applied", OnlyExpected, "as ok"),
+    ("set_delta_min", "result/ok", OnlyExpected, "the server answers with the setting itself"),
+    ("set_delta_min", "result/applied", OnlyExpected, "as ok"),
+    ("set_delta_min", "result/delta_min_mode", OnlyExpected, "the server calls the field mode"),
+    ("set_delta_min", "result/delta_min_note", OnlyExpected, "the server calls the field note"),
+    ("get_benchmark", "result/run_count", OnlyExpected, "not in the server's answer"),
+    ("get_benchmark", "result/scorers/log_gap_score", OnlyActual, "as in create_benchmark"),
+    ("create_benchmark", "result/details/allowed", OnlyExpected, "the server calls the field allowed_scorers"),
+    ("list_scorers", "result/measurement_classes", OnlyExpected, "the server's answer does not say which scorers each class allows"),
+    ("list_scorers", "result/scorers/*/explanation", Differs, "the server explains a scorer from its plugin; the sim repeats the description"),
+    ("list_scorers", "result/scorers/*/unit", Differs, "the server takes a scorer's unit from its plugin; the sim's seeded scorers have none"),
+    ("list_scorers", "result/scorers/log_gap_score", OnlyActual, "as in create_benchmark"),
+    ("register_scorer-d26b5fdb", "result/code", Differs, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "result/reason", Differs, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "result/details/scorer_id", OnlyExpected, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "result/benchmark_id", OnlyExpected, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "result/official_scorer", OnlyExpected, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "result/scorers", OnlyExpected, OWN_SCORER),
+    ("register_scorer-d26b5fdb", "state/benchmarks/promql-fix/scorers/promql_repair_bits", OnlyExpected, OWN_SCORER),
+    ("set_official_scorer-d26b5fdb", "result/*", OnlyExpected, OWN_SCORER),
+    ("set_official_scorer-d26b5fdb", "state/benchmarks/promql-fix/official_scorer", Differs, OWN_SCORER),
 ];
 
 /// The number of the world a case starts in.
