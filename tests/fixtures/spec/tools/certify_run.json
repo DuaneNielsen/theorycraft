@@ -1,0 +1,1169 @@
+{
+  "tool": "certify_run",
+  "cases": [
+    {
+      "id": "certify_run-0b4f356c-1",
+      "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged > Once the benchmark owner certifies it, the control counts in the certified view too",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:11:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "kim-ctrl-0",
+        "note": "read the harness config"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "kim-ctrl-0",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "read the harness config"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/32/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/32/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/32/certification_note",
+          "value": "read the harness config"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "kim-ctrl-0",
+            "by": "rae",
+            "note": "read the harness config"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "certify_run-65f77100-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The owner of a question cannot certify runs on someone else's benchmark",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "ana-1",
+        "note": "looks fine to me"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "only the owner of frontier-spec-ab (rae) certifies runs on it",
+        "details": {
+          "benchmark_id": "frontier-spec-ab",
+          "owner": "rae",
+          "caller": "ana"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "approved",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "certify_run-d5015dea-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-1",
+        "note": "reproduced as rae-r1"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "ana-1",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "reproduced as rae-r1"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "certify_run-d5015dea-2",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-2",
+        "note": "reproduced as rae-r1"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "ana-2",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "reproduced as rae-r1"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "certify_run-d5015dea-3",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "rae-r1",
+        "note": "my own rerun of b4d1e5f"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "rae-r1",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "my own rerun of b4d1e5f"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/33/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33/certification_note",
+          "value": "my own rerun of b4d1e5f"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-r1",
+            "by": "rae",
+            "note": "my own rerun of b4d1e5f"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "certify_run-2aba3289-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it > A run is certified once",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "certified",
+            "reproduced_by": "rae",
+            "certified_by": "rae",
+            "certification_note": "my own rerun of b4d1e5f"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-r1",
+            "by": "rae",
+            "note": "my own rerun of b4d1e5f"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-1"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "already_certified",
+        "reason": "ana-1 is already certified",
+        "details": {
+          "certified_by": "rae"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "certify_run-fa711604-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:11:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-1",
+        "note": "reproduced as rae-300-r1"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "ana-1",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "reproduced as rae-300-r1"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "certify_run-fa711604-2",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-2",
+        "note": "reproduced as rae-300-r1"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "ana-2",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "reproduced as rae-300-r1"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "certify_run-fa711604-3",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "rae-300-r1",
+        "note": "independent reproduction of b4d1e5f"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "run_id": "rae-300-r1",
+        "certification": "certified",
+        "certified_by": "rae",
+        "note": "independent reproduction of b4d1e5f"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/33/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33/certification_note",
+          "value": "independent reproduction of b4d1e5f"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-300-r1",
+            "by": "rae",
+            "note": "independent reproduction of b4d1e5f"
+          }
+        }
+      ],
+      "requirements": [
+        "CERTIFICATION"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

@@ -1,0 +1,371 @@
+{
+  "tool": "register_scorer",
+  "cases": [
+    {
+      "id": "register_scorer-bbd19705-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it > The benchmark owner registers a scorer on it",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall",
+          "value": {
+            "benchmark_id": "lit-recall",
+            "type": "recall",
+            "benchmark_rev": "v1",
+            "description": "Pass/fail battery of literature lookups",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "kim",
+            "github_repo": "kim/bench-lit-recall",
+            "code_ref": {
+              "repo": "kim/bench-lit-recall",
+              "commit": "main",
+              "path": null
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lit-recall",
+        "scorer_id": "hidden_s_test",
+        "direction": "higher",
+        "unit": "fraction",
+        "code_ref": {
+          "repo": "acme/scorers",
+          "commit": "9c8d7e6",
+          "path": "hidden_s_test.mjs"
+        },
+        "description": "Pass rate over the hidden split of outcomes[]"
+      },
+      "result": {
+        "benchmark_id": "lit-recall",
+        "official_scorer": "jeffreys_net_bits",
+        "scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "jeffreys_net_bits",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "fraction",
+            "description": "Pass rate over the hidden split of outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            },
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall/scorers/1",
+          "value": {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "fraction",
+            "description": "Pass rate over the hidden split of outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            },
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1
+          }
+        }
+      ],
+      "requirements": [
+        "PLUGGABLE-SCORERS",
+        "REST-API",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "register_scorer-3851002e-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Try the Jeffreys surprisal scorer on frontier-spec-ab",
+      "session": "s1b",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "scorer_id": "jeffreys_net_bits",
+        "direction": "higher",
+        "unit": "bits",
+        "code_ref": {
+          "repo": "acme/scorers",
+          "commit": "9c8d7e6",
+          "path": "jeffreys_net_bits.py"
+        },
+        "description": "Jeffreys signed Bernoulli surprisal bits over raw outcomes[]"
+      },
+      "result": {
+        "benchmark_id": "frontier-spec-ab",
+        "official_scorer": "overall_pass_rate",
+        "scorers": [
+          {
+            "scorer_id": "overall_pass_rate",
+            "direction": "higher",
+            "description": "Unweighted pass rate across all outcomes[]"
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "description": "Hidden split pass rate (s_test)"
+          },
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Jeffreys signed Bernoulli surprisal bits over raw outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "jeffreys_net_bits.py"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/frontier-spec-ab/scorers/2",
+          "value": {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Jeffreys signed Bernoulli surprisal bits over raw outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "jeffreys_net_bits.py"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        }
+      ],
+      "requirements": [
+        "PLUGGABLE-SCORERS",
+        "REST-API",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "approved",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "register_scorer-d26b5fdb-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner designs their own scorer with the agent and it is selected automatically",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:19:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "scorer_id": "promql_repair_bits",
+        "direction": "higher",
+        "unit": "bits",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "aaa1110",
+          "path": "scorers/promql_repair_bits.mjs"
+        },
+        "description": "Credit for a repaired query, a penalty when the fix changes the labels"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "REFUSED",
+        "reason": "scorer promql_repair_bits: floor_kind fixed needs a finite floor and ceiling that differ",
+        "details": {
+          "scorer_id": "promql_repair_bits"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "PLUGGABLE-SCORERS",
+        "REST-API",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "register_scorer-d26b5fdb-2",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner designs their own scorer with the agent and it is selected automatically",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "scorer_id": "promql_repair_bits",
+        "direction": "higher",
+        "unit": "bits",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "bbb2220",
+          "path": "scorers/promql_repair_bits.mjs"
+        },
+        "description": "Credit for a repaired query, a penalty when the fix changes the labels"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "official_scorer": "jeffreys_net_bits",
+        "scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "jeffreys_net_bits",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          },
+          {
+            "scorer_id": "promql_repair_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Credit for a repaired query, a penalty when the fix changes the labels",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "bbb2220",
+              "path": "scorers/promql_repair_bits.mjs"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/scorers/1",
+          "value": {
+            "scorer_id": "promql_repair_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Credit for a repaired query, a penalty when the fix changes the labels",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "bbb2220",
+              "path": "scorers/promql_repair_bits.mjs"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        }
+      ],
+      "requirements": [
+        "PLUGGABLE-SCORERS",
+        "REST-API",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}

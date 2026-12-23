@@ -1,0 +1,228 @@
+{
+  "tool": "create_benchmark",
+  "cases": [
+    {
+      "id": "create_benchmark-f8a91709-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "lit-recall",
+        "type": "recall",
+        "description": "Pass/fail battery of literature lookups",
+        "measurement_class": "binary_battery",
+        "official_scorer": "jeffreys_net_bits",
+        "official_scorer_direction": "higher",
+        "official_scorer_unit": "bits",
+        "control_type": "stochastic",
+        "code_ref": {
+          "repo": "kim/bench-lit-recall",
+          "commit": "main"
+        }
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "lit-recall",
+        "version": "v1",
+        "owner": "kim",
+        "github_repo": "kim/bench-lit-recall",
+        "code_ref": {
+          "repo": "kim/bench-lit-recall",
+          "commit": "main",
+          "path": null
+        },
+        "measurement_class": "binary_battery",
+        "official_scorer": "jeffreys_net_bits",
+        "control_type": "stochastic"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall",
+          "value": {
+            "benchmark_id": "lit-recall",
+            "type": "recall",
+            "benchmark_rev": "v1",
+            "description": "Pass/fail battery of literature lookups",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "kim",
+            "github_repo": "kim/bench-lit-recall",
+            "code_ref": {
+              "repo": "kim/bench-lit-recall",
+              "commit": "main",
+              "path": null
+            }
+          }
+        }
+      ],
+      "requirements": [
+        "OWNERSHIP",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "create_benchmark-d8baa928-1",
+      "scene": "2. Creating a benchmark and its controls::A benchmark whose code is not on GitHub is refused",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "lit-recall-2",
+        "measurement_class": "binary_battery",
+        "official_scorer": "jeffreys_net_bits",
+        "official_scorer_direction": "higher",
+        "official_scorer_unit": "bits",
+        "code_ref": {
+          "repo": "kim/bench-lit-recall-2",
+          "commit": "main"
+        }
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "code_not_found",
+        "reason": "the benchmark names kim/bench-lit-recall-2@main, which is not on GitHub",
+        "details": {
+          "repo": "kim/bench-lit-recall-2",
+          "commit": "main"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "create_benchmark-735c411a-1",
+      "scene": "2. Creating a benchmark and its controls::Nobody else can claim a benchmark id that already exists",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "github_repo": "ana/x",
+        "official_scorer": "overall_pass_rate"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "already_owned",
+        "reason": "frontier-spec-ab already exists and is owned by rae",
+        "details": {
+          "benchmark_id": "frontier-spec-ab",
+          "owner": "rae"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "create_benchmark-c70bb34a-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > A scorer that does not fit the measurement type is refused",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:18:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-write",
+        "measurement_class": "binary_battery",
+        "official_scorer": "lit_discovery_eval",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": "write/"
+        }
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "class_scorer_mismatch",
+        "reason": "lit_discovery_eval cannot be the official scorer of a binary_battery benchmark",
+        "details": {
+          "measurement_class": "binary_battery",
+          "official_scorer": "lit_discovery_eval",
+          "allowed": [
+            "jeffreys_net_bits"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP",
+        "BENCHMARK-REGISTRATION"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}
