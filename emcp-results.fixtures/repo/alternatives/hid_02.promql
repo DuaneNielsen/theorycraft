@@ -1,0 +1,2 @@
+# a different but equivalent answer
+(topk(3, rate(errors_total[5m])))

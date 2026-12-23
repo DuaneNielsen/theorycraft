@@ -1,0 +1,8 @@
+Grader control: a different but equivalent answer (alternatives/), at a1b2c3d
+vis_01  pass
+vis_02  pass
+hid_01  pass
+hid_02  pass
+hid_03  pass
+hid_04  pass
+6 of 6 pass (rate 1)

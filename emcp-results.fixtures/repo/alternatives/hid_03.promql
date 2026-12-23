@@ -1,0 +1,2 @@
+# a different but equivalent answer
+(histogram_quantile(0.9, rate(latency_bucket[5m])))

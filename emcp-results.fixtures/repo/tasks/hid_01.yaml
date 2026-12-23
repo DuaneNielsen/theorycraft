@@ -1,0 +1,6 @@
+id: hid_01
+split: hidden
+query: 'avg_over_time(node_load1)'
+error: 'parse error: A range is missing.'
+intent: 'Ten-minute average of load per instance.'
+metrics: [http_requests_total, node_load1, errors_total, latency_bucket]

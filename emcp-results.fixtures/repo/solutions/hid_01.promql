@@ -1,0 +1,1 @@
+avg_over_time(node_load1[10m])

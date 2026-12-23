@@ -1,0 +1,6 @@
+id: vis_01
+split: visible
+query: 'rate(http_requests_total[5m]'
+error: 'parse error: The closing parenthesis is missing.'
+intent: 'Per-second request rate over 5 minutes, one series per label set.'
+metrics: [http_requests_total, node_load1, errors_total, latency_bucket]

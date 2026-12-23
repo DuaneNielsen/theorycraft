@@ -1,0 +1,8 @@
+Reference answers through grader/check.py at a1b2c3d
+vis_01  pass
+vis_02  pass
+hid_01  pass
+hid_02  pass
+hid_03  pass
+hid_04  pass
+6 of 6 pass

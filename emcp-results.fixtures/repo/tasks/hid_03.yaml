@@ -1,0 +1,6 @@
+id: hid_03
+split: hidden
+query: 'histogram_quantile(0.9, rate(latency_bucket[5m])'
+error: 'parse error: The closing parenthesis is missing.'
+intent: '90th percentile latency per label set.'
+metrics: [http_requests_total, node_load1, errors_total, latency_bucket]

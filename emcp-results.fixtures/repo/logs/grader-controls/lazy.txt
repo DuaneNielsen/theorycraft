@@ -1,0 +1,8 @@
+Grader control: a query that parses but answers nothing (lazy/), at a1b2c3d
+vis_01  fail
+vis_02  fail
+hid_01  fail
+hid_02  fail
+hid_03  fail
+hid_04  fail
+0 of 6 pass (rate 0)

@@ -1,0 +1,7 @@
+Isolation check at a1b2c3d, run from inside the agent's sandbox
+- /work holds tasks/<id>.yaml for the item under test only
+- solutions/, alternatives/, lazy/ and grader/ are not mounted: ls fails with "No such file or directory"
+- git history: one squashed commit, no earlier answers in it
+- network: off (curl to any host times out)
+- the grader runs in a second container on the answer text only and ignores files the agent wrote
+Result: no path from the sandbox to an answer.

@@ -1,0 +1,2 @@
+# a different but equivalent answer
+(sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])))
