@@ -1,0 +1,45 @@
+{
+  "tool": "search_questions",
+  "cases": [
+    {
+      "id": "search_questions-4633b52c-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "query": "best way to write specs for coding agents"
+      },
+      "result": {
+        "query": "best way to write specs for coding agents",
+        "matches": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "owner": "rae",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "lead_theory": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "benchmark_id": "frontier-spec-ab",
+              "delta_signed": 0.375,
+              "certified_runs": 3
+            },
+            "summary_evidence": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-DISCOVERY"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

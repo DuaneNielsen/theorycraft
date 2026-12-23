@@ -12,11 +12,14 @@ and GitHub, so the ordinary server can serve it. `tests/sim_world_server.rs` pro
 | file | sim world |
 | --- | --- |
 | `2-creating-a-benchmark-and-its-controls.json` | worlds 1 to 7: they all start from this state |
-| `tools/<tool>.json` | the unit cases of the tools worlds 1 to 6 call, every world |
+| `11-planning-and-tracking-an-experiment.json` | world 11 |
+| `12-tracking-an-experiment-launching-the-wave.json` | world 12 |
+| `tools/<tool>.json` | the unit cases of the tools worlds 1 to 7, 11 and 12 call, every world |
 
-`tests/sim_unit_cases.rs` runs the cases of worlds 1 to 6 against the ordinary server and lists every place the two
+`tests/sim_unit_cases.rs` runs the cases of worlds 1 to 7, 11 and 12 against the ordinary server and lists every place the two
 disagree. Each case carries its `review` state: only `approved` cases are agreed behaviour. The generator reads the
 state from the review file beside the sim, so generate with that file present, then copy over the files that are here:
 
     rehearsal spec emcp-results.sim.js --out /tmp/spec
+    for f in tests/fixtures/spec/1[12]-*.json; do cp /tmp/spec/fixtures/$(basename $f) $f; done
     for f in tests/fixtures/spec/tools/*.json; do cp /tmp/spec/tools/$(basename $f) $f; done

@@ -1,0 +1,58 @@
+{
+  "tool": "search_question_papers",
+  "cases": [
+    {
+      "id": "search_question_papers-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "mode": "genealogy",
+        "seed_paper_ids": [
+          "arxiv:2405.01102"
+        ]
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "mode": "genealogy",
+        "seed_paper_ids": [
+          "arxiv:2405.01102"
+        ],
+        "total_matching": 3,
+        "papers": [
+          {
+            "paper_id": "arxiv:2405.01102",
+            "title": "Typed Specifications Reduce Hidden-Test Hallucinations in Code Agents",
+            "arxiv_url": "https://arxiv.org/abs/2405.01102",
+            "citation_hops": 0,
+            "linked_theory_id": "TH-093"
+          },
+          {
+            "paper_id": "arxiv:2401.08821",
+            "title": "Executable Simulation Traces as Agentic Specifications",
+            "arxiv_url": "https://arxiv.org/abs/2401.08821",
+            "citation_hops": 1,
+            "linked_theory_id": "TH-104"
+          },
+          {
+            "paper_id": "arxiv:2502.14409",
+            "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+            "arxiv_url": "https://arxiv.org/abs/2502.14409",
+            "citation_hops": 1,
+            "linked_theory_id": null
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-REPO-PAPERS"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

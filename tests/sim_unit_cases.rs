@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use emcp_ledger::clock;
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -30,17 +31,39 @@ mod sim_world;
 
 use sim_process::Server;
 use sim_world::DifferenceKind::{self, Differs, OnlyActual, OnlyExpected};
-use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches};
+use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, sim_plans};
 
-/// The worlds covered, by the number in front of their name, and how many cases each has. They all start from one state.
-const WORLDS: &[(&str, usize)] = &[("1", 11), ("2", 10), ("3", 8), ("4", 20), ("5", 6), ("6", 2)];
 const STATE: &str = include_str!("fixtures/spec/2-creating-a-benchmark-and-its-controls.json");
+const STATE_11: &str = include_str!("fixtures/spec/11-planning-and-tracking-an-experiment.json");
+const STATE_12: &str = include_str!("fixtures/spec/12-tracking-an-experiment-launching-the-wave.json");
+/// The worlds covered, by the number in front of their name, how many cases each has, and the state it starts from.
+const WORLDS: &[(&str, usize, &str)] = &[
+    ("1", 11, STATE),
+    ("2", 10, STATE),
+    ("3", 8, STATE),
+    ("4", 20, STATE),
+    ("5", 6, STATE),
+    ("6", 2, STATE),
+    ("7", 21, STATE),
+    ("11", 8, STATE_11),
+    ("12", 6, STATE_12),
+];
 /// Cases run at once, each on a server of its own.
 const WORKERS: usize = 6;
 
 const HIDDEN_ONLY: &str = "FINDING: the server's jeffreys_net_bits scores only the hidden outcomes of a run that has any; the sim scores them all";
 
-/// What the sim and the server disagree about: the tool, where (`result/...` or `state/...`, `*` is any one segment), and
+/// FINDING: in world 7 a run cites a commit of its question's own Forgejo repo; the server looks for run code on GitHub
+/// and refuses, so none of these three runs is recorded.
+const DUMP_CODE: &str = "FINDING: the server refuses code_ref questions/Q-SPEC (code_not_found); the sim records the run";
+/// FINDING: all three calibration runs of world 11 pass every item, and the sim calls that inside the working range.
+const OUT_OF_BAND: &str = "FINDING: the server refuses to pass a calibration whose CONTROL passes 100% (band 20-75%); the sim passes it";
+/// Worlds 11 and 12 redesign the plan tools to hand an agent one task at a time. The server has none of it yet.
+const ONE_TASK: &str = "the one-task-at-a-time answer of worlds 11 and 12, which the server does not have yet";
+/// World 7's short plan states a step's run counts by hand.
+const COUNTS: &str = "the server counts a step's runs from the ledger, under observed; the sim states them on the step";
+
+/// What the sim and the server disagree about: the tool (or a case id without its number), where (`result/...` or `state/...`, `*` is any one segment), and
 /// why.
 const DIFFERENCES: &[(&str, &str, DifferenceKind, &str)] = &[
     ("create_benchmark", "result/version", OnlyExpected, "the server calls the field current_version"),
@@ -74,6 +97,67 @@ const DIFFERENCES: &[(&str, &str, DifferenceKind, &str)] = &[
     ("set_official_scorer", "result/control_mean", Differs, HIDDEN_ONLY),
     ("set_official_scorer", "result/rankings/*/control_mean", Differs, HIDDEN_ONLY),
     ("set_official_scorer", "result/rankings/*/treatment_mean", Differs, HIDDEN_ONLY),
+    ("submit_run", "state/runs/*/tags", OnlyActual, "the server records the run's question in its tags; the sim's run has no tags"),
+    ("submit_run-b70f279a", "result/ok", Differs, DUMP_CODE),
+    ("submit_run-b70f279a", "result/applied", Differs, DUMP_CODE),
+    ("submit_run-b70f279a", "result/run_id", OnlyExpected, DUMP_CODE),
+    ("submit_run-b70f279a", "result/certification", OnlyExpected, DUMP_CODE),
+    ("submit_run-b70f279a", "result/badge", OnlyExpected, DUMP_CODE),
+    ("submit_run-b70f279a", "result/notable_result", OnlyExpected, DUMP_CODE),
+    ("submit_run-b70f279a", "result/notable_event", OnlyExpected, DUMP_CODE),
+    ("submit_run-b70f279a", "state/runs/*", OnlyExpected, DUMP_CODE),
+    ("get_question", "result/keywords", OnlyExpected, "the server's question record has no keywords"),
+    ("get_question", "result/summary", OnlyExpected, "the server's question record has no summary"),
+    ("get_question", "result/repo_url", OnlyExpected, "the server gives a question's repo in get_question_repo"),
+    ("question_answer", "result/answer_summary", OnlyExpected, "as summary in get_question; the server answers with the figures"),
+    ("search_questions", "result/matches/*/summary_evidence", Differs, "as summary in get_question; the server names the linked benchmarks instead"),
+    ("get_question_repo", "result/branches/*", OnlyExpected, "the server keeps a repo's default branch only"),
+    ("add_papers_to_dump", "result/commit_sha", Differs, "each side makes up the commit's id"),
+    ("add_papers_to_dump", "state/questionRepos/*/commits/*", Differs, "the server keeps the last commit only, under its own id"),
+    ("add_papers_to_dump", "state/questionRepos/*/commits/*", OnlyExpected, "as the line above"),
+    ("add_papers_to_dump", "state/questionRepos/*/papers/*/cited_by/*", OnlyActual, "FINDING: the sim does not add a new paper to the cited_by of the papers it cites"),
+    ("read_experiment_plan", "result/nodes/*/hours_since_activity", OnlyExpected, "the server calls the field age_hours"),
+    ("read_experiment_plan", "result/nodes/*/ok", OnlyExpected, COUNTS),
+    ("read_experiment_plan", "result/nodes/*/running", OnlyExpected, COUNTS),
+    ("read_experiment_plan", "result/nodes/*/remaining", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "result/added_nodes/*/ok", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "result/added_nodes/*/running", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "result/added_nodes/*/remaining", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "result/added_nodes/*/status", Differs, "the server calls a step not started pending; the sim says planned"),
+    ("amend_experiment_plan", "state/experimentPlans/*/nodes/*/ok", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "state/experimentPlans/*/nodes/*/running", OnlyExpected, COUNTS),
+    ("amend_experiment_plan", "state/experimentPlans/*/nodes/*/status", Differs, "as added_nodes status"),
+    ("create_experiment_plan", "result/ok", OnlyExpected, "the server answers with the plan itself"),
+    ("create_experiment_plan", "result/applied", OnlyExpected, "as ok"),
+    ("create_experiment_plan", "result/ahead", OnlyExpected, ONE_TASK),
+    ("create_experiment_plan", "result/steps", OnlyExpected, ONE_TASK),
+    ("create_experiment_plan", "result/task", OnlyExpected, ONE_TASK),
+    ("create_experiment_plan", "result/turn", OnlyExpected, ONE_TASK),
+    ("create_experiment_plan", "state/plans/*/nodes/Q-SPEC-CALIB/instructions", Differs, "the server's text for the calibration step has since got longer"),
+    ("create_experiment_plan", "state/plans/*/nodes/W2-BATCH/spec/arms", OnlyExpected, "the server has a wave's arms in its run targets, not in the step"),
+    ("create_experiment_plan", "state/plans/*/nodes/W2-BATCH/spec/benchmarks", OnlyExpected, "as arms"),
+    ("next_experiment_steps", "result/steps", OnlyExpected, ONE_TASK),
+    ("next_experiment_steps", "result/task", OnlyExpected, ONE_TASK),
+    ("next_experiment_steps", "result/turn", OnlyExpected, ONE_TASK),
+    ("raise_plan_decision", "result/ok", OnlyExpected, "the server answers with the decision itself"),
+    ("raise_plan_decision", "result/applied", OnlyExpected, "as ok"),
+    ("raise_plan_decision", "result/next", OnlyExpected, ONE_TASK),
+    ("raise_plan_decision", "result/now_at", OnlyExpected, ONE_TASK),
+    ("raise_plan_decision", "result/turn", OnlyExpected, ONE_TASK),
+    ("complete_experiment_step", "result/completed", OnlyExpected, "the server calls the field node_id"),
+    ("complete_experiment_step", "result/question_id", OnlyExpected, "not in the server's answer"),
+    ("complete_experiment_step", "result/next", OnlyExpected, ONE_TASK),
+    ("complete_experiment_step", "result/now_at", OnlyExpected, ONE_TASK),
+    ("complete_experiment_step", "result/turn", OnlyExpected, ONE_TASK),
+    ("complete_experiment_step", "state/plans/*/revision", Differs, "only an amendment makes a new revision on the server; the sim counts a finished step too"),
+    ("complete_experiment_step", "state/plans/*/nodes/*/spec/outcome", OnlyActual, "the server repeats the outcome in the step's spec"),
+    ("complete_experiment_step-9f590a59", "result/ok", Differs, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "result/applied", Differs, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/status", Differs, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/outcome", OnlyExpected, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/outcome_note", OnlyExpected, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/evidence", OnlyExpected, OUT_OF_BAND),
+    ("complete_experiment_step-9f590a59", "state/plans/*/nodes/Q-SPEC-CALIB/completed_by", OnlyExpected, OUT_OF_BAND),
 ];
 
 /// The number of the world a case starts in.
@@ -90,7 +174,7 @@ fn cases() -> Vec<(String, Value)> {
     for path in files {
         let file: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         for case in file["cases"].as_array().unwrap() {
-            if WORLDS.iter().any(|(w, _)| *w == world_of(case)) {
+            if WORLDS.iter().any(|(w, ..)| *w == world_of(case)) {
                 out.push((file["tool"].as_str().unwrap().to_string(), case.clone()));
             }
         }
@@ -117,10 +201,11 @@ fn patch(state: &mut Value, ops: &Value) {
     }
 }
 
-/// The parts of a state the adapter reads back, without /github (the code host's map, which no tool changes).
-fn covered(state: &Value) -> Value {
+/// The parts of a state the adapter reads back and the case's world has, without /github (the code host's map, which no
+/// tool changes).
+fn covered(state: &Value, world: &Value) -> Value {
     let mut out = json!({});
-    for key in COVERED.iter().filter(|k| **k != "github") {
+    for key in COVERED.iter().filter(|k| **k != "github" && world.get(k).is_some()) {
         out[*key] = state[*key].clone();
     }
     keyed_for_comparison(&out)
@@ -129,7 +214,7 @@ fn covered(state: &Value) -> Value {
 /// The lists of an answer that the server orders by id and the sim as added: where, and each item's id (none: the item
 /// itself).
 const BY_ID: &[(&str, Option<&str>)] =
-    &[("/scorers", Some("scorer_id")), ("/outcomes", Some("item_id")), ("/questions", Some("question_id")), ("/details/registered", None)];
+    &[("/scorers", Some("scorer_id")), ("/outcomes", Some("item_id")), ("/questions", Some("question_id")), ("/details/registered", None), ("/nodes", Some("node_id"))];
 
 /// An answer with the lists of `BY_ID` as maps by id.
 fn lists_by_id(mut answer: Value) -> Value {
@@ -180,9 +265,18 @@ fn added_field(scripted: &Value, d: &Difference) -> bool {
 /// Runs one case and lists where the server's answer and new state differ from the sim's. A difference the seeded
 /// ledger had before the call is the adapter's (tests/sim_world_adapter.rs), not this call's, and is left out.
 async fn run(tool: &str, case: &Value) -> Vec<Difference> {
-    let mut world: Value = serde_json::from_str(STATE).unwrap();
+    let (_, _, state) = WORLDS.iter().find(|(w, ..)| *w == world_of(case)).unwrap();
+    let mut world: Value = serde_json::from_str(state).unwrap();
     patch(&mut world, &case["setup"]);
-    let server = Server::start(&world).await;
+    // The server runs on the real clock and says how long ago a step was touched: seed the sim's times as seen from now.
+    let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds());
+    let mut seed = world.clone();
+    for part in sim_plans::TIMED {
+        if let Some(v) = seed.get_mut(*part) {
+            sim_plans::move_times(v, since);
+        }
+    }
+    let server = Server::start(&seed).await;
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
     let reader = LedgerService::new(Arc::new(LedgerDb::open(server.db_file()).unwrap()), Arc::new(ScorerEngine::new(scorers)));
 
@@ -193,13 +287,15 @@ async fn run(tool: &str, case: &Value) -> Vec<Difference> {
         before["certifications"].as_array().unwrap().iter().filter(|c| !logged.as_array().unwrap().contains(c)).cloned().collect();
     let without_seeded = |mut state: Value| {
         state["certifications"].as_array_mut().unwrap().retain(|c| !seeded.contains(c));
-        covered(&state)
+        sim_plans::TIMED.iter().for_each(|part| sim_plans::move_times(&mut state[*part], -since));
+        covered(&state, &world)
     };
-    let known = diff(&covered(&world), &without_seeded(before));
+    let known = diff(&covered(&world, &world), &without_seeded(before));
 
     let mut answer = server.ask(case["principal"].as_str(), tool, case["args"].clone()).await.unwrap_or_else(|e| refused(&e));
     let after = without_seeded(sim_world::snapshot(&reader));
-    let mut expected = world;
+    sim_plans::move_times(&mut answer, -since);
+    let mut expected = world.clone();
     patch(&mut expected, &case["changes"]);
 
     let place = |part: &str, d: Difference| Difference { path: format!("{part}{}", d.path), ..d };
@@ -207,7 +303,7 @@ async fn run(tool: &str, case: &Value) -> Vec<Difference> {
     let shape = one_model(&scripted, &mut answer);
     let answer = lists_by_id(answer);
     let result = diff(&scripted, &answer).into_iter().filter(|d| !added_field(&scripted, d)).chain(shape).map(|d| place("result", d));
-    let state = diff(&covered(&expected), &after).into_iter().filter(|d| !known.contains(d)).map(|d| place("state", d));
+    let state = diff(&covered(&expected, &world), &after).into_iter().filter(|d| !known.contains(d)).map(|d| place("state", d));
     result.chain(state).collect()
 }
 
@@ -232,17 +328,17 @@ fn run_all(cases: &[(String, Value)]) -> Vec<Vec<Difference>> {
 #[test]
 fn every_case_agrees_with_the_server_except_where_listed() {
     let cases = cases();
-    for (world, n) in WORLDS {
+    for (world, n, _) in WORLDS {
         assert_eq!(cases.iter().filter(|(_, c)| world_of(c) == *world).count(), *n, "the number of cases in world {world}");
     }
     let mut used = vec![false; DIFFERENCES.len()];
     let mut unlisted = Vec::new();
-    for ((tool, case), differences) in cases.iter().zip(run_all(&cases)) {
+    for ((_, case), differences) in cases.iter().zip(run_all(&cases)) {
         let (id, review) = (case["id"].as_str().unwrap(), case["review"].as_str().unwrap());
         println!("{id} ({review}): {} difference(s)", differences.len());
         for d in differences {
             println!("  {d}");
-            match DIFFERENCES.iter().position(|(t, pattern, kind, _)| t == tool && *kind == d.kind && path_matches(pattern, &d.path)) {
+            match DIFFERENCES.iter().position(|(t, pattern, kind, _)| id.starts_with(&format!("{t}-")) && *kind == d.kind && path_matches(pattern, &d.path)) {
                 Some(i) => used[i] = true,
                 None => unlisted.push(format!("{id} ({review}) {d}")),
             }

@@ -1,0 +1,35 @@
+{
+  "tool": "get_question_repo",
+  "cases": [
+    {
+      "id": "get_question_repo-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+        "sso_provider": "https://login.theorycraft.example",
+        "paper_count": 3,
+        "indexed_at": "2026-12-16T18:00:00Z",
+        "branches": [
+          "main",
+          "exp/rae-th093",
+          "exp/ben-wave-1"
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-REPO-PAPERS"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

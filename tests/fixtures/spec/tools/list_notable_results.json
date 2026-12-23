@@ -1,0 +1,50 @@
+{
+  "tool": "list_notable_results",
+  "cases": [
+    {
+      "id": "list_notable_results-fa711604-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "owned_only": true
+      },
+      "result": {
+        "caller": "rae",
+        "owned_only": true,
+        "notable_results": [
+          {
+            "badge": "Notable Result",
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_owner": "rae",
+            "delta": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "run_ids": [
+              "ana-1",
+              "ana-2"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "NOTABLE-RESULT-CERT"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

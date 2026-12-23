@@ -1,0 +1,108 @@
+{
+  "tool": "add_papers_to_dump",
+  "cases": [
+    {
+      "id": "add_papers_to_dump-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:19:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "papers": [
+          {
+            "paper_id": "arxiv:2502.14409",
+            "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+            "arxiv_url": "https://arxiv.org/abs/2502.14409"
+          },
+          {
+            "paper_id": "arxiv:2503.09910",
+            "title": "Counterexample-Guided Spec Refinement for Code Agents",
+            "arxiv_url": "https://arxiv.org/abs/2503.09910",
+            "summary": "Iteratively refines formal specs using failing fuzzer counterexamples.",
+            "methods": "CEGIS loop over parser grammars.",
+            "cites": [
+              "arxiv:2502.14409"
+            ]
+          },
+          {
+            "paper_id": "arxiv:2504.11204",
+            "title": "Differential Oracle Testing for LLM-Generated Parsers",
+            "arxiv_url": "https://arxiv.org/abs/2504.11204",
+            "summary": "Cross-checks candidate parsers against differential grammar oracles.",
+            "methods": "Differential property testing.",
+            "cites": [
+              "arxiv:2401.08821"
+            ]
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "question_id": "Q-SPEC",
+        "added_by": "ana",
+        "added_count": 2,
+        "skipped_duplicates": [
+          "arxiv:2502.14409"
+        ],
+        "total_papers": 5,
+        "commit_sha": "d8e4b1c"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/questionRepos/Q-SPEC/indexed_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": "2026-12-16T18:00:00Z"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/commits/4",
+          "value": "d8e4b1c"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/3",
+          "value": {
+            "paper_id": "arxiv:2503.09910",
+            "title": "Counterexample-Guided Spec Refinement for Code Agents",
+            "arxiv_url": "https://arxiv.org/abs/2503.09910",
+            "summary": "Iteratively refines formal specs using failing fuzzer counterexamples.",
+            "methods": "CEGIS loop over parser grammars.",
+            "cites": [
+              "arxiv:2502.14409"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/4",
+          "value": {
+            "paper_id": "arxiv:2504.11204",
+            "title": "Differential Oracle Testing for LLM-Generated Parsers",
+            "arxiv_url": "https://arxiv.org/abs/2504.11204",
+            "summary": "Cross-checks candidate parsers against differential grammar oracles.",
+            "methods": "Differential property testing.",
+            "cites": [
+              "arxiv:2401.08821"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        }
+      ],
+      "requirements": [
+        "QUESTION-REPO-PAPERS"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

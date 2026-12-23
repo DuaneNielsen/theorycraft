@@ -1,0 +1,87 @@
+{
+  "tool": "question_answer",
+  "cases": [
+    {
+      "id": "question_answer-4633b52c-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "title": "Does a typed spec help an agent write a correct parser?",
+        "owner": "rae",
+        "answer_summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+        "supporting_evidence": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "certified_runs": 3,
+            "notable_result": false
+          },
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "certified_runs": 0,
+            "notable_result": true
+          },
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "certified_runs": 3,
+            "notable_result": false
+          }
+        ],
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+        "contributors": [
+          "ana",
+          "rae"
+        ],
+        "notable_results": [
+          {
+            "badge": "Notable Result",
+            "theory_id": "TH-300",
+            "theory_owner": "ana",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_owner": "rae",
+            "delta": 0.375
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-DISCOVERY",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}
