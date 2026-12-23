@@ -1,0 +1,89 @@
+{
+  "tool": "set_benchmark_status",
+  "cases": [
+    {
+      "id": "set_benchmark_status-3afb92e7-1",
+      "scene": "2. Creating a benchmark and its controls::Only the owner of a benchmark can change it",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "status": "quarantined",
+        "reason": "I dislike it"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "frontier-spec-ab is owned by rae; only the owner may change it",
+        "details": {
+          "benchmark_id": "frontier-spec-ab",
+          "owner": "rae",
+          "caller": "ana"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "set_benchmark_status-1f6fe4a3-1",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why > Quarantine promql v1, fix the spec, publish v2 and list what to rerun",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "status": "quarantined",
+        "reason": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time."
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "version": "v1",
+        "status": "quarantined",
+        "status_reason": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time."
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        }
+      ],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+//! The ordinary server binary as a child process on a database file seeded from a rehearsal sim world (sim_server.rs),
+//! with an MCP client for signed-in callers. The including crate also declares `backend`, `issuer`, `sim_server` and
+//! `sim_world`.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::issuer::Issuer;
+use crate::sim_server;
+
+/// The server process, on its own seeded file.
+pub struct Server {
+    child: Child,
+    base: String,
+    issuer: Issuer,
+    dir: tempfile::TempDir,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    pub async fn start(fixture: &Value) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("ledger.sqlite");
+        sim_server::seed_file(fixture, &db_file).await.unwrap();
+        let issuer = sim_server::outside_world(fixture, tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap()).await;
+        let bind = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let config = dir.path().join("server.yaml");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        std::fs::write(&config, sim_server::server_config(&db_file, &bind, &issuer.url, &root)).unwrap();
+        let log = std::fs::File::create(dir.path().join("server.log")).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_emcp-ledger-v2"))
+            .arg("--config")
+            .arg(&config)
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut server = Self { child, base: format!("http://{bind}"), issuer, dir };
+        server.wait_ready().await;
+        server
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("server.log")).unwrap_or_default()
+    }
+
+    async fn wait_ready(&mut self) {
+        for _ in 0..300 {
+            if let Ok(r) = reqwest::get(format!("{}/_emcp/health", self.base)).await {
+                if r.status().is_success() {
+                    return;
+                }
+            }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                panic!("the server exited with {status}:\n{}", self.log());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the server was not ready in 30 s:\n{}", self.log());
+    }
+
+    /// The ledger file the server runs on.
+    pub fn db_file(&self) -> PathBuf {
+        self.dir.path().join("ledger.sqlite")
+    }
+
+    fn token(&self, subject: &str) -> String {
+        sim_server::token(&self.issuer, subject, 30 * 24 * 3600)
+    }
+
+    pub async fn post(&self, tool: &str, args: Value, token: Option<&str>) -> reqwest::Response {
+        let mut request = reqwest::Client::new()
+            .post(format!("{}/mcp", self.base))
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}));
+        if let Some(t) = token {
+            request = request.bearer_auth(t);
+        }
+        request.send().await.unwrap()
+    }
+
+    /// A tool's JSON answer to a caller signed in as `subject`.
+    pub async fn call(&self, subject: &str, tool: &str, args: Value) -> Value {
+        let response = self.post(tool, args, Some(&self.token(subject))).await;
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert!(status.is_success(), "{tool}: {status} {body}\n{}", self.log());
+        // one JSON body, or a stream whose last data line is the answer
+        let message = body.lines().rev().find_map(|l| l.strip_prefix("data:")).unwrap_or(&body);
+        let message: Value = serde_json::from_str(message).unwrap_or_else(|e| panic!("{tool}: {e}: {body}"));
+        let text = message["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{tool}: {message}"));
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{tool}: {e}: {text}"))
+    }
+
+    pub async fn run(&self, run_id: &str) -> Value {
+        reqwest::get(format!("{}/api/v1/runs/{run_id}", self.base)).await.unwrap().json().await.unwrap()
+    }
+}

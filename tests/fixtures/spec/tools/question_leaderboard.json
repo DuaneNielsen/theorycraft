@@ -1,0 +1,2196 @@
+{
+  "tool": "question_leaderboard",
+  "cases": [
+    {
+      "id": "question_leaderboard-f9c087d7-1",
+      "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": false,
+        "control_n": 4,
+        "uncertified_controls": [
+          "kim-ctrl-0"
+        ],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "question_leaderboard-0e0883bc-1",
+      "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged > Narrow the baseline to certified controls",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:10:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 3,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.121,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2777,
+            "ci90": [
+              0.1102,
+              0.4453
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1097,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2778,
+            "ci90": [
+              -0.4401,
+              -0.1156
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.643,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "question_leaderboard-0b4f356c-1",
+      "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged > Once the benchmark owner certifies it, the control counts in the certified view too",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/32/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/32/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/32/certification_note",
+          "value": "read the harness config"
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "kim-ctrl-0",
+            "by": "rae",
+            "note": "read the harness config"
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 4,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "question_leaderboard-22c4f998-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Every run ranks by default, certified or not",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-REASON",
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "question_id": "Q-REASON",
+        "owner": "ana",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": false,
+        "control_n": 4,
+        "uncertified_controls": [
+          "kim-ctrl-0"
+        ],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "question_leaderboard-5aaaad78-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Every run ranks by default, certified or not > Narrow the leaderboard to certified runs",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:10:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-REASON",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-REASON",
+        "owner": "ana",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 3,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.121,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2777,
+            "ci90": [
+              0.1102,
+              0.4453
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1097,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2778,
+            "ci90": [
+              -0.4401,
+              -0.1156
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.643,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "question_leaderboard-d5015dea-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": false,
+        "control_n": 4,
+        "uncertified_controls": [
+          "kim-ctrl-0"
+        ],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "question_leaderboard-d5015dea-2",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "certified",
+            "reproduced_by": "rae",
+            "certified_by": "rae",
+            "certification_note": "my own rerun of b4d1e5f"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-r1",
+            "by": "rae",
+            "note": "my own rerun of b4d1e5f"
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 3,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.121,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 0.6704,
+            "mean_agent_time_s": 93.3333,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [
+              "rae"
+            ],
+            "contributors": [
+              "ana",
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2777,
+            "ci90": [
+              0.1102,
+              0.4453
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1097,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2778,
+            "ci90": [
+              -0.4401,
+              -0.1156
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.643,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "question_leaderboard-595046b3-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it > A certification counts in every question that includes the benchmark",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "certified",
+            "reproduced_by": "rae",
+            "certified_by": "rae",
+            "certification_note": "my own rerun of b4d1e5f"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-r1",
+            "by": "rae",
+            "note": "my own rerun of b4d1e5f"
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-REASON",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-REASON",
+        "owner": "ana",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 3,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.121,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 0.6704,
+            "mean_agent_time_s": 93.3333,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [
+              "rae"
+            ],
+            "contributors": [
+              "ana",
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2777,
+            "ci90": [
+              0.1102,
+              0.4453
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1097,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2778,
+            "ci90": [
+              -0.4401,
+              -0.1156
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.643,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "question_leaderboard-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:36:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-305-s1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 94000,
+            "agent_time_s": 142,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "questions/Q-SPEC",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-305-s2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 96000,
+            "agent_time_s": 144,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "questions/Q-SPEC",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "ana-305-s3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "questions/Q-SPEC",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/questionRepos/Q-SPEC/indexed_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": "2026-12-16T18:00:00Z"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/commits/4",
+          "value": "d8e4b1c"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/3",
+          "value": {
+            "paper_id": "arxiv:2503.09910",
+            "title": "Counterexample-Guided Spec Refinement for Code Agents",
+            "arxiv_url": "https://arxiv.org/abs/2503.09910",
+            "summary": "Iteratively refines formal specs using failing fuzzer counterexamples.",
+            "methods": "CEGIS loop over parser grammars.",
+            "cites": [
+              "arxiv:2502.14409"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/4",
+          "value": {
+            "paper_id": "arxiv:2504.11204",
+            "title": "Differential Oracle Testing for LLM-Generated Parsers",
+            "arxiv_url": "https://arxiv.org/abs/2504.11204",
+            "summary": "Cross-checks candidate parsers against differential grammar oracles.",
+            "methods": "Differential property testing.",
+            "cites": [
+              "arxiv:2401.08821"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/experimentPlans/Q-SPEC/revision",
+          "value": 3,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/experimentPlans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ana-wave-1",
+            "title": "Grammar-fuzzed invariant counterexamples (TH-305)",
+            "contributor": "ana",
+            "status": "planned",
+            "last_activity_at": "2026-12-16T19:00:00Z",
+            "ok": 0,
+            "running": 0,
+            "remaining": 3
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": false,
+        "control_n": 4,
+        "uncertified_controls": [
+          "kim-ctrl-0"
+        ],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 143,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 5,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "question_leaderboard-fa711604-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "certified",
+            "reproduced_by": "rae",
+            "certified_by": "rae",
+            "certification_note": "independent reproduction of b4d1e5f"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-300-r1",
+            "by": "rae",
+            "note": "independent reproduction of b4d1e5f"
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "benchmark_id": "frontier-spec-ab",
+        "certified_only": true
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "owner": "rae",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_owner": "rae",
+        "certified_only": true,
+        "control_n": 3,
+        "uncertified_controls": [],
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.121,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 1,
+            "delta_signed": 0.3889,
+            "ci90": [
+              0.2266,
+              0.5511
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 0.9986,
+            "mean_agent_time_s": 139.6667,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [
+              "rae"
+            ],
+            "contributors": [
+              "ana",
+              "rae"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2777,
+            "ci90": [
+              0.1102,
+              0.4453
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1097,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.6111,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2778,
+            "ci90": [
+              -0.4401,
+              -0.1156
+            ],
+            "df": 2,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.643,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

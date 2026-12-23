@@ -12,3 +12,12 @@ and GitHub, so the ordinary server can serve it. `tests/sim_world_server.rs` pro
 | file | sim world |
 | --- | --- |
 | `2-creating-a-benchmark-and-its-controls.json` | 2. Creating a benchmark and its controls |
+| `tools/<tool>.json` | the unit cases of the tools world 2 calls, every world |
+
+`tests/sim_unit_cases.rs` runs the world-2 cases against the ordinary server and lists every place the two disagree. Each
+case carries its `review` state: only `approved` cases are agreed behaviour. The generator reads the state from the
+review file beside the sim, so generate with that file present:
+
+    rehearsal spec emcp-results.sim.js --out /tmp/spec
+    cp /tmp/spec/tools/{certify_run,create_benchmark,question_leaderboard,register_scorer,set_benchmark_status,submit_run}.json \
+      tests/fixtures/spec/tools/
