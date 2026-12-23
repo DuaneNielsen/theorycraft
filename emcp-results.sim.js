@@ -318,10 +318,15 @@ const isCertified = (r) => r.certification === 'certified';
 
 // Phase 1 GitHub / Forgejo check: the repo (and commit, when given) a benchmark, a scorer or a run names must exist.
 // The sim models GitHub as s.github = { 'owner/repo': [commit, ...] } and Forgejo question repos in s.questionRepos.
+// The sim cannot look inside a real repo. It lists the commits its stories name. For the repos of the benchmarks being
+// built, where an agent works in a checkout, it also takes any well-formed commit id as pushed, so the agent can cite
+// the commit it just made.
+const WORKING_REPOS = ['rae/promql-fix', 'rae/lit-review'];
+const isCommitId = (c) => typeof c === 'string' && /^[0-9a-f]{7,40}$/.test(c);
 function onGitHub(s, repo, commit) {
   if (!s.github) return true;
   const commits = s.github[repo];
-  if (Boolean(commits) && (!commit || commits.includes(commit))) return true;
+  if (Boolean(commits) && (!commit || commits.includes(commit) || (WORKING_REPOS.includes(repo) && isCommitId(commit)))) return true;
   if (s.questionRepos) {
     const qr = Object.values(s.questionRepos).find((x) => `questions/${x.question_id}` === repo || x.repo_url === repo);
     if (qr && (!commit || (qr.commits || []).includes(commit))) return true;
@@ -2780,7 +2785,7 @@ AgentSim.define({
         if (!has(a.markdown)) return refuse('missing_markdown', 'markdown is the whole write-up file', {});
         const repo = b.github_repo || (b.code_ref && b.code_ref.repo);
         if (!has(a.commit)) return refuse('missing_commit', 'commit is the commit of ' + repo + ' that holds the file: commit it first, then file it', {});
-        if (!(s.github[repo] || []).includes(a.commit)) return refuse('unknown_commit', repo + ' has no commit ' + a.commit, { repo, commit: a.commit });
+        if (!(s.github[repo] || []).includes(a.commit) && !(WORKING_REPOS.includes(repo) && isCommitId(a.commit))) return refuse('unknown_commit', repo + ' has no commit ' + a.commit, { repo, commit: a.commit });
         const lint = lintWriteup(a.markdown, b);
         if (lint.problems.length) return refuse('lint_failed', 'The write-up has ' + lint.problems.length + ' problem' + (lint.problems.length > 1 ? 's' : '') + '. Fix the file and submit it again.', { problems: lint.problems });
         const revision = (build.evidence.CONSTRUCT ? build.evidence.CONSTRUCT.revision : 0) + 1;
