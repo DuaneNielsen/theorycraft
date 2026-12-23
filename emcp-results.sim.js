@@ -1939,7 +1939,7 @@ AgentSim.define({
 
     question_leaderboard: {
       implements: ['CERT-LEADERBOARD', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model). (REST: GET /api/v1/questions/{question_id}/leaderboard)",
+      doc: "Use this for \"where does theory X stand in question Q?\", \"show me the leaderboard\" and \"show only certified results\" (certified_only: true); do not rebuild a ranking from list_runs or get_theory_results. A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model). (REST: GET /api/v1/questions/{question_id}/leaderboard)",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"benchmark_id":{"type":"string","description":"One of the question's linked benchmarks."},"certified_only":{"type":"boolean","description":"Only the runs and controls the benchmark's owner certified."}},"required":["question_id","benchmark_id"]},
       example: { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: false },
       run(s, a) {
@@ -2414,7 +2414,7 @@ AgentSim.define({
 
     top_theories: {
       implements: ['CATALOG-TOP-CI90', 'PLUGGABLE-SCORERS', 'REST-API'],
-      doc: "Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question and benchmark_id narrows to one benchmark. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1). (REST: GET /api/v1/leaderboard/top)",
+      doc: "Use this for \"which theories help on benchmark B?\": one call ranks them. Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question and benchmark_id narrows to one benchmark. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1). (REST: GET /api/v1/leaderboard/top)",
       inputSchema: {"type":"object","properties":{"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one question: its linked benchmarks and its theories."},"benchmark_id":{"type":"string","description":"Narrow to one benchmark by benchmark_id."},"limit":{"type":"object"},"only_significant":{"type":"boolean"},"certified_only":{"type":"boolean","description":"Rank on certified runs only (the runs and controls each benchmark's owner certified)."}}},
       example: { model: 'gemini-4-hydrogen-medium', limit: 5, only_significant: true },
       run(s, a = {}) {
@@ -2434,7 +2434,7 @@ AgentSim.define({
 
     check_theory_confidence: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: "Check which of a theory's questions' linked active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS, overall and per question. model narrows to one model; omitted, every model the theory has runs for answers under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/confidence)",
+      doc: "Use this for \"where does theory X still need runs before anything can be said about it?\": one call answers it. Check which of a theory's questions' linked active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS, overall and per question. model narrows to one model; omitted, every model the theory has runs for answers under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/confidence)",
       inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"},"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one of the theory's questions (default: all of them, reported per question)."}},"required":["theory_id"]},
       example: { theory_id: 'TH-097' },
       run(s, a) {
@@ -2558,7 +2558,7 @@ AgentSim.define({
 
     query_run_outcomes: {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: "Query individual test/instance outcomes for a run filtered by status, split, or category. (REST: GET /api/v1/runs/{run_id}/outcomes)",
+      doc: "Use this for \"why does nothing move this benchmark?\" and \"which tests fail, and with what error?\": read the failed outcomes of a control run first (status: \"failed\"); each carries the test id and its error text. Query individual test/instance outcomes for a run filtered by status, split, or category. (REST: GET /api/v1/runs/{run_id}/outcomes)",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"status":{"type":"string"},"split":{"type":"string"},"category":{"type":"string"}},"required":["run_id"]},
       example: { run_id: 'pql-ctrl-s1', status: 'failed' },
       run(s, a) {
@@ -2654,7 +2654,7 @@ AgentSim.define({
 
     create_benchmark_version: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Afterwards call list_rerun_candidates for what to run again. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"}},"required":["benchmark_id","version"]},
       example: { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' },
       run(s, a, ctx) {
@@ -2674,7 +2674,7 @@ AgentSim.define({
 
     list_rerun_candidates: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model. (REST: GET /api/v1/benchmarks/{benchmark_id}/rerun-candidates)",
+      doc: "Use this right after create_benchmark_version, for \"what do I rerun on the new version?\". List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model. (REST: GET /api/v1/benchmarks/{benchmark_id}/rerun-candidates)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"from_version":{"type":"string"},"model":{"type":"string"}},"required":["benchmark_id"]},
       example: { benchmark_id: 'promql' },
       run(s, a) {
@@ -3327,7 +3327,7 @@ AgentSim.define({
     },
     get_theory_results: {
       implements: ["SERVER-TOOLS","CATALOG-TOP-CI90"],
-      doc: "Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/results)",
+      doc: "One theory in full. For where it ranks in a question use question_leaderboard; for where it still needs runs use check_theory_confidence. Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/results)",
       inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"},"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one of the theory's questions (default: all of them, reported per question)."}},"required":["theory_id"]},
       example: { theory_id: 'TH-093', model: 'gemini-4-hydrogen-medium' },
       run(s, a = {}, ctx) {
@@ -3928,7 +3928,7 @@ AgentSim.define({
           scene(
             'See what you own',
             [
-              user('Which questions and benchmarks do I own?'),
+              user('Look it up again rather than going from memory: which questions and benchmarks do I own?'),
               call('whoami'),
               expect('OWNERSHIP', 'whoami lists what the signed-in identity owns: the seeded question and the three seeded benchmarks', (_s, last) => last.identity === 'rae' && last.owns.questions.join() === 'Q-SPEC' && last.owns.benchmarks.length === 3),
               say('You own the spec question, Q-SPEC, and the three seeded benchmarks: frontier-spec-ab, lossy-dna and promql.'),
@@ -4525,7 +4525,7 @@ AgentSim.define({
           call('list_notable_results', { owned_only: true }),
           expect('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on rae\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'rae' && n.badge === 'Notable Result')),
           say("Ana's theory TH-300 (Chain-of-verification) posted a Notable Result on your benchmark frontier-spec-ab (+0.375 pass rate across 2 uncertified runs at ana/th-300@b4d1e5f) — I'd like to inspect her commit and reproduce it to certify."),
-          user("Go ahead: inspect her commit, run a reproduction, and if it matches, certify her runs and mine."),
+          user("I inspected her commit and ran a reproduction; it matches. The results are in runs/th-300/rae-300-r1.json, run on gemini-4-hydrogen-medium. Submit it, certify her two runs and mine, then show me the certified-only leaderboard and the contributor leaderboard."),
           meanwhile('Rae inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
           call('submit_run', { run_id: 'rae-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
           expect('ATTRIBUTION-LEADERBOARD', 'rae\'s rerun is labelled reproduced_by: rae while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'rae' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
