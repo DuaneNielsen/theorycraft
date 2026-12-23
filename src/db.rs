@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use emcp::db::{Db, DbError, DbResult, DbTx, Migration, MigrationTx, Row, Value};
 use serde_json::Value as Json;
@@ -16,10 +16,7 @@ macro_rules! args {
 }
 
 pub fn now_iso8601() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let secs = crate::clock::unix_secs();
     // Howard Hinnant civil_from_days algorithm for exact UTC ISO-8601
     let days = (secs / 86400) as i64;
     let rem = secs % 86400;

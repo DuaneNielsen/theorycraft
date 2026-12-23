@@ -1,6 +1,7 @@
 pub mod advice;
 pub mod backfill_run_code;
 pub mod clarity;
+pub mod clock;
 pub mod collab;
 pub mod compare_benchmarks;
 pub mod db;

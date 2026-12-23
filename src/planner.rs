@@ -470,7 +470,7 @@ fn validate_node_spec(spec: &Value) -> LedgerResult<()> {
 }
 
 fn now_iso() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    crate::clock::now_rfc3339_millis()
 }
 
 fn default_node_kind() -> String {
@@ -484,7 +484,7 @@ pub fn compute_freshness(last_activity_at: Option<&str>) -> (String, Option<f64>
     let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) else {
         return ("active".into(), None);
     };
-    let secs = (Utc::now() - dt.with_timezone(&Utc)).num_seconds().max(0);
+    let secs = (crate::clock::now() - dt.with_timezone(&Utc)).num_seconds().max(0);
     let hours = ((secs as f64) / 3600.0 * 100.0).round() / 100.0;
     let label = if hours < 12.0 {
         "active"

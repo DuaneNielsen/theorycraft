@@ -2,7 +2,6 @@
 //! (hybrid keyword/TF-IDF + citation genealogy search), notable results, and contributor attribution.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use chrono::Utc;
 use emcp::db::Value as DbValue;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,7 +16,7 @@ macro_rules! args {
 }
 
 fn now_iso() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    crate::clock::now_rfc3339_millis()
 }
 
 fn default_forgejo_base() -> String {
