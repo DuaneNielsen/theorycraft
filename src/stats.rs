@@ -261,3 +261,173 @@ pub fn variance_band(n_ok: usize, cv_pct: Option<f64>) -> &'static str {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn run(id: &str, tokens: i64, agent_time_s: f64, paired: Option<&str>) -> RunRecord {
+        serde_json::from_value(json!({
+            "run_id": id,
+            "benchmark_id": "b",
+            "benchmark_rev": "v1",
+            "arm": "A",
+            "model": "m",
+            "status": "ok",
+            "tokens": tokens,
+            "agent_time_s": agent_time_s,
+            "paired_control_run_id": paired,
+            "tags": {},
+            "created_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap()
+    }
+
+    fn scored<'a>(runs: &'a [RunRecord], vals: &[f64]) -> Vec<(&'a RunRecord, f64)> {
+        runs.iter().zip(vals.iter().copied()).collect()
+    }
+
+    fn runs(prefix: &str, tokens: &[i64]) -> Vec<RunRecord> {
+        tokens
+            .iter()
+            .enumerate()
+            .map(|(i, t)| run(&format!("{prefix}{}", i + 1), *t, 10.0, None))
+            .collect()
+    }
+
+    #[test]
+    fn ci90_needs_two_runs_on_each_side() {
+        let c = runs("c", &[100, 100]);
+        let t = runs("t", &[100]);
+        let ci = compute_ci90("higher", &scored(&c, &[1.0, 3.0]), &scored(&t, &[5.0]));
+        assert_eq!(ci.verdict, "NEEDS_RUNS");
+        assert!(!ci.has_confidence);
+        assert_eq!((ci.n_control, ci.n_treatment), (2, 1));
+        assert_eq!(ci.control_mean, Some(2.0));
+        assert_eq!(ci.treatment_mean, Some(5.0));
+        assert_eq!(ci.delta_signed, None);
+        assert_eq!(ci.ci90, None);
+        assert_eq!(ci.method, None);
+        assert_eq!(ci.token_ratio, None);
+        assert_eq!(ci.mean_agent_time_s, Some(10.0));
+
+        let none = compute_ci90("higher", &[], &[]);
+        assert_eq!(none.verdict, "NEEDS_RUNS");
+        assert_eq!(none.control_mean, None);
+        assert_eq!(none.treatment_mean, None);
+        assert_eq!(none.mean_agent_time_s, None);
+    }
+
+    // Control 1,2,3 and treatment 4,5,6: both variances are 1, so the standard error is sqrt(2/3),
+    // Satterthwaite gives 4 degrees of freedom (t = 2.1318), and the interval is 3 -/+ 1.7406.
+    #[test]
+    fn ci90_welch_by_hand() {
+        let c = runs("c", &[100, 100, 100]);
+        let t = runs("t", &[100, 100, 100]);
+        let ci = compute_ci90(
+            "higher",
+            &scored(&c, &[1.0, 2.0, 3.0]),
+            &scored(&t, &[4.0, 5.0, 6.0]),
+        );
+        assert_eq!(ci.method.as_deref(), Some("welch_t"));
+        assert_eq!(ci.df, Some(4.0));
+        assert_eq!(ci.delta_signed, Some(3.0));
+        assert_eq!(ci.ci90, Some([1.2594, 4.7406]));
+        assert_eq!(ci.verdict, "SIGNIFICANT_GAIN");
+        assert!(ci.has_confidence);
+    }
+
+    // The same numbers on a scorer where lower is better: the sign flips and it is a harm.
+    #[test]
+    fn ci90_lower_is_better_flips_the_sign() {
+        let c = runs("c", &[100, 100, 100]);
+        let t = runs("t", &[100, 100, 100]);
+        let ci = compute_ci90(
+            "lower",
+            &scored(&c, &[1.0, 2.0, 3.0]),
+            &scored(&t, &[4.0, 5.0, 6.0]),
+        );
+        assert_eq!(ci.delta_signed, Some(-3.0));
+        assert_eq!(ci.ci90, Some([-4.7406, -1.2594]));
+        assert_eq!(ci.verdict, "SIGNIFICANT_HARM");
+        assert!(ci.has_confidence);
+    }
+
+    // Every treatment run names its control: differences 1, 2, 0 have mean 1 and variance 1, so the
+    // standard error is 1/sqrt(3), df is 2 (t = 2.92), and the interval 1 -/+ 1.6859 spans zero.
+    #[test]
+    fn ci90_paired_by_hand() {
+        let c = runs("c", &[100, 100, 100]);
+        let t = vec![
+            run("t1", 100, 10.0, Some("c1")),
+            run("t2", 100, 10.0, Some("c2")),
+            run("t3", 100, 10.0, Some("c3")),
+        ];
+        let ci = compute_ci90(
+            "higher",
+            &scored(&c, &[1.0, 2.0, 3.0]),
+            &scored(&t, &[2.0, 4.0, 3.0]),
+        );
+        assert_eq!(ci.method.as_deref(), Some("paired_t"));
+        assert_eq!(ci.df, Some(2.0));
+        assert_eq!(ci.delta_signed, Some(1.0));
+        assert_eq!(ci.ci90, Some([-0.6859, 2.6859]));
+        assert_eq!(ci.verdict, "NOISE");
+        assert!(!ci.has_confidence);
+    }
+
+    // One treatment run names a control that is not in the set, so the whole comparison is unpaired.
+    #[test]
+    fn ci90_falls_back_to_welch_when_a_pair_is_missing() {
+        let c = runs("c", &[100, 100, 100]);
+        let t = vec![
+            run("t1", 100, 10.0, Some("c1")),
+            run("t2", 100, 10.0, Some("gone")),
+            run("t3", 100, 10.0, Some("c3")),
+        ];
+        let ci = compute_ci90(
+            "higher",
+            &scored(&c, &[1.0, 2.0, 3.0]),
+            &scored(&t, &[2.0, 4.0, 3.0]),
+        );
+        assert_eq!(ci.method.as_deref(), Some("welch_t"));
+    }
+
+    // No spread on either side: the interval is the single point, with pooled degrees of freedom.
+    #[test]
+    fn ci90_with_no_variance() {
+        let c = runs("c", &[100, 100]);
+        let t = runs("t", &[100, 100]);
+        let ci = compute_ci90("higher", &scored(&c, &[1.0, 1.0]), &scored(&t, &[2.0, 2.0]));
+        assert_eq!(ci.df, Some(2.0));
+        assert_eq!(ci.ci90, Some([1.0, 1.0]));
+        assert_eq!(ci.verdict, "SIGNIFICANT_GAIN");
+
+        let same = compute_ci90("higher", &scored(&c, &[1.0, 1.0]), &scored(&t, &[1.0, 1.0]));
+        assert_eq!(same.ci90, Some([0.0, 0.0]));
+        assert_eq!(same.verdict, "NOISE");
+    }
+
+    #[test]
+    fn token_ratio_is_mean_treatment_tokens_over_mean_control_tokens() {
+        let vals = [1.0, 2.0];
+        let ratio = |c: &[i64], t: &[i64]| {
+            let (c, t) = (runs("c", c), runs("t", t));
+            compute_ci90("higher", &scored(&c, &vals), &scored(&t, &vals)).token_ratio
+        };
+        assert_eq!(ratio(&[100, 300], &[300, 500]), Some(2.0));
+        assert_eq!(ratio(&[300, 300], &[100, 100]), Some(0.3333));
+        // No control tokens recorded: the ratio is reported as 1, not a division by zero.
+        assert_eq!(ratio(&[0, 0], &[300, 500]), Some(1.0));
+        assert_eq!(ratio(&[100, 300], &[0, 0]), Some(0.0));
+    }
+
+    #[test]
+    fn mean_agent_time_is_the_treatment_arm_only() {
+        let c = vec![run("c1", 1, 100.0, None), run("c2", 1, 200.0, None)];
+        let t = vec![run("t1", 1, 10.0, None), run("t2", 1, 15.0, None)];
+        let ci = compute_ci90("higher", &scored(&c, &[1.0, 2.0]), &scored(&t, &[1.0, 2.0]));
+        assert_eq!(ci.mean_agent_time_s, Some(12.5));
+    }
+}
