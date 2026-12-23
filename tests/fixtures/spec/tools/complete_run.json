@@ -1,0 +1,309 @@
+{
+  "tool": "complete_run",
+  "cases": [
+    {
+      "id": "complete_run-56569f2a-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The agent drafts the write-up and it becomes the owner's turn > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T10:27:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "pilot-1",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "running",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "pilot"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "stage": "pilot",
+            "below_standard": false,
+            "partial": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              }
+            ],
+            "phase": "agent working",
+            "items_done": 3,
+            "last_update": 642
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "bbb2220",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 2
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 6,
+                "ref": [
+                  "rae/promql-fix@a1b2c3d: solutions/ (sealed, one per item)",
+                  "rae/promql-fix@a1b2c3d: logs/reference-check.txt (6 of 6 pass)"
+                ],
+                "items_with_reference": 6,
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/promql-fix@a1b2c3d:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "ref": [
+                  "rae/promql-fix@a1b2c3d: logs/grader-controls/oracle.txt (6 of 6 pass)",
+                  "rae/promql-fix@a1b2c3d: logs/grader-controls/noop.txt (0 of 6 pass)",
+                  "rae/promql-fix@a1b2c3d: alternatives/, logs/grader-controls/alternative.txt (6 of 6 pass)",
+                  "rae/promql-fix@a1b2c3d: lazy/, logs/grader-controls/lazy.txt (0 of 6 pass)"
+                ],
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 2,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "ISOLATION",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "GRADER-CONTROLS",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              }
+            ],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": "Drafting the write-up from README.md and tasks/"
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "partial": {}
+          }
+        }
+      ],
+      "args": {
+        "run_id": "pilot-1"
+      },
+      "result": {
+        "run_id": "pilot-1",
+        "status": "ok",
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "outcome_count": 6
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/33/status",
+          "value": "ok",
+          "was": "running"
+        },
+        {
+          "op": "remove",
+          "path": "/runs/33/partial/2",
+          "was": {
+            "item_id": "hid_01",
+            "split": "hidden",
+            "status": "passed"
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/runs/33/partial/1",
+          "was": {
+            "item_id": "vis_02",
+            "split": "visible",
+            "status": "failed"
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/runs/33/partial/0",
+          "was": {
+            "item_id": "vis_01",
+            "split": "visible",
+            "status": "passed"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/runs/33/phase",
+          "value": "done",
+          "was": "agent working"
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "LIVE-EVENTS"
+      ],
+      "review": "needs change",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}

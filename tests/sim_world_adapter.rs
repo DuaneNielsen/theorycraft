@@ -24,6 +24,9 @@ const WORLD_2: &str = include_str!("fixtures/spec/2-creating-a-benchmark-and-its
 const WORLD_11: &str = include_str!("fixtures/spec/11-planning-and-tracking-an-experiment.json");
 const WORLD_12: &str = include_str!("fixtures/spec/12-tracking-an-experiment-launching-the-wave.json");
 
+const WORLD_8: &str = include_str!("fixtures/spec/8-building-a-benchmark-starting-the-build.json");
+const WORLD_9: &str = include_str!("fixtures/spec/9-building-a-benchmark-from-pilot-to-version-1.json");
+
 fn world_2() -> Value {
     serde_json::from_str(WORLD_2).unwrap()
 }
@@ -56,7 +59,15 @@ const ROUND_TRIP_DIFFERENCES: &[(&str, DifferenceKind, &str)] = &[
     ("/questionRepos/*/commits/*", OnlyExpected, "as the line above"),
     ("/experimentPlans/*/nodes/*/ok", OnlyExpected, "the server counts a step's runs from the ledger; the sim's short plan states them by hand"),
     ("/experimentPlans/*/nodes/*/running", OnlyExpected, "as ok"),
+    ("/benchmarks/*/description", OnlyExpected, "the snapshot reads an empty description as none"),
+    ("/benchmarks/*/items", OnlyExpected, "part of the benchmark build, which the server does not have"),
+    ("/runs/*/stage", OnlyExpected, "part of the benchmark build; the server has it as the tag stage"),
+    ("/runs/*/partial", OnlyExpected, "part of the benchmark build, which the server does not have"),
+    ("/runs/*/phase", OnlyExpected, "as partial"),
+    ("/runs/*/items_done", OnlyExpected, "as partial"),
+    ("/runs/*/last_update", OnlyExpected, "as partial"),
     // The server has it, the fixture's seed does not say it.
+    ("/runs/*/outcomes/*/category", OnlyActual, "the server gives an outcome without a category an empty one"),
     ("/runs/*/submitter", OnlyExpected, "the sim repeats submitted_by; the loader checks they agree"),
     ("/gates/*/benchmark_rev", OnlyActual, "the server fills a gate's scope from its runs"),
     ("/gates/*/model_family", OnlyActual, "as benchmark_rev"),
@@ -80,7 +91,7 @@ const ROUND_TRIP_DIFFERENCES: &[(&str, DifferenceKind, &str)] = &[
 async fn every_starting_state_loads_and_reads_back_as_the_same_sim_state() {
     let classified: BTreeSet<&str> = COVERED.iter().copied().chain(UNCOVERED.iter().map(|(k, _)| *k)).collect();
     let (mut keys, mut differences) = (BTreeSet::new(), Vec::new());
-    for (name, text) in [("world 2", WORLD_2), ("world 11", WORLD_11), ("world 12", WORLD_12)] {
+    for (name, text) in [("world 2", WORLD_2), ("world 8", WORLD_8), ("world 9", WORLD_9), ("world 11", WORLD_11), ("world 12", WORLD_12)] {
         let mut fixture: Value = serde_json::from_str(text).unwrap();
         // every top-level key of the sim state is either covered or named as uncovered, never silently skipped
         let own: BTreeSet<String> = fixture.as_object().unwrap().keys().cloned().collect();

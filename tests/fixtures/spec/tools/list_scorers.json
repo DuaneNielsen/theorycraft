@@ -1,0 +1,196 @@
+{
+  "tool": "list_scorers",
+  "cases": [
+    {
+      "id": "list_scorers-d26b5fdb-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner designs their own scorer with the agent and it is selected automatically",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:26:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/official_scorer",
+          "value": "promql_repair_bits",
+          "was": "jeffreys_net_bits"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/scorers/1",
+          "value": {
+            "scorer_id": "promql_repair_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Credit for a repaired query, a penalty when the fix changes the labels",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "bbb2220",
+              "path": "scorers/promql_repair_bits.mjs"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "measurement_classes": {
+          "binary_battery": [
+            "jeffreys_net_bits"
+          ],
+          "continuous": [
+            "speedup_eval",
+            "bpb_weighted_eval",
+            "log_gap_score",
+            "lit_discovery_eval",
+            "theories_extracted"
+          ],
+          "judge_rubric": [
+            "lit_discovery_eval"
+          ]
+        },
+        "scorers": [
+          {
+            "scorer_id": "overall_pass_rate",
+            "direction": "higher",
+            "unit": "",
+            "explanation": "Unweighted pass rate across all outcomes[]",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "",
+            "explanation": "Hidden split pass rate (s_test)",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": false
+              }
+            ]
+          },
+          {
+            "scorer_id": "bpb_weighted_eval",
+            "direction": "lower",
+            "unit": "",
+            "explanation": "Base-weighted held-out bits per base across eval files",
+            "floor_kind": "fixed",
+            "floor": 2,
+            "ceiling": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "lossy-dna",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "",
+            "explanation": "Prometheus v3.13.5 conformance pass rate",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "explanation": "jeffreys_net_bits",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql-fix",
+                "official": false
+              }
+            ]
+          },
+          {
+            "scorer_id": "promql_repair_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "explanation": "Credit for a repaired query, a penalty when the fix changes the labels",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql-fix",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "lit_discovery_eval",
+            "direction": "higher",
+            "unit": "score",
+            "explanation": "lit_discovery_eval",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "lit-review",
+                "official": true
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "PLUGGABLE-SCORERS"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}
