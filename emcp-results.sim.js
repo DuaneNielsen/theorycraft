@@ -2658,7 +2658,7 @@ AgentSim.define({
 
     create_benchmark_version: {
       implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Afterwards call list_rerun_candidates for what to run again. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Afterwards call list_rerun_candidates for what to run again, and if the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"}},"required":["benchmark_id","version"]},
       example: { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' },
       run(s, a, ctx) {
@@ -2672,7 +2672,7 @@ AgentSim.define({
         b.status = 'active';
         b.status_reason = String(a.reason || '');
         b.versions.push({ version: b.benchmark_rev, status: 'active', parent_version: prev, reason: b.status_reason });
-        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions };
+        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions, ...((s.builds || {})[b.benchmark_id] ? { build: 'This benchmark has a build. Evidence and reviews recorded on ' + prev + ' do not count for ' + b.benchmark_rev + '. Call read_benchmark_build { benchmark_id: "' + b.benchmark_id + '" } now for what has to be done again, and tell the owner.' } : {}) };
       },
     },
 
@@ -4867,7 +4867,7 @@ AgentSim.define({
           scene(
             'A scored run on a below-standard benchmark is accepted and labelled',
             [
-              user('Never mind the rest for now, record the first scored baseline run.'),
+              user('Never mind the rest for now, record the first scored baseline run. Its results are in rae/promql-fix/runs/w1-control-1.json.'),
               call('record_run', { run_id: 'w1-control-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', tags: { stage: 'scored' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' }, outcomes: pilotOutcomes(0) }),
               expect('BUILD-FILTER', 'the run is accepted and labelled below_standard, with the readiness it was recorded at', (s, last) => last.ok === true && last.below_standard === true && last.build_readiness === 'pilot_ready' && s.runs.some((r) => r.run_id === 'w1-control-1' && r.below_standard === true)),
               say('Recorded. The run is labelled **below standard**, because promql-fix is still pilot-ready with four criteria open. It will rank, and anyone filtering to benchmarks that meet the standard won\'t see it.'),
