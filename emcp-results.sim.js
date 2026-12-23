@@ -1330,7 +1330,14 @@ const judgePasses = (n) => n <= 18 || n === 31 || n === 32;
 const JUDGE_TASK = 'Summarise the paper in two sentences and name both of the sources it builds on.';
 const JUDGE_RUBRIC = 'Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.';
 // Every third output names only one source, and every seventh adds a claim: something for a labeller to disagree with.
-const judgeOutput = (k) => 'Paper ' + k + ' tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on ' + (k % 3 === 0 ? 'Chen 2024.' : 'Chen 2024 and Okafor 2025.') + (k % 7 === 0 ? ' It also proves the gain holds for every language.' : '');
+// The text of each output fits the label the simulated person gives it: a failed one names one source or adds a claim.
+const judgeOutput = (k) => {
+  const v = FLIPS[sampleId(k)] || (judgePasses(k) ? 'pass' : 'fail');
+  const head = 'Paper ' + k + ' tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. ';
+  if (v === 'cant_tell') return head + 'It builds on Chen 2024 and on a second study that it describes but does not name.';
+  if (v === 'pass') return head + 'It builds on Chen 2024 and Okafor 2025.';
+  return head + (k % 2 ? 'It builds on Chen 2024.' : 'It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.');
+};
 const judgeSamples = () => Array.from({ length: 34 }, (_x, k) => ({ entry_id: sampleId(k + 1), output: judgeOutput(k + 1), judge_verdict: judgePasses(k + 1) ? 'pass' : 'fail' }));
 // The reviewer agrees with the judge except on three outputs, and cannot call one.
 const FLIPS = { 'out-03': 'fail', 'out-11': 'fail', 'out-25': 'pass', 'out-07': 'cant_tell' };
@@ -4906,22 +4913,20 @@ AgentSim.define({
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('The judge check on lit-review is what is left of its review. Where is it?'),
-          call('read_benchmark_build', { benchmark_id: 'lit-review' }),
-          expect('BUILD-BRIEF', 'the build is at the review step and the task in hand is the judge check: label 30 outputs, which is the owner\'s to do, with the one call an agent makes', (_s, last) => last.steps[5] === '6. Review (now)' && /^Step 6 of 7: Review, task 3 of 3$/.test(last.task.step) && last.task.title === 'Label 30 outputs to check the judge' && last.task.calls_to_make.map((c) => c.tool).join() === 'read_review_queue'),
-          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s, last) => row(s, last, 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(row(s, last, 'JUDGE-LABELS').why)),
           call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
+          expect('BUILD-BRIEF', 'the queue says how the judge check is done: label 30 outputs, and only a person labels', (_s, last) => last.queues[0].how_to_review.title === 'Label 30 outputs to check the judge' && /Only a person labels/.test(last.queues[0].how_to_review.what_you_need_to_know) && last.queues[0].handed_to_agent === false),
+          expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').why)),
           expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, each with its task and rubric, takes pass, fail or cant_tell, and shows no judge verdict', (_s, last) => last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e) && has(e.task) && has(e.rubric))),
           say('The judge check is the last thing in the review, and it is waiting on you: 0 of 30 outputs are labelled.\n\nIt has to be you. The check compares the judge with a person, so I cannot label for you. Open the review page of the lit-review build and label 30 of the 34 sampled outputs as pass or fail by the rubric; skip any you cannot call. The judge\'s own verdicts stay hidden until you have done 30.\n\nTell me when you are through and I will go over the disagreements with you.'),
           meanwhile('The benchmark owner labels outputs in the app: 31 of them, one a cannot-tell', (w) => {
             w.call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: labels(1, 31) }, 'rae');
           }),
           user('I have labelled them in the app. How did the judge do?'),
-          call('read_benchmark_build', { benchmark_id: 'lit-review' }),
-          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s, last) => { const r = row(s, last, 'JUDGE-LABELS'); return r.status === 'met' && r.observed.labelled === 30 && r.observed.skipped === 1 && r.observed.agree === 27 && r.observed.kappa > 0.7 && r.observed.disagreements.join() === 'out-03,out-11,out-25'; }),
-          expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by a person, none by an agent', (s, last) => row(s, last, 'JUDGE-LABELS').observed.by_kind.human === 31 && row(s, last, 'JUDGE-LABELS').observed.by_kind.agent === 0),
           call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
+          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s) => { const r = rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS'); return r.status === 'met' && r.observed.labelled === 30 && r.observed.skipped === 1 && r.observed.agree === 27 && r.observed.kappa > 0.7 && r.observed.disagreements.join() === 'out-03,out-11,out-25'; }),
+          expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by a person, none by an agent', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.human === 31 && rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.agent === 0),
           expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'out-03').judge_verdict === 'pass'),
-          say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements are worth a look:\n\n- **out-03 and out-11:** the judge passed them; you failed both.\n- **out-25:** the judge failed it; you passed it.\n\nTwo of three are the judge passing what you failed, which points to a judge that is lenient. If you agree after re-reading them, tighten the judge\'s prompt and publish a version; if the rubric did not settle them, fix the rubric.'),
+          say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements:\n\n- **out-03 and out-11:** the judge passed them; you failed both. Each names only one of the two sources.\n- **out-25:** the judge failed it; you passed it. It names both sources and claims nothing extra.\n\nThe rubric settles all three, so the fault is the judge\'s, mostly on the lenient side. I would tighten the judge\'s prompt to count the named sources, then publish a version and check again.'),
           stop(),
         ],
       ),
