@@ -3957,7 +3957,7 @@ AgentSim.define({
         'A second session of the same account acts as the same identity',
         [
           start('rae-desktop', { agent: 'rae-desktop' }),
-          user('Who am I on this machine?'),
+          user('Who am I signed in as in Theorycraft on this machine?'),
           call('whoami'),
           expect('AUTH-SESSIONS', 'a new session holds no token yet: identity null', (_s, last) => last.identity === null && last.authenticated === false),
           signIn('rae'),
@@ -4026,7 +4026,7 @@ AgentSim.define({
         [
           start('kim', { agent: 'kim' }),
           signIn('kim'),
-          user('Add my benchmark lit-recall-2; its code is in kim/bench-lit-recall-2.'),
+          user('Add my benchmark lit-recall-2; its code is in kim/bench-lit-recall-2, on main. It is a pass/fail battery scored with jeffreys_net_bits, in bits, higher is better.'),
           call('create_benchmark', { benchmark_id: 'lit-recall-2', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', code_ref: { repo: 'kim/bench-lit-recall-2', commit: 'main' } }),
           expect('BENCHMARK-REGISTRATION', 'a benchmark naming a repo that is not on GitHub is refused and nothing is created', (s, last) => last.code === 'code_not_found' && !s.benchmarks['lit-recall-2']),
           say('kim/bench-lit-recall-2 is not on GitHub, so the benchmark was not created. Push the code first, or check the repo name.'),
@@ -4062,7 +4062,7 @@ AgentSim.define({
         [
           start('kim', { agent: 'kim' }),
           signIn('kim'),
-          user('Submit a control run of my own on frontier-spec-ab.'),
+          user('Submit my control run on frontier-spec-ab. The results are in runs/control/kim-ctrl-1.json.'),
           meanwhile('Kim runs the unmodified harness on her machine', () => {}),
           call('submit_run', { run_id: 'kim-ctrl-1', control: true, benchmark_id: 'frontier-spec-ab', code_ref: { repo: 'kim/ctrl', commit: 'c0ffee' }, outcomes: fsOutcomes(['hid_01_dag', 'hid_02_fmt', 'vis_01_parse']) }),
           expect('OPEN-SUBMISSION', 'a control run starts uncertified like any run', (s, last) => last.control === true && s.runs.find((r) => r.run_id === 'kim-ctrl-1').certification === 'uncertified'),
@@ -4095,7 +4095,7 @@ AgentSim.define({
           scene(
             'Once the benchmark owner certifies it, the control counts in the certified view too',
             [
-              user("Kim's control uses the unmodified harness. Certify it."),
+              user("Kim's control uses the unmodified harness. Certify it, then show me the certified-only leaderboard."),
               meanwhile('Rae reads the harness config in kim/ctrl on GitHub', () => {}),
               call('certify_run', { run_id: 'kim-ctrl-0', note: 'read the harness config' }),
               call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
@@ -4113,7 +4113,7 @@ AgentSim.define({
         [
           start('ana', { agent: 'ana' }),
           signIn('ana'),
-          user('Create a literature-recall question for me.'),
+          user('Create a question with the id Q-LIT, titled "Can an agent find the relevant literature?".'),
           call('create_question', { question_id: 'Q-LIT', title: 'Can an agent find the relevant literature?' }),
           expect('OWNERSHIP', 'ana creates Q-LIT and owns it', (s, last) => last.ok && s.questions['Q-LIT'].owner === 'ana'),
           say('Q-LIT is created and you own it.'),
@@ -4209,7 +4209,7 @@ AgentSim.define({
         [
           start('kim', { agent: 'kim' }),
           signIn('kim'),
-          user('Submit my theory TH-201 against the spec question and submit three runs of it.'),
+          user('Submit my theory TH-201, "Schema-first prompting", against Q-SPEC, then submit my three runs of it on frontier-spec-ab. The results are in runs/th-201/kim-1.json, kim-2.json and kim-3.json.'),
           call('submit_theory', { theory_id: 'TH-201', name: 'Schema-first prompting', question_id: 'Q-SPEC' }),
           expect('OPEN-SUBMISSION', 'kim, who owns nothing in Q-SPEC, can submit a theory to it', (s, last) => last.ok && s.theories['TH-201'].submitted_by === 'kim'),
           meanwhile('Kim runs TH-201 three times on her own machine and pushes the code to GitHub', () => {}),
@@ -4224,7 +4224,7 @@ AgentSim.define({
           scene(
             'A run whose commit is not on GitHub is refused',
             [
-              user('Submit a fourth run, from commit deadbee.'),
+              user('Submit a fourth run from runs/th-201/kim-4.json; that one is from commit deadbee.'),
               call('submit_run', { run_id: 'kim-4', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'deadbee' }, outcomes: fsOutcomes() }),
               expect('BENCHMARK-REGISTRATION', 'a run naming a commit that is not on GitHub is refused and not recorded', (s, last) => last.code === 'code_not_found' && !s.runs.some((r) => r.run_id === 'kim-4')),
               say('Commit deadbee is not in kim/th-201 on GitHub, so the run was not recorded. Push the commit, then submit it again.'),
@@ -4262,7 +4262,7 @@ AgentSim.define({
         [
           start('kim', { agent: 'kim' }),
           signIn('kim'),
-          user("I reran ana's TH-300 from her commit b4d1e5f. Submit my run."),
+          user("I reran ana's TH-300 from her commit b4d1e5f. Submit my run; the results are in runs/th-300/kim-r1.json."),
           meanwhile("Kim runs ana/th-300 at b4d1e5f on her machine", () => {}),
           call('submit_run', { run_id: 'kim-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', "kim's run of ana's theory is recorded, uncertified, and labelled as reproduced by kim", (s, last) => last.reproduced_by === 'kim' && last.theory_submitted_by === 'ana' && s.runs.find((r) => r.run_id === 'kim-r1').certification === 'uncertified'),
@@ -4291,11 +4291,11 @@ AgentSim.define({
           call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
           expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => last.rankings.slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
           say("TH-300, ana's theory, ties TH-093 for first with a significant gain, but none of its two runs is certified yet."),
-          user("That's very good. I'll rerun her code myself before I believe it."),
+          user("That's very good, but I reran her code myself before believing it. Submit my rerun; the results are in runs/th-300/rae-r1.json."),
           meanwhile('Rae runs ana/th-300 at b4d1e5f on their machine', () => {}),
           call('submit_run', { run_id: 'rae-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', "rae's rerun is recorded as a reproduction by rae", (_s, last) => last.reproduced_by === 'rae'),
-          user("My rerun matches hers. Certify ana's two runs and my reproduction."),
+          user("My rerun matches hers. Certify ana's two runs and my reproduction, then show me the certified-only leaderboard."),
           call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-r1' }),
           call('certify_run', { run_id: 'ana-2', note: 'reproduced as rae-r1' }),
           call('certify_run', { run_id: 'rae-r1', note: 'my own rerun of b4d1e5f' }),
@@ -4572,7 +4572,7 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('I want to turn promql-fix into a proper benchmark. Where do we start?'),
+          user('I want to turn promql-fix into a proper benchmark. Start a build for it and tell me where we are.'),
           call('create_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-STANDARD', 'mvb-v1 arrives as 16 criteria in seven steps, each citing its source; the judge check is n/a for a test battery', (s, last) => full(s, last).standard === 'mvb-v1' && rowsOf(s, 'promql-fix').length === 16 && full(s, last).steps.map((x) => x.step).join() === 'writeup,scoring,tasks,grader,pilot,review,sensitivity' && rowsOf(s, 'promql-fix').every((c) => has(c.source)) && row(s, last, 'JUDGE-LABELS').status === 'n/a'),
           expect('BUILD-BRIEF', 'the answer says seven steps lie ahead, lists them by title only, and gives the task for step 1 and no other', (_s, last) => Object.keys(last).join() === 'ok,applied,ahead,benchmark_id,steps,turn,task' && /seven steps, done one at a time/.test(last.ahead) && last.steps.join(' | ') === '1. Write-up (now) | 2. Scoring setup | 3. Tasks | 4. Grader | 5. Pilot runs | 6. Review | 7. Sensitivity' && last.task.step === 'Step 1 of 7: Write-up' && last.turn === 'agent'),
