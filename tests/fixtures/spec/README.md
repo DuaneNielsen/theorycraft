@@ -6,6 +6,9 @@ hand: change the sim, generate the spec again, and copy the fixture over.
 Each file is one sim world's starting state as JSON. `tests/support/sim_world.rs` loads one into an in-memory ledger
 and reads the ledger back in the same shape; `tests/sim_world_adapter.rs` proves the round trip.
 
+To try an agent on a world, `examples/sim_world.rs` writes it to a new database file and stands in for the sign-in issuer
+and GitHub, so the ordinary server can serve it. `tests/sim_world_server.rs` proves that setup.
+
 | file | sim world |
 | --- | --- |
 | `2-creating-a-benchmark-and-its-controls.json` | 2. Creating a benchmark and its controls |
