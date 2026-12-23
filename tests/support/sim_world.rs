@@ -26,8 +26,9 @@
 //!
 //! What the snapshot cannot give back (see tests/sim_world_adapter.rs for the allow-list that pins each one):
 //!
-//! - whole top-level parts with no adapter yet: builds, judgeSamples, pluginMeta (not on the server), questionRepos,
-//!   experimentPlans (server features this adapter does not cover), logSeq, multiUser and now (sim bookkeeping);
+//! - whole top-level parts with no adapter yet: builds, judgeSamples, pluginMeta (not on the server), logSeq, multiUser
+//!   and now (sim bookkeeping);
+//! - the paper dump and the experiment plan are in sim_plans.rs, written directly, with what cannot be given back;
 //! - `/questions/*/summary`, `keywords`, `repo_url`: the server's question record has no such fields;
 //! - `/runs/*/certified_commit`: the server records who certified, when and a note, not a commit;
 //! - `/runs/*/outcomes/*/global_err`, `window_err`: an outcome has no such columns, they are dropped on write;
@@ -61,16 +62,17 @@ use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+#[path = "sim_plans.rs"]
+pub mod sim_plans;
+
 /// The top-level sim state keys [`SimWorld::snapshot`] gives back.
-pub const COVERED: &[&str] = &["benchmarks", "certifications", "github", "identities", "questions", "runs", "theories", "theoryLogs"];
+pub const COVERED: &[&str] = &["benchmarks", "certifications", "experimentPlans", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
 
 /// The top-level sim state keys this adapter neither loads nor snapshots, each with why.
 pub const UNCOVERED: &[(&str, &str)] = &[
     ("builds", "benchmark builds are in the sim only, not on the server yet"),
     ("judgeSamples", "part of benchmark builds, in the sim only"),
     ("pluginMeta", "part of benchmark builds, in the sim only"),
-    ("experimentPlans", "the shared experiment plan (planner, collab) is outside world 2; no adapter yet"),
-    ("questionRepos", "the Forgejo paper dump is outside world 2; no adapter yet"),
     ("logSeq", "the sim's counter for theory log ids; the server allocates its own ids"),
     ("multiUser", "the sim's mode switch; the adapter always seeds as signed-in callers and refuses a fixture without it"),
     ("now", "the sim's build clock in minutes since midnight; a case sets the server clock from its own 'now' (clock::fixed)"),
@@ -86,6 +88,8 @@ pub fn seed_epoch() -> DateTime<Utc> {
 /// The map names no paths, so every path exists, as in the sim.
 pub struct FixtureCodeHost {
     repos: BTreeMap<String, Vec<String>>,
+    /// The commits of the questions' own repos, which the sim takes as run code; for the seed only.
+    questions: BTreeMap<String, Vec<String>>,
     asked: Mutex<Vec<(String, Option<String>)>>,
 }
 
@@ -97,11 +101,20 @@ impl FixtureCodeHost {
             .iter()
             .map(|(repo, commits)| (repo.clone(), from(commits, &format!("/github/{repo}"))))
             .collect();
-        Arc::new(Self { repos, asked: Mutex::new(Vec::new()) })
+        Arc::new(Self { repos, questions: BTreeMap::new(), asked: Mutex::new(Vec::new()) })
+    }
+
+    /// The code host of a whole fixture while it is loaded: its /github map, and the repos of /questionRepos.
+    fn of(fixture: &Value) -> Arc<Self> {
+        let mut host = Arc::into_inner(Self::new(&fixture["github"])).unwrap();
+        for (q, r) in fixture.get("questionRepos").and_then(Value::as_object).into_iter().flatten() {
+            host.questions.insert(format!("questions/{q}"), from(&r["commits"], &format!("/questionRepos/{q}/commits")));
+        }
+        Arc::new(host)
     }
 
     pub fn has(&self, repo: &str, commit: Option<&str>) -> bool {
-        self.repos.get(repo).is_some_and(|c| commit.is_none_or(|x| c.iter().any(|have| have == x)))
+        self.repos.get(repo).or_else(|| self.questions.get(repo)).is_some_and(|c| commit.is_none_or(|x| c.iter().any(|have| have == x)))
     }
 
     /// Every (repo, commit) the server asked about, in order.
@@ -191,6 +204,7 @@ const RUN_KEYS: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "status", "failure_reason", "tokens",
     "agent_time_s", "paired_control_run_id", "outcomes", "submitted_by", "code_ref", "certification", "certified_by",
     "certified_commit", "certification_note", "reproduced_by",
+    "wave", "tags", "submitter",
 ];
 const OUTCOME_KEYS: &[&str] = &["item_id", "split", "category", "status", "numeric_value", "weight", "duration_ms", "error", "global_err", "window_err"];
 const CODE_REF_KEYS: &[&str] = &["repo", "commit", "path"];
@@ -213,7 +227,7 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     }
     assert_eq!(fixture["multiUser"], json!(true), "the adapter seeds as signed-in callers: the fixture must be a multi-user world");
 
-    let code_host = FixtureCodeHost::new(&fixture["github"]);
+    let code_host = FixtureCodeHost::of(fixture);
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
     let service = LedgerService::new(Arc::new(ledger), Arc::new(ScorerEngine::new(scorers))).with_code_host(code_host.clone());
     let mut world = SimWorld { service, code_host, seeded_certifications: BTreeSet::new(), direct_writes: Vec::new() };
@@ -261,7 +275,12 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
         let req = json!({"kind": log["kind"], "author": log["author"], "run_ids": log["run_ids"], "body": log["body"]});
         accepted(world.service.attach_theory_log_as(text(log, "theory_id", &what), from(&req, &what), None), &what);
     }
+    for g in fixture.get("gates").and_then(Value::as_array).into_iter().flatten() {
+        let what = format!("/gates/{}", text(g, "gate_id", "/gates/*"));
+        world.service.record_gate(from(g, &what)).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+    }
     drop(clock);
+    sim_plans::load(&world.service.db, fixture, &known_keys);
     world
 }
 
@@ -439,12 +458,17 @@ async fn seed_run(world: &mut SimWorld, what: &str, r: &Value, logged: &BTreeSet
     let plain = r["status"] == json!("ok")
         && r.get("failure_reason").is_none_or(Value::is_null)
         && r.get("paired_control_run_id").is_none_or(Value::is_null)
+        && r.get("wave").is_none_or(Value::is_null)
         && r["benchmark_rev"] == json!(current)
         && arm == theory.unwrap_or("CONTROL");
+    let tags = r.get("tags").cloned().unwrap_or_else(|| json!({}));
+    if let Some(by) = r.get("submitter") {
+        assert_eq!(by, &json!(who), "{what}: submitter is submitted_by again");
+    }
     if plain {
         // What submit_run can say: a finished run of a theory, or a control, on the benchmark's current version.
         let mut req = json!({"run_id": run_id, "benchmark_id": benchmark_id, "model": r["model"], "code_ref": code,
-            "tokens": r["tokens"], "agent_time_s": r["agent_time_s"], "outcomes": r["outcomes"]});
+            "tokens": r["tokens"], "agent_time_s": r["agent_time_s"], "outcomes": r["outcomes"], "tags": tags});
         match theory {
             Some(t) => req["theory_id"] = json!(t),
             None => req["control"] = json!(true),
@@ -456,7 +480,7 @@ async fn seed_run(world: &mut SimWorld, what: &str, r: &Value, logged: &BTreeSet
         let req = json!({"run_id": run_id, "benchmark_id": benchmark_id, "benchmark_rev": r["benchmark_rev"], "arm": arm,
             "theory_id": theory, "model": r["model"], "status": r["status"], "failure_reason": r.get("failure_reason"),
             "tokens": r["tokens"], "agent_time_s": r["agent_time_s"], "paired_control_run_id": r.get("paired_control_run_id"),
-            "outcomes": r["outcomes"], "code_ref": code});
+            "outcomes": r["outcomes"], "code_ref": code, "wave": r.get("wave"), "tags": tags});
         accepted(world.service.record_run_as(from(&req, what), Some(who)).await, what);
     }
     match text(r, "certification", what) {
@@ -591,6 +615,8 @@ pub fn snapshot(service: &LedgerService) -> Value {
             "tokens": r.tokens,
             "agent_time_s": r.agent_time_s,
             "paired_control_run_id": r.paired_control_run_id,
+            "wave": r.wave,
+            "tags": r.tags,
             "outcomes": outcomes,
             "submitted_by": p.submitted_by,
             "reproduced_by": p.reproduced_by,
@@ -622,7 +648,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
         .map(|id| (id.clone(), json!({"identity": id})))
         .collect();
 
-    json!({
+    let mut state = json!({
         "benchmarks": benchmarks,
         "questions": questions,
         "theories": theories,
@@ -630,7 +656,9 @@ pub fn snapshot(service: &LedgerService) -> Value {
         "runs": runs,
         "certifications": certified.into_iter().map(|(_, _, c)| c).collect::<Vec<Value>>(),
         "identities": identities,
-    })
+    });
+    sim_plans::snapshot(db, &mut state);
+    state
 }
 
 /// A state with the two lists whose order the server does not keep turned into maps by their id, so they compare by
@@ -656,6 +684,7 @@ pub fn keyed_for_comparison(state: &Value) -> Value {
             r["outcomes"] = keyed(&r["outcomes"], "item_id");
         }
     }
+    sim_plans::keyed(&mut out);
     out
 }
 

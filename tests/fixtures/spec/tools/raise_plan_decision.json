@@ -1,0 +1,86 @@
+{
+  "tool": "raise_plan_decision",
+  "cases": [
+    {
+      "id": "raise_plan_decision-f731130f-1",
+      "scene": "12. Tracking an experiment: launching the wave::Launching the wave needs the question owner: the agent asks and the step waits",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "decision_id": "W2-LAUNCH",
+        "node_id": "W2-PILOT-GATE",
+        "question_text": "Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.",
+        "options": [
+          {
+            "key": "launch",
+            "label": "Launch",
+            "text": "Run the scored wave as pre-registered."
+          },
+          {
+            "key": "hold",
+            "label": "Hold",
+            "text": "Do not launch yet."
+          }
+        ],
+        "recommended": "launch"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "decision_id": "W2-LAUNCH",
+        "status": "open",
+        "question_id": "Q-SPEC",
+        "now_at": "Step 8 of 11: Launch gate",
+        "turn": "owner",
+        "next": "Waiting on the question owner. Call next_experiment_steps { question_id: \"Q-SPEC\" } once they have answered."
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/7/status",
+          "value": "blocked",
+          "was": "pending"
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/decisions/0",
+          "value": {
+            "decision_id": "W2-LAUNCH",
+            "question_id": "Q-SPEC",
+            "node_id": "W2-PILOT-GATE",
+            "question_text": "Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.",
+            "options": [
+              {
+                "key": "launch",
+                "label": "Launch",
+                "text": "Run the scored wave as pre-registered."
+              },
+              {
+                "key": "hold",
+                "label": "Hold",
+                "text": "Do not launch yet."
+              }
+            ],
+            "recommended": "launch",
+            "status": "open",
+            "answer_key": null,
+            "answer_note": null,
+            "answered_by": null,
+            "answered_at": null,
+            "created_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "EXPERIMENT-TRACKER",
+        "SHARED-EXPERIMENT-PLAN"
+      ],
+      "review": "not reviewed",
+      "world": "12. Tracking an experiment: launching the wave",
+      "fixture": "fixtures/12-tracking-an-experiment-launching-the-wave.json"
+    }
+  ]
+}

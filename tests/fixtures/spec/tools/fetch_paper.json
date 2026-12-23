@@ -1,0 +1,37 @@
+{
+  "tool": "fetch_paper",
+  "cases": [
+    {
+      "id": "fetch_paper-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "paper_id": "arxiv:2502.14409"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "paper_id": "arxiv:2502.14409",
+        "title": "Property-Based Grammar Fuzzing for Spec-Driven Synthesis",
+        "arxiv_url": "https://arxiv.org/abs/2502.14409",
+        "summary": "Generates grammar-guided counterexamples from spec invariants before code submission to catch hidden-test edge cases.",
+        "methods": "Grammar-guided fuzz loop coupled to formal spec invariant checks.",
+        "cites": [
+          "arxiv:2405.01102"
+        ],
+        "cited_by": [],
+        "linked_theory_id": null
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-REPO-PAPERS"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

@@ -41,6 +41,10 @@ impl Server {
             .arg("--config")
             .arg(&config)
             .current_dir(dir.path())
+            // the questions' Forgejo: the stand-in, never the real one
+            .env("THEORYCRAFT_FORGEJO_URL", &issuer.url)
+            .env_remove("THEORYCRAFT_FORGEJO_TOKEN")
+            .env_remove("THEORYCRAFT_FORGEJO_ADMIN_TOKEN")
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)

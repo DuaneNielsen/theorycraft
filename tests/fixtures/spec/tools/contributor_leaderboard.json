@@ -1,0 +1,185 @@
+{
+  "tool": "contributor_leaderboard",
+  "cases": [
+    {
+      "id": "contributor_leaderboard-fa711604-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/30/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/30/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "replace",
+          "path": "/runs/31/certification",
+          "value": "certified",
+          "was": "uncertified"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certified_by",
+          "value": "rae"
+        },
+        {
+          "op": "add",
+          "path": "/runs/31/certification_note",
+          "value": "reproduced as rae-300-r1"
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "certified",
+            "reproduced_by": "rae",
+            "certified_by": "rae",
+            "certification_note": "independent reproduction of b4d1e5f"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/0",
+          "value": {
+            "run_id": "ana-1",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/1",
+          "value": {
+            "run_id": "ana-2",
+            "by": "rae",
+            "note": "reproduced as rae-300-r1"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/certifications/2",
+          "value": {
+            "run_id": "rae-300-r1",
+            "by": "rae",
+            "note": "independent reproduction of b4d1e5f"
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "contributors": [
+          {
+            "contributor": "rae",
+            "winning_theories_owned": 2,
+            "certified_wins": 2,
+            "reproductions_contributed": 1,
+            "runs_submitted": 13
+          },
+          {
+            "contributor": "ana",
+            "winning_theories_owned": 1,
+            "certified_wins": 1,
+            "reproductions_contributed": 0,
+            "runs_submitted": 2
+          },
+          {
+            "contributor": "kim",
+            "winning_theories_owned": 0,
+            "certified_wins": 0,
+            "reproductions_contributed": 0,
+            "runs_submitted": 1
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}
