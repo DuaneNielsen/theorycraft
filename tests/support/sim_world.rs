@@ -199,6 +199,11 @@ const CODE_REF_KEYS: &[&str] = &["repo", "commit", "path"];
 /// fresh in-memory database; the code check answers from the fixture's /github map. The calling thread's clock is
 /// fixed while seeding (from [`seed_epoch`]) and is what it was again on return.
 pub async fn load(fixture: &Value) -> SimWorld {
+    load_into(fixture, crate::backend::ledger_in_memory()).await
+}
+
+/// [`load`] into `ledger`, which must be empty.
+pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     let top = object(fixture, "the fixture");
     for key in top.keys() {
         assert!(
@@ -210,7 +215,6 @@ pub async fn load(fixture: &Value) -> SimWorld {
 
     let code_host = FixtureCodeHost::new(&fixture["github"]);
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
-    let ledger: LedgerDb = crate::backend::ledger_in_memory();
     let service = LedgerService::new(Arc::new(ledger), Arc::new(ScorerEngine::new(scorers))).with_code_host(code_host.clone());
     let mut world = SimWorld { service, code_host, seeded_certifications: BTreeSet::new(), direct_writes: Vec::new() };
     let clock = clock::fixed(seed_epoch());
