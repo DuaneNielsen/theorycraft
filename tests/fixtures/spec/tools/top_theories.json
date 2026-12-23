@@ -1,0 +1,163 @@
+{
+  "tool": "top_theories",
+  "cases": [
+    {
+      "id": "top_theories-d4ebd57b-1",
+      "scene": "6. Research lead: progress across the field::Which theories help on frontier-spec-ab",
+      "session": "s1c",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "model": "gemini-4-hydrogen-medium",
+        "limit": 5,
+        "only_significant": true
+      },
+      "result": {
+        "model": "gemini-4-hydrogen-medium",
+        "by_benchmark": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "top": [
+              {
+                "rank": 1,
+                "theory_id": "TH-093",
+                "name": "Typed Schema + Invariants TOML",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.625,
+                "treatment_mean": 1,
+                "delta_signed": 0.375,
+                "ci90": [
+                  0.2769,
+                  0.4731
+                ],
+                "df": 3,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.1195,
+                "mean_agent_time_s": 148.2,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              },
+              {
+                "rank": 2,
+                "theory_id": "TH-300",
+                "name": "Chain-of-verification",
+                "theory_owner": "ana",
+                "n_control": 4,
+                "n_treatment": 2,
+                "control_mean": 0.625,
+                "treatment_mean": 1,
+                "delta_signed": 0.375,
+                "ci90": [
+                  0.2769,
+                  0.4731
+                ],
+                "df": 3,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.0042,
+                "mean_agent_time_s": 140,
+                "certified_runs": 0,
+                "notable_result": true,
+                "badge": "Notable Result",
+                "reproduced_by": [],
+                "contributors": [
+                  "ana"
+                ]
+              },
+              {
+                "rank": 3,
+                "theory_id": "TH-104",
+                "name": "Readable Rehearsal Simulation Code (.sim.js)",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.625,
+                "treatment_mean": 0.8889,
+                "delta_signed": 0.2638,
+                "ci90": [
+                  0.1158,
+                  0.4119
+                ],
+                "df": 4.0323,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.1082,
+                "mean_agent_time_s": 153,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ]
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "top": [
+              {
+                "rank": 1,
+                "theory_id": "TH-097",
+                "name": "Clean-Slate Distilled Restart w/ Public argmin",
+                "theory_owner": "rae",
+                "n_control": 3,
+                "n_treatment": 3,
+                "control_mean": 1.4338,
+                "treatment_mean": 1.3356,
+                "delta_signed": 0.0982,
+                "ci90": [
+                  0.0887,
+                  0.1077
+                ],
+                "df": 2,
+                "method": "paired_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.899,
+                "mean_agent_time_s": 980,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ]
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "top": []
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CATALOG-TOP-CI90",
+        "PLUGGABLE-SCORERS",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "6. Research lead: progress across the field",
+      "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
+    }
+  ]
+}

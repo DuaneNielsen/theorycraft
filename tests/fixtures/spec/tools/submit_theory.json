@@ -1,0 +1,153 @@
+{
+  "tool": "submit_theory",
+  "cases": [
+    {
+      "id": "submit_theory-2dc84644-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone submits a theory and as many runs as they like",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-201",
+        "name": "Schema-first prompting",
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "theory_id": "TH-201",
+        "owner": "kim",
+        "submitted_by": "kim"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/theories/TH-201",
+          "value": {
+            "theory_id": "TH-201",
+            "name": "Schema-first prompting",
+            "status": "testing",
+            "owner": "kim",
+            "submitted_by": "kim",
+            "question_id": "Q-SPEC"
+          }
+        }
+      ],
+      "requirements": [
+        "OPEN-SUBMISSION",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "submit_theory-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:27:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/questionRepos/Q-SPEC/indexed_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": "2026-12-16T18:00:00Z"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/commits/4",
+          "value": "d8e4b1c"
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/3",
+          "value": {
+            "paper_id": "arxiv:2503.09910",
+            "title": "Counterexample-Guided Spec Refinement for Code Agents",
+            "arxiv_url": "https://arxiv.org/abs/2503.09910",
+            "summary": "Iteratively refines formal specs using failing fuzzer counterexamples.",
+            "methods": "CEGIS loop over parser grammars.",
+            "cites": [
+              "arxiv:2502.14409"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-SPEC/papers/4",
+          "value": {
+            "paper_id": "arxiv:2504.11204",
+            "title": "Differential Oracle Testing for LLM-Generated Parsers",
+            "arxiv_url": "https://arxiv.org/abs/2504.11204",
+            "summary": "Cross-checks candidate parsers against differential grammar oracles.",
+            "methods": "Differential property testing.",
+            "cites": [
+              "arxiv:2401.08821"
+            ],
+            "cited_by": [],
+            "linked_theory_id": null,
+            "added_by": "ana"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/experimentPlans/Q-SPEC/revision",
+          "value": 3,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/experimentPlans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ana-wave-1",
+            "title": "Grammar-fuzzed invariant counterexamples (TH-305)",
+            "contributor": "ana",
+            "status": "planned",
+            "last_activity_at": "2026-12-16T19:00:00Z",
+            "ok": 0,
+            "running": 0,
+            "remaining": 3
+          }
+        }
+      ],
+      "args": {
+        "theory_id": "TH-305",
+        "name": "Grammar-Fuzzed Invariant Counterexamples",
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "theory_id": "TH-305",
+        "owner": "ana",
+        "submitted_by": "ana"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        }
+      ],
+      "requirements": [
+        "OPEN-SUBMISSION",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "approved",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    }
+  ]
+}

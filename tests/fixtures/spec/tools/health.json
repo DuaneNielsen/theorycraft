@@ -1,0 +1,27 @@
+{
+  "tool": "health",
+  "cases": [
+    {
+      "id": "health-6b0b96a7-1",
+      "scene": "1. Getting in: signing in and who you are::The rest of the server's tools answer from the same ledger",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "status": "ok",
+        "service": "emcp-ledger",
+        "benchmarks": 3,
+        "runs": 33
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS"
+      ],
+      "review": "needs change",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    }
+  ]
+}

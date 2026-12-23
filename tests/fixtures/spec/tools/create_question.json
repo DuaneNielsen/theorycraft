@@ -1,0 +1,129 @@
+{
+  "tool": "create_question",
+  "cases": [
+    {
+      "id": "create_question-3d043445-1",
+      "scene": "1. Getting in: signing in and who you are::Someone who is not signed in is refused",
+      "session": "guest",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPAM",
+        "title": "x"
+      },
+      "error": "401 Unauthorized: tool create_question needs a signed-in caller",
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP"
+      ],
+      "review": "approved",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "create_question-c008b4f4-1",
+      "scene": "1. Getting in: signing in and who you are::Someone whose consent is denied at the identity provider stays refused",
+      "session": "guest-denied",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPAM",
+        "title": "x"
+      },
+      "error": "401 Unauthorized: tool create_question needs a signed-in caller",
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP"
+      ],
+      "review": "approved",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "create_question-c008b4f4-2",
+      "scene": "1. Getting in: signing in and who you are::Someone whose consent is denied at the identity provider stays refused",
+      "session": "guest-denied",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPAM",
+        "title": "x"
+      },
+      "error": "401 Unauthorized: tool create_question needs a signed-in caller",
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP"
+      ],
+      "review": "approved",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "create_question-a02c0a03-1",
+      "scene": "3. Opening a research question::Anyone creates an open research question and owns it",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-LIT",
+        "title": "Can an agent find the relevant literature?"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "question_id": "Q-LIT",
+        "owner": "ana"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "title": "Can an agent find the relevant literature?",
+            "owner": "ana",
+            "benchmark_ids": [],
+            "baseline": null,
+            "scoring": {}
+          }
+        }
+      ],
+      "requirements": [
+        "OWNERSHIP"
+      ],
+      "review": "changed since approval",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    },
+    {
+      "id": "create_question-7beda5b9-1",
+      "scene": "3. Opening a research question::A second claim on an existing question id is refused",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "title": "mine"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "already_owned",
+        "reason": "Q-SPEC already exists and is owned by rae",
+        "details": {
+          "question_id": "Q-SPEC",
+          "owner": "rae"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNERSHIP"
+      ],
+      "review": "approved",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    }
+  ]
+}

@@ -180,9 +180,9 @@ fn accepted(r: LedgerResult<Value>, what: &str) -> Value {
 const BENCHMARK_KEYS: &[&str] = &[
     "benchmark_id", "type", "benchmark_rev", "description", "versions", "status", "status_reason", "measurement_class",
     "control_type", "inference_engine", "delta_min", "delta_min_mode", "official_scorer", "scorers", "owner", "github_repo",
-    "code_ref",
+    "code_ref", "prior_flawed_rev",
 ];
-const VERSION_KEYS: &[&str] = &["version", "status", "reason"];
+const VERSION_KEYS: &[&str] = &["version", "status", "reason", "parent_version"];
 const SCORER_KEYS: &[&str] = &["scorer_id", "direction", "unit", "description", "code_ref", "floor_kind", "floor", "ceiling"];
 const QUESTION_KEYS: &[&str] = &["question_id", "title", "summary", "keywords", "owner", "benchmark_ids", "baseline", "scoring", "repo_url", "status", "question"];
 const THEORY_KEYS: &[&str] = &["theory_id", "name", "status", "submitted_by", "owner", "question_id", "hypothesis"];
@@ -190,7 +190,7 @@ const THEORY_LOG_KEYS: &[&str] = &["log_id", "theory_id", "kind", "author", "run
 const RUN_KEYS: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "status", "failure_reason", "tokens",
     "agent_time_s", "paired_control_run_id", "outcomes", "submitted_by", "code_ref", "certification", "certified_by",
-    "certified_commit", "certification_note",
+    "certified_commit", "certification_note", "reproduced_by",
 ];
 const OUTCOME_KEYS: &[&str] = &["item_id", "split", "category", "status", "numeric_value", "weight", "duration_ms", "error", "global_err", "window_err"];
 const CODE_REF_KEYS: &[&str] = &["repo", "commit", "path"];
@@ -451,6 +451,7 @@ async fn seed_run(world: &mut SimWorld, what: &str, r: &Value, logged: &BTreeSet
         }
         accepted(world.service.submit_run_as(from(&req, what), Some(who)).await, what);
     } else {
+        assert!(r.get("reproduced_by").is_none_or(Value::is_null), "{what}: only submit_run records a reproduction");
         // The rest (a paired control, a failed run, an older version) is record_run's, signed in as the submitter.
         let req = json!({"run_id": run_id, "benchmark_id": benchmark_id, "benchmark_rev": r["benchmark_rev"], "arm": arm,
             "theory_id": theory, "model": r["model"], "status": r["status"], "failure_reason": r.get("failure_reason"),
@@ -504,7 +505,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
             .list_benchmark_versions(id)
             .unwrap()
             .into_iter()
-            .map(|v| json!({"version": v.version, "status": v.status, "reason": v.reason}))
+            .map(|v| json!({"version": v.version, "status": v.status, "reason": v.reason, "parent_version": v.parent_version}))
             .collect();
         let code = db.benchmark_code_ref(id).unwrap();
         let (delta_min_mode, _, _) = db.get_delta_min_meta(id).unwrap();
@@ -518,6 +519,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
                 "versions": versions,
                 "status": b.status,
                 "status_reason": b.status_reason,
+                "prior_flawed_rev": b.prior_flawed_version,
                 "measurement_class": b.measurement_class,
                 "control_type": db.get_control_type(id).unwrap(),
                 "inference_engine": db.get_inference_engine(id).unwrap(),
@@ -591,6 +593,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
             "paired_control_run_id": r.paired_control_run_id,
             "outcomes": outcomes,
             "submitted_by": p.submitted_by,
+            "reproduced_by": p.reproduced_by,
             "code_ref": match (&p.code_repo, &p.code_commit) {
                 (Some(repo), Some(commit)) => code_json(repo, commit, p.code_path.as_deref()),
                 _ => Value::Null,
