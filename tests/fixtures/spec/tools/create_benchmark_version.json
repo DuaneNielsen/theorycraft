@@ -1,0 +1,327 @@
+{
+  "tool": "create_benchmark_version",
+  "cases": [
+    {
+      "id": "create_benchmark_version-1f6fe4a3-1",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why > Quarantine promql v1, fix the spec, publish v2 and list what to rerun",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql",
+        "version": "v2",
+        "reason": "Fixed last_over_time __name__ preservation in spec.md."
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "current_version": "v2",
+        "prior_version": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "quarantined",
+            "reason": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time."
+          },
+          {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "Fixed last_over_time __name__ preservation in spec.md."
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/benchmark_rev",
+          "value": "v2",
+          "was": "v1"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/versions/1",
+          "value": {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "Fixed last_over_time __name__ preservation in spec.md."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status",
+          "value": "active",
+          "was": "quarantined"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "Fixed last_over_time __name__ preservation in spec.md.",
+          "was": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time."
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/prior_flawed_rev",
+          "value": "v1"
+        }
+      ],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    },
+    {
+      "id": "create_benchmark_version-f3002a29-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:43:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        },
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "w1-control-1",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "version": "v2",
+        "reason": "Tightened two task prompts"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "current_version": "v2",
+        "prior_version": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "created"
+          },
+          {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "Tightened two task prompts"
+          }
+        ],
+        "build": "This benchmark has a build. Evidence and reviews recorded on v1 do not count for v2. Call read_benchmark_build { benchmark_id: \"promql-fix\" } now for what has to be done again, and tell the owner."
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/benchmark_rev",
+          "value": "v2",
+          "was": "v1"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/versions/1",
+          "value": {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "Tightened two task prompts"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/status_reason",
+          "value": "Tightened two task prompts",
+          "was": "created"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/prior_flawed_rev",
+          "value": "v1"
+        }
+      ],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "REST-API"
+      ],
+      "review": "needs change",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    }
+  ]
+}

@@ -94,15 +94,26 @@ impl Server {
 
     /// A tool's JSON answer to a caller signed in as `subject`.
     pub async fn call(&self, subject: &str, tool: &str, args: Value) -> Value {
-        let response = self.post(tool, args, Some(&self.token(subject))).await;
+        self.ask(Some(subject), tool, args).await.unwrap_or_else(|e| panic!("{tool}: {e}\n{}", self.log()))
+    }
+
+    /// A tool's JSON answer to `subject` (none: a caller who is not signed in), or the text of its error.
+    pub async fn ask(&self, subject: Option<&str>, tool: &str, args: Value) -> Result<Value, String> {
+        let token = subject.map(|s| self.token(s));
+        let response = self.post(tool, args, token.as_deref()).await;
         let status = response.status();
         let body = response.text().await.unwrap();
-        assert!(status.is_success(), "{tool}: {status} {body}\n{}", self.log());
+        if !status.is_success() {
+            return Err(format!("{status}: {body}"));
+        }
         // one JSON body, or a stream whose last data line is the answer
         let message = body.lines().rev().find_map(|l| l.strip_prefix("data:")).unwrap_or(&body);
         let message: Value = serde_json::from_str(message).unwrap_or_else(|e| panic!("{tool}: {e}: {body}"));
         let text = message["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{tool}: {message}"));
-        serde_json::from_str(text).unwrap_or_else(|e| panic!("{tool}: {e}: {text}"))
+        if message["result"]["isError"] == json!(true) {
+            return Err(text.to_string());
+        }
+        Ok(serde_json::from_str(text).unwrap_or_else(|e| panic!("{tool}: {e}: {text}")))
     }
 
     pub async fn run(&self, run_id: &str) -> Value {

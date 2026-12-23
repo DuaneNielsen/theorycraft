@@ -1,0 +1,95 @@
+{
+  "tool": "check_theory_confidence",
+  "cases": [
+    {
+      "id": "check_theory_confidence-adda3f17-1",
+      "scene": "6. Research lead: progress across the field::Where TH-097 still needs runs",
+      "session": "s2",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-097"
+      },
+      "result": {
+        "theory_id": "TH-097",
+        "confident_benchmarks": [
+          {
+            "benchmark_id": "lossy-dna",
+            "verdict": "SIGNIFICANT_GAIN",
+            "delta_signed": 0.0982,
+            "ci90": [
+              0.0887,
+              0.1077
+            ]
+          }
+        ],
+        "needs_confidence_benchmarks": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0
+          },
+          {
+            "benchmark_id": "promql",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0
+          }
+        ],
+        "details": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 1.4338,
+            "treatment_mean": 1.3356,
+            "delta_signed": 0.0982,
+            "ci90": [
+              0.0887,
+              0.1077
+            ],
+            "df": 2,
+            "method": "paired_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.899,
+            "mean_agent_time_s": 980
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CATALOG-TOP-CI90",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "6. Research lead: progress across the field",
+      "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
+    }
+  ]
+}

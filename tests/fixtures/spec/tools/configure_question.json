@@ -1,0 +1,160 @@
+{
+  "tool": "configure_question",
+  "cases": [
+    {
+      "id": "configure_question-0cffec48-1",
+      "scene": "3. Opening a research question::Anyone creates an open research question and owns it > The question owner decides which benchmarks are in the question > The question owner picks the baseline and the scoring metric",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "title": "Can an agent find the relevant literature?",
+            "owner": "ana",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "baseline": null,
+            "scoring": {}
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-LIT",
+        "benchmark_id": "frontier-spec-ab",
+        "scorer_id": "hidden_s_test",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        }
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "question_id": "Q-LIT",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "scoring": {
+          "frontier-spec-ab": "hidden_s_test"
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/questions/Q-LIT/baseline",
+          "value": {
+            "arm": "CONTROL",
+            "model": "gemini-4-hydrogen-medium"
+          },
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT/scoring/frontier-spec-ab",
+          "value": "hidden_s_test"
+        }
+      ],
+      "requirements": [
+        "OWNER-CONFIG"
+      ],
+      "review": "changed since approval",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    },
+    {
+      "id": "configure_question-8871a520-1",
+      "scene": "3. Opening a research question::Anyone creates an open research question and owns it > The question owner decides which benchmarks are in the question > The question owner picks the baseline and the scoring metric > A metric must be registered on the benchmark first, by its owner",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "title": "Can an agent find the relevant literature?",
+            "owner": "ana",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "baseline": {
+              "arm": "CONTROL",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "scoring": {
+              "frontier-spec-ab": "hidden_s_test"
+            }
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-LIT",
+        "benchmark_id": "frontier-spec-ab",
+        "scorer_id": "jeffreys_net_bits"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "scorer_not_registered",
+        "reason": "jeffreys_net_bits is not registered on frontier-spec-ab; its owner registers it",
+        "details": {
+          "benchmark_id": "frontier-spec-ab",
+          "owner": "rae",
+          "registered": [
+            "overall_pass_rate",
+            "hidden_s_test"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNER-CONFIG"
+      ],
+      "review": "changed since approval",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    },
+    {
+      "id": "configure_question-2ef44fbe-1",
+      "scene": "3. Opening a research question::Only the question owner changes its baseline",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-REASON",
+        "benchmark_id": "frontier-spec-ab",
+        "scorer_id": "overall_pass_rate",
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gpt-6-luna"
+        }
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "Q-REASON is owned by ana; only the owner picks its baseline and scoring metric",
+        "details": {
+          "question_id": "Q-REASON",
+          "owner": "ana",
+          "caller": "rae"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "OWNER-CONFIG"
+      ],
+      "review": "approved",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "tool": "whoami",
+  "cases": [
+    {
+      "id": "whoami-76207ff3-1",
+      "scene": "1. Getting in: signing in and who you are::Signing in: a call with no token starts the sign-in, and the retried call acts as you",
+      "session": "rae-laptop",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "identity": null,
+        "issuer": null,
+        "authenticated": false,
+        "multi_user": true,
+        "session": "rae-laptop",
+        "owns": {
+          "questions": [],
+          "benchmarks": []
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "AUTH-SESSIONS"
+      ],
+      "review": "approved",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "whoami-76207ff3-2",
+      "scene": "1. Getting in: signing in and who you are::Signing in: a call with no token starts the sign-in, and the retried call acts as you",
+      "session": "rae-laptop",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "identity": "rae",
+        "issuer": "https://login.theorycraft.example",
+        "authenticated": true,
+        "multi_user": true,
+        "session": "rae-laptop",
+        "owns": {
+          "questions": [
+            "Q-SPEC"
+          ],
+          "benchmarks": [
+            "frontier-spec-ab",
+            "lossy-dna",
+            "promql"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "AUTH-SESSIONS"
+      ],
+      "review": "approved",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "whoami-2b73d107-1",
+      "scene": "1. Getting in: signing in and who you are::Signing in: a call with no token starts the sign-in, and the retried call acts as you > See what you own",
+      "session": "rae-laptop",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "identity": "rae",
+        "issuer": "https://login.theorycraft.example",
+        "authenticated": true,
+        "multi_user": true,
+        "session": "rae-laptop",
+        "owns": {
+          "questions": [
+            "Q-SPEC"
+          ],
+          "benchmarks": [
+            "frontier-spec-ab",
+            "lossy-dna",
+            "promql"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "AUTH-SESSIONS"
+      ],
+      "review": "changed since approval",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "whoami-52eaa117-1",
+      "scene": "1. Getting in: signing in and who you are::A second session of the same account acts as the same identity",
+      "session": "rae-desktop",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "identity": null,
+        "issuer": null,
+        "authenticated": false,
+        "multi_user": true,
+        "session": "rae-desktop",
+        "owns": {
+          "questions": [],
+          "benchmarks": []
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "AUTH-SESSIONS"
+      ],
+      "review": "changed since approval",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "whoami-52eaa117-2",
+      "scene": "1. Getting in: signing in and who you are::A second session of the same account acts as the same identity",
+      "session": "rae-desktop",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "identity": "rae",
+        "issuer": "https://login.theorycraft.example",
+        "authenticated": true,
+        "multi_user": true,
+        "session": "rae-desktop",
+        "owns": {
+          "questions": [
+            "Q-SPEC"
+          ],
+          "benchmarks": [
+            "frontier-spec-ab",
+            "lossy-dna",
+            "promql"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "AUTH-SESSIONS"
+      ],
+      "review": "changed since approval",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    }
+  ]
+}

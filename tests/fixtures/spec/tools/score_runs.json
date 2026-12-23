@@ -1,0 +1,169 @@
+{
+  "tool": "score_runs",
+  "cases": [
+    {
+      "id": "score_runs-3851002e-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Try the Jeffreys surprisal scorer on frontier-spec-ab",
+      "session": "s1b",
+      "principal": "rae",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/frontier-spec-ab/scorers/2",
+          "value": {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Jeffreys signed Bernoulli surprisal bits over raw outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "jeffreys_net_bits.py"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "scorer_id": "jeffreys_net_bits",
+        "model": "gemini-4-hydrogen-medium"
+      },
+      "result": {
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_rev": "v1",
+        "status": "active",
+        "scorer_id": "jeffreys_net_bits",
+        "is_official_scorer": false,
+        "direction": "higher",
+        "control_n": 4,
+        "control_mean": 0.1037,
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": 7.6144,
+            "delta_signed": 7.5107,
+            "ci90": [
+              6.186,
+              8.8354
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.1037,
+            "treatment_mean": 7.6144,
+            "delta_signed": 7.5107,
+            "ci90": [
+              6.186,
+              8.8354
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": 6.1133,
+            "delta_signed": 6.0096,
+            "ci90": [
+              4.0096,
+              8.0096
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": -5.0589,
+            "delta_signed": -5.1626,
+            "ci90": [
+              -6.4873,
+              -3.8379
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "PLUGGABLE-SCORERS",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    }
+  ]
+}

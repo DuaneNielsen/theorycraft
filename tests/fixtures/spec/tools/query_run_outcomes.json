@@ -1,0 +1,89 @@
+{
+  "tool": "query_run_outcomes",
+  "cases": [
+    {
+      "id": "query_run_outcomes-51b093ed-1",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "pql-ctrl-s1",
+        "status": "failed"
+      },
+      "result": {
+        "run_id": "pql-ctrl-s1",
+        "total_matching": 2,
+        "outcomes": [
+          {
+            "item_id": "pql_last_over_time_1m",
+            "split": "eval",
+            "category": "over_time",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+          },
+          {
+            "item_id": "pql_count_over_time_1h",
+            "split": "eval",
+            "category": "over_time",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "1h range window mismatch vs Prometheus v3.13.5"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    },
+    {
+      "id": "query_run_outcomes-51b093ed-2",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "pql-th098-s1",
+        "status": "failed"
+      },
+      "result": {
+        "run_id": "pql-th098-s1",
+        "total_matching": 2,
+        "outcomes": [
+          {
+            "item_id": "pql_last_over_time_1m",
+            "split": "eval",
+            "category": "over_time",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "Expected __name__ preserved; spec.md L180 said drop __name__"
+          },
+          {
+            "item_id": "pql_count_over_time_1h",
+            "split": "eval",
+            "category": "over_time",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "1h range window mismatch vs Prometheus v3.13.5"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    }
+  ]
+}

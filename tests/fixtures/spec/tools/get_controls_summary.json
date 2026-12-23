@@ -1,0 +1,655 @@
+{
+  "tool": "get_controls_summary",
+  "cases": [
+    {
+      "id": "get_controls_summary-03f6e0b2-1",
+      "scene": "5. Reviewing a benchmark::How much the lossy-dna baseline varies between models",
+      "session": "s3",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "lossy-dna"
+      },
+      "result": {
+        "benchmark_id": "lossy-dna",
+        "version": "v1",
+        "scorer_id": "bpb_weighted_eval",
+        "models": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 3,
+            "mean": 1.4338,
+            "sd": 0.01,
+            "cv_pct": 0.6974,
+            "variance_band": "low"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 3,
+            "mean": 1.4592,
+            "sd": 0.0327,
+            "cv_pct": 2.2406,
+            "variance_band": "low"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 3,
+            "mean": 1.4643,
+            "sd": 0.1418,
+            "cv_pct": 9.6865,
+            "variance_band": "moderate"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CONTROLS-VARIANCE",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    },
+    {
+      "id": "get_controls_summary-3241e220-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:27:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "version": "v1",
+        "scorer_id": "jeffreys_net_bits",
+        "models": [
+          {
+            "model": "claude-sonnet-5",
+            "n_ok": 10,
+            "mean": 0,
+            "sd": 0,
+            "cv_pct": null,
+            "variance_band": "low"
+          },
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CONTROLS-VARIANCE",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "get_controls_summary-9f590a59-1",
+      "scene": "11. Planning and tracking an experiment::Plan an experiment from the standard playbook: the steps by title, and the task for step 1 > Finish a step: a short receipt comes back, and asking again gives the next task > The tracker counts runs as they land, and the step closes once they are all in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:25:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "calib-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "status": "passed"
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "c0ffee1"
+            },
+            "certification": "uncertified"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "calib-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "status": "passed"
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "c0ffee1"
+            },
+            "certification": "uncertified"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "calib-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "status": "passed"
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "c0ffee1"
+            },
+            "certification": "uncertified"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC",
+          "value": {
+            "question_id": "Q-SPEC",
+            "playbook": "standard-research-loop-v1",
+            "status": "active",
+            "revision": 2,
+            "created_by": "rae",
+            "created_at": "2026-12-16T19:00:00Z",
+            "updated_at": "2026-12-16T19:00:00Z",
+            "nodes": [
+              {
+                "node_id": "Q-SPEC-FRAME",
+                "wave": null,
+                "kind": "frame",
+                "title": "Q-SPEC: Question framing & baseline model",
+                "instructions": "Confirm one explicit baseline_model on the question and link target benchmarks. Model changes are competing theories, never mixed into CONTROL.",
+                "status": "done",
+                "spec": {
+                  "baseline_model": "gemini-4-hydrogen-medium"
+                },
+                "outcome": "passed",
+                "outcome_note": "Baseline model is gemini-4-hydrogen-medium; frontier-spec-ab is linked to Q-SPEC.",
+                "evidence": null,
+                "completed_by": "rae",
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "Q-SPEC-CALIB",
+                "wave": null,
+                "kind": "calibration",
+                "title": "Q-SPEC: Benchmark calibration (CONTROL 20-75% band)",
+                "instructions": "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic) using the agent out of the box in its native harness (full default toolset + simple naive prompt). Verify the 20-75% operating band, calibrate the inference engine and delta_min, and record calibration evidence.",
+                "status": "pending",
+                "spec": {
+                  "control_band": [
+                    0.2,
+                    0.75
+                  ],
+                  "calibration_n": 3
+                },
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-LIT",
+                "wave": "w2",
+                "kind": "lit_discovery",
+                "title": "w2: Literature discovery & prior art",
+                "instructions": "Harvest primary papers with verified IDs/citations and identify candidate mechanisms and failure modes.",
+                "status": "pending",
+                "spec": {},
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-THEORIES",
+                "wave": "w2",
+                "kind": "theory_gen",
+                "title": "w2: Register competing theories & scope",
+                "instructions": "Submit competing theories via submit_theory(question_id=...) with falsifiable hypotheses, scope, and a compute-matched BoN-k baseline when spending >= 1.5x CONTROL.",
+                "status": "pending",
+                "spec": {},
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-PREREG",
+                "wave": "w2",
+                "kind": "prereg",
+                "title": "w2: Pre-register arms, N, delta_min, gates & stop rules",
+                "instructions": "Freeze PREREG.md before any scored run: arms, benchmarks, benchmark_rev, model, N from n_req, delta_min, inference engine, hard smoke/canary gates, and explicit stop rules.",
+                "status": "pending",
+                "spec": {
+                  "n": 3,
+                  "arms": [
+                    "CONTROL",
+                    "TH-093"
+                  ],
+                  "benchmarks": [
+                    "frontier-spec-ab"
+                  ]
+                },
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-PREP",
+                "wave": "w2",
+                "kind": "prep",
+                "title": "w2: Prep harness, sandbox & parity review",
+                "instructions": "Prepare runner, arms, sandbox isolation, and confirm arm parity and zero ground-truth leakage before smoke.",
+                "status": "pending",
+                "spec": {},
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-SMOKE",
+                "wave": "w2",
+                "kind": "smoke",
+                "title": "w2: Smoke & canary runs (N=1/arm) + record gates",
+                "instructions": "Run N=1 interleaved per arm (stage=smoke) and canary for any tool_mediated theory. Record passing gates via record_gate before advancing.",
+                "status": "pending",
+                "spec": {
+                  "n": 1
+                },
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-PILOT-GATE",
+                "wave": "w2",
+                "kind": "pilot_gate",
+                "title": "w2: Pilot / launch gate & CONTROL band check",
+                "instructions": "Verify clean smoke/canary gates, measured per-run tokens/cost, and CONTROL operating band (20-75%). Raise a plan_decision for launch approval or amend to recalibrate.",
+                "status": "pending",
+                "spec": {
+                  "control_band": [
+                    0.2,
+                    0.75
+                  ]
+                },
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-BATCH",
+                "wave": "w2",
+                "kind": "scored_wave",
+                "title": "w2: Scored interleaved wave (N=3/arm)",
+                "instructions": "Run interleaved CONTROL and treatment arms to target N with code_ref, tags.question, tags.instrument, tags.task_subset, and tags.stage=scored.",
+                "status": "pending",
+                "spec": {
+                  "n": 3,
+                  "arms": [
+                    "CONTROL",
+                    "TH-093"
+                  ],
+                  "benchmarks": [
+                    "frontier-spec-ab"
+                  ]
+                },
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-ANALYSE",
+                "wave": "w2",
+                "kind": "analysis",
+                "title": "w2: Analysis, pooled lift & cost multiple",
+                "instructions": "Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
+                "status": "pending",
+                "spec": {},
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              },
+              {
+                "node_id": "W2-WRITEUP",
+                "wave": "w2",
+                "kind": "verdict",
+                "title": "w2: Write-up & theory logs",
+                "instructions": "Write RESULTS.md, update question doc & theory cards, and attach theory_logs citing exact run_ids.",
+                "status": "pending",
+                "spec": {},
+                "outcome": null,
+                "outcome_note": null,
+                "evidence": null,
+                "completed_by": null,
+                "contributor": "rae",
+                "last_activity_at": "2026-12-16T19:00:00Z"
+              }
+            ],
+            "edges": [
+              {
+                "from_node_id": "Q-SPEC-FRAME",
+                "to_node_id": "Q-SPEC-CALIB",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "Q-SPEC-CALIB",
+                "to_node_id": "W2-LIT",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-LIT",
+                "to_node_id": "W2-THEORIES",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-THEORIES",
+                "to_node_id": "W2-PREREG",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-PREREG",
+                "to_node_id": "W2-PREP",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-PREP",
+                "to_node_id": "W2-SMOKE",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-SMOKE",
+                "to_node_id": "W2-PILOT-GATE",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-PILOT-GATE",
+                "to_node_id": "W2-BATCH",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-BATCH",
+                "to_node_id": "W2-ANALYSE",
+                "edge_kind": "blocks"
+              },
+              {
+                "from_node_id": "W2-ANALYSE",
+                "to_node_id": "W2-WRITEUP",
+                "edge_kind": "blocks"
+              }
+            ],
+            "targets": [
+              {
+                "target_id": "Q-SPEC-CALIB-frontier-spec-ab-CONTROL-gemini-4-hydrogen-medium",
+                "node_id": "Q-SPEC-CALIB",
+                "benchmark_id": "frontier-spec-ab",
+                "model": "gemini-4-hydrogen-medium",
+                "arm": "CONTROL",
+                "theory_id": null,
+                "stage": "scored",
+                "task_subset": "all",
+                "target_n": 3,
+                "requires_smoke_gate": false,
+                "requires_canary_gate": false
+              },
+              {
+                "target_id": "W2-SMOKE-frontier-spec-ab-CONTROL-gemini-4-hydrogen-medium",
+                "node_id": "W2-SMOKE",
+                "benchmark_id": "frontier-spec-ab",
+                "model": "gemini-4-hydrogen-medium",
+                "arm": "CONTROL",
+                "theory_id": null,
+                "stage": "smoke",
+                "task_subset": "all",
+                "target_n": 1,
+                "requires_smoke_gate": true,
+                "requires_canary_gate": false
+              },
+              {
+                "target_id": "W2-BATCH-frontier-spec-ab-CONTROL-gemini-4-hydrogen-medium",
+                "node_id": "W2-BATCH",
+                "benchmark_id": "frontier-spec-ab",
+                "model": "gemini-4-hydrogen-medium",
+                "arm": "CONTROL",
+                "theory_id": null,
+                "stage": "scored",
+                "task_subset": "all",
+                "target_n": 3,
+                "requires_smoke_gate": true,
+                "requires_canary_gate": false
+              },
+              {
+                "target_id": "W2-SMOKE-frontier-spec-ab-TH-093-gemini-4-hydrogen-medium",
+                "node_id": "W2-SMOKE",
+                "benchmark_id": "frontier-spec-ab",
+                "model": "gemini-4-hydrogen-medium",
+                "arm": "TH-093",
+                "theory_id": "TH-093",
+                "stage": "smoke",
+                "task_subset": "all",
+                "target_n": 1,
+                "requires_smoke_gate": true,
+                "requires_canary_gate": false
+              },
+              {
+                "target_id": "W2-BATCH-frontier-spec-ab-TH-093-gemini-4-hydrogen-medium",
+                "node_id": "W2-BATCH",
+                "benchmark_id": "frontier-spec-ab",
+                "model": "gemini-4-hydrogen-medium",
+                "arm": "TH-093",
+                "theory_id": "TH-093",
+                "stage": "scored",
+                "task_subset": "all",
+                "target_n": 3,
+                "requires_smoke_gate": true,
+                "requires_canary_gate": false
+              }
+            ],
+            "decisions": []
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "benchmark_id": "frontier-spec-ab",
+        "version": "v1",
+        "scorer_id": "overall_pass_rate",
+        "models": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 7,
+            "mean": 0.7857,
+            "sd": 0.2089,
+            "cv_pct": 26.5891,
+            "variance_band": "high"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CONTROLS-VARIANCE",
+        "REST-API"
+      ],
+      "review": "needs change",
+      "world": "11. Planning and tracking an experiment",
+      "fixture": "fixtures/11-planning-and-tracking-an-experiment.json"
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "tool": "list_rerun_candidates",
+  "cases": [
+    {
+      "id": "list_rerun_candidates-1f6fe4a3-1",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why > Quarantine promql v1, fix the spec, publish v2 and list what to rerun",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/benchmark_rev",
+          "value": "v2",
+          "was": "v1"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/versions/1",
+          "value": {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "Fixed last_over_time __name__ preservation in spec.md."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "Fixed last_over_time __name__ preservation in spec.md.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/prior_flawed_rev",
+          "value": "v1"
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql"
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "from_version": "v1",
+        "target_version": "v2",
+        "rerun_candidates": [
+          {
+            "theory_id": "TH-098",
+            "old_verdict": "NOISE"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "REST-API"
+      ],
+      "review": "approved",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "tool": "list_questions",
+  "cases": [
+    {
+      "id": "list_questions-6b0b96a7-1",
+      "scene": "1. Getting in: signing in and who you are::The rest of the server's tools answer from the same ledger",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "status": "open",
+            "owner": "rae",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": []
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "status": "open",
+            "owner": "ana",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY"
+      ],
+      "review": "needs change",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    }
+  ]
+}

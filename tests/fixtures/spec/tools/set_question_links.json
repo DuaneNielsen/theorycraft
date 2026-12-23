@@ -1,0 +1,133 @@
+{
+  "tool": "set_question_links",
+  "cases": [
+    {
+      "id": "set_question_links-4b5f2772-1",
+      "scene": "3. Opening a research question::Anyone creates an open research question and owns it > The question owner decides which benchmarks are in the question",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:10:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "title": "Can an agent find the relevant literature?",
+            "owner": "ana",
+            "benchmark_ids": [],
+            "baseline": null,
+            "scoring": {}
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-LIT",
+        "benchmark_ids": [
+          "frontier-spec-ab"
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "question_id": "Q-LIT",
+        "benchmark_ids": [
+          "frontier-spec-ab"
+        ]
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT/benchmark_ids/0",
+          "value": "frontier-spec-ab"
+        }
+      ],
+      "requirements": [
+        "QUESTION-BENCHMARKS"
+      ],
+      "review": "changed since approval",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    },
+    {
+      "id": "set_question_links-dd1ca9a2-1",
+      "scene": "3. Opening a research question::Anyone creates an open research question and owns it > The question owner decides which benchmarks are in the question > A benchmark that does not exist is refused by name",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/questions/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "title": "Can an agent find the relevant literature?",
+            "owner": "ana",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "baseline": null,
+            "scoring": {}
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-LIT",
+        "benchmark_ids": [
+          "nope"
+        ]
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "unknown_benchmark",
+        "reason": "no benchmark nope",
+        "details": {
+          "unknown": [
+            "nope"
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-BENCHMARKS"
+      ],
+      "review": "changed since approval",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    },
+    {
+      "id": "set_question_links-f7b5f741-1",
+      "scene": "3. Opening a research question::A benchmark owner cannot put the benchmark into someone else's question",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-REASON",
+        "benchmark_ids": [
+          "frontier-spec-ab",
+          "lossy-dna"
+        ]
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "Q-REASON is owned by ana; only the owner decides which benchmarks are in it",
+        "details": {
+          "question_id": "Q-REASON",
+          "owner": "ana",
+          "caller": "rae"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "QUESTION-BENCHMARKS"
+      ],
+      "review": "approved",
+      "world": "3. Opening a research question",
+      "fixture": "fixtures/3-opening-a-research-question.json"
+    }
+  ]
+}

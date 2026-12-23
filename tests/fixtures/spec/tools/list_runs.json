@@ -1,0 +1,54 @@
+{
+  "tool": "list_runs",
+  "cases": [
+    {
+      "id": "list_runs-6b0b96a7-1",
+      "scene": "1. Getting in: signing in and who you are::The rest of the server's tools answer from the same ledger",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:08:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "offset": 2,
+        "limit": 2
+      },
+      "result": {
+        "total": 15,
+        "offset": 2,
+        "limit": 2,
+        "next": 4,
+        "runs": [
+          {
+            "run_id": "fs-ctrl-s3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "outcome_count": 6
+          },
+          {
+            "run_id": "fs-th093-s1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-093",
+            "theory_id": "TH-093",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "outcome_count": 6
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "HIGH-RES-OUTCOMES"
+      ],
+      "review": "needs change",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    }
+  ]
+}
