@@ -167,6 +167,7 @@ fn refused(error: &str) -> Value {
 fn added_field(scripted: &Value, d: &Difference) -> bool {
     let (parent, _) = d.path.rsplit_once('/').unwrap_or_default();
     let added = d.kind == OnlyActual
+        && d.path != "/error"
         && !BY_ID.iter().any(|(at, _)| *at == parent)
         && scripted.pointer(&d.path).is_none()
         && scripted.pointer(parent).is_some_and(Value::is_object);
@@ -183,7 +184,7 @@ async fn run(tool: &str, case: &Value) -> Vec<Difference> {
     patch(&mut world, &case["setup"]);
     let server = Server::start(&world).await;
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
-    let reader = LedgerService::new(Arc::new(LedgerDb::open(&server.db_file()).unwrap()), Arc::new(ScorerEngine::new(scorers)));
+    let reader = LedgerService::new(Arc::new(LedgerDb::open(server.db_file()).unwrap()), Arc::new(ScorerEngine::new(scorers)));
 
     // The sim's certification log has none of the certifications its seeded runs already carry.
     let logged = world["certifications"].clone();

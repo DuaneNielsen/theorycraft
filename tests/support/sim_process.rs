@@ -33,10 +33,9 @@ impl Server {
         let db_file = dir.path().join("ledger.sqlite");
         sim_server::seed_file(fixture, &db_file).await.unwrap();
         let issuer = sim_server::outside_world(fixture, tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap()).await;
-        let bind = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
         let config = dir.path().join("server.yaml");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        std::fs::write(&config, sim_server::server_config(&db_file, &bind, &issuer.url, &root)).unwrap();
+        std::fs::write(&config, sim_server::server_config(&db_file, "127.0.0.1:0", &issuer.url, &root)).unwrap();
         let log = std::fs::File::create(dir.path().join("server.log")).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_emcp-ledger-v2"))
             .arg("--config")
@@ -47,7 +46,7 @@ impl Server {
             .stderr(log)
             .spawn()
             .unwrap();
-        let mut server = Self { child, base: format!("http://{bind}"), issuer, dir };
+        let mut server = Self { child, base: String::new(), issuer, dir };
         server.wait_ready().await;
         server
     }
@@ -56,12 +55,16 @@ impl Server {
         std::fs::read_to_string(self.dir.path().join("server.log")).unwrap_or_default()
     }
 
+    /// Waits for the server's own "ready" log line and takes its address from it: the server picks the port, so servers
+    /// started at the same time cannot be given one port, nor one be taken for another.
     async fn wait_ready(&mut self) {
         for _ in 0..300 {
-            if let Ok(r) = reqwest::get(format!("{}/_emcp/health", self.base)).await {
-                if r.status().is_success() {
-                    return;
-                }
+            let addr = self.log().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find_map(|l| {
+                (l["fields"]["event"] == json!("ready")).then(|| l["fields"]["addr"].as_str().unwrap().to_string())
+            });
+            if let Some(addr) = addr {
+                self.base = format!("http://{addr}");
+                return;
             }
             if let Some(status) = self.child.try_wait().unwrap() {
                 panic!("the server exited with {status}:\n{}", self.log());
