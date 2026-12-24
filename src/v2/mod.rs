@@ -457,7 +457,9 @@ pub fn identity() -> AppIdentity {
 
 /// The framework-generated OpenAPI 3.1 document of the application `build_app` builds.
 pub fn openapi_document() -> serde_json::Value {
-    build_app().openapi_document()
+    let mut doc = build_app().openapi_document();
+    routes::add_hand_routes(&mut doc);
+    doc
 }
 
 /// Builds the application.
