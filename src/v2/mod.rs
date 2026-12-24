@@ -246,7 +246,7 @@ struct SharedInner {
     /// Multi-user: the framework's `auth.enabled`. Set when the routers are built (after the lifecycle start, before
     /// the first request); false until then and with auth off, where the ledger is single-user exactly as before.
     multi_user: OnceLock<bool>,
-    /// The route index (routes.rs), generated once all handlers are registered.
+    /// Framework-generated OpenAPI document with the hand-mounted SSE route appended.
     openapi: OnceLock<serde_json::Value>,
     /// Compact JSON route index (~3-4 KB) served at `GET /api/v1`.
     route_index: OnceLock<serde_json::Value>,
@@ -291,7 +291,7 @@ impl Shared {
         self.0.multi_user.get().copied().unwrap_or(false)
     }
 
-    /// The route index: the OpenAPI document of every REST route (set by `handlers::register`).
+    /// The OpenAPI document of registered handlers and the hand-mounted SSE route.
     pub fn openapi(&self) -> serde_json::Value {
         self.0.openapi.get().cloned().unwrap_or(serde_json::Value::Null)
     }
@@ -455,11 +455,11 @@ pub fn identity() -> AppIdentity {
     }
 }
 
-/// The route index (OpenAPI 3.1) of the application `build_app` builds, without starting it.
+/// The framework-generated OpenAPI 3.1 document of the application `build_app` builds.
 pub fn openapi_document() -> serde_json::Value {
-    let shared = Shared::default();
-    let _ = handlers::register(AppBuilder::new(identity()), &shared);
-    shared.openapi()
+    let mut doc = build_app().openapi_document();
+    routes::add_hand_routes(&mut doc);
+    doc
 }
 
 /// Builds the application.
@@ -607,11 +607,12 @@ pub fn build_app_with(shared: Shared) -> App {
         let (summary, body) = get_skill_body(name).expect("built-in skill");
         b = b.skill(Skill { name, summary, body });
     }
-    // The route index, generated from the registered routes (also GET /api/v1/openapi and the openapi tool).
+    // Keep the compact discovery index independent from the full OpenAPI document.
     let index = shared.clone();
     b = b.resource("emcp://openapi", "openapi", "Route index: OpenAPI 3.1 document of every REST route", "application/json", move || index.openapi().to_string());
     let flags = shared.clone();
-    b.lifecycle(Lifecycle { shared, forwarder: Default::default() })
+    let openapi_shared = shared.clone();
+    let app = b.lifecycle(Lifecycle { shared, forwarder: Default::default() })
         .http_router(move |ctx| {
             let multi_user = ctx.config().framework.auth.enabled;
             if flags.0.multi_user.set(multi_user).is_ok() && multi_user {
@@ -663,6 +664,14 @@ pub fn build_app_with(shared: Shared) -> App {
                 .merge(crate::web_auth::web_auth_router(auth_shared, web_auth))
                 .merge(crate::ui::ui_router(ui_dir, flags.clone()))
         })
+        // Theorycraft retains its long-standing `openapi` tool, resource, and both REST aliases;
+        // generate their document with App::openapi_document but leave the framework's duplicate
+        // auto-mounted discovery surfaces disabled.
+        .api_discovery(false)
         .build()
-        .expect("valid registry")
+        .expect("valid registry");
+    let mut doc = app.openapi_document();
+    routes::add_hand_routes(&mut doc);
+    openapi_shared.set_openapi(doc);
+    app
 }

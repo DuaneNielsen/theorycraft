@@ -1977,13 +1977,13 @@ impl Handler for GetSkill {
     }
 }
 
-/// The route index: the OpenAPI 3.1 document of every REST route, generated at registration (routes.rs).
+/// Compatibility handler for Efficient MCP's OpenAPI document, with Theorycraft's existing tool name.
 pub struct OpenApi(pub Shared);
 impl Handler for OpenApi {
     type Input = Empty;
     type Output = Value;
     const NAME: &'static str = "openapi";
-    const DESCRIPTION: &'static str = "The route index: an OpenAPI 3.1 document of every REST route this ledger serves, generated from its router, each operation naming its MCP tool (x-mcp-tool). Read it instead of guessing a path.";
+    const DESCRIPTION: &'static str = "An OpenAPI 3.1 document of the REST handlers this ledger serves, with each operation naming its MCP tool (x-mcp-tool) when one exists. Read it instead of guessing a path.";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, _i: Empty) -> AppResult<Value> {
         Ok(self.0.openapi())
@@ -2100,7 +2100,6 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .mcp(GetSkill);
     let mut routes = b.routes;
     routes.extend(super::routes::hand_routes());
-    sh.set_openapi(super::routes::openapi(&routes));
     sh.set_route_index(super::routes::route_index(&routes));
     (b.b, b.writes)
 }
