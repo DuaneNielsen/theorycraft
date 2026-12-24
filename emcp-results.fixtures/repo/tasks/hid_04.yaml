@@ -1,0 +1,6 @@
+id: hid_04
+split: hidden
+query: 'sum(rate(http_requests_total{status=5..}[5m]) / sum(rate(http_requests_total[5m])'
+error: 'parse error: Two faults: the status matcher must be a quoted regex, and a parenthesis is missing.'
+intent: 'Share of requests answered with a 5xx status.'
+metrics: [http_requests_total, node_load1, errors_total, latency_bucket]

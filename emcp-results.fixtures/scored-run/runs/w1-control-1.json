@@ -1,0 +1,47 @@
+{
+  "run_id": "w1-control-1",
+  "benchmark_id": "promql-fix",
+  "arm": "CONTROL",
+  "model": "claude-sonnet-5",
+  "tags": {
+    "stage": "scored"
+  },
+  "code_ref": {
+    "repo": "rae/promql-fix",
+    "commit": "a1b2c3d"
+  },
+  "tokens": 61200,
+  "agent_time_s": 94,
+  "outcomes": [
+    {
+      "item_id": "vis_01",
+      "split": "visible",
+      "status": "passed"
+    },
+    {
+      "item_id": "vis_02",
+      "split": "visible",
+      "status": "failed"
+    },
+    {
+      "item_id": "hid_01",
+      "split": "hidden",
+      "status": "passed"
+    },
+    {
+      "item_id": "hid_02",
+      "split": "hidden",
+      "status": "failed"
+    },
+    {
+      "item_id": "hid_03",
+      "split": "hidden",
+      "status": "passed"
+    },
+    {
+      "item_id": "hid_04",
+      "split": "hidden",
+      "status": "failed"
+    }
+  ]
+}

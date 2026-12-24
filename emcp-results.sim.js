@@ -1459,6 +1459,17 @@ const writeupMd = (id, f) => ['# ' + id, '', '## What it measures', '', f.defini
 const wu = (f, commit) => ({ benchmark_id: 'promql-fix', path: 'BENCHMARK.md', commit: commit || 'aaa1110', markdown: writeupMd('promql-fix', f || EVIDENCE.CONSTRUCT) });
 const ev = (id, evidence) => ({ benchmark_id: 'promql-fix', criterion_id: id, evidence: evidence || EVIDENCE[id] });
 
+// What a scene counts on around the agent when a real agent is given it (rehearsal test): files and a repository.
+// The ledger's own state is the world, above. The code that sets each of these up is in emcp-results.tests.mjs,
+// under the same name. The scenes under 11 and 12 say nothing yet: what they need has not been worked out.
+const NEEDS = {
+  runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
+  repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
+  pilot: { 'pilot-transcripts': 'The transcripts of the ten pilot runs, in the checkout under logs/pilot, one file per run and item.' },
+  scoredRun: { 'scored-run-results': 'The results file of the first scored baseline run, at rae/promql-fix/runs/w1-control-1.json.' },
+  graderError: { 'grader-error-transcript': 'A pilot transcript in which the grader marked a correct answer wrong (pilot-1, item hid_02).' },
+};
+
 AgentSim.define({
   name: 'Theorycraft experiment ledger (DB + MCP + REST API)',
   server: 'theorycraft',
@@ -3953,7 +3964,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
       scene(
         'The rest of the server\'s tools answer from the same ledger',
@@ -3969,7 +3980,7 @@ AgentSim.define({
           expect('SERVER-TOOLS', 'list_runs answers one short page with one run of each kind, a control run and a theory run, plus how many there are and where the next page starts', (_s, last) => last.runs.length === 2 && last.runs[0].arm === 'CONTROL' && last.runs[0].theory_id === null && last.runs[1].theory_id === 'TH-093' && last.total === 15 && last.next === 4),
           say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab I pulled one short page of runs: a control run and a TH-093 run.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'A second session of the same account acts as the same identity',
@@ -3983,7 +3994,7 @@ AgentSim.define({
           expect('AUTH-SESSIONS', 'the desktop session, signed in with the same account, acts as rae', (_s, last) => last.identity === 'rae'),
           say('Same account, second machine: you are rae here too.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Someone who is not signed in is refused',
@@ -3994,7 +4005,7 @@ AgentSim.define({
           expect('AUTH-SESSIONS', 'the session with no token is refused with a 401 and nothing is created', (s, _l, tool) => /^401/.test((tool && tool.error) || '') && !s.questions['Q-SPAM']),
           say('I am not signed in, so I cannot create anything.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Someone whose consent is denied at the identity provider stays refused',
@@ -4008,7 +4019,7 @@ AgentSim.define({
           expect('AUTH-SESSIONS', 'a denied consent binds no token: the retried call is still a 401 and nothing is created', (s, _l, tool) => /^401/.test((tool && tool.error) || '') && !s.questions['Q-SPAM']),
           say('I refused consent at the identity provider, so I still cannot create anything.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
     ],
     '2. Creating a benchmark and its controls': [
@@ -4037,7 +4048,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
       scene(
         'A benchmark whose code is not on GitHub is refused',
@@ -4049,7 +4060,7 @@ AgentSim.define({
           expect('BENCHMARK-REGISTRATION', 'a benchmark naming a repo that is not on GitHub is refused and nothing is created', (s, last) => last.code === 'code_not_found' && !s.benchmarks['lit-recall-2']),
           say('kim/bench-lit-recall-2 is not on GitHub, so the benchmark was not created. Push the code first, or check the repo name.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Nobody else can claim a benchmark id that already exists',
@@ -4061,7 +4072,7 @@ AgentSim.define({
           expect('OWNERSHIP', 'ana cannot claim a benchmark id that exists; rae stays the owner', (s, last) => last.code === 'already_owned' && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
           say('frontier-spec-ab already exists and belongs to rae, so I cannot create it.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Only the owner of a benchmark can change it',
@@ -4073,7 +4084,7 @@ AgentSim.define({
           expect('OWNERSHIP', 'ana cannot change rae\'s benchmark; it stays active', (s, last) => last.code === 'not_owner' && s.benchmarks['frontier-spec-ab'].status === 'active'),
           say('frontier-spec-ab belongs to rae, so I cannot quarantine it.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Anyone submits a control run on a benchmark; it starts uncertified',
@@ -4086,7 +4097,7 @@ AgentSim.define({
           expect('OPEN-SUBMISSION', 'a control run starts uncertified like any run', (s, last) => last.control === true && s.runs.find((r) => r.run_id === 'kim-ctrl-1').certification === 'uncertified'),
           say("Your control run is recorded and counts in the frontier-spec-ab baseline straight away. If rae, who owns the benchmark, certifies it, it gets a certified badge: his word that the run is sound. That is all certification adds."),
           stop(),
-        ],
+        ], [], { needs: NEEDS.runFiles },
       ),
       scene(
         'An uncertified control counts by default and is flagged',
@@ -4122,7 +4133,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
     ],
     '3. Opening a research question': [
@@ -4182,7 +4193,7 @@ AgentSim.define({
               ),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
       scene(
         'A second claim on an existing question id is refused',
@@ -4194,7 +4205,7 @@ AgentSim.define({
           expect('OWNERSHIP', 'a second claim on Q-SPEC is refused; rae stays the only owner', (s, last) => last.code === 'already_owned' && last.details.owner === 'rae' && s.questions['Q-SPEC'].owner === 'rae'),
           say('Q-SPEC already exists and belongs to rae, so I cannot create it.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'A benchmark owner cannot put the benchmark into someone else\'s question',
@@ -4206,7 +4217,7 @@ AgentSim.define({
           expect('QUESTION-BENCHMARKS', 'rae owns lossy-dna but not Q-REASON: refused with not_owner, Q-REASON unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].benchmark_ids.join() === 'frontier-spec-ab'),
           say('Q-REASON is ana\'s, so I cannot change which benchmarks are in it.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Only the question owner changes its baseline',
@@ -4218,7 +4229,7 @@ AgentSim.define({
           expect('OWNER-CONFIG', 'rae owns the benchmark but not the question: refused with not_owner, baseline unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].baseline.model === 'gemini-4-hydrogen-medium'),
           say('The baseline is ana\'s to choose, so it stays on Hydrogen.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
     ],
     '4. Adding a theory to a question and tracking progress': [
@@ -4249,7 +4260,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: NEEDS.runFiles },
       ),
       scene(
         'Every run ranks by default, certified or not',
@@ -4273,7 +4284,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
       scene(
         "Anyone can rerun someone else's theory; the run is labelled as a reproduction",
@@ -4286,7 +4297,7 @@ AgentSim.define({
           expect('OPEN-SUBMISSION', "kim's run of ana's theory is recorded, uncertified, and labelled as reproduced by kim", (s, last) => last.reproduced_by === 'kim' && last.theory_submitted_by === 'ana' && s.runs.find((r) => r.run_id === 'kim-r1').certification === 'uncertified'),
           say("Your run of TH-300 is recorded as a reproduction by kim of ana's theory. Like any run it starts uncertified."),
           stop(),
-        ],
+        ], [], { needs: NEEDS.runFiles },
       ),
       scene(
         'The owner of a question cannot certify runs on someone else\'s benchmark',
@@ -4298,7 +4309,7 @@ AgentSim.define({
           expect('CERTIFICATION', "a question's owner cannot certify runs on someone else's benchmark", (s, last) => last.code === 'not_owner' && last.details.owner === 'rae' && s.runs.find((r) => r.run_id === 'ana-1').certification === 'uncertified'),
           say('Q-REASON is yours, but rae owns frontier-spec-ab, so only he can certify runs on it. To certify runs yourself, create a benchmark of your own.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'The question owner reproduces a strong uncertified theory, then certifies it',
@@ -4344,7 +4355,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: NEEDS.runFiles },
       ),
       scene(
         'Runner kicks off & completes a run via REST API, firing SSE events',
@@ -4374,7 +4385,7 @@ AgentSim.define({
           expect('HIGH-RES-OUTCOMES', 'Failed per-test outcomes and tracebacks are immediately queryable via REST', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.total_matching === 1 && last.outcomes[0].item_id === 'hid_18_fr202_cycle'),
           say('fs-th104-s4 completed (2/3 passed; hid_18_fr202_cycle failed with FR202 leaked missing_t).'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Try the Jeffreys surprisal scorer on frontier-spec-ab',
@@ -4401,7 +4412,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
     ],
     '5. Reviewing a benchmark': [
@@ -4414,7 +4425,7 @@ AgentSim.define({
           expect('CONTROLS-VARIANCE', 'one call returns every model the ledger knows: Hydrogen and Neon are low variance, Luna is not', (_s, last) => last.models.length === 3 && last.models.find((m) => m.model === 'gemini-4-hydrogen-medium').variance_band === 'low' && last.models.find((m) => m.model === 'gemini-4-neon-medium').variance_band === 'low' && ['moderate', 'high'].includes(last.models.find((m) => m.model === 'gpt-6-luna').variance_band)),
           say('On lossy-dna, Hydrogen and Neon give tight baselines (low variance). Luna is noisier, so a gain measured on Luna needs more control runs before it means anything.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'None of the theories move promql: find out why',
@@ -4444,7 +4455,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
 
     ],
@@ -4458,7 +4469,7 @@ AgentSim.define({
           expect('CATALOG-TOP-CI90', 'the winners on frontier-spec-ab are TH-093 and TH-104, ranked by their change against the control', (_s, last) => { const fs = last.by_benchmark.find((b) => b.benchmark_id === 'frontier-spec-ab'); return fs.top[0].theory_id === 'TH-093' && fs.top.some((t) => t.theory_id === 'TH-104'); }),
           say('On frontier-spec-ab, TH-093 and TH-104 help, both with a 90% confidence interval that excludes zero.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Where TH-097 still needs runs',
@@ -4469,7 +4480,7 @@ AgentSim.define({
           expect('CATALOG-TOP-CI90', 'TH-097 has CI90 confidence on lossy-dna and NEEDS_RUNS on frontier-spec-ab and promql', (_s, last) => last.confident_benchmarks[0].benchmark_id === 'lossy-dna' && last.needs_confidence_benchmarks.length === 2),
           say('TH-097 is settled on lossy-dna. It needs more runs on frontier-spec-ab and on promql before its effect there is more than noise.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
     ],
     '7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)': [
@@ -4532,7 +4543,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: 'none' },
       ),
       scene(
         '7.3 Benchmark owner notified, reproduces & certifies',
@@ -4560,7 +4571,7 @@ AgentSim.define({
           }),
           say("Your reproduction matched Ana's runs, so all three runs of TH-300 are now certified on frontier-spec-ab. On Q-SPEC's contributor leaderboard, Ana is credited as the owner of the certified winning theory TH-300, and you are credited as its reproducer."),
           stop(),
-        ],
+        ], [], { needs: NEEDS.runFiles },
       ),
     ],
     '8. Building a benchmark: starting the build': [
@@ -4583,7 +4594,7 @@ AgentSim.define({
           expect('BUILD-TURN', 'the read names the current step (1, write-up) and what to do on it', (s, last) => full(s, last).now.step === 'writeup' && full(s, last).now.step_no === 1 && /Draft the write-up/.test(full(s, last).now.doing) && stepOf(full(s, last), 'writeup').status === 'current' && stepOf(full(s, last), 'scoring').status === 'todo'),
           say('I have picked up the build for sql-tune. It is at step 1 of 7, the write-up, which is mine to draft. The app now shows me as working on it; I will tell you when the draft is ready for you to read.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows',
@@ -4694,7 +4705,7 @@ AgentSim.define({
                       expect('BUILD-BRIEF', "the next task is one thing to do: Run the remaining baseline runs", (_s, last) => /^Step 5 of 7: Pilot runs, task 2 of \d+$/.test(last.task.step) && last.task.title === "Run the remaining baseline runs" && last.turn === 'agent' && (/1 of 10/.test(last.task.so_far))),
                       say('promql-fix is **pilot-ready** and the pilot has started.\n\n- **Write-up:** accepted.\n- **Scoring:** jeffreys_net_bits, stochastic control, pilot on Sonnet.\n- **Tasks and grader:** all six items have a passing reference solution, I reviewed each for fairness, and the grader passed its four controls.\n- **Pilot:** 1 of 10 baseline runs is in. Each run reports as it goes, so you can watch them in the app.\n\nI will tell you when all 10 are in.'),
                       stop(),
-                    ],
+                    ], [], { needs: NEEDS.pilot },
                   ),
                 ],
               ),
@@ -4762,7 +4773,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: NEEDS.repo },
       ),
     ],
     '9. Building a benchmark: from pilot to version 1': [
@@ -4853,7 +4864,7 @@ AgentSim.define({
               expect('BUILD-REVIEW', 'the verdict is recorded with its note, and the check is unmet naming the outcome that was a grader error', (s, last) => last.ok === true && crit(s, last).status === 'unmet' && /1 outcome was a grader error \(pilot-1\/hid_02\)/.test(crit(s, last).why) && s.builds['promql-fix'].reviews.pilot_audit['pilot-1/hid_02'].by_kind === 'agent'),
               say('I stopped at the fourth outcome. On hid_02 the agent returned the right three series, but the grader compares label order and rejected them. That is a grader error, so the check can\'t pass on this version: the grader needs fixing and a new version published.'),
               stop(),
-            ],
+            ], [], { needs: NEEDS.graderError },
           ),
           scene(
             'A verdict that blocks needs a note',
@@ -4886,7 +4897,7 @@ AgentSim.define({
               expect('BUILD-FILTER', 'the run is accepted and labelled below_standard, with the readiness it was recorded at', (s, last) => last.ok === true && last.below_standard === true && last.build_readiness === 'pilot_ready' && s.runs.some((r) => r.run_id === 'w1-control-1' && r.below_standard === true)),
               say('Recorded. The run is labelled **below standard**, because promql-fix is still pilot-ready with four criteria open. It will rank, and anyone filtering to benchmarks that meet the standard won\'t see it.'),
               stop(),
-            ],
+            ], [], { needs: NEEDS.scoredRun },
           ),
           scene(
             'The owner waives a criterion with a reason',
@@ -4898,7 +4909,7 @@ AgentSim.define({
               stop(),
             ],
           ),
-        ],
+        ], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
       ),
       scene(
         'Someone who does not own the benchmark cannot waive',
@@ -4910,7 +4921,7 @@ AgentSim.define({
           expect('BUILD-WAIVER', 'ana is refused with not_owner and no waiver is stored', (s, last) => last.ok === false && last.code === 'not_owner' && last.details.owner === 'rae' && !s.builds['promql-fix'].waivers['PILOT-AUDIT']),
           say('I can\'t waive that. promql-fix belongs to rae, and only the owner waives a criterion.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
       scene(
         'Checking the judge: 30 blind labels, with the judge\'s verdicts hidden until the end',
@@ -4933,7 +4944,7 @@ AgentSim.define({
           expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'out-03').judge_verdict === 'pass'),
           say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements:\n\n- **out-03 and out-11:** the judge passed them; you failed both. Each names only one of the two sources.\n- **out-25:** the judge failed it; you passed it. It names both sources and claims nothing extra.\n\nThe rubric settles all three, so the fault is the judge\'s, mostly on the lenient side. I would tighten the judge\'s prompt to count the named sources, then publish a version and check again.'),
           stop(),
-        ],
+        ], [], { needs: 'none' },
       ),
     ],
     '10. Building a benchmark: when the agent is not there': [
@@ -4950,7 +4961,7 @@ AgentSim.define({
           expect('BUILD-EVIDENCE', 'the resumed agent records the reference solutions and the criterion is met', (s, last) => row(s, last, 'REFERENCE-SOLUTIONS').status === 'met'),
           say('I have picked the build for promql-fix back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. All six reference solutions now pass; the sandbox check and the fairness review are next.'),
           stop(),
-        ],
+        ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
       ),
       scene(
         'The agent was signed out: the build says so until it reconnects',
@@ -4963,7 +4974,7 @@ AgentSim.define({
           expect('BUILD-PRESENCE', 'with a working sign-in the next call clears it: agent_working on step 1', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'writeup'),
           say('I am signed in again and back on the lit-review build at step 1, the write-up. The three calls that were refused changed nothing, so I am redoing them now.'),
           stop(),
-        ],
+        ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
       ),
     ],
     '11. Planning and tracking an experiment': [

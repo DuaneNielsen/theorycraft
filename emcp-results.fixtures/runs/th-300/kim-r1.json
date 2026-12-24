@@ -1,0 +1,62 @@
+{
+  "run_id": "kim-r1",
+  "benchmark_id": "frontier-spec-ab",
+  "theory_id": "TH-300",
+  "code_ref": {
+    "repo": "ana/th-300",
+    "commit": "b4d1e5f"
+  },
+  "outcomes": [
+    {
+      "item_id": "vis_01_parse",
+      "split": "visible",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 92.2,
+      "error": null
+    },
+    {
+      "item_id": "vis_02_lint",
+      "split": "visible",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 129.5,
+      "error": null
+    },
+    {
+      "item_id": "hid_01_dag",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 76.8,
+      "error": null
+    },
+    {
+      "item_id": "hid_02_fmt",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 114.1,
+      "error": null
+    },
+    {
+      "item_id": "hid_03_r_before_h",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 61.4,
+      "error": null
+    },
+    {
+      "item_id": "hid_18_fr202_cycle",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 98.7,
+      "error": null
+    }
+  ],
+  "model": "gemini-4-hydrogen-medium",
+  "tokens": 98200,
+  "agent_time_s": 154
+}

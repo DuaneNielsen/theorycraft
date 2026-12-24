@@ -3,3 +3,5 @@ target/
 *.sqlite
 *.sqlite*
 __pycache__/
+# rehearsal test: the runs of real agents, kept beside the sim
+*.runs/

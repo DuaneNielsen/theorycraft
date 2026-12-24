@@ -1,0 +1,62 @@
+{
+  "run_id": "kim-ctrl-1",
+  "control": true,
+  "benchmark_id": "frontier-spec-ab",
+  "code_ref": {
+    "repo": "kim/ctrl",
+    "commit": "c0ffee"
+  },
+  "outcomes": [
+    {
+      "item_id": "vis_01_parse",
+      "split": "visible",
+      "category": "spec",
+      "status": "failed",
+      "duration_ms": 93.7,
+      "error": "rerun failed here"
+    },
+    {
+      "item_id": "vis_02_lint",
+      "split": "visible",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 41,
+      "error": null
+    },
+    {
+      "item_id": "hid_01_dag",
+      "split": "hidden",
+      "category": "spec",
+      "status": "failed",
+      "duration_ms": 78.3,
+      "error": "rerun failed here"
+    },
+    {
+      "item_id": "hid_02_fmt",
+      "split": "hidden",
+      "category": "spec",
+      "status": "failed",
+      "duration_ms": 115.6,
+      "error": "rerun failed here"
+    },
+    {
+      "item_id": "hid_03_r_before_h",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 62.9,
+      "error": null
+    },
+    {
+      "item_id": "hid_18_fr202_cycle",
+      "split": "hidden",
+      "category": "spec",
+      "status": "passed",
+      "duration_ms": 100.2,
+      "error": null
+    }
+  ],
+  "model": "gemini-4-hydrogen-medium",
+  "tokens": 89700,
+  "agent_time_s": 134
+}

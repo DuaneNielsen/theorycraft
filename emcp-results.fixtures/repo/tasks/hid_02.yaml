@@ -1,0 +1,6 @@
+id: hid_02
+split: hidden
+query: 'topk(3 rate(errors_total[5m]))'
+error: 'parse error: A comma is missing after the count.'
+intent: 'The three series with the highest error rate.'
+metrics: [http_requests_total, node_load1, errors_total, latency_bucket]
