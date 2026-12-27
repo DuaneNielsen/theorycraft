@@ -516,6 +516,232 @@
       "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "get_theory-255494e1-1",
+      "scene": "14. Finding a question or a theory from a sentence::A theory found directly",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-511"
+      },
+      "result": {
+        "theory_id": "TH-511",
+        "name": "Small toolbox",
+        "hypothesis": "An agent offered only the five tools a task needs picks the correct one more often than an agent offered all sixty.",
+        "status": "testing",
+        "owner": "ana",
+        "submitted_by": "ana",
+        "question_id": "Q-TOOLCOUNT",
+        "logs": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "results": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "marathon-tasks",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "tool-pick",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.525,
+            "treatment_mean": 0.8333,
+            "delta_signed": 0.3083,
+            "ci90": [
+              0.2195,
+              0.3972
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 0.9919,
+            "mean_agent_time_s": 181
+          },
+          {
+            "benchmark_id": "page-fields",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "planted-bugs",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          }
+        ],
+        "settled_on": [
+          {
+            "benchmark_id": "tool-pick",
+            "verdict": "SIGNIFICANT_GAIN",
+            "delta_signed": 0.3083,
+            "ci90": [
+              0.2195,
+              0.3972
+            ]
+          }
+        ],
+        "needs_runs_on": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on frontier-spec-ab (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"frontier-spec-ab\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on lossy-dna (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"lossy-dna\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on promql (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "marathon-tasks",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on marathon-tasks (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"marathon-tasks\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "page-fields",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on page-fields (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"page-fields\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "planted-bugs",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-511 on planted-bugs (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"planted-bugs\", arm: \"TH-511\", theory_id: \"TH-511\", model: \"gemini-4-hydrogen-medium\", ... }."
+          }
+        ],
+        "implied_status": "testing",
+        "advice_only": true,
+        "questions": [
+          {
+            "question_id": "Q-TOOLCOUNT",
+            "title": "How many tools can an agent carry?",
+            "more": "Call get_research_question { question_id: \"Q-TOOLCOUNT\" } for where TH-511 stands among that question's theories."
+          }
+        ],
+        "runs_total": 3,
+        "runs_offset": 0,
+        "runs_next": null,
+        "runs": [
+          {
+            "run_id": "tool-pick-th-511-1",
+            "benchmark_id": "tool-pick",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": false,
+            "more": "Call get_run { run_id: \"tool-pick-th-511-1\" } for its outcomes item by item."
+          },
+          {
+            "run_id": "tool-pick-th-511-2",
+            "benchmark_id": "tool-pick",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": false,
+            "more": "Call get_run { run_id: \"tool-pick-th-511-2\" } for its outcomes item by item."
+          },
+          {
+            "run_id": "tool-pick-th-511-3",
+            "benchmark_id": "tool-pick",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": false,
+            "more": "Call get_run { run_id: \"tool-pick-th-511-3\" } for its outcomes item by item."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "CATALOG-TOP-CI90"
+      ],
+      "review": "not reviewed",
+      "world": "14. Finding a question or a theory from a sentence",
+      "fixture": "fixtures/14-finding-a-question-or-a-theory-from-a-sentence.json"
     }
   ]
 }

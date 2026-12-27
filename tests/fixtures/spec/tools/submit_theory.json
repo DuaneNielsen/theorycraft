@@ -71,6 +71,7 @@
           "value": {
             "theory_id": "TH-305",
             "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "hypothesis": "Giving the agent the counterexamples a grammar fuzzer finds, next to the typed spec, raises the pass rate on hidden items, because the agent sees where the spec is easy to misread. Counts against it: no gain on the hidden items.",
             "status": "testing",
             "owner": "ana",
             "submitted_by": "ana",
@@ -85,6 +86,49 @@
       "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "submit_theory-3493c2c9-1",
+      "scene": "14. Finding a question or a theory from a sentence::How the search pages, ranks and refuses",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:11:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-599",
+        "question_id": "Q-LONGRUN",
+        "name": "Heartbeat",
+        "hypothesis": "An agent that prints a kettle emoji every ten minutes notices sooner that it has stalled."
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "theory_id": "TH-599",
+        "owner": "rae",
+        "submitted_by": "rae"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/theories/TH-599",
+          "value": {
+            "theory_id": "TH-599",
+            "name": "Heartbeat",
+            "hypothesis": "An agent that prints a kettle emoji every ten minutes notices sooner that it has stalled.",
+            "status": "testing",
+            "owner": "rae",
+            "submitted_by": "rae",
+            "question_id": "Q-LONGRUN"
+          }
+        }
+      ],
+      "requirements": [
+        "OPEN-SUBMISSION",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "not reviewed",
+      "world": "14. Finding a question or a theory from a sentence",
+      "fixture": "fixtures/14-finding-a-question-or-a-theory-from-a-sentence.json"
     }
   ]
 }

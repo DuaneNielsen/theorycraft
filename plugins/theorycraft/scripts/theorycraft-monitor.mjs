@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+// Theorycraft experiment plan monitor (Node 20 or later, no dependencies).
+//
+// Commands:
+//   watch   Read GET /api/v1/events?question_id=<Q>, reconnecting with Last-Event-ID, and print one line for each event:
+//           plan.target_reached, plan.alert, plan.decision_answered, plan.updated.
+//   status  Read GET /api/v1/questions/<Q>/plan/next and /plan once and print where the plan stands.
+//
+// Exit codes: 0 done (or watch stopped with Ctrl-C), 1 the server refused or could not be reached, 2 wrong arguments.
+// watch retries for ever while the server is down. It stops when the server refuses the token (401 or 403).
+
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const USAGE = 'usage: theorycraft-monitor {watch,status} --question QUESTION [options]';
+const HELP = `${USAGE}
+
+Watch or inspect a Theorycraft experiment plan.
+
+  -q, --question ID      Question ID (e.g. Q5); required
+  --url URL              Theorycraft server base URL (defaults to THEORYCRAFT_URL or https://theorycraft.gigamind.io)
+  --token TOKEN          Bearer token (defaults to THEORYCRAFT_TOKEN or ~/.config/theorycraft/token)
+  --json                 Emit JSON / JSONL output
+  -h, --help             Show this help and exit
+
+watch only:
+  --last-event-id ID     Resume the event stream after this event
+  --max-events N         Exit after N events (0 = stream forever)
+  --timeout SECONDS      Reconnect after this long with nothing from the server (default 90)`;
+
+const STATUS_TIMEOUT_MS = 15_000;
+const MAX_BACKOFF_S = 30;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+class UsageError extends Error {}
+
+class HttpError extends Error {
+  constructor(status, body) {
+    super(`HTTP ${status}`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+const sleep = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+// fetch says only "fetch failed"; what went wrong is in its cause.
+const reason = (err) => err.cause?.message || err.cause?.code || err.message;
+
+// JSON with everything outside ASCII escaped, so a line reads the same in any locale.
+const toJson = (value, indent) =>
+  JSON.stringify(value, null, indent).replace(/[^\n -~]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
+function resolveToken(explicit) {
+  const given = explicit?.trim() || process.env.THEORYCRAFT_TOKEN?.trim();
+  if (given) return given;
+  const base = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
+  try {
+    return readFileSync(join(base, 'theorycraft', 'token'), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function makeHeaders(token, accept, lastEventId) {
+  const headers = { Accept: accept, 'User-Agent': 'theorycraft-monitor/0.3.0' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+  return headers;
+}
+
+async function getJson(url, token) {
+  const res = await fetch(url, { headers: makeHeaders(token, 'application/json'), signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
+  if (!res.ok) throw new HttpError(res.status, await res.text());
+  return res.json();
+}
+
+function formatEvent(type, data) {
+  const node = data.node_id ?? '?';
+  if (type === 'plan.target_reached') {
+    const count = `${data.arm ?? '?'} ${data.benchmark_id ?? '?'} ${data.ok ?? 0}/${data.target_n ?? 0} ok`;
+    return data.all_targets_complete ? `READY_TO_COMPLETE: ${node} — ${count} (all targets complete)` : `[${node}] ${count}`;
+  }
+  if (type === 'plan.alert') {
+    const extra = [data.run_id && `run=${data.run_id}`, data.arm, data.benchmark_id].filter(Boolean).join(' ');
+    return `ALERT: ${node} ${data.alert_kind ?? 'alert'}${extra && ` (${extra})`}`;
+  }
+  if (type === 'plan.decision_answered') {
+    const note = data.answer_note ? ` — ${data.answer_note}` : '';
+    return `DECISION_ANSWERED: ${data.decision_id ?? '?'} (${node}) -> ${data.answer_key ?? '?'}${note}`;
+  }
+  if (type === 'plan.updated') {
+    const parts = [`PLAN_UPDATED: ${data.question_id ?? '?'} ${data.action ?? 'updated'}`];
+    if (data.node_id) parts.push(`node=${data.node_id}`);
+    if (data.ready_nodes) parts.push(`ready=${data.ready_nodes.join(',') || 'none'}`);
+    return parts.join(' ');
+  }
+  return `${type}: ${toJson(data)}`;
+}
+
+async function status(args) {
+  let next;
+  let plan;
+  try {
+    const url = `${args.url}/api/v1/questions/${encodeURIComponent(args.question)}/plan`;
+    next = await getJson(`${url}/next`, args.token);
+    plan = await getJson(url, args.token);
+  } catch (err) {
+    if (err instanceof HttpError) console.error(`error: HTTP ${err.status} fetching plan for ${args.question}: ${err.body}`);
+    else console.error(`error: could not reach ${args.url}: ${reason(err)}`);
+    return 1;
+  }
+
+  if (args.json) {
+    console.log(toJson({ plan, next }, 2));
+    return 0;
+  }
+
+  const done = plan.summary?.by_status?.done ?? 0;
+  const total = plan.summary?.total_nodes ?? 0;
+  console.log(
+    `Question ${plan.question_id ?? args.question} (playbook=${plan.playbook ?? '?'}, rev=${plan.revision ?? '?'}, done=${done}/${total})`,
+  );
+  const section = (heading, rows, line) => {
+    if (rows.length) console.log([heading, ...rows.map((row) => `  - ${line(row)}`)].join('\n'));
+  };
+  const titled = (n) => `${n.node_id} (${n.kind}): ${n.title}`;
+  const inProgress = next.in_progress ?? [];
+  section('Ready to complete:', inProgress.filter((n) => n.ready_to_complete), titled);
+  section('Ready to start:', next.ready ?? [], titled);
+  section('In progress:', inProgress, (n) => {
+    const targets = (n.run_targets ?? []).map((t) => `${t.arm}@${t.benchmark_id} ${t.observed.ok}/${t.target_n}`);
+    return `${n.node_id} (${n.kind}): ${targets.join(', ') || n.title}`;
+  });
+  section('Open decisions (blocking):', next.open_decisions ?? [], (d) => `${d.decision_id} on ${d.node_id}: ${d.question_text}`);
+  return 0;
+}
+
+// The events of one connection. An event cut off by a drop is not yielded; the server sends it again after a resume.
+async function* readEvents(url, headers, timeoutMs, onConnect) {
+  const abort = new AbortController();
+  const idle = setTimeout(() => abort.abort(new Error('timed out')), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: abort.signal });
+    if (!res.ok) throw new HttpError(res.status, await res.text());
+    onConnect();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let event = { type: 'message', id: null, data: [] };
+    for await (const chunk of res.body) {
+      idle.refresh();
+      const lines = (buffer + decoder.decode(chunk, { stream: true })).split('\n');
+      buffer = lines.pop();
+      for (const raw of lines) {
+        const line = raw.replace(/\r+$/, '');
+        if (line === '') {
+          if (event.data.length) yield { ...event, data: event.data.join('\n') };
+          event = { type: 'message', id: null, data: [] };
+        } else if (line.startsWith('event:')) event.type = line.slice(6).trim();
+        else if (line.startsWith('id:')) event.id = line.slice(3).trim();
+        else if (line.startsWith('data:')) event.data.push(line.slice(5).replace(/^ +/, ''));
+      }
+    }
+  } finally {
+    clearTimeout(idle);
+    abort.abort();
+  }
+}
+
+function parsePayload(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { raw };
+  }
+}
+
+async function watch(args) {
+  process.on('SIGINT', () => process.exit(0));
+  const url = `${args.url}/api/v1/events?question_id=${encodeURIComponent(args.question)}`;
+  let lastEventId = args.lastEventId;
+  let emitted = 0;
+  let backoff = 1;
+  const onConnect = () => {
+    backoff = 1;
+  };
+
+  for (;;) {
+    let ended = 'closed by the server';
+    try {
+      const headers = makeHeaders(args.token, 'text/event-stream', lastEventId);
+      for await (const event of readEvents(url, headers, args.timeoutMs, onConnect)) {
+        const data = parsePayload(event.data);
+        console.log(args.json ? toJson({ id: event.id, event: event.type, data }) : formatEvent(event.type, data ?? {}));
+        if (event.id) lastEventId = event.id;
+        emitted += 1;
+        if (args.maxEvents && emitted >= args.maxEvents) return 0;
+      }
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) {
+        console.error(`error: HTTP ${err.status} watching ${args.question}: ${err.body}`);
+        return 1;
+      }
+      ended = reason(err);
+    }
+    // A clean close waits too: a server that accepts and closes at once must not be asked in a tight loop.
+    console.error(`warn: SSE stream disconnected (${ended}); reconnecting in ${backoff}s`);
+    await sleep(backoff);
+    backoff = Math.min(backoff * 2, MAX_BACKOFF_S);
+  }
+}
+
+const COMMON_OPTIONS = {
+  question: { type: 'string', short: 'q' },
+  url: { type: 'string' },
+  token: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+const WATCH_OPTIONS = {
+  ...COMMON_OPTIONS,
+  'last-event-id': { type: 'string' },
+  'max-events': { type: 'string' },
+  timeout: { type: 'string' },
+};
+const COMMANDS = { watch: { run: watch, options: WATCH_OPTIONS }, status: { run: status, options: COMMON_OPTIONS } };
+
+function readArgs(options, argv) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options }));
+  } catch (err) {
+    throw new UsageError(err.message);
+  }
+  if (values.help) return null;
+  if (values.question === undefined) throw new UsageError('the following arguments are required: --question/-q');
+  const url = (values.url || process.env.THEORYCRAFT_URL || 'https://theorycraft.gigamind.io').replace(/\/+$/, '');
+  if (!/^https?:/.test(url) || !URL.canParse(url)) throw new UsageError(`argument --url: not an http(s) address: ${url}`);
+  const maxEvents = values['max-events'] ?? '0';
+  if (!/^\d+$/.test(maxEvents)) throw new UsageError(`argument --max-events: not a whole number: ${maxEvents}`);
+  const timeout = Number(values.timeout ?? 90);
+  if (!(timeout > 0)) throw new UsageError(`argument --timeout: not a number of seconds above 0: ${values.timeout}`);
+  return {
+    question: values.question,
+    url,
+    token: resolveToken(values.token),
+    json: values.json,
+    lastEventId: values['last-event-id'],
+    maxEvents: Number(maxEvents),
+    timeoutMs: Math.min(timeout * 1000, MAX_TIMER_MS),
+  };
+}
+
+async function main([name, ...rest]) {
+  const help = name === '-h' || name === '--help';
+  if (!help && !Object.hasOwn(COMMANDS, name ?? '')) {
+    throw new UsageError(name ? `unknown command: ${name}` : 'a command is required: watch or status');
+  }
+  const args = help ? null : readArgs(COMMANDS[name].options, rest);
+  if (args) return COMMANDS[name].run(args);
+  console.log(HELP);
+  return 0;
+}
+
+// Whoever read the output has gone (watch | head -1): stop instead of watching for nobody.
+process.stdout.on('error', (err) => {
+  if (err.code === 'EPIPE') process.exit(0);
+  throw err;
+});
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (err) {
+  if (!(err instanceof UsageError)) throw err;
+  console.error(`${USAGE}\ntheorycraft-monitor: error: ${err.message}`);
+  process.exitCode = 2;
+}

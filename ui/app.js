@@ -1632,7 +1632,7 @@ function questionPlanLinkHtml(qid, plan) {
   const openDecisions = (plan.decisions || []).filter((d) => d.status === 'open').length;
   const sum = plan.summary || {};
   const total = sum.total_nodes || plan.nodes.length;
-  const done = sum.done || 0;
+  const done = (sum.by_status || {}).done || 0;
 
   let summary = '';
   if (running > 0 || queued > 0) {

@@ -128,13 +128,17 @@ async fn rerun_candidates(s: &LedgerService, b: &BenchmarkRecord, model: Option<
     Ok(rows.map(|r| json!({"theory_id": r["theory_id"], "old_verdict": r["old_verdict"]})).collect())
 }
 
-/// `list_benchmarks`. The app reads whole benchmarks from this route; an agent opens the one it wants.
+/// `list_benchmarks`. The app reads whole benchmarks from this route, each with whether it has a build to read; an agent
+/// opens the one it wants.
 fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> LedgerResult<Value> {
     let all = s.db.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref())?;
     let total = all.len();
     let mut rows = s.benchmark_views(page.cut(all))?;
+    let built = if whole { s.db.benchmarks_with_build()? } else { Default::default() };
     for row in &mut rows {
-        if !whole {
+        if whole {
+            row["has_build"] = json!(built.contains(row["benchmark_id"].as_str().unwrap_or_default()));
+        } else {
             let keep = ["benchmark_id", "owner", "type", "benchmark_rev", "status", "official_scorer", "ok_runs"];
             row.as_object_mut().unwrap().retain(|k, _| keep.contains(&k.as_str()));
         }
@@ -170,6 +174,7 @@ async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<V
 
     let mut out = s.get_benchmark(id)?;
     out["run_count"] = json!(s.db.list_runs(Some(id), None, None, None, None, None, None)?.len());
+    out["has_build"] = json!(s.db.benchmarks_with_build()?.contains(id));
     out["scorer_id"] = json!(scorer_id);
     out["is_official_scorer"] = json!(scorer_id == b.official_scorer);
     if scorer_id != b.official_scorer {

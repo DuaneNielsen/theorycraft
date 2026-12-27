@@ -3,7 +3,7 @@
 Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
   - Scenario 1 (`test_collab_discovery_and_evidence`, collaborator `ana`):
       Conversational question about writing specs for coding agents -> agent calls
-      `list_research_questions` + `get_research_question`, summarizes existing findings (`TH-093`,
+      `search_research` + `get_research_question`, summarizes existing findings (`TH-093`,
       `TH-104`) with evidence, and offers to contribute.
   - Scenario 2 (`test_collab_invest_paper_dump_shared_plan_notable`, collaborator `ana`):
       Pulls Forgejo repo (`get_question_repo`), searches papers (`search_question_papers`

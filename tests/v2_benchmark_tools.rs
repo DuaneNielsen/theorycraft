@@ -72,6 +72,25 @@ async fn the_list_and_the_ranking_come_a_page_at_a_time() {
     assert_eq!((ids(&second["theories"], "theory_id"), &second["theories"][0]["rank"]), (vec![ranked[1].clone()], &json!(2)), "{second}");
 }
 
+/// The web app reads a build only when the list says there is one, so that no read is answered with 404.
+#[tokio::test]
+async fn the_apps_list_says_which_benchmarks_have_a_build() {
+    let s = world().await;
+    let mut built = Vec::new();
+    for row in get(&s, "/api/v1/benchmarks").await["benchmarks"].as_array().unwrap() {
+        let id = row["benchmark_id"].as_str().unwrap();
+        let read = reqwest::get(s.url(&format!("/api/v1/benchmarks/{id}/build?detail=full"))).await.unwrap().status();
+        assert_eq!(read.as_u16(), if row["has_build"] == json!(true) { 200 } else { 404 }, "{row}");
+        built.push(row["has_build"].as_bool().unwrap());
+    }
+    assert!(built.contains(&true) && built.contains(&false), "{built:?}");
+    let started = s.call("rae", "create_benchmark_build", json!({"benchmark_id": SPEC})).await;
+    assert_eq!(started["ok"], true, "{started}");
+    let after = get(&s, "/api/v1/benchmarks").await;
+    let row = after["benchmarks"].as_array().unwrap().iter().find(|b| b["benchmark_id"] == SPEC).unwrap();
+    assert_eq!(row["has_build"], true, "{row}");
+}
+
 /// A REST list is whole unless the reader asks for a page; the tool's page is ten.
 #[tokio::test]
 async fn rest_answers_every_row_unless_a_page_is_asked_for() {

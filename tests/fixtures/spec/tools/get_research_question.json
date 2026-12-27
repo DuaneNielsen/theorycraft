@@ -155,7 +155,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -207,7 +207,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -259,7 +259,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -311,7 +311,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -481,7 +481,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -533,7 +533,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -585,7 +585,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -781,7 +781,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -833,7 +833,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -885,7 +885,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -1035,7 +1035,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -1302,7 +1302,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -1354,7 +1354,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -1406,7 +1406,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -1458,7 +1458,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -1766,7 +1766,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -1821,7 +1821,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -1873,7 +1873,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -1925,7 +1925,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -2215,7 +2215,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -2386,7 +2386,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -2438,7 +2438,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -2490,7 +2490,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -2542,7 +2542,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -2572,6 +2572,7 @@
           "value": {
             "theory_id": "TH-305",
             "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "hypothesis": "Giving the agent the counterexamples a grammar fuzzer finds, next to the typed spec, raises the pass rate on hidden items, because the agent sees where the spec is easy to misread. Counts against it: no gain on the hidden items.",
             "status": "testing",
             "owner": "ana",
             "submitted_by": "ana",
@@ -3253,7 +3254,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -3305,7 +3306,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -3357,7 +3358,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-305\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-305\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -3409,7 +3410,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 5,
@@ -3461,7 +3462,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -3769,7 +3770,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -3824,7 +3825,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -3876,7 +3877,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -3928,7 +3929,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -4307,7 +4308,7 @@
               ]
             },
             "next_step": "For rae, who owns Q-SPECWIDE: run TH-093 on promql, 3 more runs on gemini-4-hydrogen-medium, and record each with record_run { benchmark_id: \"promql\", arm: \"TH-093\", theory_id: \"TH-093\", model: \"gemini-4-hydrogen-medium\", question: \"Q-SPECWIDE\", status: \"ok\", outcomes: [...], code_ref: { repo, commit } }. A clear gain there too makes TH-093 Established on Q-SPECWIDE: an answer, not a lead. Anything else makes it Mixed.",
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -4384,7 +4385,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -4438,7 +4439,7 @@
               ]
             },
             "next_step": "For rae, who owns Q-SPECWIDE: run TH-098 on frontier-spec-ab, 3 more runs on gemini-4-hydrogen-medium, and record each with record_run { benchmark_id: \"frontier-spec-ab\", arm: \"TH-098\", theory_id: \"TH-098\", model: \"gemini-4-hydrogen-medium\", question: \"Q-SPECWIDE\", status: \"ok\", outcomes: [...], code_ref: { repo, commit } }. That gives TH-098 a result on frontier-spec-ab.",
-            "more": "Call get_theory { theory_id: \"TH-098\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-098\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -4492,7 +4493,7 @@
               ]
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -4663,7 +4664,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 2,
@@ -4715,7 +4716,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 3,
@@ -4767,7 +4768,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           },
           {
             "rank": 4,
@@ -4819,7 +4820,7 @@
               "untested_on": []
             },
             "next_step": null,
-            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and every run on it."
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
           }
         ]
       },
@@ -4835,6 +4836,333 @@
       "review": "not reviewed",
       "world": "13. Reading a question: an answer, or only a lead",
       "fixture": "fixtures/13-reading-a-question-an-answer-or-only-a-lead.json"
+    },
+    {
+      "id": "get_research_question-8b9a014b-1",
+      "scene": "14. Finding a question or a theory from a sentence::A question found through one of its theories",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-LONGRUN"
+      },
+      "result": {
+        "question_id": "Q-LONGRUN",
+        "title": "What keeps an agent on track over a long job?",
+        "summary": "Jobs that run for hours drift, stall or begin again from nothing.",
+        "owner": "rae",
+        "benchmark_ids": [
+          "marathon-tasks"
+        ],
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "scoring": {
+          "marathon-tasks": "overall_pass_rate"
+        },
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-LONGRUN",
+        "status": "open",
+        "theory_ids": [
+          "TH-501",
+          "TH-502"
+        ],
+        "contributors": [
+          {
+            "contributor": "rae",
+            "certified_wins": 0,
+            "winning_theories_owned": 1,
+            "reproductions_contributed": 0,
+            "runs_submitted": 7
+          },
+          {
+            "contributor": "ana",
+            "certified_wins": 0,
+            "winning_theories_owned": 0,
+            "reproductions_contributed": 0,
+            "runs_submitted": 3
+          }
+        ],
+        "certified_only": false,
+        "answer": {
+          "answered": true,
+          "theory_id": "TH-501",
+          "standing": "Established",
+          "text": "Answered: TH-501 (Handover note at every checkpoint) is Established, a clear gain on every benchmark of the question (tested on 1 of 1 benchmark)."
+        },
+        "baselines": [
+          {
+            "benchmark_id": "marathon-tasks",
+            "benchmark_owner": "rae",
+            "scorer_id": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "control_n": 4,
+            "uncertified_controls": [
+              "marathon-tasks-ctrl-1",
+              "marathon-tasks-ctrl-2",
+              "marathon-tasks-ctrl-3",
+              "marathon-tasks-ctrl-4"
+            ]
+          }
+        ],
+        "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-501",
+            "name": "Handover note at every checkpoint",
+            "theory_owner": "rae",
+            "verdict": "SIGNIFICANT_GAIN",
+            "lift": 0.3167,
+            "ci90": [
+              0.2227,
+              0.4107
+            ],
+            "certified_runs": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "marathon-tasks",
+                "theory_id": "TH-501",
+                "name": "Handover note at every checkpoint",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.45,
+                "treatment_mean": 0.7667,
+                "delta_signed": 0.3167,
+                "ci90": [
+                  0.2227,
+                  0.4107
+                ],
+                "df": 4.4545,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 0.9919,
+                "mean_agent_time_s": 181,
+                "certified_runs": 0,
+                "notable_result": true,
+                "badge": "Notable Result",
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ],
+            "standing": "Established",
+            "standing_reason": "Clear gain on marathon-tasks.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-501\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-502",
+            "name": "One session per subtask",
+            "theory_owner": "ana",
+            "verdict": "NOISE",
+            "lift": 0.0167,
+            "ci90": [
+              -0.0773,
+              0.1107
+            ],
+            "certified_runs": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "marathon-tasks",
+                "theory_id": "TH-502",
+                "name": "One session per subtask",
+                "theory_owner": "ana",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.45,
+                "treatment_mean": 0.4667,
+                "delta_signed": 0.0167,
+                "ci90": [
+                  -0.0773,
+                  0.1107
+                ],
+                "df": 4.4545,
+                "method": "welch_t",
+                "verdict": "NOISE",
+                "has_confidence": false,
+                "token_ratio": 0.9919,
+                "mean_agent_time_s": 181,
+                "certified_runs": 0,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "ana"
+                ]
+              }
+            ],
+            "standing": "No effect",
+            "standing_reason": "No clear effect on marathon-tasks.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-502\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING",
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "not reviewed",
+      "world": "14. Finding a question or a theory from a sentence",
+      "fixture": "fixtures/14-finding-a-question-or-a-theory-from-a-sentence.json"
+    },
+    {
+      "id": "get_research_question-26005051-1",
+      "scene": "14. Finding a question or a theory from a sentence::A question found through its benchmark",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-LAYOUT"
+      },
+      "result": {
+        "question_id": "Q-LAYOUT",
+        "title": "Is a picture of the page better than its text?",
+        "summary": "Text alone loses where things stood on the page.",
+        "owner": "kim",
+        "benchmark_ids": [
+          "page-fields"
+        ],
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "scoring": {
+          "page-fields": "overall_pass_rate"
+        },
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-LAYOUT",
+        "status": "open",
+        "theory_ids": [
+          "TH-521",
+          "TH-522"
+        ],
+        "contributors": [
+          {
+            "contributor": "kim",
+            "certified_wins": 0,
+            "winning_theories_owned": 1,
+            "reproductions_contributed": 0,
+            "runs_submitted": 7
+          }
+        ],
+        "certified_only": false,
+        "answer": {
+          "answered": true,
+          "theory_id": "TH-521",
+          "standing": "Established",
+          "text": "Answered: TH-521 (Page image first) is Established, a clear gain on every benchmark of the question (tested on 1 of 1 benchmark)."
+        },
+        "baselines": [
+          {
+            "benchmark_id": "page-fields",
+            "benchmark_owner": "kim",
+            "scorer_id": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "control_n": 4,
+            "uncertified_controls": [
+              "page-fields-ctrl-1",
+              "page-fields-ctrl-2",
+              "page-fields-ctrl-3",
+              "page-fields-ctrl-4"
+            ]
+          }
+        ],
+        "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
+        "total": 1,
+        "offset": 0,
+        "next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-521",
+            "name": "Page image first",
+            "theory_owner": "kim",
+            "verdict": "SIGNIFICANT_GAIN",
+            "lift": 0.2583,
+            "ci90": [
+              0.1695,
+              0.3472
+            ],
+            "certified_runs": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "page-fields",
+                "theory_id": "TH-521",
+                "name": "Page image first",
+                "theory_owner": "kim",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.575,
+                "treatment_mean": 0.8333,
+                "delta_signed": 0.2583,
+                "ci90": [
+                  0.1695,
+                  0.3472
+                ],
+                "df": 4.0323,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 0.9919,
+                "mean_agent_time_s": 181,
+                "certified_runs": 0,
+                "notable_result": true,
+                "badge": "Notable Result",
+                "reproduced_by": [],
+                "contributors": [
+                  "kim"
+                ]
+              }
+            ],
+            "standing": "Established",
+            "standing_reason": "Clear gain on page-fields.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-521\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING",
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "not reviewed",
+      "world": "14. Finding a question or a theory from a sentence",
+      "fixture": "fixtures/14-finding-a-question-or-a-theory-from-a-sentence.json"
     }
   ]
 }

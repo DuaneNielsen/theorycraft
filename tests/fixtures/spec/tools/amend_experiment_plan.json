@@ -14,6 +14,7 @@
           "value": {
             "theory_id": "TH-305",
             "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "hypothesis": "Giving the agent the counterexamples a grammar fuzzer finds, next to the typed spec, raises the pass rate on hidden items, because the agent sees where the spec is easy to misread. Counts against it: no gain on the hidden items.",
             "status": "testing",
             "owner": "ana",
             "submitted_by": "ana",
