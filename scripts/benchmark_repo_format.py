@@ -186,7 +186,7 @@ def _format_questions(
         raw_questions = [benchmark["question"]]
     if not isinstance(raw_questions, list) or not raw_questions:
         return [
-            "  - _None linked yet (link via Theorycraft `set_question_links` and add question IDs to `benchmark.json`)._"
+            "  - _None linked yet (link via Theorycraft `update_research_question` and add question IDs to `benchmark.json`)._"
         ]
 
     lines: list[str] = []
@@ -209,7 +209,7 @@ def _format_questions(
                 lines.append(f"  - [{qid}]({url})")
     if not lines:
         return [
-            "  - _None linked yet (link via Theorycraft `set_question_links` and add question IDs to `benchmark.json`)._"
+            "  - _None linked yet (link via Theorycraft `update_research_question` and add question IDs to `benchmark.json`)._"
         ]
     return lines
 

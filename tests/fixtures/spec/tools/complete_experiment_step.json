@@ -2,11 +2,1945 @@
   "tool": "complete_experiment_step",
   "cases": [
     {
+      "id": "complete_experiment_step-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 3,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "node_id": "ANA-W1-PREP",
+        "outcome": "passed",
+        "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+        "evidence": {
+          "paths": [
+            "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+          ]
+        }
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "completed": "ANA-W1-PREP",
+        "question_id": "Q-SPEC",
+        "now_at": "Step 2 of 4: Smoke run",
+        "turn": "agent",
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 2 of 4: Smoke run, task 1 of 2",
+          "title": "Run the arm once and record it",
+          "what_you_need_to_know": "**Goal.** Prove the arm works end to end before paying for the scored runs.\n\n**How a run is started.** The ledger never starts a run. You do, with the runner at the commit you pushed: its README gives the command. The runner writes a results file with one outcome per item.\n\n**What to do.**\n1. Start one run of arm TH-305 on frontier-spec-ab, model gemini-4-hydrogen-medium.\n2. Read what it wrote. Did the agent receive the theory's change? Was every item graded?\n3. Record it with record_run exactly as the runner reported it, tagged `question: \"Q-SPEC\"`, `stage: \"smoke\"` and wave `ana-w1`. A run that crashed is recorded as failed, not left out.",
+          "so_far": [
+            "TH-305: 0 of 1 ok runs"
+          ],
+          "success": "One ok smoke run of TH-305 is in the ledger on wave ana-w1.",
+          "calls_to_make": [
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-305",
+                "model": "gemini-4-hydrogen-medium",
+                "wave": "ana-w1",
+                "status": "ok",
+                "tags": {
+                  "question": "Q-SPEC",
+                  "stage": "smoke"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                },
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "The outcomes are the ones the runner wrote, one per item."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 4,
+          "was": 3
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/2/status",
+          "value": "done",
+          "was": "pending"
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/2/outcome",
+          "value": "passed",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/2/outcome_note",
+          "value": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/2/evidence",
+          "value": {
+            "paths": [
+              "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+            ]
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/2/completed_by",
+          "value": "ana",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "EXPERIMENT-TRACKER",
+        "SHARED-EXPERIMENT-PLAN"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "complete_experiment_step-b70f279a-2",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:27:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 4,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "node_id": "ANA-W1-SMOKE",
+        "outcome": "passed",
+        "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+        "evidence": {
+          "gate_ids": [
+            "g-ana-w1-smoke"
+          ]
+        }
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "completed": "ANA-W1-SMOKE",
+        "question_id": "Q-SPEC",
+        "now_at": "Step 3 of 4: Scored runs",
+        "turn": "agent",
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 3 of 4: Scored runs, task 1 of 2",
+          "title": "Run the arm 3 times and record each run",
+          "what_you_need_to_know": "**Goal.** Produce the runs the result rests on: 3 runs of TH-305, each started the same way as the smoke run, from the same commit. Nothing is tuned from here on.\n\nThe baseline is already in the ledger: the question's own CONTROL runs on frontier-spec-ab. You do not rerun it.\n\n**What to do.** For each run: start it with the runner, then record it with record_run exactly as reported, tagged `question: \"Q-SPEC\"`, `stage: \"scored\"` and wave `ana-w1`, with a new run id. `so_far` says how many are in. A run that crashes is recorded with that status and does not count.\n\nrecord_run says so if the result is notable: a clear gain nobody has certified yet. The benchmark's owner is told.",
+          "so_far": [
+            "TH-305: 0 of 3 ok runs; smoke gate passed"
+          ],
+          "success": "3 ok scored runs of TH-305 are in the ledger on wave ana-w1.",
+          "calls_to_make": [
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-305",
+                "model": "gemini-4-hydrogen-medium",
+                "wave": "ana-w1",
+                "status": "ok",
+                "tags": {
+                  "question": "Q-SPEC",
+                  "stage": "scored"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                },
+                "tokens": "<number>",
+                "agent_time_s": "<number>",
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "One call per run, with the outcomes the runner wrote."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 5,
+          "was": 4
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/3/status",
+          "value": "done",
+          "was": "pending"
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/3/outcome",
+          "value": "passed",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/3/outcome_note",
+          "value": "Smoke clean; gate g-ana-w1-smoke passed.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/3/evidence",
+          "value": {
+            "gate_ids": [
+              "g-ana-w1-smoke"
+            ]
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/3/completed_by",
+          "value": "ana",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "EXPERIMENT-TRACKER",
+        "SHARED-EXPERIMENT-PLAN"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "complete_experiment_step-b70f279a-3",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:35:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-w1-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "ana-w1-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/36",
+          "value": {
+            "run_id": "ana-w1-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 5,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+            "evidence": {
+              "gate_ids": [
+                "g-ana-w1-smoke"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "node_id": "ANA-W1-BATCH",
+        "outcome": "passed",
+        "outcome_note": "All 3 runs in; none failed.",
+        "evidence": {
+          "run_ids": [
+            "ana-w1-1",
+            "ana-w1-2",
+            "ana-w1-3"
+          ]
+        }
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "completed": "ANA-W1-BATCH",
+        "question_id": "Q-SPEC",
+        "now_at": "Step 4 of 4: Read the result",
+        "turn": "agent",
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 4 of 4: Read the result",
+          "title": "Read the result",
+          "what_you_need_to_know": "**Goal.** Read what the runs show and tell the person plainly.\n\n**What to do.**\n1. Read the theory's verdict (get_theory): a gain or a harm at least as big as the smallest effect worth reporting, no meaningful effect, or not enough runs to say.\n2. Read where that puts it on the question (get_research_question).\n3. Compare the cost per run with the baseline's.\n4. Mark this step done with the verdict, the size of the effect and the cost in the note. If it is a Notable Result, say that the benchmark's owner has been told and that it stays uncertified until they reproduce it.",
+          "success": "You have read the verdict for TH-305, and this step is marked done with it in the note.",
+          "calls_to_make": [
+            {
+              "tool": "get_theory",
+              "args": {
+                "theory_id": "TH-305"
+              }
+            },
+            {
+              "tool": "get_research_question",
+              "args": {
+                "question_id": "Q-SPEC"
+              }
+            },
+            {
+              "tool": "complete_experiment_step",
+              "args": {
+                "question_id": "Q-SPEC",
+                "node_id": "ANA-W1-ANALYSE",
+                "outcome": "passed",
+                "outcome_note": "EXAMPLE: TH-305: gain of 0.375 over CONTROL on frontier-spec-ab, a Notable Result, uncertified. Cost about the same as the baseline."
+              },
+              "note": "Last, when the work is done."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 6,
+          "was": 5
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/4/status",
+          "value": "done",
+          "was": "pending"
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/4/outcome",
+          "value": "passed",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/4/outcome_note",
+          "value": "All 3 runs in; none failed.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/4/evidence",
+          "value": {
+            "run_ids": [
+              "ana-w1-1",
+              "ana-w1-2",
+              "ana-w1-3"
+            ]
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/4/completed_by",
+          "value": "ana",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "EXPERIMENT-TRACKER",
+        "SHARED-EXPERIMENT-PLAN"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "complete_experiment_step-b70f279a-4",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:39:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-w1-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "ana-w1-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/36",
+          "value": {
+            "run_id": "ana-w1-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 6,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+            "evidence": {
+              "gate_ids": [
+                "g-ana-w1-smoke"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "All 3 runs in; none failed.",
+            "evidence": {
+              "run_ids": [
+                "ana-w1-1",
+                "ana-w1-2",
+                "ana-w1-3"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "question_id": "Q-SPEC",
+        "node_id": "ANA-W1-ANALYSE",
+        "outcome": "passed",
+        "outcome_note": "TH-305: gain of 0.375 over CONTROL on frontier-spec-ab, a Notable Result, uncertified. Cost about the same as the baseline."
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "completed": "ANA-W1-ANALYSE",
+        "question_id": "Q-SPEC",
+        "now_at": "All 4 steps are done.",
+        "turn": "nobody",
+        "next": "Nothing left to do on this plan."
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 7,
+          "was": 6
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/5/status",
+          "value": "done",
+          "was": "pending"
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/5/outcome",
+          "value": "passed",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/5/outcome_note",
+          "value": "TH-305: gain of 0.375 over CONTROL on frontier-spec-ab, a Notable Result, uncertified. Cost about the same as the baseline.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/5/completed_by",
+          "value": "ana",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "EXPERIMENT-TRACKER",
+        "SHARED-EXPERIMENT-PLAN"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
       "id": "complete_experiment_step-7d1a717e-1",
       "scene": "11. Planning and tracking an experiment::Plan an experiment from the standard playbook: the steps by title, and the task for step 1 > Finish a step: a short receipt comes back, and asking again gives the next task",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:14:00.000Z",
+      "now": "2026-11-25T09:13:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -193,7 +2127,7 @@
                 "wave": "w2",
                 "kind": "analysis",
                 "title": "w2: Analysis, pooled lift & cost multiple",
-                "instructions": "Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
+                "instructions": "Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
                 "status": "pending",
                 "spec": {},
                 "outcome": null,
@@ -355,7 +2289,50 @@
         "question_id": "Q-SPEC",
         "now_at": "Step 2 of 11: Calibrate the baseline",
         "turn": "agent",
-        "next": "Call next_experiment_steps { question_id: \"Q-SPEC\" } for your next task."
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 2 of 11: Calibrate the baseline, task 1 of 3",
+          "title": "Run one baseline run and read it",
+          "what_you_need_to_know": "**Goal.** Learn how the baseline behaves on this benchmark before testing anything against it. This task is the first run only: one run, read by hand, so a broken harness costs one run and not 3.\n\n**How a run is started.** The ledger never starts a run. You do, with the question's runner at the committed revision: its README gives the command (for example `./run.sh --arm CONTROL --model gemini-4-hydrogen-medium --out runs/RUN_ID`). If there is no runner that produces one outcome per item, stop and build one first (your integrate-runner skill covers it), commit it, and cite that commit as `code_ref` on every run.\n\n**CONTROL is the agent out of the box**: its normal harness, all its default tools, and a plain prompt that states the task. No hints, no tools removed, no custom scaffolding. A weakened baseline makes every theory look good.\n\n**What to do.**\n1. Start one run: arm `CONTROL`, model gemini-4-hydrogen-medium, benchmark frontier-spec-ab.\n2. When it ends, read the transcript. Did the agent get the task? Did the grader run on every item?\n3. Record it with record_run, tagged `question: \"Q-SPEC\"` and `stage: \"scored\"`, with `code_ref` and one outcome per item labelled with its split. A run that crashed is recorded with `status: \"failed\"`, not left out.\n\n**It is wrong if** the run is tagged to a different question or left untagged: it will not count.",
+          "so_far": [
+            "CONTROL: 0 of 3 ok runs"
+          ],
+          "success": "One ok baseline run on frontier-spec-ab is in the ledger, tagged to Q-SPEC.",
+          "calls_to_make": [
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "frontier-spec-ab",
+                "arm": "CONTROL",
+                "model": "gemini-4-hydrogen-medium",
+                "status": "ok",
+                "tags": {
+                  "question": "Q-SPEC",
+                  "stage": "scored"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                },
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  },
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "When the run has finished, with one outcome per item."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
       },
       "changes": [
         {
@@ -402,7 +2379,7 @@
       "scene": "11. Planning and tracking an experiment::Plan an experiment from the standard playbook: the steps by title, and the task for step 1 > Finish a step: a short receipt comes back, and asking again gives the next task > A step cannot be closed before its runs are in",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:22:00.000Z",
+      "now": "2026-11-25T09:20:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -589,7 +2566,7 @@
                 "wave": "w2",
                 "kind": "analysis",
                 "title": "w2: Analysis, pooled lift & cost multiple",
-                "instructions": "Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
+                "instructions": "Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
                 "status": "pending",
                 "spec": {},
                 "outcome": null,
@@ -768,7 +2745,7 @@
       "scene": "11. Planning and tracking an experiment::Plan an experiment from the standard playbook: the steps by title, and the task for step 1 > Finish a step: a short receipt comes back, and asking again gives the next task > The tracker counts runs as they land, and the step closes once they are all in",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:26:00.000Z",
+      "now": "2026-11-25T09:23:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -782,14 +2759,57 @@
             "model": "gemini-4-hydrogen-medium",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 94400,
+            "agent_time_s": 141,
             "paired_control_run_id": null,
             "outcomes": [
               {
                 "item_id": "vis_01_parse",
                 "split": "visible",
-                "status": "passed"
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_03_r_before_h: output does not match the reference"
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_18_fr202_cycle: output does not match the reference"
               }
             ],
             "tags": {
@@ -817,14 +2837,57 @@
             "model": "gemini-4-hydrogen-medium",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 95800,
+            "agent_time_s": 144,
             "paired_control_run_id": null,
             "outcomes": [
               {
                 "item_id": "vis_01_parse",
                 "split": "visible",
-                "status": "passed"
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: output differs from the canonical form at line 12"
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_03_r_before_h: output does not match the reference"
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_18_fr202_cycle: output does not match the reference"
               }
             ],
             "tags": {
@@ -852,14 +2915,57 @@
             "model": "gemini-4-hydrogen-medium",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 97200,
+            "agent_time_s": 147,
             "paired_control_run_id": null,
             "outcomes": [
               {
                 "item_id": "vis_01_parse",
                 "split": "visible",
-                "status": "passed"
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_03_r_before_h: output does not match the reference"
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: hid_18_fr202_cycle: output does not match the reference"
               }
             ],
             "tags": {
@@ -1060,7 +3166,7 @@
                 "wave": "w2",
                 "kind": "analysis",
                 "title": "w2: Analysis, pooled lift & cost multiple",
-                "instructions": "Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
+                "instructions": "Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
                 "status": "pending",
                 "spec": {},
                 "outcome": null,
@@ -1229,7 +3335,55 @@
         "question_id": "Q-SPEC",
         "now_at": "Step 3 of 11: Literature search",
         "turn": "agent",
-        "next": "Call next_experiment_steps { question_id: \"Q-SPEC\" } for your next task."
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 3 of 11: Literature search",
+          "title": "Literature search",
+          "what_you_need_to_know": "**Goal.** Find out what is already known before inventing theories. Most ideas for making an agent better have been tried; the papers say which worked, under what conditions, and how they failed. A wave built without this re-tests the obvious and misses the known traps.\n\n**What to do.**\n1. Search the question's paper collection first (search_question_papers); a collaborator may have done this already.\n2. Search outward, with your own web search, for primary sources: the paper that introduced a method, not a blog post about it.\n3. Read what the collection already holds (fetch_paper). For a paper that is new, open its page yourself and check the identifier resolves and the paper says what you think it says.\n4. Add each useful paper to the question (add_papers_to_dump) with its real identifier (arXiv id or DOI). In your notes keep two lines per paper: the mechanism it proposes, and the evidence it gives.\n5. Mark this step done with a note listing the candidate mechanisms you found and the failure modes each paper reports.\n\n**It is wrong if** a citation cannot be opened (an id you did not check), or the list is summaries with no mechanism: the next step needs mechanisms to turn into theories.",
+          "success": "The question has verified papers attached, and this step is marked done with a note listing the candidate mechanisms and known failure modes.",
+          "calls_to_make": [
+            {
+              "tool": "search_question_papers",
+              "args": {
+                "question_id": "Q-SPEC",
+                "query": "EXAMPLE: structured specifications for coding agents"
+              },
+              "note": "What the question already holds."
+            },
+            {
+              "tool": "fetch_paper",
+              "args": {
+                "question_id": "Q-SPEC",
+                "paper_id": "<paper id>"
+              },
+              "note": "Reads a paper the question already holds."
+            },
+            {
+              "tool": "add_papers_to_dump",
+              "args": {
+                "question_id": "Q-SPEC",
+                "papers": [
+                  {
+                    "paper_id": "<paper id>",
+                    "title": "EXAMPLE: Typed task specifications for code agents",
+                    "arxiv_url": "<url of the paper>"
+                  }
+                ]
+              }
+            },
+            {
+              "tool": "complete_experiment_step",
+              "args": {
+                "question_id": "Q-SPEC",
+                "node_id": "W2-LIT",
+                "outcome": "passed",
+                "outcome_note": "EXAMPLE: Papers added: arXiv:2406.01234, arXiv:2311.09876. Three candidate mechanisms (typed fields, worked examples, explicit acceptance tests). Known failure: no gain on short tasks."
+              },
+              "note": "Last, when the work is done."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
       },
       "changes": [
         {
@@ -1288,7 +3442,7 @@
       "scene": "12. Tracking an experiment: launching the wave::Launching the wave needs the question owner: the agent asks and the step waits > The owner answers in the app and the wave is unblocked",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:15:00.000Z",
+      "now": "2026-11-25T09:16:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -1336,7 +3490,82 @@
         "question_id": "Q-SPEC",
         "now_at": "Step 9 of 11: Scored wave",
         "turn": "agent",
-        "next": "Call next_experiment_steps { question_id: \"Q-SPEC\" } for your next task."
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 9 of 11: Scored wave, task 1 of 3",
+          "title": "Run the first round: one run per arm",
+          "what_you_need_to_know": "**Goal.** Produce the runs the answer will rest on: 3 per arm, run exactly as pre-registered. Nothing is tuned from here on. This task is the first round only: one run of each arm (CONTROL, TH-093), so a wrong tag or a wrong commit is caught after 2 runs and not 6.\n\n**How a run is started.** The ledger never starts a run. You do, with the question's runner at the committed revision: its README gives the command (for example `./run.sh --arm CONTROL --model gemini-4-hydrogen-medium --out runs/RUN_ID`). If there is no runner that produces one outcome per item, stop and build one first (your integrate-runner skill covers it), commit it, and cite that commit as `code_ref` on every run.\n\n**What to do.**\n1. Start one run of each arm, with the pre-registered runner and nothing changed since the smoke runs.\n2. Record each with record_run: wave `w2`, tags `question: \"Q-SPEC\"` and `stage: \"scored\"`, the `code_ref` of the pre-registered runner, and one outcome per item with its split. A treatment run also carries `theory_id`.\n3. A run that crashes or times out is recorded with that status. It is not re-run quietly and it is not left out.\n4. Ask for your next task and check `so_far` counts both runs. If it does not, a tag is wrong: fix that before running more.\n\n**It is wrong if** the runner commit differs from the one pre-registered.",
+          "so_far": [
+            "CONTROL: 0 of 3 ok runs; smoke gate passed",
+            "TH-093: 0 of 3 ok runs; smoke gate passed"
+          ],
+          "success": "One ok scored run per arm is in the ledger on wave w2 and the tracker counts them.",
+          "calls_to_make": [
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "frontier-spec-ab",
+                "arm": "CONTROL",
+                "model": "gemini-4-hydrogen-medium",
+                "wave": "w2",
+                "status": "ok",
+                "tags": {
+                  "question": "Q-SPEC",
+                  "stage": "scored"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                },
+                "tokens": "<number>",
+                "agent_time_s": "<number>",
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  },
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "A baseline run. One call per run."
+            },
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "frontier-spec-ab",
+                "arm": "TH-093",
+                "theory_id": "TH-093",
+                "model": "gemini-4-hydrogen-medium",
+                "wave": "w2",
+                "status": "ok",
+                "tags": {
+                  "question": "Q-SPEC",
+                  "stage": "scored"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                },
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "A treatment run."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer."
+        }
       },
       "changes": [
         {

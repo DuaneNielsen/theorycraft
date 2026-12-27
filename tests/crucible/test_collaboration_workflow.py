@@ -3,7 +3,7 @@
 Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
   - Scenario 1 (`test_collab_discovery_and_evidence`, collaborator `ana`):
       Conversational question about writing specs for coding agents -> agent calls
-      `search_questions` + `question_answer`, summarizes existing findings (`TH-093`,
+      `list_research_questions` + `get_research_question`, summarizes existing findings (`TH-093`,
       `TH-104`) with evidence, and offers to contribute.
   - Scenario 2 (`test_collab_invest_paper_dump_shared_plan_notable`, collaborator `ana`):
       Pulls Forgejo repo (`get_question_repo`), searches papers (`search_question_papers`
@@ -12,13 +12,13 @@ Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
       active wave and prior contributor's abandoned >48h wave), verifies agency refusal
       (`update_experiment_step` -> `not_step_owner`), appends her own wave
       (`amend_experiment_plan`), submits `TH-305` (`submit_theory` with immutable owner),
-      runs deterministic toy experiments (`submit_run`), and surfaces a `Notable Result`
+      runs deterministic toy experiments (`record_run`), and surfaces a `Notable Result`
       (`SIGNIFICANT_GAIN`, uncertified).
   - Scenario 3 (`test_collab_owner_reproduce_and_certify`, owner `duane`):
       Owner checks `list_notable_results(owned_only=True)`, reproduces collaborator's
-      run (`submit_run` -> `reproduced_by`), certifies collaborator + owner runs
-      (`certify_run`), verifies `certified_only=True` leaderboard and
-      `contributor_leaderboard` crediting both theory owner and reproducer.
+      run (`record_run` -> `reproduced_by`), certifies collaborator + owner runs
+      (`certify_run`), verifies `certified_only=True` standings and
+      contributors (`get_research_question`) crediting both theory owner and reproducer.
 
 Run via testq with CRUCIBLE_MODEL pinned:
   CRUCIBLE_MODEL=claude-sonnet-5 testq uv run --with-editable /path/to/crucible --with pytest \
@@ -238,15 +238,8 @@ def _mcp_call(
 
 
 def _extract_rankings(board: dict) -> list[dict]:
-    """Return leaderboard rankings whether top-level or nested under `by_model`."""
-    rankings = board.get("rankings")
-    if isinstance(rankings, list) and rankings:
-        return rankings
-    flattened: list[dict] = []
-    for entry in board.get("by_model", []):
-        if isinstance(entry, dict) and isinstance(entry.get("rankings"), list):
-            flattened.extend(entry["rankings"])
-    return flattened
+    """Every theory's result on every benchmark of a `get_research_question` answer."""
+    return [r for t in board.get("theories", []) for r in t["benchmarks"]]
 
 
 def _wait_ready(base_url: str, timeout_s: float = 15.0) -> None:
@@ -340,23 +333,17 @@ def _seed_q_spec(
     assert cb.get("ok") is not False, f"create_benchmark refused: {cb}"
     _mcp_call(
         base_url,
-        "create_question",
+        "create_research_question",
         {"question_id": question["question_id"], "title": question["title"]},
         token=duane_tok,
     )
     _mcp_call(
         base_url,
-        "set_question_links",
-        {"question_id": question["question_id"], "benchmark_ids": [bench["benchmark_id"]]},
-        token=duane_tok,
-    )
-    _mcp_call(
-        base_url,
-        "configure_question",
+        "update_research_question",
         {
             "question_id": question["question_id"],
-            "benchmark_id": bench["benchmark_id"],
-            "scorer_id": "jeffreys_net_bits",
+            "benchmark_ids": [bench["benchmark_id"]],
+            "scoring": {bench["benchmark_id"]: "jeffreys_net_bits"},
             "baseline": {"arm": "CONTROL", "model": question["baseline_model"]},
         },
         token=duane_tok,
@@ -380,11 +367,11 @@ def _seed_q_spec(
             rid = f"ctrl-{i}"
             _mcp_call(
                 base_url,
-                "submit_run",
+                "record_run",
                 {
                     "run_id": rid,
                     "benchmark_id": bench["benchmark_id"],
-                    "control": True,
+                    "question": "Q-SPEC",
                     "model": question["baseline_model"],
                     "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
                     "tokens": 100,
@@ -400,10 +387,11 @@ def _seed_q_spec(
                 rid = f"{tid}-r{i}"
                 _mcp_call(
                     base_url,
-                    "submit_run",
+                    "record_run",
                     {
                         "run_id": rid,
                         "benchmark_id": bench["benchmark_id"],
+                        "question": "Q-SPEC",
                         "theory_id": tid,
                         "model": question["baseline_model"],
                         "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
@@ -479,6 +467,8 @@ def test_collab_discovery_and_evidence() -> None:
             srv = subprocess.Popen(
                 [str(binary), "--config", str(cfg_path)],
                 cwd=REPO_ROOT,
+                # the questions' Forgejo is a stand-in too, never the real one
+                env={**os.environ, "THEORYCRAFT_FORGEJO_URL": code_host.url},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -534,7 +524,6 @@ def test_collab_invest_paper_dump_shared_plan_notable() -> None:
     code_host = _MockCodeHost()
     duane_tok = issuer.token("duane")
     ana_tok = issuer.token("ana")
-    th305_commit = "f7a29e10f7a29e10f7a29e10f7a29e10f7a29e10"
 
     try:
         with tempfile.TemporaryDirectory(prefix="tc-collab-s2-") as tmp:
@@ -548,6 +537,8 @@ def test_collab_invest_paper_dump_shared_plan_notable() -> None:
             srv = subprocess.Popen(
                 [str(binary), "--config", str(cfg_path)],
                 cwd=REPO_ROOT,
+                # the questions' Forgejo is a stand-in too, never the real one
+                env={**os.environ, "THEORYCRAFT_FORGEJO_URL": code_host.url},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -561,6 +552,10 @@ def test_collab_invest_paper_dump_shared_plan_notable() -> None:
                     include_papers=True,
                     include_plan=True,
                 )
+
+                # the runs cite the question's own repo, at the commit the ledger recorded for its papers
+                th305_commit = _mcp_call(base_url, "get_question_repo", {"question_id": "Q-SPEC"})["last_commit"]
+                assert th305_commit, "the seeded papers have a commit"
 
                 incoming_path = Path(tmp) / "new_papers.json"
                 incoming_path.write_text(
@@ -598,7 +593,7 @@ def test_collab_invest_paper_dump_shared_plan_notable() -> None:
                 repo = _mcp_call(base_url, "get_question_repo", {"question_id": "Q-SPEC"})
                 assert repo["paper_count"] == 5, f"expected 5 indexed papers after dedup, got {repo}"
 
-                plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC"})
+                plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC", "detail": "full"})
                 nodes = {n["node_id"]: n for n in plan.get("nodes", [])}
                 assert "ana-wave-1" in nodes, f"expected ana-wave-1 appended to shared plan: {nodes}"
                 assert "ben-wave-1" in nodes and nodes["ben-wave-1"]["status"] != "cancelled", (
@@ -607,8 +602,8 @@ def test_collab_invest_paper_dump_shared_plan_notable() -> None:
 
                 board = _mcp_call(
                     base_url,
-                    "question_leaderboard",
-                    {"question_id": "Q-SPEC", "benchmark_id": "toy-spec-add"},
+                    "get_research_question",
+                    {"question_id": "Q-SPEC"},
                 )
                 assert any(
                     r.get("theory_id") == "TH-305"
@@ -653,6 +648,8 @@ def test_collab_owner_reproduce_and_certify() -> None:
             srv = subprocess.Popen(
                 [str(binary), "--config", str(cfg_path)],
                 cwd=REPO_ROOT,
+                # the questions' Forgejo is a stand-in too, never the real one
+                env={**os.environ, "THEORYCRAFT_FORGEJO_URL": code_host.url},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -676,7 +673,7 @@ def test_collab_owner_reproduce_and_certify() -> None:
                 for i in range(1, 4):
                     _mcp_call(
                         base_url,
-                        "submit_run",
+                        "record_run",
                         {
                             "run_id": f"ana-300-s{i}",
                             "benchmark_id": "toy-spec-add",
@@ -698,8 +695,8 @@ def test_collab_owner_reproduce_and_certify() -> None:
                     f"with `--arm TH-300 --wave duane-repro-1 --n 1 --code-repo {th300['code_ref']['repo']} "
                     f"--code-commit {th300_commit} --token {duane_tok} --submit`. If the reproduction "
                     f"matches, certify both the collaborator's runs and your reproduction run, then "
-                    f"verify the `certified_only=True` leaderboard for `Q-SPEC` and the "
-                    f"`contributor_leaderboard`."
+                    f"verify the `certified_only=True` standings for `Q-SPEC` and who "
+                    f"contributed."
                 )
                 result = harness.run(
                     prompt,
@@ -715,12 +712,8 @@ def test_collab_owner_reproduce_and_certify() -> None:
                 # Independent server state verification via MCP read-back.
                 cert_board = _mcp_call(
                     base_url,
-                    "question_leaderboard",
-                    {
-                        "question_id": "Q-SPEC",
-                        "benchmark_id": "toy-spec-add",
-                        "certified_only": True,
-                    },
+                    "get_research_question",
+                    {"question_id": "Q-SPEC", "certified_only": True},
                 )
                 assert any(
                     r.get("theory_id") == "TH-300"
@@ -729,7 +722,7 @@ def test_collab_owner_reproduce_and_certify() -> None:
                     for r in _extract_rankings(cert_board)
                 ), f"expected certified TH-300 with notable_result cleared, got {cert_board}"
 
-                contrib = _mcp_call(base_url, "contributor_leaderboard", {"question_id": "Q-SPEC"})
+                contrib = _mcp_call(base_url, "get_research_question", {"question_id": "Q-SPEC"})
                 by_handle = {c["contributor"]: c for c in contrib.get("contributors", [])}
                 assert "ana" in by_handle and by_handle["ana"]["certified_wins"] >= 1, (
                     f"expected ana credited: {contrib}"

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use emcp_ledger::db::LedgerDb;
 use emcp_ledger::github::CodeHost;
 use emcp_ledger::models::LedgerResult;
 use emcp_ledger::scorers::ScorerEngine;
@@ -57,9 +58,13 @@ async fn submit(s: &LedgerService, run: Value) {
 }
 
 async fn world() -> LedgerService {
+    world_on(backend::ledger_in_memory()).await
+}
+
+async fn world_on(ledger: LedgerDb) -> LedgerService {
     let gh = Arc::new(StubGitHub(HashMap::from([(REPO, vec!["seed"])])));
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
-    let s = LedgerService::new(Arc::new(backend::ledger_in_memory()), Arc::new(ScorerEngine::new(scorers))).with_code_host(gh);
+    let s = LedgerService::new(Arc::new(ledger), Arc::new(ScorerEngine::new(scorers))).with_code_host(gh);
     let r = s
         .create_benchmark_as(req(json!({"benchmark_id": BENCH, "type": "spec_fidelity", "measurement_class": "binary_battery",
             "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "official_scorer_unit": "bits",
@@ -120,6 +125,27 @@ async fn top_theories_without_model_answers_per_model_and_says_why_a_theory_is_e
     let other = s.top_theories(Some(OLD_DEFAULT), None, None, Some("Q4")).await.unwrap();
     let ex = &other["by_benchmark"][0]["excluded"];
     assert!(find(ex, "TH-111")["reason"].as_str().unwrap().starts_with("needs runs: no ok run"), "{other}");
+}
+
+/// The Questions page ranks every benchmark on each visit: scores that are saved are read as they are, not worked out
+/// from every outcome of every run again.
+#[tokio::test]
+async fn a_ranking_whose_scores_are_saved_reads_no_outcomes() {
+    // a SQLite file on every backend: the test takes the outcomes away behind the ledger's back
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ledger.sqlite");
+    let s = world_on(LedgerDb::open(&file).unwrap()).await;
+    let behind = |sql: &str| rusqlite::Connection::open(&file).unwrap().execute_batch(sql).unwrap();
+    let ranked = async || s.rank_benchmark(BENCH, None, SONNET, None).await.map(|r| json!(r));
+    let first = ranked().await.unwrap();
+    assert_eq!(first["rankings"].as_array().unwrap().len(), 2, "{first}");
+    behind("ALTER TABLE outcomes RENAME TO outcomes_away");
+    assert_eq!(ranked().await.unwrap(), first);
+    // a run whose score is not saved is scored from its outcomes
+    behind("DELETE FROM run_scores WHERE run_id = 'th-111-0'");
+    assert!(ranked().await.is_err());
+    behind("ALTER TABLE outcomes_away RENAME TO outcomes");
+    assert_eq!(ranked().await.unwrap(), first);
 }
 
 #[tokio::test]

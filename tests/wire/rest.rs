@@ -199,10 +199,12 @@ async fn run_errors_and_unknown_ids() {
     let env = Env::start().await;
     let bm = uniq("bm");
     mk_bench(&env, &bm, json!({})).await;
-    assert_error_contains(&env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "benchmark_id": bm, "arm": " "})).await, 400, "arm is required");
     assert_error_contains(&env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "benchmark_id": "nope-bm", "arm": "CONTROL"})).await, 404, "unknown benchmark");
     assert_error_contains(&env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "benchmark_id": bm, "arm": "CONTROL", "status": "bogus"})).await, 400, "not one of");
-    assert_rejected(&env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "benchmark_id": bm})).await);
+    assert_rejected(&env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "arm": "CONTROL"})).await);
+    // without an arm or a theory it is a control run
+    let run = env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "benchmark_id": bm})).await.expect(201);
+    assert_eq!(run["control"], true, "{run}");
     assert_error_contains(&env.get("/api/v1/runs/nope-run/outcomes").await, 404, "unknown run_id");
     assert_error(&env.post("/api/v1/runs/nope-run/outcomes", json!({"outcomes": []})).await, 404);
     assert_error(&env.patch("/api/v1/runs/nope-run/complete", json!({"status": "ok"})).await, 404);

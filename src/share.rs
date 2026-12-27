@@ -587,7 +587,7 @@ impl LedgerService {
                 .db
                 .get_question(&qid)?
                 .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {qid}")))?;
-            if !linked_qids.iter().any(|linked| linked == &qid) {
+            if !self.db.ranked_theories(&qid)?.contains(&tid) {
                 return Err(LedgerError::NotFound(format!(
                     "theory {tid} is not linked to question {qid}"
                 )));
@@ -619,7 +619,7 @@ impl LedgerService {
                     .filter_map(Value::as_str)
                     .map(String::from)
                     .collect();
-                let t_count = self.db.theories_of_question(qid)?.len();
+                let t_count = self.db.ranked_theories(qid)?.len();
                 (
                     qrec.as_ref().map(|q| q.title.clone()),
                     qrec.and_then(|q| {

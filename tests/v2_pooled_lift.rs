@@ -1,4 +1,4 @@
-//! question_answer and the Questions view agree on the lead and its lift: both come from one service function
+//! GET /api/v1/questions/answer and the Questions view agree on the lead and its lift: both come from one service function
 //! (question_pooled_lift), which the viewer reads at GET /api/v1/questions/{question_id}/pooled-lift.
 //!
 //! emcp-testkit needs one process per test, so run this file with nextest: `cargo nextest run --test v2_pooled_lift`.
@@ -54,7 +54,7 @@ async fn seed(s: &TestServer) {
     for id in ["TH-FLAT", "TH-UP", "TH-ONE", "TH-NONE"] {
         assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": id, "name": id.to_lowercase(), "question_id": "QL"}), None).await.0, 201);
     }
-    // The Questions view lists the question's linked theories (list_questions.theory_ids).
+    // The Questions view lists the question's linked theories (list_research_questions' theory_ids).
     let links = json!({"theory_ids": ["TH-FLAT", "TH-UP", "TH-ONE", "TH-NONE"]});
     let (st, body) = rest.call("PUT", "/api/v1/questions/QL/links", Some(&links), &[]).await;
     assert_eq!(st, 200, "{body}");
@@ -80,10 +80,9 @@ async fn question_answer_and_the_questions_view_agree_on_the_lead_and_its_lift()
     let s = start().await;
     seed(&s).await;
 
-    // The view's data (what the viewer renders) over REST, and the same read as an MCP tool.
+    // The view's data (what the viewer renders).
     let (st, view) = s.rest().get("/api/v1/questions/QL/pooled-lift", None).await;
     assert_eq!(st, 200, "{view}");
-    assert_eq!(tool(&s, "question_pooled_lift", json!({"question_id": "QL"})).await, view, "MCP and REST answer the same");
     let theories = view["theories"].as_array().unwrap_or_else(|| panic!("{view}"));
     let order: Vec<&str> = theories.iter().map(|t| t["theory_id"].as_str().unwrap()).collect();
     assert_eq!(view["lead"], "TH-UP", "{view}");
@@ -100,7 +99,7 @@ async fn question_answer_and_the_questions_view_agree_on_the_lead_and_its_lift()
     assert!(theories.iter().find(|t| t["theory_id"] == "TH-NONE").unwrap()["pooled"].is_null(), "{view}");
 
     // question_answer reports the same lead, the same lift and the same order.
-    let r = tool(&s, "question_answer", json!({"question_id": "QL"})).await;
+    let (_, r) = s.rest().get("/api/v1/questions/answer?question_id=QL", None).await;
     let a = &r["answers"][0];
     assert_eq!(a["lead_basis"], "pooled_logit_lift", "{a}");
     assert_eq!(a["lead"]["theory_id"], view["lead"], "{a}");
@@ -115,9 +114,7 @@ async fn question_answer_and_the_questions_view_agree_on_the_lead_and_its_lift()
     // the gated Hedges g pooling stays beside it
     assert!(a["lead"].get("pooled").is_some(), "{a}");
 
-    // REST question_answer agrees too; an unknown question is not found.
-    let (_, rest) = s.rest().get("/api/v1/questions/answer?question_id=QL", None).await;
-    assert_eq!(rest["answers"][0]["lead"], a["lead"], "{rest}");
+    // An unknown question is not found.
     let (st, _) = s.rest().get("/api/v1/questions/Q404/pooled-lift", None).await;
     assert_eq!(st, 404);
     s.stop().await;
@@ -202,7 +199,7 @@ async fn question_without_log_gap_score_pools_data_dependent_official_scorer() {
     assert_eq!(y2["pooled"]["verdict"], "NEEDS_RUNS", "{y2}");
 
     // question_answer agrees on lead and lift.
-    let qa = tool(&s, "question_answer", json!({"question_id": "QY"})).await;
+    let (_, qa) = s.rest().get("/api/v1/questions/answer?question_id=QY", None).await;
     assert_eq!(qa["answers"][0]["lead"]["theory_id"], "TH-Y1", "{qa}");
     assert_eq!(qa["answers"][0]["lead"]["lift"], y1["pooled"], "{qa}");
     s.stop().await;

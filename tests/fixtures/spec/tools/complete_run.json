@@ -2,11 +2,11 @@
   "tool": "complete_run",
   "cases": [
     {
-      "id": "complete_run-56569f2a-1",
-      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The agent drafts the write-up and it becomes the owner's turn > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "id": "complete_run-63aa2a11-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T10:27:00.000Z",
+      "now": "2026-11-25T10:08:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -237,7 +237,7 @@
               "by": "rae",
               "since": 642,
               "last_seen": 642,
-              "note": "Drafting the write-up from README.md and tasks/"
+              "note": ""
             },
             "signed_out": null,
             "measures": null,
@@ -301,7 +301,7 @@
         "HIGH-RES-OUTCOMES",
         "LIVE-EVENTS"
       ],
-      "review": "needs change",
+      "review": "not reviewed",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     }

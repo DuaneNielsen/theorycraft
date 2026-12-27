@@ -164,19 +164,12 @@ async fn question_answer_rest_route_mirrors_mcp_and_404s_unknown() {
     assert!(paths.contains_key("/api/v1/share/theories/{theory_id}"));
     assert!(paths.contains_key("/api/v1/share/questions/{question_id}/theories/{theory_id}"));
 
-    // 2. REST GET /api/v1/questions/Q1/answer matches MCP question_answer({question_id: "Q1"})
+    // 2. GET /api/v1/questions/Q1/answer answers as GET /api/v1/questions/answer?question_id=Q1
     let (st, rest_ans) = rest.get("/api/v1/questions/Q1/answer", None).await;
     assert_eq!(st, 200, "{rest_ans}");
 
-    let mcp_resp = s
-        .mcp(None)
-        .await
-        .call("question_answer", json!({"question_id": "Q1"}), Default::default())
-        .await;
-    assert_eq!(
-        rest_ans, mcp_resp["structuredContent"],
-        "REST /questions/{{id}}/answer must mirror MCP question_answer"
-    );
+    let (_, by_query) = rest.get("/api/v1/questions/answer?question_id=Q1", None).await;
+    assert_eq!(rest_ans, by_query);
 
     // 3. Unknown question_id returns 404
     let (st, err) = rest.get("/api/v1/questions/Q9999/answer", None).await;

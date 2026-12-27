@@ -137,6 +137,12 @@ name = "v2_reanalysis"
 path = "tests/v2_reanalysis.rs"
 test = false
 
+# The question tools' paging, all-or-nothing update and delete; one process per test.
+[[test]]
+name = "v2_question_tools"
+path = "tests/v2_question_tools.rs"
+test = false
+
 # Strict runs query validation, question filter, and single-question lifecycle routes; one process per test.
 [[test]]
 name = "v2_runs_and_questions"

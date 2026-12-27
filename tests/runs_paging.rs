@@ -149,7 +149,7 @@ async fn fields_select_columns_and_bad_queries_are_refused() {
     assert!(bad(json!({"order": "sideways"})).contains("asc or desc"));
 }
 
-/// fields=all is every field of the run record plus score: a field added to RunRecord must be added to RUN_FIELDS_ALL.
+/// fields=all is every field of the run record plus score and outcome_count: a field added to RunRecord must be added to RUN_FIELDS_ALL.
 #[test]
 fn every_run_record_field_is_selectable() {
     let rec: RunRecord = req(json!({"run_id": "r", "benchmark_id": "b", "benchmark_rev": "v1", "arm": "CONTROL",
@@ -158,6 +158,7 @@ fn every_run_record_field_is_selectable() {
         "created_at": "t", "completed_at": null}));
     let mut have = keys(&serde_json::to_value(rec).unwrap());
     have.insert("score".into());
+    have.insert("outcome_count".into());
     have.insert("code_ref".into());
     have.insert("rescore_history".into());
     have.insert("certification".into());

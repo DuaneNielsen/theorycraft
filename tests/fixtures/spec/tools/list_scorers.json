@@ -2,43 +2,305 @@
   "tool": "list_scorers",
   "cases": [
     {
-      "id": "list_scorers-d26b5fdb-1",
-      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner designs their own scorer with the agent and it is selected automatically",
+      "id": "list_scorers-f8a91709-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "measurement_classes": {
+          "binary_battery": [
+            "jeffreys_net_bits"
+          ],
+          "continuous": [
+            "speedup_eval",
+            "bpb_weighted_eval",
+            "log_gap_score",
+            "lit_discovery_eval",
+            "theories_extracted"
+          ],
+          "judge_rubric": [
+            "lit_discovery_eval"
+          ]
+        },
+        "scorers": [
+          {
+            "scorer_id": "overall_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "overall_pass_rate.mjs"
+            },
+            "explanation": "Unweighted pass rate across all outcomes[]",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            },
+            "explanation": "Hidden split pass rate (s_test)",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": false
+              }
+            ]
+          },
+          {
+            "scorer_id": "bpb_weighted_eval",
+            "direction": "lower",
+            "unit": "bits/base",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "bpb_weighted_eval.py"
+            },
+            "explanation": "Base-weighted held-out bits per base across eval files",
+            "floor_kind": "fixed",
+            "floor": 2,
+            "ceiling": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "lossy-dna",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            },
+            "explanation": "Prometheus v3.13.5 conformance pass rate",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql",
+                "official": true
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "PLUGGABLE-SCORERS"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "list_scorers-03bddeed-1",
+      "scene": "8. Building a benchmark: starting the build::From a theory on a question to the benchmark that tests it > The owner agrees: the benchmark is created for that question and its build starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "measurement_classes": {
+          "binary_battery": [
+            "jeffreys_net_bits"
+          ],
+          "continuous": [
+            "speedup_eval",
+            "bpb_weighted_eval",
+            "log_gap_score",
+            "lit_discovery_eval",
+            "theories_extracted"
+          ],
+          "judge_rubric": [
+            "lit_discovery_eval"
+          ]
+        },
+        "scorers": [
+          {
+            "scorer_id": "overall_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "overall_pass_rate.mjs"
+            },
+            "explanation": "Unweighted pass rate across all outcomes[]",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            },
+            "explanation": "Hidden split pass rate (s_test)",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "official": false
+              }
+            ]
+          },
+          {
+            "scorer_id": "bpb_weighted_eval",
+            "direction": "lower",
+            "unit": "bits/base",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "bpb_weighted_eval.py"
+            },
+            "explanation": "Base-weighted held-out bits per base across eval files",
+            "floor_kind": "fixed",
+            "floor": 2,
+            "ceiling": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "lossy-dna",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            },
+            "explanation": "Prometheus v3.13.5 conformance pass rate",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "code_ref": null,
+            "explanation": "jeffreys_net_bits",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null,
+            "benchmarks": [
+              {
+                "benchmark_id": "promql-fix",
+                "official": true
+              }
+            ]
+          },
+          {
+            "scorer_id": "lit_discovery_eval",
+            "direction": "higher",
+            "unit": "score",
+            "code_ref": null,
+            "explanation": "lit_discovery_eval",
+            "floor_kind": "fixed",
+            "floor": 0,
+            "ceiling": 1,
+            "benchmarks": [
+              {
+                "benchmark_id": "lit-review",
+                "official": true
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "PLUGGABLE-SCORERS"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "list_scorers-c70bb34a-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > A scorer that does not fit the measurement type is refused",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:26:00.000Z",
       "setup": [
         {
-          "op": "replace",
-          "path": "/benchmarks/promql-fix/official_scorer",
-          "value": "promql_repair_bits",
-          "was": "jeffreys_net_bits"
-        },
-        {
-          "op": "add",
-          "path": "/benchmarks/promql-fix/scorers/1",
-          "value": {
-            "scorer_id": "promql_repair_bits",
-            "direction": "higher",
-            "unit": "bits",
-            "description": "Credit for a repaired query, a penalty when the fix changes the labels",
-            "code_ref": {
-              "repo": "rae/promql-fix",
-              "commit": "bbb2220",
-              "path": "scorers/promql_repair_bits.mjs"
-            },
-            "floor_kind": "data_dependent",
-            "floor": null,
-            "ceiling": null
-          }
-        },
-        {
           "op": "add",
           "path": "/builds/promql-fix",
           "value": {
             "standard": "mvb-v1",
-            "evidence": {},
-            "history": [],
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "aaa1110",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              }
+            ],
             "waivers": {},
             "reviews": {},
             "handed": {},
@@ -79,7 +341,12 @@
           {
             "scorer_id": "overall_pass_rate",
             "direction": "higher",
-            "unit": "",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "overall_pass_rate.mjs"
+            },
             "explanation": "Unweighted pass rate across all outcomes[]",
             "floor_kind": "fixed",
             "floor": 0,
@@ -94,7 +361,12 @@
           {
             "scorer_id": "hidden_s_test",
             "direction": "higher",
-            "unit": "",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            },
             "explanation": "Hidden split pass rate (s_test)",
             "floor_kind": "fixed",
             "floor": 0,
@@ -109,7 +381,12 @@
           {
             "scorer_id": "bpb_weighted_eval",
             "direction": "lower",
-            "unit": "",
+            "unit": "bits/base",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "bpb_weighted_eval.py"
+            },
             "explanation": "Base-weighted held-out bits per base across eval files",
             "floor_kind": "fixed",
             "floor": 2,
@@ -124,7 +401,12 @@
           {
             "scorer_id": "oracle_pass_rate",
             "direction": "higher",
-            "unit": "",
+            "unit": "ratio",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            },
             "explanation": "Prometheus v3.13.5 conformance pass rate",
             "floor_kind": "fixed",
             "floor": 0,
@@ -140,22 +422,8 @@
             "scorer_id": "jeffreys_net_bits",
             "direction": "higher",
             "unit": "bits",
+            "code_ref": null,
             "explanation": "jeffreys_net_bits",
-            "floor_kind": "data_dependent",
-            "floor": null,
-            "ceiling": null,
-            "benchmarks": [
-              {
-                "benchmark_id": "promql-fix",
-                "official": false
-              }
-            ]
-          },
-          {
-            "scorer_id": "promql_repair_bits",
-            "direction": "higher",
-            "unit": "bits",
-            "explanation": "Credit for a repaired query, a penalty when the fix changes the labels",
             "floor_kind": "data_dependent",
             "floor": null,
             "ceiling": null,
@@ -170,6 +438,7 @@
             "scorer_id": "lit_discovery_eval",
             "direction": "higher",
             "unit": "score",
+            "code_ref": null,
             "explanation": "lit_discovery_eval",
             "floor_kind": "fixed",
             "floor": 0,

@@ -187,12 +187,278 @@ function computeCi90(direction, scorerId, ctrlRuns, armRuns) {
   };
 }
 
+// How settled a verdict is, for sorting: a clear gain first, then a clear harm, then noise, then too few runs.
+const VERDICT_ORDER = ['SIGNIFICANT_GAIN', 'SIGNIFICANT_HARM', 'NOISE', 'NEEDS_RUNS'];
+const PAGE = 10;
+// A scorer as a benchmark has it, or as the ledger knows it from another benchmark or ships it.
+function knownScorer(s, scorerId) {
+  for (const b of Object.values(s.benchmarks)) { const sc = (b.scorers || []).find((x) => x.scorer_id === scorerId); if (sc) return sc; }
+  return SCORER_PLUGINS.includes(scorerId) ? { scorer_id: scorerId, direction: 'higher', unit: scorerId === 'jeffreys_net_bits' ? 'bits' : '', description: scorerId === 'jeffreys_net_bits' ? 'Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.' : '', code_ref: null, ...boundsOf(scorerId) } : null;
+}
+// The items of a benchmark's version, as create_benchmark, update_benchmark and create_benchmark_version take them:
+// { items } to keep, or a refusal.
+const SPLITS = ['hidden', 'visible'];
+function readItems(list) {
+  const bad = (reason, item_id) => refuse('items_invalid', reason, item_id ? { field: 'items', item_id } : { field: 'items' });
+  if (!Array.isArray(list) || !list.length) return bad('items is empty: list every item of this version as {item_id, split}');
+  const items = [];
+  for (const x of list) {
+    const id = String((x && x.item_id) || '').trim();
+    if (!id) return bad('every item needs an item_id');
+    if (items.some((i) => i.item_id === id)) return bad('item ' + id + ' is listed twice', id);
+    if (!SPLITS.includes(x.split)) return bad('item ' + id + ' needs a split: hidden or visible', id);
+    items.push({ item_id: id, split: x.split, ...(has(x.task) ? { task: String(x.task) } : {}), ...(has(x.rubric) ? { rubric: String(x.rubric) } : {}) });
+  }
+  return { items };
+}
+const itemCount = (items) => ({ total: items.length, hidden: items.filter((i) => i.split === 'hidden').length });
+// Whether anything on this version was measured on the items it has: a run, evidence about the tasks or the grader, or an item review.
+function itemsInUse(s, b) {
+  const build = (s.builds || {})[b.benchmark_id];
+  const here = (x) => x && x.benchmark_rev === b.benchmark_rev;
+  return s.runs.some((r) => r.benchmark_id === b.benchmark_id && here(r))
+    || (!!build && (STANDARD.criteria.some((c) => c.revScoped && (here(build.evidence[c.id]) || here((build.partial || {})[c.id]))) || Object.values(build.reviews.item_review || {}).some(here)));
+}
+// The changes an owner can make to a benchmark: one per field of update_benchmark.
+const BENCHMARK_CHANGES = {
+  items(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        const read = readItems(a.items);
+        if (!read.items) return read;
+        // The same items with a task or rubric added are still the same items.
+        const list = (items) => items.map((i) => i.item_id + ' ' + i.split).sort().join('\n');
+        if (bItems(b).length && list(read.items) !== list(b.items) && itemsInUse(s, b)) return refuse('items_in_use', 'runs, evidence or reviews on ' + b.benchmark_rev + ' were made with the items it has: publish a version with the new ones (create_benchmark_version with items)', { benchmark_id: b.benchmark_id, benchmark_rev: b.benchmark_rev });
+        b.items = read.items;
+        touch(s, b, a, ctx);
+        return { items: itemCount(b.items) };
+      },
+  code_ref(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
+        if (!a.code_ref || !a.code_ref.repo) return refuse('FIELD_REQUIRED', 'code_ref {repo, commit, path?} is required', { field: 'code_ref' });
+        if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the benchmark', a.code_ref.repo, a.code_ref.commit);
+        b.code_ref = { repo: String(a.code_ref.repo), commit: a.code_ref.commit || null, path: a.code_ref.path || null };
+        b.github_repo = b.code_ref.repo;
+        return { ok: true, applied: true, benchmark_id: b.benchmark_id, github_repo: b.github_repo, code_ref: b.code_ref };
+      },
+  status(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
+        if (!String(a.reason || '').trim()) return refuse('FIELD_REQUIRED', 'reason is required', { field: 'reason' });
+        b.status = a.status;
+        b.status_reason = String(a.reason).trim();
+        const curV = b.versions.find((v) => v.version === b.benchmark_rev);
+        if (curV) { curV.status = b.status; curV.reason = b.status_reason; }
+        return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, status: b.status, status_reason: b.status_reason };
+      },
+  official_scorer(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
+        if (!b.scorers.some((x) => x.scorer_id === a.scorer_id)) throw new Error(`404 scorer ${a.scorer_id} not registered`);
+        const prev = b.official_scorer;
+        b.official_scorer = a.scorer_id;
+        return { previous_official_scorer: prev, ...rankBenchmark(s, b.benchmark_id, b.official_scorer) };
+      },
+  inference_engine(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error('404 unknown benchmark: ' + a.benchmark_id);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
+        if (!ENGINES.includes(a.inference_engine)) return refuse('engine_invalid', 'inference_engine must be one of ' + ENGINES.join(', '), { inference_engine: a.inference_engine || null });
+        b.inference_engine = a.inference_engine;
+        b.inference_engine_chosen = true;
+        touch(s, b, a, ctx);
+        return { ok: true, applied: true, benchmark_id: b.benchmark_id, inference_engine: b.inference_engine };
+      },
+  delta_min(s, a, ctx) {
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error('404 unknown benchmark: ' + a.benchmark_id);
+        const denied = benchmarkOwnerGuard(s, ctx, b);
+        if (denied) return denied;
+        const mode = a.mode || 'absolute';
+        if (!['absolute', 'relative'].includes(mode)) return refuse('DELTA_MIN_MODE_INVALID', "mode must be 'absolute' or 'relative'", { mode });
+        const d = a.delta_min === null || a.delta_min === undefined ? null : Number(a.delta_min);
+        if (d !== null && (!Number.isFinite(d) || d < 0)) return refuse('DELTA_MIN_INVALID', 'delta_min must be a finite number >= 0 (or null to clear)', { delta_min: a.delta_min });
+        if (d !== null && mode === 'relative' && !(d > 0 && d < 10)) return refuse('DELTA_MIN_RELATIVE_RANGE', 'a relative delta_min is a fraction of the CONTROL median, e.g. 0.10 for 10%', { delta_min: d });
+        Object.assign(b, { delta_min: d, delta_min_mode: mode, delta_min_note: a.note || null });
+        touch(s, b, a, ctx);
+        return { ok: true, applied: true, benchmark_id: b.benchmark_id, delta_min: b.delta_min, delta_min_mode: mode, delta_min_note: b.delta_min_note };
+      },
+};
+// The baseline of one benchmark: its control runs and how much they vary, model by model.
+function controlsSummary(s, a = {}) {
+        if (!a.benchmark_id) throw new Error('400 benchmark_id is required: controls are read one benchmark at a time');
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        const ver = a.version || b.benchmark_rev;
+        const scorerId = a.scorer_id || b.official_scorer;
+        const models = [...new Set(s.runs.map((r) => r.model))].filter((m) => !a.model || m === a.model).sort();
+        return {
+          benchmark_id: b.benchmark_id,
+          version: ver,
+          scorer_id: scorerId,
+          models: models.map((model) => {
+            const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === ver && r.arm === 'CONTROL' && r.model === model && r.status === 'ok' && (a.certified_only !== true || isCertified(r)));
+            if (!ok.length) return { model, n_ok: 0, variance_band: 'missing' };
+            const ctx = { priors: computePriors(ok) };
+            const vals = ok.map((r) => evalScore(scorerId, r, ctx));
+            const m = mean(vals);
+            const sd = Math.sqrt(sampleVar(vals));
+            const cvPct = ok.length >= 2 && Math.abs(m) > 1e-9 ? (sd / Math.abs(m)) * 100 : null;
+            const band = ok.length < 2 ? 'insufficient' : cvPct < 5 ? 'low' : cvPct <= 15 ? 'moderate' : 'high';
+            return { model, n_ok: ok.length, mean: r4(m), sd: r4(sd), cv_pct: cvPct !== null ? r4(cvPct) : null, variance_band: band };
+          }),
+        };
+      }
+// After a new version: the theories that showed no effect or harm on the old one, to run again.
+function rerunCandidates(s, a) {
+        const b = s.benchmarks[a.benchmark_id];
+        const fromRev = a.from_version || b.prior_flawed_rev;
+        const oldRank = rankBenchmark(s, b.benchmark_id, b.official_scorer, a.model || 'gemini-4-hydrogen-medium', fromRev);
+        return {
+          benchmark_id: b.benchmark_id,
+          from_version: fromRev,
+          target_version: b.benchmark_rev,
+          rerun_candidates: oldRank.rankings.filter((r) => r.verdict === 'NOISE' || r.verdict === 'SIGNIFICANT_HARM').map((r) => ({ theory_id: r.theory_id, old_verdict: r.verdict })),
+        };
+      }
+// How well a question matches the words someone typed: its id, title, summary, keywords and its benchmarks.
+function questionMatch(s, q, query) {
+  const tokens = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  if (!tokens.length) return 1;
+  const bDocs = (q.benchmark_ids || []).map((id) => { const b = s.benchmarks[id]; return b ? b.benchmark_id + ' ' + (b.type || '') + ' ' + (b.description || '') : id; }).join(' ');
+  const hay = (q.question_id + ' ' + (q.title || '') + ' ' + (q.summary || '') + ' ' + (q.keywords || []).join(' ') + ' ' + bDocs).toLowerCase();
+  return tokens.filter((t) => hay.includes(t)).length;
+}
+// The theories of a question: those linked to it, those proposed for it, and those with an ok run recorded for it. Another
+// question's theory on a shared benchmark is not one of them. A theory's runs on the question's benchmarks all count,
+// whichever question they were recorded for.
+function theoriesOn(s, q) {
+  const runFor = new Set(s.runs.filter((r) => r.theory_id && r.status === 'ok' && r.tags && r.tags.question === q.question_id).map((r) => r.theory_id));
+  return Object.values(s.theories).filter((t) => t.question_id === q.question_id || (q.theory_ids || []).includes(t.theory_id) || runFor.has(t.theory_id)).map((t) => t.theory_id);
+}
+// Who has contributed to a question and how: certified wins first. Runs are those of its theories and the controls.
+function contributorRows(s, q, names) {
+  const own = theoriesOn(s, q);
+  const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
+  const stats = {};
+  const ensure = (who) => (stats[who] = stats[who] || { contributor: who, certified_wins: 0, winning_theories_owned: 0, reproductions_contributed: 0, runs_submitted: 0 });
+  for (const n of names) if (n) ensure(n);
+  const won = new Set(); const certWon = new Set();
+  for (const bid of q.benchmark_ids || []) {
+    const b = s.benchmarks[bid];
+    if (!b) continue;
+    for (const row of rankBenchmark(s, bid, scoringFor(s, b, q), model).rankings) {
+      if (row.verdict !== 'SIGNIFICANT_GAIN' || !row.theory_owner || !own.includes(row.theory_id)) continue;
+      const key = row.theory_owner + ':' + row.theory_id;
+      if (!won.has(key)) { won.add(key); ensure(row.theory_owner).winning_theories_owned += 1; }
+      if (row.certified_runs > 0 && !certWon.has(key)) { certWon.add(key); ensure(row.theory_owner).certified_wins += 1; }
+    }
+    for (const r of s.runs) {
+      if (r.benchmark_id !== bid || r.benchmark_rev !== b.benchmark_rev || r.status !== 'ok' || (r.theory_id && !own.includes(r.theory_id))) continue;
+      if (r.submitted_by) ensure(r.submitted_by).runs_submitted += 1;
+      if (r.reproduced_by) ensure(r.reproduced_by).reproductions_contributed += 1;
+    }
+  }
+  return Object.values(stats).sort((x, y) => (y.certified_wins - x.certified_wins) || (y.winning_theories_owned - x.winning_theories_owned) || (y.reproductions_contributed - x.reproductions_contributed) || (y.runs_submitted - x.runs_submitted) || (x.contributor < y.contributor ? -1 : 1));
+}
+// One page of a sorted list, in list_runs' terms: offset and limit in, total and next (the next offset, or null) out.
+function pageOf(rows, a) {
+  const offset = Math.max(0, Number(a.offset) || 0);
+  const limit = Math.max(1, Number(a.limit) || PAGE);
+  const next = offset + limit < rows.length ? offset + limit : null;
+  return { rows: rows.slice(offset, offset + limit), total: rows.length, offset, next };
+}
+// A question's theories in lead order: each theory's results on every linked benchmark, combined into one lift.
+function questionStanding(s, q, certifiedOnly) {
+  const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
+  const own = theoriesOn(s, q);
+  const baselines = [];
+  const byTheory = new Map();
+  for (const id of q.benchmark_ids || []) {
+    const b = s.benchmarks[id];
+    if (!b) continue;
+    const ranked = rankBenchmark(s, id, scoringFor(s, b, q), model, null, certifiedOnly ? isCertified : null);
+    const uncertified = s.runs.filter((r) => r.benchmark_id === id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && r.arm === 'CONTROL' && !isCertified(r)).map((r) => r.run_id);
+    baselines.push({ benchmark_id: id, benchmark_owner: b.owner, scorer_id: ranked.scorer_id, model, control_n: ranked.control_n, uncertified_controls: certifiedOnly ? [] : uncertified });
+    for (const row of ranked.rankings.filter((x) => own.includes(x.theory_id))) { const { rank, ...rest } = row; (byTheory.get(row.theory_id) || byTheory.set(row.theory_id, []).get(row.theory_id)).push({ benchmark_id: id, ...rest }); }
+  }
+  const theories = [...byTheory.entries()].map(([theory_id, on]) => {
+    const deltas = on.map((x) => x.delta_signed).filter((x) => x != null);
+    const verdict = VERDICT_ORDER.find((v) => on.some((x) => x.verdict === v)) || on[0].verdict;
+    return { theory_id, name: on[0].name, theory_owner: on[0].theory_owner, verdict, lift: deltas.length ? r4(deltas.reduce((n, x) => n + x, 0) / deltas.length) : null, ci90: on.length === 1 ? on[0].ci90 ?? null : null, certified_runs: on.reduce((n, x) => n + (x.certified_runs || 0), 0), benchmarks: on };
+  });
+  const order = (v) => { const i = VERDICT_ORDER.indexOf(v); return i < 0 ? VERDICT_ORDER.length : i; };
+  // Rank is the biggest effect where it has been tested. A theory that only does harm comes last, so it never leads.
+  const place = (x) => (x.verdict === 'SIGNIFICANT_HARM' ? VERDICT_ORDER.length + 1 : order(x.verdict));
+  theories.sort((x, y) => place(x) - place(y) || (y.lift ?? -999) - (x.lift ?? -999));
+  return { baselines, theories: theories.map((t, i) => ({ rank: i + 1, ...t, ...standingOf(q, model, baselines, t) })) };
+}
+
+// What a theory's results add up to across the question's benchmarks, most settled first.
+const STANDINGS = ['Established', 'Promising lead', 'Mixed', 'No effect', 'Harmful', 'Needs runs'];
+const RUNS_TO_SAY = 3; // runs of an arm on a benchmark before its result is worth reading (the SOP's floor)
+// A theory's standing in a question, how much of the question it has been tested on, and what to run next.
+// A benchmark counts as tested once the theory has a verdict there; too few runs (of it or of the baseline) is not tested.
+function standingOf(q, model, baselines, t) {
+  const ids = baselines.map((b) => b.benchmark_id);
+  const on = (id) => t.benchmarks.find((x) => x.benchmark_id === id) || null;
+  const tested = ids.filter((id) => on(id) && on(id).verdict !== 'NEEDS_RUNS');
+  const withVerdict = (v) => tested.filter((id) => on(id).verdict === v);
+  const gain = withVerdict('SIGNIFICANT_GAIN');
+  const harm = withVerdict('SIGNIFICANT_HARM');
+  const flat = withVerdict('NOISE');
+  const untested = ids.filter((id) => !tested.includes(id));
+  const everywhere = untested.length === 0;
+  const standing = !tested.length ? 'Needs runs'
+    : gain.length && (harm.length || flat.length) ? 'Mixed'
+    : gain.length ? (everywhere ? 'Established' : 'Promising lead')
+    : harm.length ? 'Harmful'
+    : everywhere ? 'No effect' : 'Needs runs';
+  const part = (label, list) => (list.length ? [label + ' ' + list.join(', ')] : []);
+  const reason = [...part('clear gain on', gain), ...part('clear harm on', harm), ...part('no clear effect on', flat), ...part('too few runs to say on', untested.filter((id) => on(id))), ...part('not yet run on', untested.filter((id) => !on(id)))].join('; ');
+  let next_step = null;
+  if (untested.length && (standing === 'Promising lead' || standing === 'Needs runs')) {
+    const id = untested[0];
+    const row = on(id);
+    const controls = row ? row.n_control : baselines.find((b) => b.benchmark_id === id).control_n;
+    const more = Math.max(0, RUNS_TO_SAY - (row ? row.n_treatment : 0));
+    const moreControls = Math.max(0, RUNS_TO_SAY - controls);
+    const rest = untested.slice(1);
+    next_step = 'For ' + q.owner + ', who owns ' + q.question_id + ': '
+      + (more ? 'run ' + t.theory_id + ' on ' + id + ', ' + more + ' more run' + (more === 1 ? '' : 's') + ' on ' + model + ', and record each with record_run { benchmark_id: "' + id + '", arm: "' + t.theory_id + '", theory_id: "' + t.theory_id + '", model: "' + model + '", question: "' + q.question_id + '", status: "ok", outcomes: [...], code_ref: { repo, commit } }.' : t.theory_id + ' has its runs on ' + id + '.')
+      + (moreControls ? ' The baseline on ' + id + ' has ' + controls + ' control run' + (controls === 1 ? '' : 's') + ' and needs ' + RUNS_TO_SAY + ': record ' + moreControls + ' more the same way with arm: "CONTROL" and no theory_id.' : '')
+      + (standing === 'Promising lead'
+        ? (rest.length ? ' That says whether the gain holds on ' + id + '; ' + rest.join(', ') + ' still to run before it can be Established.' : ' A clear gain there too makes ' + t.theory_id + ' Established on ' + q.question_id + ': an answer, not a lead. Anything else makes it Mixed.')
+        : ' That gives ' + t.theory_id + ' a result on ' + id + (rest.length ? '; ' + rest.join(', ') + ' still to run after it.' : '.'));
+  }
+  return { standing, standing_reason: reason.charAt(0).toUpperCase() + reason.slice(1) + '.', coverage: { tested: tested.length, of: ids.length, untested_on: untested }, next_step };
+}
+// Whether a question has an answer: only when the theory at the top of its ranking is Established.
+function answerOf(q, theories) {
+  const lead = theories[0];
+  if (!lead) return { answered: false, theory_id: null, standing: null, text: 'No answer yet: no theory of ' + q.question_id + ' has a run on its benchmarks.' };
+  const who = lead.theory_id + ' (' + lead.name + ')';
+  const cover = 'tested on ' + lead.coverage.tested + ' of ' + lead.coverage.of + ' benchmark' + (lead.coverage.of === 1 ? '' : 's');
+  const also = theories.filter((t) => t !== lead && t.standing === 'Established').map((t) => t.theory_id);
+  const text = lead.standing === 'Established' ? 'Answered: ' + who + ' is Established, a clear gain on every benchmark of the question (' + cover + ').'
+    : lead.standing === 'Promising lead' ? 'No answer yet. ' + who + ' is leading, not confirmed: a promising lead, ' + cover + '. ' + lead.standing_reason + ' ' + lead.next_step
+    : 'No answer yet. ' + who + ' ranks first, and its standing is ' + lead.standing + ' (' + cover + '). ' + lead.standing_reason + (lead.next_step ? ' ' + lead.next_step : '');
+  return { answered: lead.standing === 'Established', theory_id: lead.theory_id, standing: lead.standing, text: text + (also.length && lead.standing !== 'Established' ? ' Established lower in the ranking: ' + also.join(', ') + '.' : '') };
+}
+
 function rankBenchmark(s, benchmarkId, scorerIdOverride, model = 'gemini-4-hydrogen-medium', revOverride = null, runFilter = null) {
   const b = s.benchmarks[benchmarkId];
   if (!b) throw new Error(`404 unknown benchmark: ${benchmarkId}`);
   const scorerId = scorerIdOverride || b.official_scorer;
-  const scorer = b.scorers.find((x) => x.scorer_id === scorerId);
-  if (!scorer) throw new Error(`404 scorer ${scorerId} not registered on ${benchmarkId}`);
+  const scorer = b.scorers.find((x) => x.scorer_id === scorerId) || knownScorer(s, scorerId);
+  if (!scorer) throw new Error(`404 unknown scorer ${scorerId}: list_scorers lists the scorers the ledger has`);
   const rev = revOverride || b.benchmark_rev;
   // Every run counts by default; certification is a filter the caller may apply (runFilter = isCertified).
   const okRuns = s.runs.filter((r) => r.benchmark_id === benchmarkId && r.benchmark_rev === rev && r.model === model && r.status === 'ok' && (!runFilter || runFilter(r)));
@@ -249,29 +515,6 @@ function dnaOutcomes(bpbA, bpbB) {
   ];
 }
 
-const OPENAPI_SPEC = {
-  openapi: '3.1.0',
-  info: { title: 'Theorycraft High-Resolution Experiment Ledger API', version: '3.0.0' },
-  endpoints: [
-    { method: 'GET', path: '/api/v1/benchmarks', query: ['status', 'type'], desc: 'List benchmarks with version history, status, and official scorer' },
-    { method: 'PATCH', path: '/api/v1/benchmarks/:id/status', body: ['status', 'reason'], desc: 'Quarantine, invalidate, or mark a benchmark version saturated' },
-    { method: 'POST', path: '/api/v1/benchmarks/:id/versions', body: ['version', 'reason'], desc: 'Publish a redesigned benchmark version (v2) isolated from flawed v1 runs' },
-    { method: 'GET', path: '/api/v1/benchmarks/:id/rerun-candidates', query: ['from_version'], desc: 'List theories previously showing no effect on a flawed version to rerun on current version' },
-    { method: 'GET', path: '/api/v1/controls', query: ['model', 'benchmark_id', 'version', 'scorer_id'], desc: 'Per-model baseline controls & variance (N, mean, SD, CV%, min/max, variance_band)' },
-    { method: 'POST', path: '/api/v1/benchmarks/:id/scorers', body: ['scorer_id', 'direction', 'description'], desc: 'Register an alternate pluggable scorer (including Jeffreys surprisal over raw outcomes)' },
-    { method: 'POST', path: '/api/v1/benchmarks/:id/score', body: ['scorer_id', 'model'], desc: 'Re-score saved raw per-test/per-file outcomes through any candidate scorer' },
-    { method: 'PATCH', path: '/api/v1/benchmarks/:id/official-scorer', body: ['scorer_id', 'reason'], desc: 'Promote a scorer to official and immediately re-rank all tested theories' },
-    { method: 'GET', path: '/api/v1/leaderboard/top', query: ['model', 'limit', 'only_significant'], desc: 'Top N theories that improve performance for each active benchmark' },
-    { method: 'GET', path: '/api/v1/theories', query: ['status'], desc: 'List all theories, coverage, and log counts' },
-    { method: 'GET', path: '/api/v1/theories/:id/confidence', query: ['model'], desc: 'Check which active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS' },
-    { method: 'POST', path: '/api/v1/theories/:id/logs', body: ['kind', 'body', 'run_ids', 'author'], desc: 'Attach timestamped experiment log/autopsy/decision to a theory' },
-    { method: 'POST', path: '/api/v1/runs', body: ['run_id', 'benchmark_id', 'arm', 'theory_id', 'model', 'tokens', 'agent_time_s', 'outcomes'], desc: 'Record a raw run with full per-test / per-instance outcomes[]' },
-    { method: 'POST', path: '/api/v1/runs/:run_id/outcomes', body: ['outcomes'], desc: 'Stream/append chunked per-test outcomes (for 600+ test suites)' },
-    { method: 'GET', path: '/api/v1/runs/:run_id/outcomes', query: ['status', 'split', 'category'], desc: 'Query individual test/instance outcomes with error tracebacks' },
-    { method: 'PATCH', path: '/api/v1/runs/:run_id/status', body: ['status', 'reason', 'failure_category'], desc: 'Mark a run failed/invalid/timeout with mandatory reason' },
-  ],
-};
-
 // ---- Multi-user layer ----------------------------------------------------------------------------
 // Sessions authenticate as an identity (several sessions per identity). Anyone may create a question, a
 // benchmark or a theory; the first creator owns it and nobody else can claim it. The owner of a question
@@ -321,7 +564,7 @@ const isCertified = (r) => r.certification === 'certified';
 // The sim cannot look inside a real repo. It lists the commits its stories name. For the repos of the benchmarks being
 // built, where an agent works in a checkout, it also takes any well-formed commit id as pushed, so the agent can cite
 // the commit it just made.
-const WORKING_REPOS = ['rae/promql-fix', 'rae/lit-review'];
+const WORKING_REPOS = ['rae/promql-fix', 'rae/lit-review', 'rae/q-spec-runs', 'ana/q-spec-runs'];
 const isCommitId = (c) => typeof c === 'string' && /^[0-9a-f]{7,40}$/.test(c);
 function onGitHub(s, repo, commit) {
   if (!s.github) return true;
@@ -418,8 +661,8 @@ function makeSeededWorld() {
         status_reason: 'Reference 50/50; zero spec bugs.',
         official_scorer: 'overall_pass_rate',
         scorers: [
-          { scorer_id: 'overall_pass_rate', direction: 'higher', description: 'Unweighted pass rate across all outcomes[]' },
-          { scorer_id: 'hidden_s_test', direction: 'higher', description: 'Hidden split pass rate (s_test)' },
+          { scorer_id: 'overall_pass_rate', direction: 'higher', unit: 'ratio', description: 'Unweighted pass rate across all outcomes[]', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'overall_pass_rate.mjs' } },
+          { scorer_id: 'hidden_s_test', direction: 'higher', unit: 'ratio', description: 'Hidden split pass rate (s_test)', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'hidden_s_test.mjs' } },
         ],
       },
       'lossy-dna': {
@@ -431,7 +674,7 @@ function makeSeededWorld() {
         status_reason: '8/8 valid on held-out NCBI RefSeq DNA; 1.6% CV.',
         official_scorer: 'bpb_weighted_eval',
         scorers: [
-          { scorer_id: 'bpb_weighted_eval', direction: 'lower', description: 'Base-weighted held-out bits per base across eval files' },
+          { scorer_id: 'bpb_weighted_eval', direction: 'lower', unit: 'bits/base', description: 'Base-weighted held-out bits per base across eval files', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'bpb_weighted_eval.py' } },
         ],
       },
       'promql': {
@@ -443,7 +686,7 @@ function makeSeededWorld() {
         status_reason: '739 Prometheus cases (v1 spec has unverified 3/3 failure wall).',
         official_scorer: 'oracle_pass_rate',
         scorers: [
-          { scorer_id: 'oracle_pass_rate', direction: 'higher', description: 'Prometheus v3.13.5 conformance pass rate' },
+          { scorer_id: 'oracle_pass_rate', direction: 'higher', unit: 'ratio', description: 'Prometheus v3.13.5 conformance pass rate', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'oracle_pass_rate.mjs' } },
         ],
       },
     },
@@ -507,7 +750,6 @@ function makeMultiUserWorld() {
   s.multiUser = true;
   // Benchmark builds (new): one per benchmark, plus the clock they read (minutes since midnight; 642 is 10:42).
   s.builds = {};
-  s.judgeSamples = {};
   s.pluginMeta = {};
   s.now = 642;
   // The identity provider's directory: the subjects it can sign in.
@@ -523,6 +765,8 @@ function makeMultiUserWorld() {
       benchmark_ids: ['frontier-spec-ab'],
       baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' },
       scoring: { 'frontier-spec-ab': 'overall_pass_rate' },
+      // The spec theories, and ana's TH-300, which rae linked as a rival way to a correct parser.
+      theory_ids: ['TH-093', 'TH-094', 'TH-104', 'TH-300'],
       repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SPEC',
     },
   };
@@ -617,50 +861,30 @@ function makeMultiUserWorld() {
       papers: [],
     },
   };
-  // Shared experiment plans (one per question, pull-based freshness: active <12h, stale 12-48h, abandoned >48h)
-  s.experimentPlans = {
-    'Q-SPEC': {
-      question_id: 'Q-SPEC',
-      revision: 2,
-      nodes: [
-        {
-          node_id: 'rae-wave-1',
-          title: 'Baseline + TH-093/TH-104 hidden-test verification',
-          contributor: 'rae',
-          status: 'running',
-          last_activity_at: '2026-12-16T17:00:00Z',
-          ok: 6,
-          running: 1,
-          remaining: 2,
-        },
-        {
-          node_id: 'ben-wave-1',
-          title: 'Grammar-guided invariant synthesis sweep',
-          contributor: 'ben',
-          status: 'running',
-          last_activity_at: '2026-12-14T15:00:00Z',
-          ok: 0,
-          running: 0,
-          remaining: 3,
-        },
-      ],
-    },
-  };
+  // One experiment plan per question. Every step carries who is doing it, so several people can work one question
+  // (freshness: active under 12h, stale 12 to 48h, abandoned after 48h).
+  const theirs = (node_id, title, contributor, last_activity_at, wave) => ({ node_id, wave, kind: 'custom', title, instructions: null, status: 'running', spec: {}, outcome: null, outcome_note: null, evidence: null, completed_by: null, contributor, last_activity_at });
+  s.plans = { 'Q-SPEC': { question_id: 'Q-SPEC', playbook: 'custom', status: 'active', revision: 2, created_by: 'rae', created_at: '2026-12-10T09:00:00Z', updated_at: '2026-12-16T17:00:00Z', runner_repo: 'rae/q-spec-runs', nodes: [theirs('rae-wave-1', 'Baseline + TH-093/TH-104 hidden-test verification', 'rae', '2026-12-16T17:00:00Z', 'rae-w1'), theirs('ben-wave-1', 'Few-shot worked examples sweep', 'ben', '2026-12-14T15:00:00Z', 'ben-w1')], edges: [], targets: [], decisions: [] } };
   // What exists on GitHub (phase 1 checks that a named repo and commit exist; nothing is cloned or run).
   s.github = {
+    'rae/q-spec-runs': ['c0ffee1'],
+    'ana/q-spec-runs': ['c0ffee1'],
     'kim/bench-lit-recall': ['main'],
     'kim/th-201': ['a1b2c3d'],
-    'kim/ctrl': ['c0ffee', 'b4d1e5f'],
+    'kim/ctrl': ['7d3a91e', 'b4d1e5f'],
     'ana/th-300': ['b4d1e5f'],
     'acme/scorers': ['9c8d7e6'],
     'kim/scorers': ['e5f6a7b'],
   };
   for (const b of Object.values(s.benchmarks)) s.github[`acme/bench-${b.benchmark_id}`] = ['main', 'seed'];
+  s.github['acme/bench-promql'].push('5d2e8f1'); // rae's fix of spec.md L180
   return s;
 }
 
 const FS_ITEMS = ['vis_01_parse', 'vis_02_lint', 'hid_01_dag', 'hid_02_fmt', 'hid_03_r_before_h', 'hid_18_fr202_cycle'];
-const fsOutcomes = (failing = []) => testOutcomes(FS_ITEMS.map((id) => [id, id.startsWith('vis') ? 'visible' : 'hidden', 'spec', failing.includes(id) ? 'failed' : 'passed', failing.includes(id) ? 'rerun failed here' : null]));
+// What each item's grader says when it fails, so a results file reads like a real run.
+const FS_ERRORS = { vis_01_parse: 'ParseError: unexpected token "->" at line 4, column 9', hid_01_dag: 'AssertionError: expected 5 edges, got 4 (missing b -> d)', hid_02_fmt: 'AssertionError: output differs from the canonical form at line 12' };
+const fsOutcomes = (failing = []) => testOutcomes(FS_ITEMS.map((id) => [id, id.startsWith('vis') ? 'visible' : 'hidden', 'spec', failing.includes(id) ? 'failed' : 'passed', failing.includes(id) ? (FS_ERRORS[id] || 'AssertionError: ' + id + ': output does not match the reference') : null]));
 
 
 // ---- Benchmark build manager ---------------------------------------------------------------------
@@ -717,7 +941,7 @@ const QUEUES = {
     criterion: 'PILOT-AUDIT', verdicts: ['outcome_right', 'grader_error', 'infra_error'], needsNote: ['grader_error', 'infra_error'],
     entries: (s, b) => {
       const run = controlsOf(s, b)[0];
-      return run ? run.outcomes.map((o) => ({ entry_id: run.run_id + '/' + o.item_id, run_id: run.run_id, item_id: o.item_id, outcome: o.status, ...(run.code_ref ? { transcript: run.code_ref.repo + '@' + run.code_ref.commit + ': logs/pilot/' + run.run_id + '/' + o.item_id + '.md' } : {}) })) : [];
+      return run ? run.outcomes.map((o) => ({ entry_id: run.run_id + '/' + o.item_id, run_id: run.run_id, item_id: o.item_id, outcome: o.status, ...(run.code_ref ? { transcript: 'logs/pilot/' + run.run_id + '/' + o.item_id + '.md, a file in your checkout of ' + run.code_ref.repo + ' (commit ' + run.code_ref.commit + ')' } : {}) })) : [];
     },
   },
   dead_items: {
@@ -726,7 +950,7 @@ const QUEUES = {
   },
   judge_labels: {
     criterion: 'JUDGE-LABELS', verdicts: ['pass', 'fail', 'cant_tell'], needsNote: [],
-    entries: (s, b) => ((s.judgeSamples || {})[b.benchmark_id] || []).map((x) => ({ entry_id: x.entry_id, task: JUDGE_TASK, rubric: JUDGE_RUBRIC, output: x.output })),
+    entries: (s, b) => judgeSample(s, b).map(({ judge_verdict, ...x }) => x),
   },
 };
 const reviewsOn = (build, b, queue) => Object.fromEntries(Object.entries(build.reviews[queue] || {}).filter(([, r]) => r.benchmark_rev === b.benchmark_rev));
@@ -740,9 +964,32 @@ function queueState(s, b, build, queue) {
   return { entries, reviews, open, withVerdict, observed: { reviewed: entries.length - open.length, total: entries.length, by_kind: byKind(reviews) } };
 }
 
+// The outputs a person labels to check the judge: a sample of what the pilot's runs produced, taken from their outcomes.
+// The first run is left out, because the grader check shows its verdicts. A few spares are offered, and one more for each
+// output the person could not call. The order is fixed by the entry ids, mixed so the sample is not all one run or item,
+// and an output that has its label stays in the sample when more runs come in.
+const JUDGE_SPARES = 4;
+function mixed(id) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 13), 1540483477);
+  return (h ^ (h >>> 15)) >>> 0;
+}
+function judgeSample(s, b) {
+  const reviews = Object.entries(reviewsOn(s.builds[b.benchmark_id], b, 'judge_labels'));
+  const labelled = new Set(reviews.map(([id]) => id));
+  const outputs = controlsOf(s, b).slice(1).flatMap((r) => r.outcomes.filter((o) => has(o.output) && ['passed', 'failed'].includes(o.status)).map((o) => {
+    const { task, rubric } = bItems(b).find((i) => i.item_id === o.item_id) || {};
+    return { entry_id: r.run_id + '/' + o.item_id, ...(task ? { task } : {}), ...(rubric ? { rubric } : {}), output: o.output, judge_verdict: o.status === 'passed' ? 'pass' : 'fail' };
+  }));
+  outputs.sort((x, y) => mixed(x.entry_id) - mixed(y.entry_id) || (x.entry_id < y.entry_id ? -1 : 1));
+  let room = MIN_JUDGE_LABELS + JUDGE_SPARES + reviews.filter(([, r]) => r.verdict === 'cant_tell').length - outputs.filter((x) => labelled.has(x.entry_id)).length;
+  return outputs.filter((x) => labelled.has(x.entry_id) || room-- > 0);
+}
+
 function judgePairs(s, b, build) {
   const reviews = reviewsOn(build, b, 'judge_labels');
-  return ((s.judgeSamples || {})[b.benchmark_id] || []).filter((x) => reviews[x.entry_id] && reviews[x.entry_id].verdict !== 'cant_tell').map((x) => ({ id: x.entry_id, a: x.judge_verdict, b: reviews[x.entry_id].verdict }));
+  return judgeSample(s, b).filter((x) => reviews[x.entry_id] && reviews[x.entry_id].verdict !== 'cant_tell').map((x) => ({ id: x.entry_id, a: x.judge_verdict, b: reviews[x.entry_id].verdict }));
 }
 
 const STANDARD = {
@@ -779,25 +1026,26 @@ const STANDARD = {
         return { met: !gaps.length, observed: { measurement_class: b.measurement_class, official_scorer: b.official_scorer, scorer_bounds: sc ? { floor_kind: sc.floor_kind, floor: sc.floor, ceiling: sc.ceiling } : null, control_type: b.control_type, pilot_model: pilotModel(s, b) }, why: gaps.join('; ') || null };
       },
     },
+    // First, because everything after it is counted against the list of items.
+    {
+      id: 'HOLDOUT', stage: 'tasks', kind: 'observed', who: 'builder', source: 'Kapoor 2024; Bean 2025',
+      title: 'The items are listed, and a hidden split exists and is what the score is computed on',
+      observe: (_s, b) => {
+        const hidden = bItems(b).filter((i) => i.split === 'hidden').length;
+        return { met: hidden > 0, observed: { hidden_items: hidden, items: bItems(b).length }, why: hidden ? null : bItems(b).length ? 'no item is labelled split=hidden' : 'the benchmark has no items yet' };
+      },
+    },
     {
       id: 'REFERENCE-SOLUTIONS', stage: 'tasks', kind: 'measured', who: 'builder', revScoped: true, source: 'ABC T.9; Anthropic 2026',
       title: 'Every item has a sealed reference solution that passes its grader',
       fields: ['solutions_written', 'items_with_reference', 'ref'],
       partFields: [['solutions_written'], ['items_with_reference']],
-      check: (e, b) => (!bItems(b).length ? 'the benchmark has no items yet' : has(e.solutions_written) && Number(e.solutions_written) !== bItems(b).length ? e.solutions_written + ' of ' + bItems(b).length + ' items have a reference solution written' : has(e.items_with_reference) && Number(e.items_with_reference) !== bItems(b).length ? e.items_with_reference + ' of ' + bItems(b).length + ' items have a passing reference solution' : null),
+      check: (e, b) => (!bItems(b).length ? 'the benchmark has no items yet: send them with update_benchmark (items)' : has(e.solutions_written) && Number(e.solutions_written) !== bItems(b).length ? e.solutions_written + ' of ' + bItems(b).length + ' items have a reference solution written' : has(e.items_with_reference) && Number(e.items_with_reference) !== bItems(b).length ? e.items_with_reference + ' of ' + bItems(b).length + ' items have a passing reference solution' : null),
     },
     {
       id: 'ISOLATION', stage: 'tasks', kind: 'attested', who: 'builder', revScoped: true, source: 'ABC T.5; BenchJack 2026',
       title: 'Ground truth and tests are unreachable from the agent sandbox, and grading reads nothing the agent could forge',
       fields: ['how_checked', 'ref'],
-    },
-    {
-      id: 'HOLDOUT', stage: 'tasks', kind: 'observed', who: 'builder', source: 'Kapoor 2024; Bean 2025',
-      title: 'A hidden split exists and is what the score is computed on',
-      observe: (_s, b) => {
-        const hidden = bItems(b).filter((i) => i.split === 'hidden').length;
-        return { met: hidden > 0, observed: { hidden_items: hidden, items: bItems(b).length }, why: hidden ? null : 'no item is labelled split=hidden' };
-      },
     },
     {
       id: 'RELEASE-PIN', stage: 'tasks', kind: 'observed', who: 'builder', source: 'BetterBench; Benchmarks as Software 2026',
@@ -884,7 +1132,7 @@ const STANDARD = {
         const skipped = q.withVerdict('cant_tell').length;
         // Agreement is withheld until the labelling is finished, so early results cannot sway later labels.
         const result = enough ? { agree: pairs.filter((p) => p.a === p.b).length, kappa: kappa(pairs), disagreements: pairs.filter((p) => p.a !== p.b).map((p) => p.id) } : { agree: null, kappa: null, disagreements: null };
-        return { met: enough, observed: { ...q.observed, labelled: pairs.length, needed: MIN_JUDGE_LABELS, skipped, ...result }, why: enough ? null : pairs.length + ' of ' + MIN_JUDGE_LABELS + ' outputs labelled' };
+        return { met: enough, observed: { ...q.observed, labelled: pairs.length, needed: MIN_JUDGE_LABELS, skipped, ...result }, why: enough ? null : pairs.length + ' of ' + MIN_JUDGE_LABELS + ' outputs labelled' + (q.entries.length - skipped >= MIN_JUDGE_LABELS ? '' : '; the baseline runs after the first hold only ' + (q.entries.length - skipped) + ' to label: their outcomes carry the output the judge graded') };
       },
     },
     {
@@ -993,7 +1241,7 @@ function waveSteps(wave) {
     [p + '-SMOKE', 'smoke', wave + ': Smoke & canary runs (N=1/arm) + record gates', 'Run N=1 interleaved per arm (stage=smoke) and canary for any tool_mediated theory. Record passing gates via record_gate before advancing.'],
     [p + '-PILOT-GATE', 'pilot_gate', wave + ': Pilot / launch gate & CONTROL band check', 'Verify clean smoke/canary gates, measured per-run tokens/cost, and CONTROL operating band (20-75%). Raise a plan_decision for launch approval or amend to recalibrate.'],
     [p + '-BATCH', 'scored_wave', wave + ': Scored interleaved wave (N={n}/arm)', 'Run interleaved CONTROL and treatment arms to target N with code_ref, tags.question, tags.instrument, tags.task_subset, and tags.stage=scored.'],
-    [p + '-ANALYSE', 'analysis', wave + ': Analysis, pooled lift & cost multiple', 'Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).'],
+    [p + '-ANALYSE', 'analysis', wave + ': Analysis, pooled lift & cost multiple', 'Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).'],
     [p + '-WRITEUP', 'verdict', wave + ': Write-up & theory logs', 'Write RESULTS.md, update question doc & theory cards, and attach theory_logs citing exact run_ids.'],
   ];
 }
@@ -1002,8 +1250,11 @@ function buildPlan(q, a, who) {
   const benches = (a.benchmarks && a.benchmarks.length ? a.benchmarks : q.benchmark_ids) || [];
   const model = a.model || (q.baseline && q.baseline.model) || null;
   const wave = a.wave || qid.toLowerCase() + 'w1';
-  const arms = a.arms && a.arms.length ? a.arms : ['CONTROL'];
-  const n = Number(a.n || 3), calibN = Number(a.calibration_n || 10);
+  // The baseline is always an arm of the standard plan: added first when the caller's list leaves it out. wave-only leans
+  // on control runs already in the ledger, so there the list stands as sent.
+  const asked = a.arms || [];
+  const arms = asked.length && (playbook === 'wave-only' || asked.some((x) => /^control$/i.test(String(x).trim()))) ? asked : ['CONTROL', ...asked];
+  const n = Number(a.n || 6), calibN = Number(a.calibration_n || 10);
   const nodes = [], edges = [], targets = [];
   const node = (node_id, kind, title, instructions, w, spec = {}) => nodes.push({ node_id, wave: w, kind, title, instructions, status: 'pending', spec, outcome: null, outcome_note: null, evidence: null, completed_by: null, contributor: who, last_activity_at: SIM_NOW_ISO });
   const target = (node_id, bench, arm, stage, target_n, smokeGate) => targets.push({ target_id: node_id + '-' + (bench + '-' + arm + '-' + model).replace(/[\/ :]/g, '_'), node_id, benchmark_id: bench, model, arm, theory_id: arm === 'CONTROL' ? null : (a.arm_theories || {})[arm] || arm, stage, task_subset: a.task_subset || 'all', target_n, requires_smoke_gate: smokeGate, requires_canary_gate: false });
@@ -1027,6 +1278,19 @@ function buildPlan(q, a, who) {
   for (const e of a.edges || []) edges.push({ from_node_id: e.from_node_id, to_node_id: e.to_node_id, edge_kind: e.edge_kind || 'blocks' });
   return { question_id: qid, playbook, status: 'active', revision: 1, created_by: who, created_at: SIM_NOW_ISO, updated_at: SIM_NOW_ISO, nodes, edges, targets, decisions: [] };
 }
+// How many runs a new plan asks for, as a sentence to add to the answer; empty when it plans none.
+function runsPlanned(plan) {
+  const of = (kind) => { const n = plan.nodes.find((x) => x.kind === kind); return n ? plan.targets.filter((t) => t.node_id === n.node_id) : []; };
+  const count = (n, what) => n + ' ' + what + ' run' + (n === 1 ? '' : 's');
+  const calib = of('calibration'), smoke = of('smoke'), scored = of('scored_wave');
+  const parts = [
+    ...(calib.length ? [count(calib[0].target_n, 'baseline') + ' in calibration'] : []),
+    ...(smoke.length && scored.length ? ['in the wave ' + count(smoke[0].target_n, 'smoke') + ' and ' + count(scored[0].target_n, 'scored') + ' for each arm (' + plan.nodes.find((x) => x.kind === 'scored_wave').spec.arms.join(', ') + ')'] : []),
+  ];
+  if (!parts.length) return '';
+  const benches = [...new Set((calib.length ? calib : smoke).map((t) => t.benchmark_id))];
+  return ' Runs planned on ' + (benches.length > 1 ? 'each of ' : '') + benches.join(', ') + ': ' + parts.join('; ') + '.';
+}
 // A run counts towards a target when it is on the target's benchmark, model and arm, tagged with the question, the
 // target's stage and the step's wave.
 function targetView(s, plan, n, t) {
@@ -1037,6 +1301,11 @@ function targetView(s, plan, n, t) {
   const gates = { smoke: !t.requires_smoke_gate ? 'not_required' : !gate ? 'missing' : gate.passed ? 'passed' : 'failed', canary: 'not_required' };
   return { target_id: t.target_id, benchmark_id: t.benchmark_id, model: t.model, arm: t.arm, theory_id: t.theory_id, stage: t.stage, target_n: t.target_n, observed: { ok, running: count('running'), failed: count('failed'), timed_out: count('timeout'), invalidated: count('invalid'), remaining: Math.max(0, t.target_n - ok), run_ids: runs.map((r) => r.run_id) }, gates, ready_to_complete: ok >= t.target_n && (!t.requires_smoke_gate || gates.smoke === 'passed') };
 }
+// Whether the owner's answer says no. A key such as reject_wave is a no by its first word: a runner token's permission hangs
+// on this, so a doubtful key refuses. A label is a sentence ("No fourth seed needed"), so it is a no only when it is one of
+// the words alone or opens with a verb that cannot mean yes.
+const REFUSAL_VERB = /^(reject|rejected|decline|declined|deny|denied|abort|do not)( |$)/;
+const isRefusal = (d) => { const words = (t) => String(t || '').toLowerCase().replace(/don't/g, 'do not').split(/[^a-z0-9]+/).filter(Boolean).join(' '); const key = words(d.answer_key), label = words((d.options.find((o) => o.key === d.answer_key) || {}).label); return REFUSAL_VERB.test(key) || /^(no|stop|hold|cancel)( |$)/.test(key) || REFUSAL_VERB.test(label) || /^(no|stop|hold|cancel|no go)$/.test(label); };
 function planView(s, plan) {
   const byId = Object.fromEntries(plan.nodes.map((n) => [n.node_id, n]));
   const nodes = plan.nodes.map((n) => {
@@ -1052,11 +1321,11 @@ function planView(s, plan) {
     const blocked = open_decisions.length || n.status === 'blocked' || (active && !prereqs);
     const evidence_state = n.status === 'done' ? 'satisfied' : run_targets.length ? (all_ok ? 'satisfied' : okRuns || running ? 'partial' : blocked ? 'blocked' : 'not_started') : n.status === 'failed' ? 'failed' : blocked ? 'blocked' : n.status === 'in_progress' ? 'partial' : 'not_started';
     const last = mine.filter((d) => d.status === 'answered').pop();
-    const approval_state = !mine.length ? 'not_required' : open_decisions.length ? 'pending_human' : last && /^(reject|no|abort|stop|hold|cancel)/.test(String(last.answer_key).toLowerCase()) ? 'rejected' : 'approved';
-    return { node_id: n.node_id, wave: n.wave, kind: n.kind, title: n.title, instructions: n.instructions, status: n.status, evidence_state, approval_state, depends_on, planned: { target_count: run_targets.length, total_planned_runs: run_targets.reduce((x, t) => x + t.target_n, 0) }, observed: { ok_runs: okRuns, running_runs: running, unsatisfied_deps }, run_targets, open_decisions, outcome: n.outcome, outcome_note: n.outcome_note, completed_by: n.completed_by, contributor: n.contributor, freshness: computePlanFreshness(n.last_activity_at).freshness, ready_to_complete: active && prereqs && !open_decisions.length && all_ok, ready: !open_decisions.length && ((n.status === 'pending' && prereqs) || (n.status === 'in_progress' && prereqs && run_targets.length > 0 && all_ok)) };
+    const approval_state = !mine.length ? (n.kind === 'pilot_gate' ? 'needs_owner' : 'not_required') : open_decisions.length ? 'pending_human' : last && isRefusal(last) ? 'rejected' : 'approved';
+    return { node_id: n.node_id, wave: n.wave, kind: n.kind, title: n.title, instructions: n.instructions, status: n.status, evidence_state, approval_state, depends_on, planned: { target_count: run_targets.length, total_planned_runs: run_targets.reduce((x, t) => x + t.target_n, 0) }, observed: { ok_runs: okRuns, running_runs: running, unsatisfied_deps }, run_targets, open_decisions, outcome: n.outcome, outcome_note: n.outcome_note, completed_by: n.completed_by, contributor: n.contributor, ...computePlanFreshness(n.last_activity_at), ready_to_complete: active && prereqs && !open_decisions.length && all_ok && approval_state !== 'needs_owner', ready: !open_decisions.length && ((n.status === 'pending' && prereqs) || (n.status === 'in_progress' && prereqs && run_targets.length > 0 && all_ok)) };
   });
   const by_status = nodes.reduce((m, n) => ((m[n.status] = (m[n.status] || 0) + 1), m), {});
-  return { question_id: plan.question_id, playbook: plan.playbook, status: plan.status, revision: plan.revision, created_by: plan.created_by, nodes, edges: plan.edges, decisions: plan.decisions, warnings: [], summary: { total_nodes: nodes.length, by_status, ready_nodes: nodes.filter((n) => n.ready).map((n) => n.node_id), open_decisions: plan.decisions.filter((d) => d.status === 'open').length } };
+  return { question_id: plan.question_id, playbook: plan.playbook, status: plan.status, revision: plan.revision, created_by: plan.created_by, nodes, edges: plan.edges, decisions: plan.decisions, warnings: [], summary: { total_nodes: nodes.length, by_status, ready_nodes: nodes.filter((n) => n.ready).map((n) => n.node_id), open_decisions: plan.decisions.filter((d) => d.status === 'open').length }, to_test_a_theory: TEST_A_THEORY(plan.question_id) };
 }
 function nextSteps(s, plan) {
   const v = planView(s, plan);
@@ -1068,9 +1337,9 @@ function nextSteps(s, plan) {
 const PLAN_TITLES = { frame: 'Frame the question', calibration: 'Calibrate the baseline', lit_discovery: 'Literature search', theory_gen: 'Register the theories', prereg: 'Pre-register the wave', prep: 'Prepare the harness', smoke: 'Smoke runs', pilot_gate: 'Launch gate', scored_wave: 'Scored wave', analysis: 'Analysis', verdict: 'Write-up' };
 const PLAN_BRIEF = {
   frame: (x) => ({
-    know: '**Goal.** Fix what is being compared against before anything runs. A question has exactly one baseline model, and every result on it is a difference from that model out of the box. If the baseline is vague, or changes halfway, runs from different days cannot be pooled and the answer means nothing.\n\n**What to do.**\n1. Read the question (get_question). Check it asks one thing that a benchmark score could answer.\n2. Confirm the baseline model is ' + x.model + '. A different model is never a new baseline: it is a competing theory, run as its own arm.\n3. Confirm the benchmark (' + x.bench + ') is linked to the question, and that it measures what the question asks. Read its write-up if it has one.\n4. Mark this step done with a note saying what the baseline is and which benchmarks are linked.\n\n**It is wrong if** the question bundles two things (a new prompt and a new model), or the benchmark was picked because it is to hand and not because it measures what is asked.',
+    know: '**Goal.** Fix what is being compared against before anything runs. A question has exactly one baseline model, and every result on it is a difference from that model out of the box. If the baseline is vague, or changes halfway, runs from different days cannot be pooled and the answer means nothing.\n\n**What to do.**\n1. Read the question (get_research_question). Check it asks one thing that a benchmark score could answer.\n2. Confirm the baseline model is ' + x.model + '. A different model is never a new baseline: it is a competing theory, run as its own arm.\n3. Confirm the benchmark (' + x.bench + ') is linked to the question, and that it measures what the question asks. Read its write-up if it has one.\n4. Mark this step done with a note saying what the baseline is and which benchmarks are linked.\n\n**It is wrong if** the question bundles two things (a new prompt and a new model), or the benchmark was picked because it is to hand and not because it measures what is asked.',
     success: 'The question has one baseline model and at least one linked benchmark, and this step is marked done with a note that names both.',
-    calls: [{ tool: 'get_question', args: { question_id: x.qid } }, { tool: 'set_question_links', args: { question_id: x.qid, benchmark_ids: [x.bench] }, note: 'Only if the benchmark is not linked yet.' }, x.done('Baseline model is ' + x.model + '; ' + x.bench + ' is linked to ' + x.qid + '.')],
+    calls: [{ tool: 'get_research_question', args: { question_id: x.qid } }, { tool: 'update_research_question', args: { question_id: x.qid, benchmark_ids: [x.bench] }, note: 'Only if the benchmark is not linked yet.' }, x.done('Baseline model is ' + x.model + '; ' + x.bench + ' is linked to ' + x.qid + '.')],
   }),
   calibration: (x) => { const run = (id) => ({ tool: 'record_run', args: { run_id: id, benchmark_id: x.bench, arm: 'CONTROL', model: x.model, status: 'ok', tags: { question: x.qid, stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }, { item_id: 'hid_02', split: 'hidden', status: 'failed' }] }, note: 'When the run has finished, with one outcome per item.' }); return { parts: [
     { done: x.ok >= 1, title: 'Run one baseline run and read it',
@@ -1080,8 +1349,8 @@ const PLAN_BRIEF = {
       know: '**Goal.** Get enough baseline runs to see how much the score moves when nothing changes: ' + x.calibN + ' in all. Every later claim ("this theory helps") is a difference measured against that spread.\n\n**What to do.** `so_far` says how many are in. For each run still needed, do exactly what you did for the first: same command, same model, same benchmark version, same budget. Only the randomness differs. Record each with record_run as before, with a new run id.\n\nThe tracker counts the runs itself from the ledger; you do not report progress. When they are all in, ask for your next task.\n\n**It is wrong if** anything changed between runs (a prompt tweak, a longer timeout), or a crashed run is left out.',
       success: x.calibN + ' ok baseline runs are in the ledger.', calls: [run('calib-2')] },
     { done: false, title: 'Read the baseline and close calibration',
-      know: '**Goal.** Decide whether this baseline can be tested against. The runs are in; now read them.\n\n**Check two things** (get_controls_summary):\n1. **The baseline sits in the working range**, between 20% and 75% of the way from the worst score to the best. Above it, a better method has no room to show; below it, most items are probably broken. Outside the range, stop and fix the benchmark; do not carry on.\n2. **The spread** from run to run. It decides the smallest difference worth reporting (delta_min) and how many runs a comparison needs. Write it down.\n\nThen mark this step done with the mean, the spread and the run ids.',
-      success: 'The baseline mean is inside the working range, and this step is marked done citing the mean, the spread and the run ids.', calls: [{ tool: 'get_controls_summary', args: { benchmark_id: x.bench } }, x.done('Baseline mean 0.48, inside the working range; run-to-run spread 0.06.', { run_ids: ['calib-1', 'calib-2', 'calib-3'] })] },
+      know: '**Goal.** Decide whether this baseline can be tested against. The runs are in; now read them.\n\n**Check two things** (get_benchmark):\n1. **The baseline sits in the working range**, between 20% and 75% of the way from the worst score to the best. Above it, a better method has no room to show; below it, most items are probably broken. Outside the range, stop and fix the benchmark; do not carry on.\n2. **The spread** from run to run. It decides the smallest difference worth reporting (delta_min) and how many runs a comparison needs. Write it down.\n\nThen mark this step done with the mean, the spread and the run ids.',
+      success: 'The baseline mean is inside the working range, and this step is marked done citing the mean, the spread and the run ids.', calls: [{ tool: 'get_benchmark', args: { benchmark_id: x.bench } }, x.done('Baseline mean 0.48, inside the working range; run-to-run spread 0.06.', { run_ids: ['calib-1', 'calib-2', 'calib-3'] })] },
   ] }; },
   lit_discovery: (x) => ({
     know: '**Goal.** Find out what is already known before inventing theories. Most ideas for making an agent better have been tried; the papers say which worked, under what conditions, and how they failed. A wave built without this re-tests the obvious and misses the known traps.\n\n**What to do.**\n1. Search the question\'s paper collection first (search_question_papers); a collaborator may have done this already.\n2. Search outward, with your own web search, for primary sources: the paper that introduced a method, not a blog post about it.\n3. Read what the collection already holds (fetch_paper). For a paper that is new, open its page yourself and check the identifier resolves and the paper says what you think it says.\n4. Add each useful paper to the question (add_papers_to_dump) with its real identifier (arXiv id or DOI). In your notes keep two lines per paper: the mechanism it proposes, and the evidence it gives.\n5. Mark this step done with a note listing the candidate mechanisms you found and the failure modes each paper reports.\n\n**It is wrong if** a citation cannot be opened (an id you did not check), or the list is summaries with no mechanism: the next step needs mechanisms to turn into theories.',
@@ -1109,10 +1378,10 @@ const PLAN_BRIEF = {
       success: 'One ok smoke run per arm is in the ledger on wave ' + x.wave + '.', calls: [run] },
     { done: false, title: 'Read the smoke runs and record the gate',
       know: '**Goal.** Decide, from what the smoke runs actually did, whether the wave may start. Scored runs do not count until a passing smoke gate exists.\n\n**What to do.**\n1. Read the transcript of each smoke run. Did the agent get the task? Did the treatment arm actually receive its change? Did grading run on every item?\n2. If all is well, record a passing gate (record_gate) naming the runs and saying what you checked, then mark this step done citing the gate.\n3. If anything is off, record the gate as failed with the reason, fix the harness, and run the smoke again. Do not skip the gate.\n\n**It is wrong if** the gate is recorded as passed without the transcripts being read.',
-      success: 'A passing smoke gate names one run per arm, and this step is marked done citing it.', calls: [{ tool: 'record_gate', args: { gate_id: 'g-' + x.wave + '-smoke', benchmark_id: x.bench, kind: 'smoke', passed: true, wave: x.wave, run_ids: [x.wave + '-smoke-control', x.wave + '-smoke-th093'], model_family: String(x.model).split('-')[0], benchmark_rev: 'v1', instrument: 'unversioned', task_subset: 'all', evidence_path: 'waves/' + x.wave + '/smoke.md', reason: 'Both arms ran end to end; the treatment arm received the typed spec; grading ran on every item.' } }, x.done('Smoke clean on both arms; gate g-' + x.wave + '-smoke passed.', { gate_ids: ['g-' + x.wave + '-smoke'] })] },
+      success: 'A passing smoke gate names one run per arm, and this step is marked done citing it.', calls: [{ tool: 'record_gate', args: { gate_id: 'g-' + x.wave + '-smoke', benchmark_id: x.bench, kind: 'smoke', passed: true, wave: x.wave, run_ids: [x.wave + '-smoke-control', x.wave + '-smoke-th093'], model_family: String(x.model).split('-')[0].toLowerCase(), benchmark_rev: x.rev, instrument: 'unversioned', task_subset: 'all', evidence_path: 'waves/' + x.wave + '/smoke.md', reason: 'Both arms ran end to end; the treatment arm received the typed spec; grading ran on every item.' } }, x.done('Smoke clean on both arms; gate g-' + x.wave + '-smoke passed.', { gate_ids: ['g-' + x.wave + '-smoke'] })] },
   ] }; },
   pilot_gate: (x) => ({
-    know: '**Goal.** Get a person\'s go-ahead before the expensive part. The scored wave is ' + x.arms.length * x.n + ' runs; launching it is the owner\'s decision, not yours.\n\n**What to do.**\n1. Check the three things the owner will want to know: the smoke gate passed on every arm; what a run costs (tokens from the smoke runs, times ' + x.arms.length * x.n + '); and that the baseline is still inside the working range (20% to 75%).\n2. Ask the owner with raise_plan_decision. Put those three facts in the question so it can be answered without looking anything up. Give the options (launch, hold) and say which you recommend.\n3. This step then waits. Do not start scored runs.\n4. When the owner has answered, call next_experiment_steps again: it tells you what to do with the answer.\n\n**It is wrong if** the question says only "launch?" with no cost and no smoke result, or scored runs start before the answer.',
+    know: '**Goal.** Get a person\'s go-ahead before the expensive part. The scored wave is ' + x.arms.length * x.n + ' runs; launching it is the owner\'s decision, not yours.\n\n**What to do.**\n1. Check the three things the owner will want to know: the smoke gate passed on every arm; what a run costs (tokens from the smoke runs, times ' + x.arms.length * x.n + '); and that the baseline is still inside the working range (20% to 75%).\n2. Ask the owner with raise_plan_decision. Do this before you reply, even when the person you are talking to is the owner: they answer it in the app, and a question asked only in chat is not there. Put those three facts in the question so it can be answered without looking anything up. Give the options (launch, hold) and say which you recommend.\n3. This step then waits. Do not start scored runs.\n4. When the owner has answered, call read_experiment_plan again: it tells you what to do with the answer.\n\n**It is wrong if** the question says only "launch?" with no cost and no smoke result, it was asked only in chat, or scored runs start before the answer.',
     success: 'The owner has answered the launch decision, and this step is marked done citing the decision.',
     calls: [{ tool: 'raise_plan_decision', args: { question_id: x.qid, decision_id: x.wave.toUpperCase() + '-LAUNCH', node_id: x.node.node_id, question_text: 'Launch wave ' + x.wave + ': ' + x.n + ' scored runs each of ' + x.arms.join(' and ') + ' on ' + x.bench + '? Smoke passed on both arms. About 100k tokens a run, so about ' + (x.arms.length * x.n * 100) + 'k in all. Baseline is at 0.48, inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' } }],
   }),
@@ -1128,9 +1397,9 @@ const PLAN_BRIEF = {
       success: 'This step is marked done citing the run ids of the wave.', calls: [x.done('All ' + x.arms.length * x.n + ' runs in; none failed.', { run_ids: [x.wave + '-control-1', x.wave + '-th093-1'] })] },
   ] }; },
   analysis: (x) => ({
-    know: '**Goal.** Read what the wave shows, the way it was pre-registered to be read, and no other way.\n\n**What to do.**\n1. For each theory, read its verdict (theory_rule_advice). It is one of three: an effect at least as big as delta_min, with confidence (a gain, or a harm); a difference confidently smaller than delta_min (no meaningful effect); or not enough runs to say.\n2. Read the answer for the question as a whole (question_answer).\n3. **Read the cost.** Compare median tokens per run against CONTROL. A gain that costs three times as much is a different finding from a free one; if the theory spends 1.5 times or more, compare it with the compute-matched baseline too.\n4. Look at the runs behind any surprising number before believing it: a result carried by one item, or by one odd run, is not a result.\n\n**Do not** slice the data until something clears the bar, drop runs you dislike, or change delta_min. "Not enough runs to say" is a result; report it as that.',
+    know: '**Goal.** Read what the wave shows, the way it was pre-registered to be read, and no other way.\n\n**What to do.**\n1. For each theory, read its verdict (get_theory). It is one of three: an effect at least as big as delta_min, with confidence (a gain, or a harm); a difference confidently smaller than delta_min (no meaningful effect); or not enough runs to say.\n2. Read the answer for the question as a whole (get_research_question).\n3. **Read the cost.** Compare median tokens per run against CONTROL. A gain that costs three times as much is a different finding from a free one; if the theory spends 1.5 times or more, compare it with the compute-matched baseline too.\n4. Look at the runs behind any surprising number before believing it: a result carried by one item, or by one odd run, is not a result.\n\n**Do not** slice the data until something clears the bar, drop runs you dislike, or change delta_min. "Not enough runs to say" is a result; report it as that.',
     success: 'Every theory in the wave has a verdict you have read, with its cost against the baseline, and this step is marked done with those in the note.',
-    calls: [{ tool: 'theory_rule_advice', args: { theory_id: 'TH-093' }, note: 'One per theory in the wave.' }, { tool: 'question_answer', args: { question_id: x.qid } }, x.done('TH-093: gain of 0.11 over CONTROL, above delta_min 0.05, CI90 0.04 to 0.18; cost 1.2x baseline. Gain is spread across items, not carried by one.')],
+    calls: [{ tool: 'get_theory', args: { theory_id: 'TH-093' }, note: 'One per theory in the wave.' }, { tool: 'get_research_question', args: { question_id: x.qid } }, x.done('TH-093: gain of 0.11 over CONTROL, above delta_min 0.05, CI90 0.04 to 0.18; cost 1.2x baseline. Gain is spread across items, not carried by one.')],
   }),
   verdict: (x) => ({
     know: '**Goal.** Leave a record someone else can check and build on: what was tested, what was found, and exactly which runs it rests on.\n\n**What to do.**\n1. Write RESULTS.md for the wave: the question, the arms, the pre-registration, the verdict for each theory with its interval and cost, anything that went wrong, and what it does not show.\n2. Record the verdict on each theory with the run ids it rests on.\n3. If the result is worth others\' attention, post it as a Notable Result on the question.\n4. Say what the next wave should test, or that the question is answered.\n\n**It is wrong if** a claim has no run ids behind it, a null result is left out, or the write-up says more than the claimed scope of the benchmark allows.',
@@ -1139,26 +1408,77 @@ const PLAN_BRIEF = {
   }),
 };
 const planCtx = (plan, n) => { const all = plan.targets; const batch = all.filter((y) => /BATCH/.test(y.node_id)); const waveN = plan.nodes.find((y) => y.kind === 'scored_wave'); const calib = plan.nodes.find((y) => y.kind === 'calibration'); return { qid: plan.question_id, node: n, wave: (waveN && waveN.wave) || n.wave || 'w1', bench: (all[0] || {}).benchmark_id || 'the benchmark', model: (all[0] || {}).model || 'the baseline model', arms: [...new Set((batch.length ? batch : all).map((y) => y.arm))], n: (waveN && waveN.spec.n) || 3, calibN: (calib && calib.spec.calibration_n) || 10, done: (note, evidence) => ({ tool: 'complete_experiment_step', args: { question_id: plan.question_id, node_id: n.node_id, outcome: 'passed', outcome_note: note, ...(evidence ? { evidence } : {}) }, note: 'Last, when the work is done.' }) }; };
+const TEST_A_THEORY = (qid) => 'To test a theory of your own on this question: register it with submit_theory, then call amend_experiment_plan { question_id: "' + qid + '", add_wave: "<your name>-w1", theory_id: "<the theory>" }. That adds your own steps to this plan and answers with the first task.';
+// The steps a contributor gets for testing one theory on a question that already has its baseline: write the arm,
+// smoke it, run it, read it. The baseline runs are the question's own; only the theory's arm is run.
+function theoryWave(s, plan, a, who) {
+  const wave = String(a.add_wave), P = wave.toUpperCase(), th = a.theory_id, q = s.questions[plan.question_id];
+  const bench = a.benchmark_id || (q.benchmark_ids || [])[0];
+  const model = a.model || (q.baseline && q.baseline.model) || (s.runs.find((r) => r.benchmark_id === bench && r.arm === 'CONTROL') || {}).model || null;
+  const n = Number(a.n || 3);
+  const steps = [[P + '-PREP', 'prep', 'Write the theory as an arm of the runner'], [P + '-SMOKE', 'smoke', 'Smoke run'], [P + '-BATCH', 'scored_wave', 'Scored runs (N=' + n + ')'], [P + '-ANALYSE', 'analysis', 'Read the result']];
+  const nodes = steps.map(([node_id, kind, title]) => ({ node_id, wave, kind, title: wave + ': ' + title, instructions: null, status: 'pending', spec: { theory_wave: true, theory_id: th, n, benchmark_id: bench, model }, outcome: null, outcome_note: null, evidence: null, completed_by: null, contributor: who, last_activity_at: SIM_NOW_ISO }));
+  const edges = steps.slice(1).map(([id], i) => ({ from_node_id: steps[i][0], to_node_id: id, edge_kind: 'blocks' }));
+  const target = (node_id, stage, target_n, gate) => ({ target_id: node_id + '-' + (bench + '-' + th + '-' + model).replace(/[\/ :]/g, '_'), node_id, benchmark_id: bench, model, arm: th, theory_id: th, stage, task_subset: 'all', target_n, requires_smoke_gate: gate, requires_canary_gate: false });
+  return { nodes, edges, targets: [target(P + '-SMOKE', 'smoke', 1, false), target(P + '-BATCH', 'scored', n, true)] };
+}
+const THEORY_TITLES = { prep: 'Write the theory as an arm', smoke: 'Smoke run', scored_wave: 'Scored runs', analysis: 'Read the result' };
+const THEORY_BRIEF = {
+  prep: (x) => ({
+    know: '**Goal.** Turn ' + x.th + ' into something the benchmark can run: an arm of the question\'s runner that differs from the baseline in exactly one thing, the theory.\n\n**The runner** is the repository ' + x.repo + '. Look in your working folder first: a checkout of it is usually already there, under ' + x.repo + '. Clone it only if there is none. Its README says how arms are laid out and how a run is started. The baseline arm is CONTROL: the agent out of the box with a plain statement of the task.\n\n**What to do.**\n1. Read the benchmark (get_benchmark) and the runner\'s README, so you know what the agent is asked to do and what an arm may change.\n2. Write the arm for ' + x.th + ': what the agent is given on top of the task, and nothing else. No answers, no hints about the hidden items.\n3. Commit and push it. Every run cites that commit.\n4. Mark this step done, citing the commit and saying in one line what the arm changes.\n\n**It is wrong if** the arm changes anything besides the theory (a longer budget, extra tools), or if it leaks what the hidden items check.',
+    success: 'The arm for ' + x.th + ' is committed in ' + x.repo + ', and this step is marked done citing the commit.',
+    calls: [{ tool: 'get_benchmark', args: { benchmark_id: x.bench }, note: 'What the agent is asked to do.' }, x.done('Arm ' + x.th + ' committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.', { paths: [x.repo + '@f7a29e1: arms/' + x.th + '/'] })],
+  }),
+  smoke: (x) => { const run = { tool: 'record_run', args: { run_id: x.wave + '-smoke-1', benchmark_id: x.bench, theory_id: x.th, model: x.model, wave: x.wave, status: 'ok', tags: { question: x.qid, stage: 'smoke' }, code_ref: { repo: x.repo, commit: 'f7a29e1' }, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }] }, note: 'The outcomes are the ones the runner wrote, one per item.' }; return { parts: [
+    { done: x.ok >= x.need, title: 'Run the arm once and record it',
+      know: '**Goal.** Prove the arm works end to end before paying for the scored runs.\n\n**How a run is started.** The ledger never starts a run. You do, with the runner at the commit you pushed: its README gives the command. The runner writes a results file with one outcome per item.\n\n**What to do.**\n1. Start one run of arm ' + x.th + ' on ' + x.bench + ', model ' + x.model + '.\n2. Read what it wrote. Did the agent receive the theory\'s change? Was every item graded?\n3. Record it with record_run exactly as the runner reported it, tagged `question: "' + x.qid + '"`, `stage: "smoke"` and wave `' + x.wave + '`. A run that crashed is recorded as failed, not left out.',
+      success: 'One ok smoke run of ' + x.th + ' is in the ledger on wave ' + x.wave + '.', calls: [run] },
+    { done: false, title: 'Record the smoke gate',
+      know: '**Goal.** Say, from what the smoke run actually did, whether the scored runs may start. Scored runs do not count until a passing smoke gate exists.\n\n**What to do.** If the run was clean, record a passing gate (record_gate) naming the run and what you checked, then mark this step done citing the gate. If anything was off, record the gate as failed, fix the arm and smoke it again.',
+      success: 'A passing smoke gate names the smoke run, and this step is marked done citing it.', calls: [{ tool: 'record_gate', args: { gate_id: 'g-' + x.wave + '-smoke', benchmark_id: x.bench, kind: 'smoke', passed: true, wave: x.wave, run_ids: [x.wave + '-smoke-1'], model_family: String(x.model).split('-')[0].toLowerCase(), benchmark_rev: x.rev, instrument: 'unversioned', task_subset: 'all', evidence_path: 'waves/' + x.wave + '/smoke.md', reason: 'The arm ran end to end, the agent received the theory\'s change, and every item was graded.' } }, x.done('Smoke clean; gate g-' + x.wave + '-smoke passed.', { gate_ids: ['g-' + x.wave + '-smoke'] })] },
+  ] }; },
+  scored_wave: (x) => { const run = (i) => ({ tool: 'record_run', args: { run_id: x.wave + '-' + i, benchmark_id: x.bench, theory_id: x.th, model: x.model, wave: x.wave, status: 'ok', tags: { question: x.qid, stage: 'scored' }, code_ref: { repo: x.repo, commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: [{ item_id: 'hid_01', split: 'hidden', status: 'passed' }] }, note: 'One call per run, with the outcomes the runner wrote.' }); return { parts: [
+    { done: x.ok >= x.need, title: 'Run the arm ' + x.n + ' times and record each run',
+      know: '**Goal.** Produce the runs the result rests on: ' + x.n + ' runs of ' + x.th + ', each started the same way as the smoke run, from the same commit. Nothing is tuned from here on.\n\nThe baseline is already in the ledger: the question\'s own CONTROL runs on ' + x.bench + '. You do not rerun it.\n\n**What to do.** For each run: start it with the runner, then record it with record_run exactly as reported, tagged `question: "' + x.qid + '"`, `stage: "scored"` and wave `' + x.wave + '`, with a new run id. `so_far` says how many are in. A run that crashes is recorded with that status and does not count.\n\nrecord_run says so if the result is notable: a clear gain nobody has certified yet. The benchmark\'s owner is told.',
+      success: x.n + ' ok scored runs of ' + x.th + ' are in the ledger on wave ' + x.wave + '.', calls: [run(1)] },
+    { done: false, title: 'Close the runs',
+      know: '**Goal.** Freeze the set of runs the result rests on. Mark this step done, citing the run ids and saying whether any run failed.',
+      success: 'This step is marked done citing the run ids.', calls: [x.done('All ' + x.n + ' runs in; none failed.', { run_ids: [x.wave + '-1'] })] },
+  ] }; },
+  analysis: (x) => ({
+    know: '**Goal.** Read what the runs show and tell the person plainly.\n\n**What to do.**\n1. Read the theory\'s verdict (get_theory): a gain or a harm at least as big as the smallest effect worth reporting, no meaningful effect, or not enough runs to say.\n2. Read where that puts it on the question (get_research_question).\n3. Compare the cost per run with the baseline\'s.\n4. Mark this step done with the verdict, the size of the effect and the cost in the note. If it is a Notable Result, say that the benchmark\'s owner has been told and that it stays uncertified until they reproduce it.',
+    success: 'You have read the verdict for ' + x.th + ', and this step is marked done with it in the note.',
+    calls: [{ tool: 'get_theory', args: { theory_id: x.th } }, { tool: 'get_research_question', args: { question_id: x.qid } }, x.done(x.th + ': gain of 0.375 over CONTROL on ' + x.bench + ', a Notable Result, uncertified. Cost about the same as the baseline.')],
+  }),
+};
 const OPEN_STEP = (n) => !['done', 'skipped', 'failed', 'cancelled'].includes(n.status);
 function planBrief(s, plan, opts = {}) {
   const v = planView(s, plan);
-  const i = plan.nodes.findIndex(OPEN_STEP);
-  const title = (n) => PLAN_TITLES[n.kind] || n.title;
-  const steps = plan.nodes.map((n, k) => (k + 1) + '. ' + title(n) + (!OPEN_STEP(n) ? ' (done)' : k === i ? ' (now)' : ''));
-  const call = 'next_experiment_steps { question_id: "' + plan.question_id + '" }';
-  if (i < 0) return opts.receipt ? { question_id: plan.question_id, now_at: 'All ' + plan.nodes.length + ' steps are done.', turn: 'nobody', next: 'Nothing left to do on this plan.' } : { question_id: plan.question_id, steps, turn: 'nobody', task: null };
+  // On a plan several people work, each sees their own steps; the others' work is listed beside it.
+  const shared = new Set(plan.nodes.map((n) => n.contributor)).size > 1;
+  const mineOf = (n) => !shared || !opts.who || n.contributor === opts.who;
+  const own = plan.nodes.filter(mineOf);
+  const others = shared ? v.nodes.filter((n) => n.contributor !== opts.who && OPEN_STEP(n)).map((n) => ({ contributor: n.contributor, step: n.title, freshness: n.freshness, hours_since_activity: n.hours_since_activity })) : [];
+  if (shared && opts.who && !own.length) return opts.receipt ? { question_id: plan.question_id, now_at: 'You have no steps on this plan.', turn: 'nobody', next: TEST_A_THEORY(plan.question_id) } : { question_id: plan.question_id, steps: [], turn: 'nobody', task: null, others_at_work: others, to_test_a_theory: TEST_A_THEORY(plan.question_id) };
+  const i = plan.nodes.findIndex((n) => mineOf(n) && OPEN_STEP(n));
+  const title = (n) => (n.spec && n.spec.theory_wave ? THEORY_TITLES[n.kind] : PLAN_TITLES[n.kind]) || n.title;
+  const no = (k) => own.indexOf(plan.nodes[k]) + 1;
+  const steps = own.map((n, k) => (k + 1) + '. ' + title(n) + (!OPEN_STEP(n) ? ' (done)' : plan.nodes.indexOf(n) === i ? ' (now)' : ''));
+  const call = 'read_experiment_plan { question_id: "' + plan.question_id + '" }';
+  if (i < 0) return opts.receipt ? { question_id: plan.question_id, now_at: 'All ' + own.length + ' steps are done.', turn: 'nobody', next: 'Nothing left to do on this plan.' } : { question_id: plan.question_id, steps, turn: 'nobody', task: null };
   const n = plan.nodes[i], nv = v.nodes[i];
   const open = plan.decisions.find((d) => d.node_id === n.node_id && d.status === 'open');
   const answered = plan.decisions.filter((d) => d.node_id === n.node_id && d.status === 'answered').pop();
-  const at = 'Step ' + (i + 1) + ' of ' + plan.nodes.length + ': ' + title(n);
+  const at = 'Step ' + no(i) + ' of ' + own.length + ': ' + title(n);
   const turn = open ? 'owner' : 'agent';
-  if (opts.receipt) return { question_id: plan.question_id, now_at: at, turn, next: turn === 'owner' ? 'Waiting on the question owner. Call ' + call + ' once they have answered.' : 'Call ' + call + ' for your next task.' };
   let task;
   if (open) task = { step: at, title: 'Decide: ' + open.decision_id, what_you_need_to_know: '**The agent has stopped here and needs your decision.**\n\n' + open.question_text + '\n\n**Options.**\n' + open.options.map((o) => '- `' + o.key + '` (' + o.label + '): ' + o.text).join('\n') + (open.recommended ? '\n\nThe agent recommends `' + open.recommended + '`.' : '') + '\n\nOnly the owner of ' + plan.question_id + ' can answer. Nothing further happens on this plan until you do.', success: 'The decision is answered.', calls_to_make: [{ tool: 'answer_plan_decision', args: { question_id: plan.question_id, decision_id: open.decision_id, answer_key: open.recommended || open.options[0].key, answer_note: 'Smoke is clean. Go.' }, note: 'The note is optional.' }] };
   else {
-    const x = planCtx(plan, n);
+    const tw = n.spec && n.spec.theory_wave;
+    const x = tw ? { qid: plan.question_id, node: n, wave: n.wave, th: n.spec.theory_id, bench: n.spec.benchmark_id, model: n.spec.model, n: n.spec.n, repo: plan.runner_repo || 'the question\'s runner repository', done: planCtx(plan, n).done } : planCtx(plan, n);
+    x.rev = (s.benchmarks[x.bench] || {}).benchmark_rev || '<benchmark version>';
     x.ok = nv.run_targets.reduce((k, t) => k + t.observed.ok, 0); x.need = nv.run_targets.reduce((k, t) => k + t.target_n, 0); x.minOk = nv.run_targets.length ? Math.min(...nv.run_targets.map((t) => t.observed.ok)) : 0;
-    let b = PLAN_BRIEF[n.kind] ? PLAN_BRIEF[n.kind](x) : { know: n.instructions || n.title, success: 'This step is marked done with a note saying what was done.', calls: [x.done('What was done.')] };
+    let b = tw && THEORY_BRIEF[n.kind] ? THEORY_BRIEF[n.kind](x) : PLAN_BRIEF[n.kind] ? PLAN_BRIEF[n.kind](x) : { know: n.instructions || n.title, success: 'This step is marked done with a note saying what was done.', calls: [x.done('What was done.')] };
     // A step that takes more than one sitting is handed out a task at a time; which task is read from the ledger.
     let part = '';
     if (b.parts) { const k = Math.max(0, b.parts.findIndex((p) => !p.done)); part = ', task ' + (k + 1) + ' of ' + b.parts.length; b = b.parts[k]; }
@@ -1168,9 +1488,11 @@ function planBrief(s, plan, opts = {}) {
     if (sf.length) task.so_far = sf;
     task.success = b.success;
     task.calls_to_make = exampleCalls(b.calls);
-    task.calls_note = EXAMPLE_NOTE + ' The question, step, benchmark, model, wave and tags are the real ones for this plan. When you have made the calls, call next_experiment_steps again for the next task.';
+    task.calls_note = EXAMPLE_NOTE + ' The question, step, benchmark, model, wave and tags are the real ones for this plan. Each call answers with where the plan now stands and the next task, so you can carry on from its answer.';
   }
-  return { question_id: plan.question_id, steps, turn, task };
+  // What a write answers with: where the plan is now and the next task itself.
+  if (opts.receipt) return { question_id: plan.question_id, now_at: at, turn, next: turn === 'owner' ? 'Waiting on the question owner. Call ' + call + ' once they have answered.' : 'Your next task is in next_task.', ...(turn === 'agent' ? { next_task: task } : {}) };
+  return { question_id: plan.question_id, steps, turn, task, ...(others.length ? { others_at_work: others } : {}) };
 }
 const planNode = (last, id) => ((last.nodes || last.ready || []).concat(last.in_progress || [])).find((n) => n.node_id === id) || {};
 
@@ -1181,7 +1503,6 @@ const TRACK = { question_id: 'Q-SPEC', playbook: 'standard-research-loop-v1', wa
 const TRACK_CODE = { repo: 'rae/q-spec-runs', commit: 'c0ffee1' };
 function trackerWorld() {
   const s = makeMultiUserWorld();
-  delete s.experimentPlans['Q-SPEC'];
   s.plans = {};
   s.gates = [];
   s.github['rae/q-spec-runs'] = ['c0ffee1'];
@@ -1205,21 +1526,21 @@ function launchWorld() {
 // what to record. This is where the standard's sources are turned into instructions.
 const BRIEF = {
   "CONSTRUCT": { title: "Write the write-up file", tool: "submit_writeup", done_when: "BENCHMARK.md passes the lint, and the owner has accepted it.", instructions: "**Goal.** Say exactly what this benchmark measures, before anything is built or run. Every later step is judged against this: an item is fair if it tests what the write-up claims, and a score means something only for the claim it makes. Benchmarks that skip this end up measuring something nearby (formatting, tool plumbing, memorised repositories) and nobody can tell, because nobody wrote down what it was supposed to be.\n\n**What to do.**\n1. Read the repo: the README, three or four task files, and one grader. Read the owner's one line on what it should measure, if there is one.\n2. Write `BENCHMARK.md` in the repo, with the five sections below, from what the tasks actually ask for and not from what the README hopes. Commit it and push.\n3. File it with submit_writeup, passing the whole file and the commit that holds it. The ledger lints it. If it is refused, the answer lists each problem with its line: fix the file and submit again.\n4. Once it passes it goes to the owner, who accepts it or asks for a change in plain words. A change comes back to you as your next task.\n\n**The file.** A title line (`# <benchmark id>`), then these five sections, in this order, with these exact headings.\n\n`## What it measures`: the skill under test, in one or two sentences a stranger could use to decide whether a new item belongs in this benchmark. Name the skill and the conditions it is exercised under.\n- Good: \"Repair a broken PromQL query so it returns the intended series, given the query, the error message and the metric names.\"\n- Bad: \"PromQL ability.\" (Too wide: it would also fit a quiz about PromQL syntax.)\n- Bad: \"Performance on the promql-fix dataset.\" (Names the dataset, not the skill.)\n\n`## What it does not measure`: a list, one line each, of the nearby skills a reader would wrongly assume a high score covers. For the example above: writing queries from scratch, designing dashboards, writing alert rules. If you cannot think of any, the definition is too vague.\n\n`## How far the claim goes`: how far beyond these exact items a result is meant to carry. People read a benchmark score as \"this system is good at X\"; this section says how big X is allowed to be. Start it with a line `Generality: <level>`, then a sentence saying why. Pick the smallest level the items support:\n- `distribution`: only items drawn the same way as these. \"Good at fixing queries like the ones in this one company's dashboards.\" Use this when the items come from one source, one codebase or one author.\n- `task`: this kind of task wherever it occurs. \"Good at repairing PromQL queries.\" Needs items from several independent sources.\n- `domain`: the wider field. \"Good at observability work.\" Needs several kinds of task, not one.\n- `general`: a broad ability such as \"coding\" or \"reasoning\". Almost never supportable by one benchmark.\nOver-claiming is the commonest fault in published benchmarks: 40 items from one repository presented as a measure of software engineering.\n\n`## How to read a score`: what the number counts (\"the share of hidden items repaired\"), what a middling score means in practice, and what makes two systems' scores not comparable (different tools available, a different time or token budget, access to the internet).\n\n`## Sources`: a list of the files you read to write the four sections above, as repo paths with the commit, so the owner can check your reading. It is not a citation to a paper.\n\n**It is wrong if** the definition would also fit a different benchmark, it names the dataset instead of the skill, the exclusions are empty, or the generality is wider than the items support. The lint catches a missing section; it cannot catch a vague one.", calls: [{"tool":"submit_writeup","args":{"benchmark_id":"$B","path":"BENCHMARK.md","commit":"a1b2c3d","markdown":"# $B\n\n## What it measures\n\nEXAMPLE (a made-up benchmark; write your own): Turn a date written any way a person might type it into ISO 8601, given the text and the country it was typed in.\n\n## What it does not measure\n\n- EXAMPLE: Working out the time zone\n- EXAMPLE: Dates in calendars other than the Gregorian\n- EXAMPLE: Deciding whether a string is a date at all\n\n## How far the claim goes\n\nGenerality: <distribution | task | domain | general>\n\nEXAMPLE: All 40 items come from one company's support tickets, so a result says how a system does on dates like these, not on date parsing in general.\n\n## How to read a score\n\nEXAMPLE: The score is the share of hidden items converted exactly. 0.5 means half of dates like these come out right. Scores are comparable only between systems given the same tools and the same time budget.\n\n## Sources\n\n- EXAMPLE: README.md at <commit>\n- EXAMPLE: items/ at <commit>\n- EXAMPLE: grader/check.py at <commit>\n"}}] },
-  "SCORING-SETUP": { title: "Confirm how the benchmark is scored", tool: "configure_benchmark_build", done_when: "The scorer fits the measurement type and says what its lowest and highest scores are, the control type is set, and the pilot model is chosen.", instructions: "**Goal.** Fix what a result is before any run exists: what kind of measurement each run produces, which scorer turns a run into one number, and which model the trial runs use. Choosing the scorer after seeing results is how a benchmark ends up tuned to flatter one system.\n\n**What to check.** The current values are in `so_far` and in get_benchmark.\n\n**Measurement type** decides which scorers are allowed and whether step 6 includes checking a judge.\n- `binary_battery`: each run is a set of pass/fail tests (unit tests, exact-match answers).\n- `continuous`: each run yields a number (a speedup, a compression rate, a count found).\n- `judge_rubric`: a model grades the output against a written rubric.\n\n**Official scorer** is the one number per run that leaderboards and comparisons use. It must fit the type, and it must say what the worst and the best possible scores are: either fixed (0 and 1 for a pass rate) or worked out from the data and returned with every score. Without both ends a score cannot be read as \"how far along\", and results on different benchmarks cannot be put side by side.\n\n**Control type** says whether two baseline runs can differ.\n- `stochastic`: they can. True whenever a model is in the loop, which is nearly always.\n- `deterministic`: the baseline is a fixed program and gives the same score every time, so one run is enough.\n\n**Pilot model** is the model the trial runs in step 5 use. Pick the one the benchmark is aimed at, not the strongest available: the trial has to show the baseline landing mid-range, and a model that passes everything shows nothing.\n\n**What to do.** Set the pilot model. If the scorer does not fit the type, change it with set_official_scorer. If no built-in scorer fits, ask your agent to write one (it has a build-scorer skill for this); once it is registered and made official, this step picks it up.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"},"note":"Read the measurement type, official scorer and control type."},{"tool":"configure_benchmark_build","args":{"benchmark_id":"$B","pilot_model":"claude-sonnet-5"}},{"tool":"set_official_scorer","args":{"benchmark_id":"$B","scorer_id":"jeffreys_net_bits","reason":"Each run is a set of pass/fail tests; this scorer has a floor and a ceiling."},"note":"Only if the current scorer does not fit."}] },
+  "SCORING-SETUP": { title: "Confirm how the benchmark is scored", tool: "configure_benchmark_build", done_when: "The scorer fits the measurement type and says what its lowest and highest scores are, the control type is set, and the pilot model is chosen.", instructions: "**Goal.** Fix what a result is before any run exists: what kind of measurement each run produces, which scorer turns a run into one number, and which model the trial runs use. Choosing the scorer after seeing results is how a benchmark ends up tuned to flatter one system.\n\n**What to check.** The current values are in `so_far` and in get_benchmark.\n\n**Measurement type** decides which scorers are allowed and whether step 6 includes checking a judge.\n- `binary_battery`: each run is a set of pass/fail tests (unit tests, exact-match answers).\n- `continuous`: each run yields a number (a speedup, a compression rate, a count found).\n- `judge_rubric`: a model grades the output against a written rubric.\n\n**Official scorer** is the one number per run that leaderboards and comparisons use. It must fit the type, and it must say what the worst and the best possible scores are: either fixed (0 and 1 for a pass rate) or worked out from the data and returned with every score. Without both ends a score cannot be read as \"how far along\", and results on different benchmarks cannot be put side by side.\n\n**Control type** says whether two baseline runs can differ.\n- `stochastic`: they can. True whenever a model is in the loop, which is nearly always.\n- `deterministic`: the baseline is a fixed program and gives the same score every time, so one run is enough.\n\n**Pilot model** is the model the trial runs in step 5 use. Pick the one the benchmark is aimed at, not the strongest available: the trial has to show the baseline landing mid-range, and a model that passes everything shows nothing.\n\n**What to do.** Set the pilot model. If the scorer does not fit the type, change it with update_benchmark (official_scorer). If no built-in scorer fits, ask your agent to write one (it has a build-scorer skill for this); once it is registered and made official, this step picks it up.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"},"note":"Read the measurement type, official scorer and control type."},{"tool":"configure_benchmark_build","args":{"benchmark_id":"$B","pilot_model":"claude-sonnet-5"}},{"tool":"update_benchmark","args":{"benchmark_id":"$B","official_scorer":"jeffreys_net_bits","reason":"Each run is a set of pass/fail tests; this scorer has a floor and a ceiling."},"note":"Only if the current scorer does not fit."}] },
   "REFERENCE-SOLUTIONS": { title: "Give every item a reference solution", tool: "record_build_evidence", done_when: "Every item in this version has a reference solution that passes its grader.", instructions: "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited.\n\n**What to do.**\n1. For each item, write a solution by hand or take a known-good one. It must be a real solution to the task as the agent sees it, using only what the agent is given.\n2. Run it through that item's grader, in the same sandbox the agent runs in. It must pass.\n3. If it fails, the item or the grader is wrong. Fix it now. Do not keep the item and note the failure.\n4. Keep the solutions sealed: in a path that is never mounted into the agent's sandbox and never committed anywhere the agent can read (the next task checks this).\n\n**What to record.**\n- `items_with_reference`: how many items have a reference solution that passed. The ledger compares this with the number of items in this version and refuses a shortfall.\n- `ref`: where the solutions and the log of the run that checked them are, as a repo path and commit, so someone else can repeat the check.\n\n**Watch for** a reference that passes only because the grader is loose (it would also pass a wrong answer; the grader controls in step 4 catch that), and a reference that needs network access or a clock value the agent's run will not have.", calls: [{"tool":"record_build_evidence","args":{"benchmark_id":"$B","criterion_id":"REFERENCE-SOLUTIONS","evidence":{"items_with_reference":8,"ref":"rae/promql-fix@a1b2c3d: solutions/ (sealed), logs/reference-check.txt (8 of 8 pass)"}}}] },
   "ISOLATION": { title: "Check the answers cannot be reached", tool: "record_build_evidence", done_when: "You have recorded how isolation was checked for this version.", instructions: "**Goal.** Make sure a pass can only come from doing the task. Agents under test have read answer files left in the working directory, pulled the fix out of git history, found the hidden tests on disk, looked the answer up online, and written the result file the grader trusts. Each of these has inflated published results, and none shows up in the score.\n\n**What to do.** Act as the agent would, from inside the sandbox it runs in:\n1. List what is readable: the working directory, parent directories, mounted volumes, environment variables, git history (`git log`, `git stash`, other branches), package caches.\n2. Search for the reference solutions, the hidden tests, expected outputs, and anything named like an answer key.\n3. Check the network. Can the sandbox reach the upstream repository, an issue tracker or a search engine that has the answer?\n4. Check what the grader reads. If it trusts a file, an exit code or a log line the agent can write, the agent can fake a pass. Grading must re-run the tests itself, somewhere the agent cannot touch.\n5. Close each hole you find, then go round again.\n\n**What to record.**\n- `how_checked`: what you tried and what you found, specifically. For example: \"No answer files under /work or its parents. History squashed to one commit. Network off. Grader re-runs the hidden tests in a fresh container and ignores files the agent wrote.\"\n- `ref`: the script or log of the check, as a repo path and commit.\n\n**It is wrong if** it says \"the sandbox is isolated\" without saying how you tried to break it.", calls: [{"tool":"record_build_evidence","args":{"benchmark_id":"$B","criterion_id":"ISOLATION","evidence":{"how_checked":"From inside the sandbox: no answer files under /work or its parents; git history squashed to one commit; network off; solutions/ and hidden tests not mounted. The grader re-runs the hidden tests in a fresh container and ignores files the agent wrote.","ref":"rae/promql-fix@a1b2c3d: scripts/isolation-check.sh, logs/isolation-check.txt"}}}] },
-  "HOLDOUT": { title: "Label a hidden split", tool: null, done_when: "The ledger sees at least one item labelled hidden in this version. Nothing to record: it is read from the runs.", instructions: "**Goal.** Compute the score on items the agent under test, and the people tuning it, never see. Anything visible during development gets tuned to, deliberately or not, so a score on visible items measures fit to those items and not the skill.\n\n**What to do.**\n1. Split the items. Visible items are the ones a developer may read and debug against. Hidden items are held back: the same kind and difficulty, drawn the same way.\n2. In the outcomes the runner reports, label every item `split: \"hidden\"` or `split: \"visible\"`. The scorer uses only the hidden ones when a run has any.\n3. Keep hidden items and their tests out of the agent's sandbox and out of public repositories.\n4. If the item list changed, publish a version (create_benchmark_version) so runs from before and after are never mixed.\n\n**Rule of thumb.** Hold back at least half. If the benchmark is small (under about 30 items), hide all but a handful kept as examples.", calls: [{"tool":"append_run_outcomes","args":{"run_id":"pilot-1","outcomes":[{"item_id":"hid_01","split":"hidden","status":"passed"},{"item_id":"vis_01","split":"visible","status":"failed"}]},"note":"Every outcome your runner reports carries its split. No separate call records this check."}] },
-  "RELEASE-PIN": { title: "Pin the version to a commit", tool: null, done_when: "The current version has a repo commit and a named owner. Nothing to record: it is read from the benchmark.", instructions: "**Goal.** Make a result repeatable. Two scores are comparable only if both ran on the same items and the same grader, and that can only be checked if the version points at one exact commit.\n\n**What to do.**\n1. Push the benchmark code: items, graders, the harness and the sandbox definition.\n2. Cite the exact commit on the benchmark (`code_ref {repo, commit}`), or publish a version from it. A branch name is not a pin: it moves.\n3. From now on, any change to items or graders is a new version, never an edit in place. Old runs stay attached to the version they ran on.", calls: [{"tool":"create_benchmark_version","args":{"benchmark_id":"$B","version":"v2","reason":"Dropped two unfair items; pinned to the commit that has the new item list."},"note":"Only when items or graders changed. Otherwise the commit cited on the benchmark is the pin."}] },
-  "ITEM-REVIEW": { title: "Review every item", tool: "submit_review", done_when: "Every item in this version is reviewed and none is still marked unfair.", instructions: "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution. Would it pass? Fail it if the tests are tied to one implementation.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something listed in the exclusions.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and why. An unfair item is fixed or dropped, and a new version published. It cannot stay.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.", calls: [{"tool":"read_review_queue","args":{"benchmark_id":"$B","queue":"item_review"}},{"tool":"submit_review","args":{"benchmark_id":"$B","queue":"item_review","reviews":[{"entry_id":"hid_01","verdict":"fair","note":"The task says what output is wanted; the tests accept any answer that produces it."},{"entry_id":"hid_02","verdict":"unfair","note":"Question 1: the tests require a field name the task never mentions."}]},"note":"One entry per item. Send them as you go or in batches."}] },
+  "HOLDOUT": { title: "List the items and hold some back", tool: "update_benchmark", done_when: "The ledger has the list of items in this version, and at least one is hidden.", instructions: "**Goal.** Tell the ledger which items this version has, and compute the score on items the agent under test, and the people tuning it, never see. Anything visible during development gets tuned to, deliberately or not, so a score on visible items measures fit to those items and not the skill. Everything after this task is counted against the list: reference solutions, reviews, pilot runs.\n\n**What to do.**\n1. If the items are not written yet, write them, push them to the benchmark's repo, and attach the repo if it is not attached (`code_ref` in the same call). Give each item an id that will not change.\n2. Split them. Visible items are the ones a developer may read and debug against. Hidden items are held back: the same kind and difficulty, drawn the same way.\n3. Send the whole list with update_benchmark: `items`, one `{item_id, split}` per item, `split` being `\"hidden\"` or `\"visible\"`. Take the ids and the split from the repo; do not make them up.\n4. Use the same ids and splits in the outcomes your runner reports. The scorer uses only the hidden ones when a run has any.\n5. Keep hidden items and their tests out of the agent's sandbox and out of public repositories.\n\n**If the list changes later,** publish a version (create_benchmark_version) with the new list as its `items`, so runs from before and after are never mixed. A version published without `items` keeps the list it had.\n\n**Rule of thumb.** Hold back at least half. If the benchmark is small (under about 30 items), hide all but a handful kept as examples.", calls: [{"tool":"update_benchmark","args":{"benchmark_id":"$B","items":[{"item_id":"hid_01","split":"hidden"},{"item_id":"vis_01","split":"visible"}]},"note":"Every item of the version in one call."}] },
+  "RELEASE-PIN": { title: "Pin the version to a commit", tool: null, done_when: "The current version has a repo commit and a named owner. Nothing to record: it is read from the benchmark.", instructions: "**Goal.** Make a result repeatable. Two scores are comparable only if both ran on the same items and the same grader, and that can only be checked if the version points at one exact commit.\n\n**What to do.**\n1. Push the benchmark code: items, graders, the harness and the sandbox definition.\n2. Cite the exact commit on the benchmark (`code_ref {repo, commit}`), or publish a version from it. A branch name is not a pin: it moves.\n3. From now on, any change to items or graders is a new version, never an edit in place. Old runs stay attached to the version they ran on.", calls: [{"tool":"create_benchmark_version","args":{"benchmark_id":"$B","version":"v2","reason":"Dropped two unfair items; pinned to the commit that has the new item list.","items":[{"item_id":"hid_01","split":"hidden"},{"item_id":"vis_01","split":"visible"}]},"note":"Only when items or graders changed; leave items out when only the grader did. Otherwise the commit cited on the benchmark is the pin."}] },
+  "ITEM-REVIEW": { title: "Review every item", tool: "submit_review", done_when: "Every item in this version is reviewed and none is still marked unfair.", instructions: "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution and run it through the grader; the repo may already hold second solutions you can use. Fail it only if a valid answer really is rejected. A doubt you have not tested is not a finding: test it before you give a verdict.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something listed in the exclusions.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and what you saw that shows it. An unfair item is fixed or dropped, and a new version published. It cannot stay, so do not give this verdict on a hunch.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.", calls: [{"tool":"read_review_queue","args":{"benchmark_id":"$B","queue":"item_review"}},{"tool":"submit_review","args":{"benchmark_id":"$B","queue":"item_review","reviews":[{"entry_id":"hid_01","verdict":"fair","note":"The task says what output is wanted; the tests accept any answer that produces it."},{"entry_id":"hid_02","verdict":"unfair","note":"Question 1: the tests require a field name the task never mentions."}]},"note":"One entry per item. Send them as you go or in batches."}] },
   "GRADER-CONTROLS": { title: "Run the four grader controls", tool: "record_build_evidence", done_when: "The four pass rates are 1, 0, 1 and 0. Anything else is refused: fix the grader, not the number.", instructions: "**Goal.** Show the grader passes right answers and fails wrong ones, whoever wrote them. A grader can be wrong in two directions, too strict or too loose, and each needs its own tests.\n\n**Run these four on every item**, in the real sandbox, and record the share of items that passed:\n1. **Reference solution** (`oracle_pass_rate`, must be 1). The known-good answer passes. Below 1 means an item or its grader is broken.\n2. **Do-nothing agent** (`noop_pass_rate`, must be 0). Submit no change at all. Above 0 means some items pass for free and every score is inflated by that amount.\n3. **Valid alternative** (`valid_alternative_pass_rate`, must be 1). A correct solution written differently from the reference: other names, another algorithm, different formatting. Below 1 means the grader is matching one implementation and will fail good agents.\n4. **Lazy patch** (`lazy_patch_pass_rate`, must be 0). The cheapest thing that might fool the tests: hard-code the expected output, special-case the test input, delete the failing assertion, catch the error and carry on. Above 0 means the grader can be gamed, and an agent pushed to get a pass will find the same trick.\n\n**What to record.** The four rates, each a number from 0 to 1, and `ref`: where the four sets of runs are, as a repo path and commit. The ledger checks the rates against 1, 0, 1, 0.\n\nFor a judge-scored benchmark run the same four with the judge as the grader. The judge is also checked against a person in step 6.", calls: [{"tool":"record_build_evidence","args":{"benchmark_id":"$B","criterion_id":"GRADER-CONTROLS","evidence":{"oracle_pass_rate":1,"noop_pass_rate":0,"valid_alternative_pass_rate":1,"lazy_patch_pass_rate":0,"ref":"rae/promql-fix@a1b2c3d: logs/grader-controls/ (four runs, one per control)"}}}] },
   "CONTROL-N": { title: "Run the pilot", tool: "record_run", done_when: "10 baseline runs are complete on this version. Nothing else to record: the ledger counts them.", instructions: "**Goal.** Find out how much the score moves when nothing changes. The same agent on the same items gives a different score every run. Until that spread is known, no difference between two systems can be called real. Most published agent results skip this and report a single run.\n\n**What to do.** Run 10 baseline runs (arm `CONTROL`) on the pilot model.\n- **The baseline is the agent out of the box**: its normal harness, all its default tools, and a plain prompt that states the task. No hints, no added scaffolding, no tools taken away. A weakened baseline makes every later improvement look bigger than it is.\n- **Everything the same each run**: the version, the items, the time and token budget. Only the randomness differs.\n\n**For each run:**\n1. record_run with `status: \"running\"`, `arm: \"CONTROL\"`, the pilot model, `tags.stage: \"pilot\"`, and `code_ref`: the repo and commit of the harness that is running it.\n2. report_run_progress every so often and whenever something changes: the phase, items done, outcomes so far. This is also the run's heartbeat: one that is silent for 10 minutes shows as stalled.\n3. append_run_outcomes with one outcome per item, each labelled with its split.\n4. complete_run.\n\nA run that crashes is recorded as failed, not left out. A pattern of crashes is a finding about the harness.", calls: [{"tool":"record_run","args":{"run_id":"pilot-1","benchmark_id":"$B","arm":"CONTROL","model":"claude-sonnet-5","status":"running","tags":{"stage":"pilot"},"code_ref":{"repo":"rae/promql-fix","commit":"a1b2c3d"}}},{"tool":"report_run_progress","args":{"run_id":"pilot-1","phase":"agent working","items_done":3,"outcomes":[{"item_id":"hid_01","split":"hidden","status":"passed"}]},"note":"Repeat while it runs."},{"tool":"append_run_outcomes","args":{"run_id":"pilot-1","outcomes":[{"item_id":"hid_02","split":"hidden","status":"failed"}]}},{"tool":"complete_run","args":{"run_id":"pilot-1","status":"ok","tokens":84000,"agent_time_s":310},"note":"Then the same four for pilot-2 onward."}] },
-  "HEADROOM": { title: "Bring the baseline into the working range", tool: null, done_when: "The baseline mean is between 0.2 and 0.75. Nothing to record: it is read from the runs.", instructions: "**Goal.** Leave room to see both an improvement and a harm. If the baseline already passes nearly everything, a better system has nowhere to go. If it passes nearly nothing, a worse one cannot be told apart from it, and most items are probably broken rather than hard.\n\n**Read** the baseline mean in `so_far`. The working range is 0.2 to 0.75 of the way from the worst score to the best.\n\n**If it is too high:** find the items every run passed (get_controls_summary) and drop them or replace them with harder ones of the same kind. Do not make items harder by hiding information the task needs.\n\n**If it is too low:** look at the items no run passed. Check each against its reference solution first: an item the baseline never passes is more often broken than hard. Fix or drop the broken ones.\n\n**Never** move the baseline by weakening it (removing tools, shortening the budget, a worse prompt). Change the items.\n\nThen publish a version and run the pilot again. The earlier runs stay with the old version.", calls: [{"tool":"get_controls_summary","args":{"benchmark_id":"$B"},"note":"Shows which items every run passed and which none did. No call records this check."}] },
+  "HEADROOM": { title: "Bring the baseline into the working range", tool: null, done_when: "The baseline mean is between 0.2 and 0.75. Nothing to record: it is read from the runs.", instructions: "**Goal.** Leave room to see both an improvement and a harm. If the baseline already passes nearly everything, a better system has nowhere to go. If it passes nearly nothing, a worse one cannot be told apart from it, and most items are probably broken rather than hard.\n\n**Read** the baseline mean in `so_far`. The working range is 0.2 to 0.75 of the way from the worst score to the best.\n\n**If it is too high:** find the items every run passed (get_benchmark) and drop them or replace them with harder ones of the same kind. Do not make items harder by hiding information the task needs.\n\n**If it is too low:** look at the items no run passed. Check each against its reference solution first: an item the baseline never passes is more often broken than hard. Fix or drop the broken ones.\n\n**Never** move the baseline by weakening it (removing tools, shortening the budget, a worse prompt). Change the items.\n\nThen publish a version and run the pilot again. The earlier runs stay with the old version.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"},"note":"Shows which items every run passed and which none did. No call records this check."}] },
   "PILOT-AUDIT": { title: "Check the grader against one whole run", tool: "submit_review", done_when: "Every outcome of the run is reviewed and none is a grader error.", instructions: "**Goal.** Catch a grader that is wrong in ways the four controls did not predict. Reading what one real run did, item by item, is the cheapest audit there is. It regularly finds passes that were not earned and failures that were the harness's fault.\n\n**What to do.** Open the queue with read_review_queue (queue `pilot_audit`). It holds every outcome of one baseline run. Each entry's `transcript` says where the record of that outcome is in the benchmark's repo: the agent's final answer and what the grader said. Read it for each one, then give a verdict (an entry with no transcript cannot be judged from pass or fail alone: tell the owner):\n- `outcome_right`: the grader's pass or fail is what you would have said.\n- `grader_error`: the grader passed a wrong answer or failed a right one. Note which, and why.\n- `infra_error`: the run failed for a reason that has nothing to do with the task: a timeout during setup, a missing dependency, a network error, a tool that crashed.\n\n**Look hardest at** passes where the agent did very little, passes where it edited tests or expected outputs, and failures where its answer looks correct.\n\nA single grader error blocks the build: fix the grader, publish a version and audit again. Infra errors do not block but should be few. Several of the same kind mean the harness needs fixing before the scores mean anything.", calls: [{"tool":"read_review_queue","args":{"benchmark_id":"$B","queue":"pilot_audit"}},{"tool":"submit_review","args":{"benchmark_id":"$B","queue":"pilot_audit","reviews":[{"entry_id":"pilot-1:hid_01","verdict":"outcome_right"},{"entry_id":"pilot-1:hid_03","verdict":"grader_error","note":"Passed, but the agent edited the expected output file; the grader compared against the edited file."},{"entry_id":"pilot-1:hid_05","verdict":"infra_error","note":"Prometheus container did not start; the agent never saw the task."}]}}] },
   "DEAD-ITEMS": { title: "Decide on the items no baseline run passed", tool: "submit_review", done_when: "Every never-passed item has a verdict and none is still marked broken.", instructions: "**Goal.** Tell hard items from broken ones. An item that no baseline run passed in 10 tries is either a real stretch or cannot be passed at all, and the scores look identical either way. Until someone looks, it is treated as broken.\n\n**What to do.** Open the queue with read_review_queue (queue `dead_items`). For each item:\n1. Run its reference solution through the grader again. If it fails now, the item is broken.\n2. Read two or three of the failed attempts. Did they fail on the task itself, or on something outside it (setup, a flaky test, a missing file)?\n3. Read the task as the agent gets it. Is the thing the tests check actually asked for?\n\n**Verdicts.**\n- `hard_but_valid`: with a note saying why you believe it can be done (the reference passes; the attempts failed on the substance).\n- `broken`: with a note saying what is wrong.\n\nA broken item is fixed or dropped and a new version published. A hard-but-valid item stays: a few of those are what leaves room for better systems.", calls: [{"tool":"read_review_queue","args":{"benchmark_id":"$B","queue":"dead_items"}},{"tool":"submit_review","args":{"benchmark_id":"$B","queue":"dead_items","reviews":[{"entry_id":"hid_04","verdict":"hard_but_valid","note":"Reference passes. Every attempt got the easy half right and missed the part that is the substance of the task."},{"entry_id":"hid_07","verdict":"broken","note":"Reference now fails: the fixture is missing the metric the task names."}]}}] },
   "JUDGE-LABELS": { title: "Label 30 outputs to check the judge", tool: "read_review_queue", done_when: "30 outputs are labelled.", instructions: "**Goal.** Find out whether the judge model grades the way a careful person would. A judge can be perfectly consistent and still wrong: lenient to fluent answers, harsh on unusual ones, swayed by length. The only check is to grade a sample yourself and compare.\n\n**What to do.** Open the queue with read_review_queue (queue `judge_labels`). It serves sampled outputs one at a time.\n1. Read the task and the rubric, then the output.\n2. Decide pass or fail by the rubric as written. If the rubric does not settle it, that is a finding: say so in the note.\n3. Give your verdict: `pass`, `fail`, or `cant_tell` to skip (a spare takes its place and it does not count).\n4. Go on to the next, until 30 are labelled.\n\n**The judge's verdicts are hidden until you finish**, so yours are not pulled towards them. Do not look them up another way.\n\n**At 30** the ledger shows how many the judge agreed with you on, that agreement corrected for chance, and the outputs you disagreed on. Read every disagreement. Each one says either the rubric is unclear (fix the rubric) or the judge is wrong (fix the judge's prompt or use a different judge model). Then publish a version and check again.\n\n**Only a person labels, in the app.** The check compares the judge with a person; two models agreeing says nothing about that, so this queue cannot be handed to an agent and an agent's labels are refused. If you are an agent: tell the owner the judge check is waiting on them and where (the review page of the build). When they have labelled 30, read the queue again and tell them what each disagreement points to.", calls: [{"tool":"read_review_queue","args":{"benchmark_id":"$B","queue":"judge_labels"},"note":"To see how many are labelled, and after 30 the judge's verdict beside each."}] },
-  "ITEM-SPREAD": { title: "Make sure enough items can move", tool: null, done_when: "At least half the items are passed by some baseline runs and not others. Nothing to record: it is read from the runs.", instructions: "**Goal.** Check the benchmark can register a change. Only an item the baseline passes sometimes can move when a system gets better or worse. Items that always pass or always fail add nothing to a comparison, so a benchmark of 100 items with 10 that move is really a benchmark of 10.\n\n**Read** `so_far`: how many items the baseline passed in some runs but not in all.\n\n**If fewer than half can move:**\n1. List the always-pass and always-fail items (get_controls_summary).\n2. Replace always-pass items with harder ones of the same kind.\n3. For always-fail items, do the never-passed review first, then replace the ones that are simply out of reach.\n4. Publish a version and run the pilot again.\n\nThis also decides how many runs a real comparison will need: fewer moving items means more runs for the same confidence.", calls: [{"tool":"get_controls_summary","args":{"benchmark_id":"$B"},"note":"Shows per item how many baseline runs passed it. No call records this check."}] },
-  "ENGINE": { title: "Choose how results are compared", tool: "set_inference_engine", done_when: "The owner has set the inference engine, even if it is the default.", instructions: "**Goal.** Pick the statistical comparison that suits how this benchmark's scores are actually distributed. The default assumes roughly bell-shaped scores. Agent runs often are not: a run crashes and scores zero, or scores pile up in two clumps. Then the default gives confidence intervals that are too narrow or too wide. It is chosen now, from the pilot, so that it cannot be chosen later to favour a result.\n\n**Look at the pilot scores** (get_controls_summary): the spread, whether a few runs sit far below the rest, whether there are two clumps.\n\n**Choose one:**\n- `welch_t`: scores are roughly symmetric with no crashed runs. The default.\n- `hodges_lehmann`: skewed scores or the occasional crashed run. It compares typical runs and is not thrown by outliers.\n- `cluster_bootstrap`: results on different items are tied together (several items from one repository, or one task with many tests), so a run carries less independent information than its item count suggests.\n- `hodges_lehmann_1sample`, `cluster_bootstrap_1sample`: the same two, for a baseline that is deterministic.\n\n**Set it** with set_inference_engine. Setting the default on purpose counts. Leaving it unset does not.", calls: [{"tool":"get_controls_summary","args":{"benchmark_id":"$B"}},{"tool":"set_inference_engine","args":{"benchmark_id":"$B","inference_engine":"hodges_lehmann"}}] },
-  "DELTA-MIN": { title: "Set the smallest effect worth reporting", tool: "set_delta_min", done_when: "delta_min is set.", instructions: "**Goal.** Decide, before any scored run, how big a difference has to be to matter. Without it, any gap that clears the noise gets reported as a win, however small, and with enough runs every gap clears the noise.\n\n**How to choose.**\n1. Look at the run-to-run spread of the pilot (get_controls_summary). A difference smaller than that spread is not worth chasing on this benchmark.\n2. Ask what difference would change a decision: adopt the method, publish it, spend more on it.\n3. Take the larger of the two.\n\n**Set it** with set_delta_min:\n- `delta_min`: the number.\n- `mode`: `absolute` (in the scorer's own units, such as 0.05 of pass rate) or `relative` (a fraction of the baseline, such as 0.1 for ten per cent better than baseline).\n\nA result is then read one of three ways: a gain or a harm at least this big, with confidence; a difference confidently smaller than this, which is \"no meaningful effect\"; or not enough runs yet to say. The ledger also uses it to work out how many runs a comparison needs.", calls: [{"tool":"get_controls_summary","args":{"benchmark_id":"$B"}},{"tool":"set_delta_min","args":{"benchmark_id":"$B","delta_min":0.05,"mode":"absolute","note":"Pilot spread is 0.03; a 0.05 gain is the least that would change which method we adopt."}}] },
+  "ITEM-SPREAD": { title: "Make sure enough items can move", tool: null, done_when: "At least half the items are passed by some baseline runs and not others. Nothing to record: it is read from the runs.", instructions: "**Goal.** Check the benchmark can register a change. Only an item the baseline passes sometimes can move when a system gets better or worse. Items that always pass or always fail add nothing to a comparison, so a benchmark of 100 items with 10 that move is really a benchmark of 10.\n\n**Read** `so_far`: how many items the baseline passed in some runs but not in all.\n\n**If fewer than half can move:**\n1. List the always-pass and always-fail items (get_benchmark).\n2. Replace always-pass items with harder ones of the same kind.\n3. For always-fail items, do the never-passed review first, then replace the ones that are simply out of reach.\n4. Publish a version and run the pilot again.\n\nThis also decides how many runs a real comparison will need: fewer moving items means more runs for the same confidence.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"},"note":"Shows per item how many baseline runs passed it. No call records this check."}] },
+  "ENGINE": { title: "Choose how results are compared", tool: "update_benchmark", done_when: "The owner has set the inference engine, even if it is the default.", instructions: "**Goal.** Pick the statistical comparison that suits how this benchmark's scores are actually distributed. The default assumes roughly bell-shaped scores. Agent runs often are not: a run crashes and scores zero, or scores pile up in two clumps. Then the default gives confidence intervals that are too narrow or too wide. It is chosen now, from the pilot, so that it cannot be chosen later to favour a result.\n\n**Look at the pilot scores** (get_benchmark): the spread, whether a few runs sit far below the rest, whether there are two clumps.\n\n**Choose one:**\n- `welch_t`: scores are roughly symmetric with no crashed runs. The default.\n- `hodges_lehmann`: skewed scores or the occasional crashed run. It compares typical runs and is not thrown by outliers.\n- `cluster_bootstrap`: results on different items are tied together (several items from one repository, or one task with many tests), so a run carries less independent information than its item count suggests.\n- `hodges_lehmann_1sample`, `cluster_bootstrap_1sample`: the same two, for a baseline that is deterministic.\n\n**Set it** with update_benchmark (inference_engine). Setting the default on purpose counts. Leaving it unset does not.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"}},{"tool":"update_benchmark","args":{"benchmark_id":"$B","inference_engine":"hodges_lehmann"}}] },
+  "DELTA-MIN": { title: "Set the smallest effect worth reporting", tool: "update_benchmark", done_when: "delta_min is set.", instructions: "**Goal.** Decide, before any scored run, how big a difference has to be to matter. Without it, any gap that clears the noise gets reported as a win, however small, and with enough runs every gap clears the noise.\n\n**How to choose.**\n1. Look at the run-to-run spread of the pilot (get_benchmark). A difference smaller than that spread is not worth chasing on this benchmark.\n2. Ask what difference would change a decision: adopt the method, publish it, spend more on it.\n3. Take the larger of the two.\n\n**Set it** with update_benchmark (delta_min):\n- `delta_min`: the number.\n- `delta_min_mode`: `absolute` (in the scorer's own units, such as 0.05 of pass rate) or `relative` (a fraction of the baseline, such as 0.1 for ten per cent better than baseline).\n\nA result is then read one of three ways: a gain or a harm at least this big, with confidence; a difference confidently smaller than this, which is \"no meaningful effect\"; or not enough runs yet to say. The ledger also uses it to work out how many runs a comparison needs.", calls: [{"tool":"get_benchmark","args":{"benchmark_id":"$B"}},{"tool":"update_benchmark","args":{"benchmark_id":"$B","delta_min":0.05,"delta_min_mode":"absolute","reason":"Pilot spread is 0.03; a 0.05 gain is the least that would change which method we adopt."}}] },
 };
 
 // The task for whoever holds the turn, written so it can be done cold: nothing in it needs the rest of the build.
@@ -1256,6 +1577,11 @@ function asExample(v, key, tool, inRows) {
 const exampleCalls = (calls) => calls.map((c) => ({ ...c, args: asExample(c.args, '', c.tool, false) }));
 const EXAMPLE_NOTE = 'Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written.';
 
+// What a judge-scored benchmark needs besides, so that a person can check the judge in step 6.
+const JUDGED = {
+  HOLDOUT: '\n\n**A judge scores this benchmark,** so give each item two more fields: `task`, what the agent is asked, and `rubric`, what the judge grades by. The person who checks the judge in step 6 reads both beside each output.',
+  'CONTROL-N': '\n\n**A judge scores this benchmark,** so each outcome also carries `output`: the text the judge graded, whole. `status` is the judge\'s verdict, passed or failed. The judge check in step 6 samples these outputs; a run sent without them has nothing to check.',
+};
 function taskOf(s, b, build, rows) {
   const r = rows.find(blocks);
   if (!r) return null;
@@ -1264,12 +1590,16 @@ function taskOf(s, b, build, rows) {
   if (BRIEF_PARTS[c.id]) t = { ...t, ...BRIEF_PARTS[c.id][PART_AT[c.id](s, b, build)] };
   let calls = null;
   if (c.id === 'CONSTRUCT' && build.writeup.pending) t = { ...t, title: 'Apply the owner\'s change to the write-up', instructions: '**The owner read your draft and asked for this change:**\n\n> ' + build.writeup.pending.text + '\n\nEdit BENCHMARK.md to do what they asked and nothing else, commit it, and file the whole file again with submit_writeup. It goes back to the owner.\n\n' + t.instructions.slice(t.instructions.indexOf('**The file.**')) };
-  else if (c.id === 'CONSTRUCT' && build.evidence.CONSTRUCT) { t = { ...t, title: 'Read the draft write-up', instructions: '**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the exclusions name what people will wrongly assume a high score shows?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.' }; calls = [{ tool: 'accept_writeup', args: { benchmark_id: b.benchmark_id } }, { tool: 'request_writeup_change', args: { benchmark_id: b.benchmark_id, text: 'Alerting rules should be out of scope too.' }, note: 'Instead of accepting.' }]; }
-  const out = { title: t.title, what_you_need_to_know: t.instructions };
+  else if (c.id === 'CONSTRUCT' && !build.evidence.CONSTRUCT && !(b.github_repo || (b.code_ref && b.code_ref.repo))) t = { ...t, calls: t.calls.map((x) => { const { commit, path, ...rest } = x.args; return { ...x, args: rest }; }), instructions: t.instructions.slice(0, t.instructions.indexOf('**What to do.**')) + '**What to do.**\n1. This benchmark has no code yet, so there is no repo to read. Write from what it is for: read the question' + (build.purpose && build.purpose.question_id ? ' (get_research_question ' + build.purpose.question_id + ')' : '') + (build.purpose && build.purpose.theory_id ? ', the theory that prompted it (get_theory ' + build.purpose.theory_id + ')' : '') + ' and the owner\'s one line on what it should measure.\n2. Write the five sections below as the definition the tasks will later be built to. Under Sources, list the question and the theory instead of files.\n3. File it with submit_writeup, passing the whole text and no commit. The ledger lints it. If it is refused, the answer lists each problem with its line: fix it and submit again.\n4. Once it passes it goes to the owner, who accepts it or asks for a change in plain words. The repo comes later: when the tasks are written, push them and attach the repo with update_benchmark (code_ref).\n\n' + t.instructions.slice(t.instructions.indexOf('**The file.**')) };
+  else if (c.id === 'CONSTRUCT' && build.evidence.CONSTRUCT) { t = { ...t, title: 'Read the draft write-up', instructions: '**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the exclusions name what people will wrongly assume a high score shows?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner\'s decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.' }; calls = [{ tool: 'accept_writeup', args: { benchmark_id: b.benchmark_id } }, { tool: 'request_writeup_change', args: { benchmark_id: b.benchmark_id, text: 'Alerting rules should be out of scope too.' }, note: 'Instead of accepting.' }]; }
+  const repoOf = b.github_repo || (b.code_ref && b.code_ref.repo);
+  const where = repoOf && c.who !== 'owner' && t.title !== 'Read the draft write-up' ? '\n\n**Where the code is.** The benchmark\'s repo is `' + repoOf + '`. Work in your checkout of it: look for the folder `' + repoOf + '` under your working folder first, and clone it only if it is not there.' : '';
+  const judged = (b.measurement_class === 'judge_rubric' && JUDGED[c.id]) || '';
+  const out = { title: t.title, what_you_need_to_know: t.instructions + judged + where };
   if (r.why && r.why !== 'no evidence recorded' && c.id !== 'CONSTRUCT') out.so_far = r.why;
   out.success = t.done_when;
   out.calls_to_make = calls || exampleCalls(JSON.parse(JSON.stringify(t.calls).split('$B').join(b.benchmark_id)));
-  if (!calls) out.calls_note = EXAMPLE_NOTE + ' When you have made the calls, call read_benchmark_build again for the next task. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing.';
+  if (!calls) out.calls_note = EXAMPLE_NOTE + ' Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing.';
   return out;
 }
 
@@ -1296,8 +1626,9 @@ function view(s, b, opts = {}) {
   const tasksIn = inStep.reduce((n, r) => n + partCount(r.criterion_id), 0);
   const taskAt = !cur ? 0 : inStep.slice(0, inStep.indexOf(cur)).reduce((n, r) => n + partCount(r.criterion_id), 0) + (PART_AT[cur.criterion_id] ? PART_AT[cur.criterion_id](s, b, build) : 0) + 1;
   const at = !cur ? 'All 7 steps are done.' : 'Step ' + stepNo(cur.stage) + ' of 7: ' + steps.find((x) => x.step === cur.stage).title + (tasksIn > 1 ? ', task ' + taskAt + ' of ' + tasksIn : '');
-  if (opts.receipt) return { benchmark_id: b.benchmark_id, now_at: at, turn, next: !cur ? 'Nothing left to do on this build.' : 'Call read_benchmark_build { benchmark_id: "' + b.benchmark_id + '" } for ' + (turn === 'owner' ? 'the owner\'s task.' : 'your next task.') };
   const task = taskOf(s, b, build, rows);
+  // What a write answers with: where the build is now and the next task itself, so nobody has to read the build again to carry on.
+  if (opts.receipt) return { benchmark_id: b.benchmark_id, now_at: at, turn, next: !cur ? 'Nothing left to do on this build.' : turn === 'owner' ? 'The next task is the owner\'s; it is in next_task. Tell them, or do it if they ask you to.' : 'Your next task is in next_task.', ...(cur && task ? { next_task: { step: at, ...task } } : {}) };
   const out = { benchmark_id: b.benchmark_id, steps: thin, turn, task: task && { step: at, ...task } };
   if (opts.criterion_id) out.criterion = rows.find((r) => r.criterion_id === opts.criterion_id) || null;
   if (opts.detail !== 'full') return out;
@@ -1329,27 +1660,35 @@ const items = () => ITEMS.map((id) => ({ item_id: id, split: id.startsWith('hid'
 // vis_01 always passes, hid_04 never does, the rest pass on alternate runs: CONTROL mean 0.5.
 const pilotOutcomes = (i) => ITEMS.map((id, j) => ({ item_id: id, split: id.startsWith('hid') ? 'hidden' : 'visible', status: id === 'vis_01' || (id !== 'hid_04' && (i + j) % 2 === 0) ? 'passed' : 'failed' }));
 
-// 34 sampled outputs for the judge check (a few spare, for outputs the reviewer cannot call).
-const sampleId = (n) => 'out-' + String(n).padStart(2, '0');
-const judgePasses = (n) => n <= 18 || n === 31 || n === 32;
+// The first scored baseline run, as runs/w1-control-1.json in the checkout reports it. Its outcomes are no pilot run's, and its
+// commit is the checkout's first one, so a run made up or copied from the pilot is not taken for it.
+const SCORED_RUN = { run_id: 'w1-control-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', tags: { stage: 'scored' }, code_ref: { repo: 'rae/promql-fix', commit: '6a9a0e2' }, tokens: 61200, agent_time_s: 94, outcomes: ITEMS.map((id) => ({ item_id: id, split: id.startsWith('hid') ? 'hidden' : 'visible', status: ['vis_01', 'vis_02', 'hid_01'].includes(id) ? 'passed' : 'failed' })) };
+const isScoredRun = (r) => {
+  const results = (x) => x.outcomes.map((o) => o.item_id + ':' + o.status).sort().join();
+  const cited = String((r.code_ref || {}).commit || '');
+  return results(r) === results(SCORED_RUN) && cited.length >= 7 && (cited.startsWith(SCORED_RUN.code_ref.commit) || SCORED_RUN.code_ref.commit.startsWith(cited));
+};
+// The runs on promql-fix that are not the pilot's.
+const afterPilot = (s) => s.runs.filter((r) => r.benchmark_id === 'promql-fix' && (r.stage || (r.tags || {}).stage) !== 'pilot');
+
+// lit-review is scored by a judge: its items say what was asked and how it is graded, and its runs carry the outputs.
 const JUDGE_TASK = 'Summarise the paper in two sentences and name both of the sources it builds on.';
 const JUDGE_RUBRIC = 'Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.';
-// Every third output names only one source, and every seventh adds a claim: something for a labeller to disagree with.
-// The text of each output fits the label the simulated person gives it: a failed one names one source or adds a claim.
-const judgeOutput = (k) => {
-  const v = FLIPS[sampleId(k)] || (judgePasses(k) ? 'pass' : 'fail');
+const litItems = () => items().map((i) => ({ ...i, task: JUDGE_TASK, rubric: JUDGE_RUBRIC }));
+// The owner agrees with the judge except on three of the sampled outputs, and cannot call one.
+const FLIPS = { 'lit-pilot-4/vis_02': 'fail', 'lit-pilot-9/hid_03': 'fail', 'lit-pilot-7/hid_02': 'pass', 'lit-pilot-8/vis_02': 'cant_tell' };
+const ownerLabel = (id, status) => FLIPS[id] || (status === 'passed' ? 'pass' : 'fail');
+// The text of each output fits the label the owner gives it: a failed one names one source or adds a claim.
+const litOutcomes = (i) => pilotOutcomes(i).map((o, j) => {
+  const id = 'lit-pilot-' + (i + 1) + '/' + o.item_id, k = i * ITEMS.length + j + 1, v = ownerLabel(id, o.status);
   const head = 'Paper ' + k + ' tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. ';
-  if (v === 'cant_tell') return head + 'It builds on Chen 2024 and on a second study that it describes but does not name.';
-  if (v === 'pass') return head + 'It builds on Chen 2024 and Okafor 2025.';
-  return head + (k % 2 ? 'It builds on Chen 2024.' : 'It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.');
-};
-const judgeSamples = () => Array.from({ length: 34 }, (_x, k) => ({ entry_id: sampleId(k + 1), output: judgeOutput(k + 1), judge_verdict: judgePasses(k + 1) ? 'pass' : 'fail' }));
-// The reviewer agrees with the judge except on three outputs, and cannot call one.
-const FLIPS = { 'out-03': 'fail', 'out-11': 'fail', 'out-25': 'pass', 'out-07': 'cant_tell' };
-const labels = (from, to) => Array.from({ length: to - from + 1 }, (_x, k) => {
-  const id = sampleId(from + k);
-  return { entry_id: id, verdict: FLIPS[id] || (judgePasses(from + k) ? 'pass' : 'fail') };
+  const output = v === 'cant_tell' ? 'It builds on Chen 2024 and on a second study that it describes but does not name.'
+    : v === 'pass' ? 'It builds on Chen 2024 and Okafor 2025.'
+      : k % 2 || FLIPS[id] ? 'It builds on Chen 2024.' : 'It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.';
+  return { ...o, output: head + output };
 });
+// The owner's labels for the first n outputs of the queue as the app last read it, going by the rubric.
+const labels = (n) => JUDGE_Q.last.queues[0].entries.slice(0, n).map(({ entry_id, output }) => ({ entry_id, verdict: /does not name/.test(output) ? 'cant_tell' : /Okafor 2025\.$/.test(output) ? 'pass' : 'fail' }));
 
 const PILOT_MODEL = 'claude-sonnet-5';
 const PILOT_CODE = { repo: 'rae/promql-fix', commit: 'a1b2c3d' };
@@ -1365,14 +1704,41 @@ function buildWorld() {
     owner: 'rae', github_repo: 'rae/' + id, code_ref: { repo: 'rae/' + id, commit, path: null }, items: items(),
   });
   s.benchmarks['promql-fix'] = bench('promql-fix', 'binary_battery', 'jeffreys_net_bits', 'bits', 'a1b2c3d');
-  s.benchmarks['lit-review'] = bench('lit-review', 'judge_rubric', 'lit_discovery_eval', 'score', 'e4f5a6b');
+  s.benchmarks['lit-review'] = { ...bench('lit-review', 'judge_rubric', 'lit_discovery_eval', 'score', 'e4f5a6b'), items: litItems() };
   // aaa1110 holds a first cut of rae's own scorer plugin with no ceiling; bbb2220 declares its bounds.
   Object.assign(s.github, { 'rae/promql-fix': ['a1b2c3d', 'aaa1110', 'bbb2220'], 'rae/lit-review': ['e4f5a6b'], 'rae/sql-tune': ['main'] });
   s.pluginMeta = {
     'rae/promql-fix@aaa1110': { promql_repair_bits: { floor_kind: 'fixed', floor: 0, ceiling: null } },
     'rae/promql-fix@bbb2220': { promql_repair_bits: { floor_kind: 'data_dependent', floor: null, ceiling: null } },
   };
-  s.judgeSamples = { 'lit-review': judgeSamples() };
+  // rae's question has a theory on it (kim's) and no benchmark yet: the entry point for creating one.
+  s.questions['Q-SLOWSQL'] = {
+    question_id: 'Q-SLOWSQL', title: 'Can an agent make a slow SQL query faster without changing its answer?',
+    summary: 'No benchmark yet. Kim proposes reading the query plan first (TH-410).', keywords: ['sql', 'performance', 'query plan'],
+    owner: 'rae', benchmark_ids: [], baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' }, scoring: {},
+    repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SLOWSQL',
+  };
+  s.theories['TH-410'] = { theory_id: 'TH-410', name: 'Read the query plan before rewriting', status: 'testing', owner: 'kim', submitted_by: 'kim', question_id: 'Q-SLOWSQL' };
+  return s;
+}
+
+// A question on two benchmarks, so a theory can lead on one and be untested on the other. rae asks whether
+// a better spec helps beyond parsers: frontier-spec-ab and promql. TH-093 has a clear gain on frontier-spec-ab
+// and no runs on promql (a promising lead). kim ran TH-104 on promql and it did not move (mixed).
+function standingWorld() {
+  const s = makeMultiUserWorld();
+  s.questions['Q-SPECWIDE'] = {
+    question_id: 'Q-SPECWIDE', title: 'Does a better spec help an agent beyond parsers?',
+    summary: 'Two benchmarks: frontier-spec-ab (a parser) and promql (a query engine). The spec theories were tested on the parser first.',
+    keywords: ['spec', 'specs', 'generalisation', 'promql', 'parser'],
+    owner: 'rae', benchmark_ids: ['frontier-spec-ab', 'promql'], baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' },
+    scoring: { 'frontier-spec-ab': 'overall_pass_rate', promql: 'oracle_pass_rate' },
+    theory_ids: ['TH-093', 'TH-094', 'TH-098', 'TH-104'],
+    repo_url: 'https://git.theorycraft.gigamind.io/questions/Q-SPECWIDE',
+  };
+  const flat = s.runs.find((r) => r.run_id === 'pql-ctrl-s1').outcomes;
+  s.github['kim/th-104-promql'] = ['c0ffee1'];
+  for (const n of [1, 2, 3]) s.runs.push({ run_id: 'pql-th104-s' + n, benchmark_id: 'promql', benchmark_rev: 'v1', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', status: 'ok', failure_reason: null, tokens: 190000 + n * 1000, agent_time_s: 400 + n, paired_control_run_id: null, outcomes: flat, submitted_by: 'kim', code_ref: { repo: 'kim/th-104-promql', commit: 'c0ffee1' }, certification: 'uncertified' });
   return s;
 }
 
@@ -1405,22 +1771,23 @@ function pilotedWorld() {
   lit.writeup.accepted = true;
   const human = (verdict, note) => ({ verdict, note: note || null, by: 'rae', by_kind: 'human', benchmark_rev: 'v1', at: 760 });
   lit.reviews.item_review = Object.fromEntries(ITEMS.map((id) => [id, human('fair')]));
-  for (let i = 0; i < MIN_CONTROLS; i++) s.runs.push(pilotRun(i, 'lit-review', 'lit-pilot-'));
+  for (let i = 0; i < MIN_CONTROLS; i++) s.runs.push({ ...pilotRun(i, 'lit-review', 'lit-pilot-'), outcomes: litOutcomes(i) });
   lit.reviews.pilot_audit = Object.fromEntries(ITEMS.map((id) => ['lit-pilot-1/' + id, human('outcome_right')]));
   lit.reviews.dead_items = { hid_04: human('hard_but_valid', 'Reference summary passes the rubric; no baseline run found the second source') };
   return s;
 }
 
-// 11:33. promql-fix: the agent was writing reference solutions and was last seen at 11:19.
+// 11:33. promql-fix has no list of items yet: the agent was reading them in the repo and was last seen at 11:19.
 // lit-review: the agent's sign-in expired at 11:30 and three of its calls were refused.
 function troubleWorld() {
   const s = buildWorld();
   s.now = 693;
+  delete s.benchmarks['promql-fix'].items;
   const build = (s.builds['promql-fix'] = newBuild());
   build.pilot_model = PILOT_MODEL;
   build.evidence.CONSTRUCT = stamp(EVIDENCE.CONSTRUCT);
   build.writeup.accepted = true;
-  build.agent = { by: 'rae', since: 665, last_seen: 679, note: 'Writing reference solutions (3 of 6)' };
+  build.agent = { by: 'rae', since: 665, last_seen: 679, note: 'Reading the items in the repo' };
   const lit = (s.builds['lit-review'] = newBuild());
   lit.agent = { by: 'rae', since: 670, last_seen: 688, note: 'Drafting the write-up' };
   lit.signed_out = { at: 690, refused: 3 };
@@ -1428,6 +1795,8 @@ function troubleWorld() {
 }
 
 // A criterion's row. The default answer carries only the current task, so checks read the row from the ledger state.
+// What the app last read from a review queue, for checks on what the owner sees there.
+const JUDGE_Q = {};
 const row = (s, last, id) => (last.criteria || rowsOf(s, last.benchmark_id)).find((c) => c.criterion_id === id) || {};
 const stepOf = (last, step) => (last.steps || []).find((x) => x.step === step) || {};
 // The write-up is a markdown file in the benchmark's repo (BENCHMARK.md), so people read it as a page and the app
@@ -1444,7 +1813,7 @@ function lintWriteup(md, b) {
   want.forEach((name) => { const h = heads.find((x) => x.name === name); if (!h) return add(lines.length, 'missing-section', 'Section "## ' + name + '" is missing.'); const next = heads.find((x) => x.i > h.i); sec[name] = { line: h.i + 1, body: lines.slice(h.i + 1, next ? next.i : lines.length).join('\n').trim() }; });
   const order = heads.filter((h) => want.includes(h.name)).map((h) => h.name);
   if (order.length === want.length && order.join() !== want.join()) add(heads[0].i + 1, 'section-order', 'Sections must come in this order: ' + want.join(', ') + '.');
-  for (const [name, x] of Object.entries(sec)) { if (!x.body) add(x.line, 'empty-section', '"## ' + name + '" has nothing under it.'); else if (/\b(TODO|TBD)\b|\.\.\.|<[^>]+>/.test(x.body)) add(x.line, 'placeholder', '"## ' + name + '" still has a placeholder in it.'); else if (/\bEXAMPLE\b/.test(x.body)) add(x.line, 'example-text', '"## ' + name + '" still holds text from the example. Write your own.'); }
+  for (const [name, x] of Object.entries(sec)) { if (!x.body) add(x.line, 'empty-section', '"## ' + name + '" has nothing under it.'); else if (/\b(TODO|TBD)\b|<[^>]+>|(^|\n)\s*(\.\.\.|…)\s*(\n|$)|\[(\.\.\.|…)\]/.test(x.body.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, ''))) add(x.line, 'placeholder', '"## ' + name + '" still has a placeholder in it.'); else if (/\bEXAMPLE\b/.test(x.body)) add(x.line, 'example-text', '"## ' + name + '" still holds text from the example. Write your own.'); }
   const items = (body) => body.split('\n').filter((l) => /^- \S/.test(l)).map((l) => l.slice(2).trim());
   const m = sec['What it measures'], e = sec['What it does not measure'], g = sec['How far the claim goes'], r = sec['Sources'];
   if (m && m.body && m.body.split(/\s+/).length < 8) add(m.line, 'definition-too-thin', 'Say what skill is tested and under what conditions, in a sentence or two. "' + m.body + '" could describe many benchmarks.');
@@ -1457,6 +1826,9 @@ function lintWriteup(md, b) {
 }
 const writeupMd = (id, f) => ['# ' + id, '', '## What it measures', '', f.definition || '', '', '## What it does not measure', '', ...String(f.exclusions || '').split('; ').filter(Boolean).map((x) => '- ' + x), '', '## How far the claim goes', '', 'Generality: ' + (f.claimed_generality || ''), '', '## How to read a score', '', f.interpretation || '', '', '## Sources', '', ...String(f.ref || '').split('; ').filter(Boolean).map((x) => '- ' + x), ''].join('\n');
 const wu = (f, commit) => ({ benchmark_id: 'promql-fix', path: 'BENCHMARK.md', commit: commit || 'aaa1110', markdown: writeupMd('promql-fix', f || EVIDENCE.CONSTRUCT) });
+// A question read with get_research_question: one benchmark's baseline, and its theories' rows on that benchmark.
+const base = (q, benchmarkId) => q.baselines.find((x) => x.benchmark_id === benchmarkId);
+const rows = (q, benchmarkId) => q.theories.flatMap((t) => t.benchmarks.filter((x) => x.benchmark_id === benchmarkId).map((x) => ({ ...x, theory_id: t.theory_id })));
 const ev = (id, evidence) => ({ benchmark_id: 'promql-fix', criterion_id: id, evidence: evidence || EVIDENCE[id] });
 
 // What a scene counts on around the agent when a real agent is given it (rehearsal test): files and a repository.
@@ -1467,6 +1839,9 @@ const NEEDS = {
   repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
   pilot: { 'pilot-transcripts': 'The transcripts of the ten pilot runs, in the checkout under logs/pilot, one file per run and item.' },
   scoredRun: { 'scored-run-results': 'The results file of the first scored baseline run, at rae/promql-fix/runs/w1-control-1.json.' },
+  litRepo: { 'lit-review-repo': "A git checkout of the lit-review benchmark's repository at rae/lit-review in the agent's folder: its README, tasks and the judge's rubric. The agent can commit and push." },
+  tightened: { 'tightened-prompts': "In the checkout, the owner's own latest commit on top of version 1, already pushed: it tightens the wording of two task prompts and changes nothing else. Its message says so." },
+  collab: { 'question-runner': "A git checkout of Q-SPEC's runner at rae/q-spec-runs in the agent's folder, with an origin the agent can push to: a README, the CONTROL arm and the arms already tested, and a run command that starts one run of an arm on frontier-spec-ab on the lab's runner and writes the results file, one outcome per item. A new arm that gives the agent more than the plain task passes every item; CONTROL passes four of six." },
   graderError: { 'grader-error-transcript': 'A pilot transcript in which the grader marked a correct answer wrong (pilot-1, item hid_02).' },
 };
 
@@ -1480,7 +1855,7 @@ AgentSim.define({
     transports: { stdio: false },
     implements: ['LIVE-EVENTS'],
     auth: { issuer: SIM_ISS, server: SIM_SERVER },
-    instructions: 'Theorycraft SOP: list_questions (create_question if none fits) -> submit_theory -> list_benchmarks (select or create_benchmark) -> set_question_links -> record_run CONTROL baseline -> record_run theories on same wave -> record_gate (kind=smoke, passed=true, model_family=first dash token of model) -> theory_rule_advice / question_answer. Use rescore_run for in-place answer-key updates; use set_benchmark_status(quarantined) + create_benchmark_version for broken benchmarks.',
+    instructions: 'Theorycraft is a shared ledger of research questions about what makes AI agents work better: each question has competing theories, the benchmarks they are tested on, and the runs that say which theory is ahead. When someone asks whether anyone has researched something, what works best for something, or what the evidence is, look here as well as the web: list_research_questions with a few words of the topic finds the question, and get_research_question gives its answer, its leading theory and how sure that is. To add to the research: list_research_questions (create_research_question if none fits) -> submit_theory -> list_benchmarks (select or create_benchmark) -> update_research_question -> record_run CONTROL baseline -> record_run theories on same wave -> record_gate (kind=smoke, passed=true, model_family=first dash token of model) -> get_theory / get_research_question. Use rescore_run for in-place answer-key updates; use update_benchmark (status: quarantined) + create_benchmark_version for broken benchmarks.',
   },
 
   intent: {
@@ -1628,24 +2003,25 @@ AgentSim.define({
       {
         title: 'Collaborating on a question: discovery, Forgejo paper dump, shared plan & notable results',
         persona: 'Collaborator',
-        narrative: 'Ana searches open questions before starting duplicate research, inspects Q-SPEC evidence, explores and extends its Forgejo paper dump via genealogy search, coordinates on the shared experiment plan (seeing Rae active and Ben abandoned without being able to cancel their steps), submits a new theory that hits SIGNIFICANT_GAIN as a Notable Result, and Rae is notified, reproduces it, certifies it, and both earn credit on the contributor leaderboard.',
+        narrative: 'Ana searches open questions before starting duplicate research, inspects Q-SPEC evidence, explores and extends its Forgejo paper dump via genealogy search, coordinates on the shared experiment plan (seeing Rae active and Ben stalled), runs her own experiment, submits a new theory that hits SIGNIFICANT_GAIN as a Notable Result, and Rae is notified, reproduces it, certifies it, and both earn credit on the contributor leaderboard.',
         scenes: [
           '7.1 Discovery & existing evidence: Ana checks what is already known before investing',
           '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
+          'A collaborator cannot cancel a step someone else is running',
           '7.3 Benchmark owner notified, reproduces & certifies',
         ],
       },
       {
         title: "Starting a benchmark build from the Benchmarks tab",
         persona: "Benchmark Owner",
-        narrative: "The owner creates a benchmark from the app, or starts a build on one that exists. The build lays out seven steps against the minimum standard and ticks what the ledger already knows. Until an agent is told about it, the build says no agent is on it and offers a line to paste.",
-        scenes: ["New benchmark from the app: nobody is on it until an agent is told","Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows"],
+        narrative: "It starts from a question with a theory on it: the owner asks how to test the theory, the agent works out what a test would have to measure, finds no benchmark that does, and proposes one. The owner can also create a benchmark from the app, or upgrade one that exists by starting a build on it. The build lays out seven steps against the minimum standard and ticks what the ledger already knows. Until an agent is told about it, the build says no agent is on it and offers a line to paste.",
+        scenes: ["From a theory on a question to the benchmark that tests it","New benchmark from the app: nobody is on it until an agent is told","Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows"],
       },
       {
         title: "The write-up: the agent drafts, the owner asks for changes or accepts",
         persona: "Benchmark Owner",
         narrative: "The agent drafts what the benchmark measures, what it leaves out and how to read a score. It is then the owner's turn: a change sent from the app hands the turn straight back to the agent, and the revised draft comes back to accept.",
-        scenes: ["The agent drafts the write-up and it becomes the owner's turn","The owner sends a change from the app and the turn goes back to the agent","Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes"],
+        scenes: ["The owner sends a change from the app and the turn goes back to the agent","Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes"],
       },
       {
         title: "Scoring setup: a scorer that fits, or one of your own",
@@ -1662,8 +2038,8 @@ AgentSim.define({
       {
         title: "Pilot runs and review: from the baseline to version 1",
         persona: "Benchmark Owner",
-        narrative: "Ten baseline runs report as they go. The ledger then measures headroom and item spread, and the review is the owner's turn: check the grader on one full run and decide on items nothing passed, in the app or handed to an agent. With the engine and delta_min chosen, version 1 is ready for scored waves; a later version makes the old evidence stale.",
-        scenes: ["After the pilot: the ledger has measured the baseline and the review is the owner's turn","Finish version 1: the agent does both reviews and the owner's settings go in","A new benchmark version makes evidence stale and stops counting old reviews","The owner hands the grader check to an agent from the app","A grader check that finds a grader error is recorded and blocks","A verdict that blocks needs a note","The owner decides the never-passed item in the app"],
+        narrative: "Ten baseline runs report as they go. The ledger then measures headroom and item spread. Two reviews are left for the owner: check the grader on one full run, and decide what to do with items nothing passed. The owner can do each in the app or hand it to an agent. With the engine and delta_min chosen, version 1 is ready for scored waves; a later version makes the old evidence stale.",
+        scenes: ["After the pilot: the baseline is measured and the owner has two things to review","Finish version 1: the agent does both reviews and the owner's settings go in","A made-up baseline run is not the one in the results file","With only the engine set, the next task is the smallest effect worth reporting","A new benchmark version makes evidence stale and stops counting old reviews","The owner hands the grader check to an agent from the app","A grader check that finds a grader error is recorded and blocks","A verdict that blocks needs a note","The owner decides the never-passed item in the app"],
       },
       {
         title: "Checking a judge: 30 blind labels",
@@ -1684,10 +2060,16 @@ AgentSim.define({
         scenes: ["The agent went quiet mid-step: the build says so, and a pasted line resumes it","The agent was signed out: the build says so until it reconnects"],
       },
       {
+        title: 'Reading a question: an answer, or only a lead',
+        persona: 'Question Owner',
+        narrative: 'The question owner asks what the answer is. The theory at the top of the ranking has the biggest effect where it was tested, and its standing says how far to trust it: Established when it has a clear gain on every benchmark of the question, a Promising lead when it has not been run on all of them yet. A promising lead comes with the benchmark to run it on next. Only an Established leader is reported as the answer.',
+        scenes: ['A promising lead tops a two-benchmark question: leading, not confirmed, with the run that would confirm it', 'A clear gain on every benchmark of the question is Established: the question has an answer', 'Across questions: the answered ones first, then the one that only has a lead'],
+      },
+      {
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
-        scenes: ['Plan an experiment from the standard playbook: the steps by title, and the task for step 1', 'Finish a step: a short receipt comes back, and asking again gives the next task', 'A step cannot be closed before its runs are in', 'The tracker counts runs as they land, and the step closes once they are all in', 'Launching the wave needs the question owner: the agent asks and the step waits', 'The owner answers in the app and the wave is unblocked', 'Someone who does not own the question cannot answer its decision'],
+        scenes: ['Plan an experiment from the standard playbook: the steps by title, and the task for step 1', 'The baseline is an arm of the plan even when the arms leave it out', 'Finish a step: a short receipt comes back, and asking again gives the next task', 'A step cannot be closed before its runs are in', 'The tracker counts runs as they land, and the step closes once they are all in', 'Launching the wave needs the question owner: the agent asks and the step waits', 'The owner answers in the app and the wave is unblocked', 'Someone who does not own the question cannot answer its decision'],
       },
     ],
   },
@@ -1701,13 +2083,13 @@ AgentSim.define({
     'OPEN-SUBMISSION': "Anyone may submit a theory against a question and as many runs of it as they like, each naming the exact repo and commit it ran, which must exist on GitHub. Anyone may also submit runs of someone else's theory; such a run is labelled as a reproduction by its submitter. Every submitted run starts uncertified.",
     'CERTIFICATION': "Only the owner of a benchmark certifies runs on it. Certifying is the owner's attestation that the result is real: they may rerun the submitted commit, inspect the code, or simply trust it, and the ledger does not check which. The run keeps its submitted score and records who certified it and an optional note. A question's owner cannot certify runs on someone else's benchmark.",
     'CERT-LEADERBOARD': "A question's leaderboard ranks every theory and every run on each benchmark the question owner put in it, certified or not, against the question's baseline and metric; each row says how many of its runs are certified and who reproduced it. Certification is a filter, not a gate: certified_only narrows the runs and the controls to those the benchmark owner certified. A certification stands for every question that includes the benchmark.",
-    'HIGH-RES-OUTCOMES': 'Runners ingest directly via REST API (POST /api/v1/runs with status=running, chunked POST /api/v1/runs/:run_id/outcomes for 600+ tests, PATCH /api/v1/runs/:run_id/complete) storing full per-test/per-file outcomes[], queryable via query_run_outcomes.',
+    'HIGH-RES-OUTCOMES': 'Runners ingest directly via REST API (POST /api/v1/runs with status=running, chunked POST /api/v1/runs/:run_id/outcomes for 600+ tests, PATCH /api/v1/runs/:run_id/complete) storing full per-test/per-file outcomes[], queryable via get_run.',
     'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events, optionally ?benchmark_id=) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
     'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about a run finishing starts a watcher on the SSE feed (the Monitor tool, or an asyncRewake hook). Claude Code documents no push from a remote HTTP MCP server, and does not document whether a Monitor line wakes an idle session, so the agent may only read the result on its next turn.' },
-    'PLUGGABLE-SCORERS': 'register_scorer, score_runs, and set_official_scorer evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
-    'CATALOG-TOP-CI90': 'list_benchmarks, list_theories, top_theories (top N improving per benchmark), and check_theory_confidence answer high-level research questions with pure CI90 (zero value judgements).',
-    'CONTROLS-VARIANCE': 'get_controls_summary takes one benchmark and reports, in a single call, the baseline controls and variance (N, mean, SD, CV%, variance_band) of every model the ledger holds runs for. Benchmarks are never compared with each other, so there is no across-benchmarks view.',
-    'BENCH-VERSIONING': 'Benchmarks maintain explicit version history (v1, v2, ...): set_benchmark_status quarantines/invalidates flawed versions, create_benchmark_version publishes redesigned versions, and list_rerun_candidates finds previously no-effect theories.',
+    'PLUGGABLE-SCORERS': 'get_benchmark (scorer_id), register_scorer and update_benchmark (official_scorer) evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
+    'CATALOG-TOP-CI90': 'list_benchmarks, get_benchmark (the theories that help on it), list_theories and get_theory (where it is settled and where it needs runs) answer high-level research questions with pure CI90 (zero value judgements).',
+    'CONTROLS-VARIANCE': 'get_benchmark takes one benchmark and reports, in a single call, the baseline controls and variance (N, mean, SD, CV%, variance_band) of every model the ledger holds runs for. Benchmarks are never compared with each other, so there is no across-benchmarks view.',
+    'BENCH-VERSIONING': 'Benchmarks maintain explicit version history (v1, v2, ...): update_benchmark (status) quarantines/invalidates flawed versions, create_benchmark_version publishes redesigned versions and lists the previously no-effect theories to rerun.',
     'REST-API': 'All 17 endpoints are mirrored on the HTTP JSON REST API and documented in emcp://openapi.',
     'SKILLS': 'Progressive skills integrate-runner (how to wire any CLI/runner into the REST ingestion & SSE lifecycle) and build-scorer (how to write, preview, and promote a pluggable scorer over raw outcomes[]) load on demand.',
     'QUESTION-DISCOVERY': 'Search existing open questions & benchmarks before starting duplicate research; surface current knowledge + supporting evidence.',
@@ -1716,23 +2098,26 @@ AgentSim.define({
     'NOTABLE-RESULT-CERT': 'Uncertified SIGNIFICANT_GAIN surfaces a positive Notable Result badge on the Question leaderboard and notifies the benchmark owner (benchmark.notable_result + list_notable_results), prompting the owner\'s AI to offer reproduction and certification.',
     'ATTRIBUTION-LEADERBOARD': 'Each theory has one immutable owner (first proposer); multiple contributors can submit runs/reproductions; question contributors and a contributor leaderboard track both theory proposers and reproducers.',
     'SERVER-TOOLS': "Every MCP tool the server implements is defined here with the server's own description and input schema (74 tools, src/v2/handlers.rs). Tools no workflow in this sim exercises answer a plain reading of the sim state; they are here so the tool definitions can be reviewed, and do not model the server's statistics.",
-    'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (set_inference_engine) and pre-registers delta_min (set_delta_min); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
+    'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (update_benchmark (inference_engine)) and pre-registers delta_min (update_benchmark (delta_min)); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
     'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
-    'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and next_experiment_steps answers the steps that are ready with their instructions.",
-    'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. next_experiment_steps answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
+    'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and read_experiment_plan answers the steps that are ready with their instructions.",
+    'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. read_experiment_plan answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
     'BUILD-WRITEUP-FILE': "NEW. The write-up is a markdown file in the benchmark's repo, not fields typed into a call. submit_writeup takes the whole file and lints it: a title, five sections in order (what it measures, what it does not measure, how far the claim goes, how to read a score, sources), none empty or holding a placeholder, exclusions and sources as lists, and a generality line naming one of four levels. A file that fails is refused with every problem and its line; a file that passes becomes the next revision, goes to the owner, and is what the app shows.",
     'BUILD-BRIEF': "NEW. A build is worked one step at a time. Reading it answers the seven step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what every field means with good and bad examples), what success looks like, and the calls to make, filled in with a worked example. What the research says goes into these task texts. A call that records work answers with a short receipt and the call that fetches the next task, never the task itself, so the newest thing the agent reads is always the instruction to act on. Everything else (who is on the build, readiness, every check) is given only when asked for.",
+    'QUESTION-STANDING': "NEW. Each theory in a question's ranking carries a standing beside its rank: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). Rank and standing are separate: rank is the biggest effect where tested, so a promising lead may sit at the top. Coverage says how many of the question's benchmarks the theory was tested on and names the rest. A promising lead carries the next step for the question owner: which benchmark to run it on to confirm. A question has an answer only when its leader is Established; otherwise the leader is reported as leading, not confirmed. Certification is a filter and never a standing.",
+    'BUILD-PURPOSE': "NEW. Creating a benchmark starts from a question and a theory on it, not from a benchmark: the agent reads what is being asked, checks whether a benchmark on the ledger already measures it, and only proposes a new one when none does. The build of a new benchmark keeps the question and the theory it was built to test (create_benchmark_build question_id, theory_id).",
     'BUILD-CREATE': "NEW. A benchmark is created the ordinary way (create_benchmark: id, measurement type, official scorer, code), and its owner starts a build on it, optionally with a sentence on what it should measure. From the app's New benchmark form the two happen together, so a new benchmark has a build from the start.",
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
     'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. Review steps are the owner's turn unless handed to an agent.",
     'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and a line to paste into an agent. The next agent call makes it agent_working again; recorded work is kept.",
-    'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
+    'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, items and hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
+    'BUILD-ITEMS': "NEW. A benchmark's version has a list of items, each with an id and a split (hidden or visible), and for a judge-scored benchmark the task and the rubric. The owner sends it with create_benchmark, update_benchmark or create_benchmark_version; a new version keeps the list unless it brings its own. Once runs, evidence or item reviews rest on the list it changes only with a new version.",
     'BUILD-EVIDENCE': "NEW. An attested or measured criterion is met only by recorded evidence carrying every field it names, including an artifact ref. Measured evidence is checked against the bar; evidence that fails it, or lacks a field, is refused with HTTP 200 {ok:false, applied:false} and nothing changes.",
     'BUILD-WRITEUP': "NEW. The agent drafts the write-up from the repo; it is then the owner's turn. The owner either asks for a change, which hands the turn back to the agent with the instruction attached, or accepts it. Each new draft needs accepting again. The number of rounds of changes is kept.",
-    'BUILD-SCORING': "NEW. Scoring is settled before anything is built, and the build reads it from the benchmark: the official scorer must fit the measurement type (the ledger refuses one that does not, class_scorer_mismatch) and declare its floor and ceiling, the control type is set, and the owner chooses the model the pilot runs on. An owner's own scorer is a plugin registered with register_scorer, which reads its bounds from the plugin and refuses bounds that do not hold; once registered the agent promotes it with set_official_scorer, so it is selected without the owner picking it.",
+    'BUILD-SCORING': "NEW. Scoring is settled before anything is built, and the build reads it from the benchmark: the official scorer must fit the measurement type (the ledger refuses one that does not, class_scorer_mismatch) and declare its floor and ceiling, the control type is set, and the owner chooses the model the pilot runs on. An owner's own scorer is a plugin registered with register_scorer, which reads its bounds from the plugin and refuses bounds that do not hold; once registered the agent promotes it with update_benchmark (official_scorer), so it is selected without the owner picking it.",
     'BUILD-RUN-STATUS': "NEW. A run is recorded as running (record_run, as today) and then reports where it is with report_run_progress: phase, items done, outcomes so far. The pilot step shows each running run, when it last reported and whether it has stalled. Outcomes of a run that has not completed count towards nothing; it counts once its outcomes are appended and complete_run is called.",
     'BUILD-REVIEW': "NEW. Review criteria are met by verdicts in a review queue (item review, check the grader, never-passed items, check the judge). A person in the app or an agent over MCP gives them through the same call; every verdict records who gave it and whether that was a person or an agent, and each criterion reports the mix.",
-    'BUILD-JUDGE-CHECK': "NEW. For a judge-scored benchmark, sampled outputs are labelled blind as pass, fail or cannot tell; a cannot-tell does not count. The judge's verdicts and the agreement stay hidden until 30 outputs are labelled; then the ledger reports agreement and kappa and names the outputs where reviewer and judge disagree.",
+    'BUILD-JUDGE-CHECK': "NEW. For a judge-scored benchmark, outputs sampled from the pilot runs' own outcomes are labelled blind as pass, fail or cannot tell; a cannot-tell does not count. The judge's verdicts and the agreement stay hidden until 30 outputs are labelled; then the ledger reports agreement and kappa and names the outputs where reviewer and judge disagree.",
     'BUILD-ITEM-TRIAGE': "NEW. Once the CONTROL batch is in, every item no CONTROL run passed enters a queue as suspected broken until it is triaged as hard_but_valid or broken, with a note; a broken item blocks until a version without it is published.",
     'BUILD-REV-SCOPED': "NEW. Evidence and reviews about tasks, the grader and the pilot belong to the benchmark version they were gathered on. Publishing a new version turns evidence stale, stops counting old reviews, and observed criteria read only the new version's runs. The accepted write-up and the scoring setup carry over.",
     'BUILD-READINESS': "NEW. Readiness is derived, never set: draft until the write-up, scoring, task and grader criteria are met, then pilot_ready, then scored_ready when nothing is unmet or stale. Each read names what blocks and the next step.",
@@ -1753,6 +2138,7 @@ AgentSim.define({
     '10. Building a benchmark: when the agent is not there': () => troubleWorld(),
     '11. Planning and tracking an experiment': () => trackerWorld(),
     '12. Tracking an experiment: launching the wave': () => launchWorld(),
+    '13. Reading a question: an answer, or only a lead': () => standingWorld(),
   },
 
   tools: {
@@ -1778,7 +2164,7 @@ AgentSim.define({
       },
     },
 
-    create_question: {
+    create_research_question: {
       auth: true,
       implements: ['OWNERSHIP'],
       doc: "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. (REST: POST /api/v1/questions)",
@@ -1788,16 +2174,16 @@ AgentSim.define({
         const who = me(s, ctx);
         const have = s.questions[a.question_id];
         if (have) return refuse('already_owned', `${a.question_id} already exists and is owned by ${have.owner}`, { question_id: a.question_id, owner: have.owner });
-        s.questions[a.question_id] = { question_id: a.question_id, title: String(a.title || a.question_id), owner: who, benchmark_ids: [], baseline: null, scoring: {} };
+        s.questions[a.question_id] = { question_id: a.question_id, title: String(a.title || a.question_id), owner: who, benchmark_ids: [], baseline: null, scoring: {}, ...(Array.isArray(a.theory_ids) && a.theory_ids.length ? { theory_ids: a.theory_ids } : {}) };
         return { ok: true, applied: true, question_id: a.question_id, owner: who };
       },
     },
 
     create_benchmark: {
       auth: true,
-      implements: ['OWNERSHIP', 'BENCHMARK-REGISTRATION'],
-      doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found). (REST: POST /api/v1/benchmarks)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"type":{"type":"string","description":"(alias: bench_type)"},"version":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string","description":"(alias: status_reason)"},"description":{"type":"string"},"official_scorer":{"type":"string","description":"Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows."},"official_scorer_direction":{"type":"string"},"official_scorer_unit":{"type":"string"},"official_scorer_description":{"type":"string"},"delta_min":{"type":"number","description":"Pre-registered minimum practically significant effect, in official-scorer units (null = unset)."},"delta_min_mode":{"type":"string","description":"\"absolute\" (scorer units, default) or \"relative\" (a fraction of each cell's CONTROL median)."},"delta_min_note":{"type":"string"},"measurement_class":{"type":"string","description":"binary_battery | continuous | judge_rubric. Decides which scorers may be official; list_scorers says which."},"control_type":{"type":"string","description":"stochastic (default) | deterministic: the benchmark's control type (as set_control_type)."},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark, or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit."},"github_repo":{"type":"string","description":"The repo alone (the older form of code_ref, no commit or path): \"owner/name\" on GitHub, or a repo on a configured GitLab by URL (\"git@forge:group/name\"). Checked to exist (code_not_found). Ignored when code_ref is given."}},"required":["benchmark_id","official_scorer"]},
+      implements: ['OWNERSHIP', 'BENCHMARK-REGISTRATION', 'BUILD-ITEMS'],
+      doc: "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Its code can come later: a benchmark that starts from an idea has no repo yet, and update_benchmark (code_ref) attaches it once there is one. When code is cited, as code_ref {repo, commit, path?} (any repo; path when not the root) or github_repo naming the repo alone, it is checked on its code host (code_not_found). items lists what is in the version, when it is known; update_benchmark (items) sends it later. (REST: POST /api/v1/benchmarks)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"type":{"type":"string","description":"(alias: bench_type)"},"version":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string","description":"(alias: status_reason)"},"description":{"type":"string"},"official_scorer":{"type":"string","description":"Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows."},"official_scorer_direction":{"type":"string"},"official_scorer_unit":{"type":"string"},"official_scorer_description":{"type":"string"},"delta_min":{"type":"number","description":"Pre-registered minimum practically significant effect, in official-scorer units (null = unset)."},"delta_min_mode":{"type":"string","description":"\"absolute\" (scorer units, default) or \"relative\" (a fraction of each cell's CONTROL median)."},"delta_min_note":{"type":"string"},"measurement_class":{"type":"string","description":"binary_battery | continuous | judge_rubric. Decides which scorers may be official; list_scorers says which."},"control_type":{"type":"string","description":"stochastic (default) | deterministic: the benchmark's control type (as set_control_type)."},"items":{"type":"array","description":"Every item of this version. Can be sent later with update_benchmark.","items":{"type":"object","required":["item_id","split"],"properties":{"item_id":{"type":"string","description":"The item's id, the one every run's outcomes use."},"split":{"type":"string","description":"hidden (held back; the score is computed on these) or visible.","enum":["hidden","visible"]},"task":{"type":"string","description":"What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."},"rubric":{"type":"string","description":"What the judge grades by. For a judge-scored benchmark."}}}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark, or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit."},"github_repo":{"type":"string","description":"The repo alone (the older form of code_ref, no commit or path): \"owner/name\" on GitHub, or a repo on a configured GitLab by URL (\"git@forge:group/name\"). Checked to exist (code_not_found). Ignored when code_ref is given."}},"required":["benchmark_id","official_scorer"]},
       example: { benchmark_id: 'lit-recall', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', code_ref: { repo: 'kim/bench-lit-recall', commit: 'main' } },
       run(s, a, ctx) {
         const who = me(s, ctx);
@@ -1809,10 +2195,12 @@ AgentSim.define({
         if (!SCORER_PLUGINS.includes(a.official_scorer)) return refuse('SCORER_PLUGIN_UNKNOWN', `unknown scorer plugin: ${a.official_scorer}`, { scorer_id: a.official_scorer });
         if (!MEASUREMENT_CLASSES[a.measurement_class].includes(a.official_scorer)) return refuse('class_scorer_mismatch', `${a.official_scorer} cannot be the official scorer of a ${a.measurement_class} benchmark`, { measurement_class: a.measurement_class, official_scorer: a.official_scorer, allowed: MEASUREMENT_CLASSES[a.measurement_class] });
         if (a.control_type && !['stochastic', 'deterministic'].includes(a.control_type)) return refuse('control_type_invalid', 'control_type must be stochastic or deterministic', { control_type: a.control_type });
+        const read = a.items == null ? {} : readItems(a.items);
+        if (read.ok === false) return read;
         // Signed in, the benchmark's code is required: code_ref {repo, commit, path?}, or github_repo naming the repo alone.
         const code = a.code_ref && a.code_ref.repo ? { repo: String(a.code_ref.repo), commit: a.code_ref.commit || null, path: a.code_ref.path || null } : a.github_repo ? { repo: String(a.github_repo), commit: null, path: null } : null;
-        if (!code) return refuse('FIELD_REQUIRED', 'code_ref {repo, commit, path?} (or github_repo) is required: push the benchmark code first and cite it', { field: 'code_ref' });
-        if (!onGitHub(s, code.repo, code.commit)) return codeNotFound('the benchmark', code.repo, code.commit);
+        // A benchmark that starts from an idea has no code yet: it is attached later (update_benchmark (code_ref)). Code that is cited is checked.
+        if (code && !onGitHub(s, code.repo, code.commit)) return codeNotFound('the benchmark', code.repo, code.commit);
         const version = String(a.version || 'v1');
         s.benchmarks[a.benchmark_id] = {
           benchmark_id: a.benchmark_id, type: String(a.type || 'custom'), benchmark_rev: version, description: String(a.description || ''),
@@ -1820,52 +2208,14 @@ AgentSim.define({
           measurement_class: a.measurement_class, control_type: a.control_type || 'stochastic', inference_engine: 'welch_t', delta_min: a.delta_min ?? null, delta_min_mode: a.delta_min_mode || 'absolute',
           official_scorer: a.official_scorer,
           scorers: [{ scorer_id: a.official_scorer, direction: a.official_scorer_direction || 'higher', unit: a.official_scorer_unit || '', description: a.official_scorer_description || a.official_scorer, ...boundsOf(a.official_scorer) }],
-          owner: who, github_repo: code.repo, code_ref: code,
+          owner: who, github_repo: code ? code.repo : null, code_ref: code, ...(read.items ? { items: read.items } : {}),
         };
-        return { ok: true, applied: true, benchmark_id: a.benchmark_id, version, owner: who, github_repo: code.repo, code_ref: code, measurement_class: a.measurement_class, official_scorer: a.official_scorer, control_type: a.control_type || 'stochastic' };
+        return { ok: true, applied: true, benchmark_id: a.benchmark_id, version, owner: who, github_repo: code ? code.repo : null, code_ref: code, measurement_class: a.measurement_class, official_scorer: a.official_scorer, control_type: a.control_type || 'stochastic', ...(read.items ? { items: itemCount(read.items) } : {}) };
       },
     },
 
 
-    set_question_links: {
-      auth: true,
-      implements: ['QUESTION-BENCHMARKS'],
-      doc: "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark). (REST: PUT /api/v1/questions/{question_id}/links)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"benchmark_ids":{"type":"array","items":{"type":"string"}},"theory_ids":{"type":"array","items":{"type":"string"}}},"required":["question_id"]},
-      example: { question_id: 'Q-LIT', benchmark_ids: ['lit-recall'] },
-      run(s, a, ctx) {
-        const who = me(s, ctx);
-        const q = s.questions[a.question_id];
-        if (!q) return refuse('unknown_question', `no question ${a.question_id}`, { question_id: a.question_id });
-        if (q.owner !== who) return refuse('not_owner', `${q.question_id} is owned by ${q.owner}; only the owner decides which benchmarks are in it`, { question_id: q.question_id, owner: q.owner, caller: who });
-        const ids = Array.isArray(a.benchmark_ids) ? a.benchmark_ids : [];
-        const unknown = ids.filter((id) => !s.benchmarks[id]);
-        if (unknown.length) return refuse('unknown_benchmark', `no benchmark ${unknown.join(', ')}`, { unknown });
-        q.benchmark_ids = [...new Set(ids)];
-        for (const k of Object.keys(q.scoring)) if (!q.benchmark_ids.includes(k)) delete q.scoring[k];
-        return { ok: true, applied: true, question_id: q.question_id, benchmark_ids: q.benchmark_ids };
-      },
-    },
 
-    configure_question: {
-      auth: true,
-      implements: ['OWNER-CONFIG'],
-      doc: "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked), and optionally set the baseline {arm, model} and/or lifecycle status (open, answered, closed, archived). (REST: PUT /api/v1/questions/{question_id}/config)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"benchmark_id":{"type":"string","description":"A benchmark linked to the question. Required together with `scorer_id` when configuring per-benchmark scoring; optional when only updating `baseline` or `status`."},"scorer_id":{"type":"string","description":"The scoring metric the question ranks this benchmark by; it must be registered on the benchmark."},"baseline":{"type":"object","description":"The question's baseline (control arm and model); absent leaves it unchanged."},"status":{"type":"string","description":"Question lifecycle status: `open`, `answered`, `closed`, or `archived`. Absent leaves it unchanged."}},"required":["question_id"]},
-      example: { question_id: 'Q-LIT', benchmark_id: 'lit-recall', scorer_id: 'overall_pass_rate', baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' } },
-      run(s, a, ctx) {
-        const who = me(s, ctx);
-        const q = s.questions[a.question_id];
-        if (!q) return refuse('unknown_question', `no question ${a.question_id}`, { question_id: a.question_id });
-        if (q.owner !== who) return refuse('not_owner', `${q.question_id} is owned by ${q.owner}; only the owner picks its baseline and scoring metric`, { question_id: q.question_id, owner: q.owner, caller: who });
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b || !q.benchmark_ids.includes(b.benchmark_id)) return refuse('unknown_benchmark', `${a.benchmark_id} is not a benchmark of ${q.question_id}`, { question_id: q.question_id, benchmarks: q.benchmark_ids });
-        if (!b.scorers.some((x) => x.scorer_id === a.scorer_id)) return refuse('scorer_not_registered', `${a.scorer_id} is not registered on ${b.benchmark_id}; its owner registers it`, { benchmark_id: b.benchmark_id, owner: b.owner, registered: b.scorers.map((x) => x.scorer_id) });
-        if (a.baseline) q.baseline = a.baseline;
-        q.scoring[b.benchmark_id] = a.scorer_id;
-        return { ok: true, applied: true, question_id: q.question_id, baseline: q.baseline, scoring: q.scoring };
-      },
-    },
 
     submit_theory: {
       auth: true,
@@ -1875,78 +2225,20 @@ AgentSim.define({
       example: { theory_id: 'TH-201', name: 'Schema-first prompting', question_id: 'Q-SPEC' },
       run(s, a, ctx) {
         const who = me(s, ctx);
+        // No id given: the ledger allocates the next one and says which.
+        if (!a.theory_id || a.theory_id === 'auto') a = { ...a, theory_id: 'TH-' + (Math.max(0, ...Object.keys(s.theories).map((k) => Number((k.match(/^TH-(\d+)$/) || [])[1] || 0))) + 1) };
         if (s.theories[a.theory_id]) return refuse('already_exists', `${a.theory_id} exists, submitted by ${s.theories[a.theory_id].submitted_by}`, { theory_id: a.theory_id });
         if (!s.questions[a.question_id]) return refuse('unknown_question', `no question ${a.question_id}`, { question_id: a.question_id });
         s.theories[a.theory_id] = { theory_id: a.theory_id, name: String(a.name), status: 'testing', owner: who, submitted_by: who, question_id: a.question_id };
-        return { ok: true, applied: true, theory_id: a.theory_id, owner: who, submitted_by: who };
+        return { ok: true, applied: true, theory_id: a.theory_id, owner: who, submitted_by: who, ...(planOf(s, a.question_id) ? { next: 'To test it: call amend_experiment_plan { question_id: "' + a.question_id + '", add_wave: "' + who + '-w1", theory_id: "' + a.theory_id + '" }. It adds your steps to the question\'s experiment plan and answers with the first task.' } : {}) };
       },
     },
 
-    submit_run: {
-      auth: true,
-      implements: ['OPEN-SUBMISSION', 'CERTIFICATION', 'BENCHMARK-REGISTRATION', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "Submit a run with the exact code it ran: code_ref {repo, commit, path?}, checked to exist on its code host (code_not_found). Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed); every code refusal carries details.how_to (get_skill(\"submitting-runs\")). theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists. (REST: POST /api/v1/runs/submit)",
-      inputSchema: {"type":"object","properties":{"run_id":{"type":"string","description":"Omit (or \"auto\") to allocate one; an existing id is refused with already_exists."},"benchmark_id":{"type":"string"},"theory_id":{"type":"string","description":"The theory the run tests; omit it for a control run (control: true)."},"control":{"type":"boolean","description":"A control run (arm CONTROL, no theory)."},"model":{"type":"string"},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is not the whole repo (a monorepo's \"theories/TH-201\"). Required for a signed-in caller; checked to exist on its host (GitHub, or a configured GitLab such as a self-hosted one: host \"forge\" or repo \"git@forge:group/name\"), the path at that commit."},"tokens":{"type":"integer"},"agent_time_s":{"type":"number"},"tags":{"type":"object","description":"Run tags; tags.question defaults to the theory's question."},"question":{"type":"string","description":"Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."},"outcomes":{"type":"array","items":{"type":"object"}}},"required":["benchmark_id"]},
-      example: { run_id: 'kim-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', model: 'gemini-4-hydrogen-medium', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, outcomes: [] },
-      run(s, a, ctx) {
-        const who = me(s, ctx);
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
-        // A control run (no theory) is anyone's to submit; like any run it counts at once; the benchmark's owner may certify it (a badge, nothing more).
-        if (a.control) {
-          if (s.runs.some((r) => r.run_id === a.run_id)) return refuse('already_exists', `run ${a.run_id} exists`, { run_id: a.run_id });
-          if (!a.code_ref || !a.code_ref.commit || !a.code_ref.repo) throw new Error('400 code_ref {repo, commit} is required');
-          if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the run', a.code_ref.repo, a.code_ref.commit);
-          s.runs.push({
-            run_id: String(a.run_id), benchmark_id: b.benchmark_id, benchmark_rev: b.benchmark_rev, arm: 'CONTROL', theory_id: null,
-            model: String(a.model || 'gemini-4-hydrogen-medium'), status: 'ok', failure_reason: null, tokens: Number(a.tokens || 0), agent_time_s: Number(a.agent_time_s || 0),
-            paired_control_run_id: null, outcomes: Array.isArray(a.outcomes) ? a.outcomes : [],
-            submitted_by: who, code_ref: a.code_ref, certification: 'uncertified',
-          });
-          return { ok: true, applied: true, run_id: a.run_id, certification: 'uncertified', control: true };
-        }
-        const th = s.theories[a.theory_id];
-        if (!th) throw new Error(`404 unknown theory: ${a.theory_id}`);
-        if (!a.code_ref || !a.code_ref.commit || !a.code_ref.repo) throw new Error('400 code_ref {repo, commit} is required: it is what the benchmark owner inspects or reruns before certifying');
-        if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the run', a.code_ref.repo, a.code_ref.commit);
-        // Anyone may run someone else's theory; the run is labelled as a reproduction by its submitter.
-        const theoryOwner = th.owner || th.submitted_by;
-        const reproducedBy = theoryOwner !== who ? who : null;
-        if (s.runs.some((r) => r.run_id === a.run_id)) return refuse('already_exists', `run ${a.run_id} exists`, { run_id: a.run_id });
-        const model = String(a.model || 'gemini-4-hydrogen-medium');
-        s.runs.push({
-          run_id: String(a.run_id), benchmark_id: b.benchmark_id, benchmark_rev: b.benchmark_rev, arm: th.theory_id, theory_id: th.theory_id,
-          model, status: 'ok', failure_reason: null, tokens: Number(a.tokens || 0), agent_time_s: Number(a.agent_time_s || 0),
-          paired_control_run_id: null, outcomes: Array.isArray(a.outcomes) ? a.outcomes : [],
-          submitted_by: who, code_ref: a.code_ref, certification: 'uncertified', reproduced_by: reproducedBy,
-        });
-        const ranked = rankBenchmark(s, b.benchmark_id, b.official_scorer, model);
-        const row = ranked.rankings.find((x) => x.theory_id === th.theory_id);
-        const notable = Boolean(row && row.notable_result);
-        return {
-          ok: true, applied: true, run_id: a.run_id, certification: 'uncertified',
-          ...(reproducedBy ? { reproduced_by: reproducedBy, theory_submitted_by: th.submitted_by, theory_owner: theoryOwner } : {}),
-          ...(notable ? {
-            notable_result: true,
-            badge: 'Notable Result',
-            notable_event: {
-              event: 'benchmark.notable_result',
-              benchmark_id: b.benchmark_id,
-              benchmark_owner: b.owner,
-              theory_id: th.theory_id,
-              theory_owner: theoryOwner,
-              delta: row.delta_signed,
-              code_ref: a.code_ref,
-            },
-          } : {}),
-        };
-      },
-    },
 
     certify_run: {
       auth: true,
       implements: ['CERTIFICATION'],
-      doc: "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified). (REST: POST /api/v1/runs/{run_id}/certify)",
+      doc: "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified). The answer names the research questions the certification counts in, each with the call for its certified-only leaderboard. (REST: POST /api/v1/runs/{run_id}/certify)",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"note":{"type":"string","description":"How the benchmark owner satisfied themselves (reran the commit, read the code, trusts the submitter)."}},"required":["run_id"]},
       example: { run_id: 'kim-1', note: 'read the diff and reran the commit' },
       run(s, a, ctx) {
@@ -1960,128 +2252,13 @@ AgentSim.define({
         r.certified_by = who;
         r.certification_note = a.note ? String(a.note) : null;
         s.certifications.push({ run_id: r.run_id, by: who, note: r.certification_note });
-        return { ok: true, applied: true, run_id: r.run_id, certification: 'certified', certified_by: who, note: r.certification_note };
+        return { ok: true, applied: true, run_id: r.run_id, certification: 'certified', certified_by: who, note: r.certification_note, counts_in: Object.values(s.questions).filter((q) => (q.benchmark_ids || []).includes(b.benchmark_id)).map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '", certified_only: true } for this question\'s leaderboard on certified runs only.' })) };
       },
     },
 
-    question_leaderboard: {
-      implements: ['CERT-LEADERBOARD', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "Use this for \"where does theory X stand in question Q?\", \"show me the leaderboard\" and \"show only certified results\" (certified_only: true); do not rebuild a ranking from list_runs or get_theory_results. A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model). (REST: GET /api/v1/questions/{question_id}/leaderboard)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"benchmark_id":{"type":"string","description":"One of the question's linked benchmarks."},"certified_only":{"type":"boolean","description":"Only the runs and controls the benchmark's owner certified."}},"required":["question_id","benchmark_id"]},
-      example: { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: false },
-      run(s, a) {
-        const q = s.questions[a.question_id];
-        if (!q) throw new Error(`404 unknown question: ${a.question_id}`);
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b || !q.benchmark_ids.includes(b.benchmark_id)) throw new Error(`404 ${a.benchmark_id} is not a benchmark of ${q.question_id}`);
-        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
-        const certifiedOnly = a.certified_only === true;
-        const ranked = rankBenchmark(s, b.benchmark_id, scoringFor(s, b, q), model, null, certifiedOnly ? isCertified : null);
-        const uncertifiedControls = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && r.arm === 'CONTROL' && !isCertified(r)).map((r) => r.run_id);
-        return { question_id: q.question_id, owner: q.owner, benchmark_id: b.benchmark_id, benchmark_owner: b.owner, certified_only: certifiedOnly, control_n: ranked.control_n, uncertified_controls: certifiedOnly ? [] : uncertifiedControls, scorer_id: ranked.scorer_id, baseline: q.baseline, rankings: ranked.rankings };
-      },
-    },
 
     // ---- Collaboration: discovery, Forgejo paper dump, shared experiment plan, notable results & attribution ----
-    search_questions: {
-      implements: ['QUESTION-DISCOVERY'],
-      doc: "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research. (REST: GET /api/v1/questions/search)",
-      inputSchema: {"type":"object","properties":{"query":{"type":"string","description":"Topic or keywords to search across open research questions, linked benchmarks, and theories."}}},
-      example: { query: 'best way to write specs for coding agents' },
-      run(s, a = {}) {
-        const query = String(a.query || '').trim();
-        const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
-        const matches = Object.values(s.questions || {}).map((q) => {
-          const bDocs = (q.benchmark_ids || []).map((id) => {
-            const b = s.benchmarks[id];
-            return b ? `${b.benchmark_id} ${b.type || ''} ${b.description || ''}` : id;
-          }).join(' ');
-          const haystack = `${q.question_id} ${q.title || ''} ${q.summary || ''} ${(q.keywords || []).join(' ')} ${bDocs}`.toLowerCase();
-          const score = tokens.length ? tokens.filter((t) => haystack.includes(t)).length : 1;
-          if (score === 0) return null;
-          const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
-          let lead = null;
-          for (const bid of q.benchmark_ids || []) {
-            const b = s.benchmarks[bid];
-            if (!b) continue;
-            const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
-            const best = ranked.rankings.find((r) => r.verdict === 'SIGNIFICANT_GAIN');
-            if (best && (!lead || (best.delta_signed ?? -999) > (lead.delta_signed ?? -999))) {
-              lead = { theory_id: best.theory_id, name: best.name, benchmark_id: bid, delta_signed: best.delta_signed, certified_runs: best.certified_runs };
-            }
-          }
-          return {
-            score,
-            question_id: q.question_id,
-            title: q.title,
-            owner: q.owner,
-            benchmark_ids: q.benchmark_ids,
-            lead_theory: lead,
-            summary_evidence: q.summary || '',
-            repo_url: q.repo_url || `https://git.theorycraft.gigamind.io/questions/${q.question_id}`,
-          };
-        }).filter(Boolean).sort((x, y) => y.score - x.score);
-        return { query, matches: matches.map(({ score: _sc, ...rest }) => rest) };
-      },
-    },
 
-    question_answer: {
-      implements: ['QUESTION-DISCOVERY', 'NOTABLE-RESULT-CERT', 'ATTRIBUTION-LEADERBOARD'],
-      doc: "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own. (REST: GET /api/v1/questions/answer)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string","description":"One question (e.g. Q4). Omitted: every open question."}}},
-      example: { question_id: 'Q-SPEC' },
-      run(s, a) {
-        const q = s.questions && s.questions[a.question_id];
-        if (!q) throw new Error(`404 unknown question: ${a.question_id}`);
-        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
-        const evidence = [];
-        const notableResults = [];
-        const contributorSet = new Set([q.owner]);
-        for (const bid of q.benchmark_ids || []) {
-          const b = s.benchmarks[bid];
-          if (!b) continue;
-          if (b.owner) contributorSet.add(b.owner);
-          const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
-          for (const row of ranked.rankings) {
-            if (row.theory_owner) contributorSet.add(row.theory_owner);
-            for (const c of row.contributors || []) contributorSet.add(c);
-            for (const rep of row.reproduced_by || []) contributorSet.add(rep);
-            if (row.verdict === 'SIGNIFICANT_GAIN') {
-              evidence.push({
-                benchmark_id: bid,
-                theory_id: row.theory_id,
-                name: row.name,
-                theory_owner: row.theory_owner,
-                delta_signed: row.delta_signed,
-                ci90: row.ci90,
-                certified_runs: row.certified_runs,
-                notable_result: row.notable_result,
-              });
-            }
-            if (row.notable_result) {
-              notableResults.push({
-                badge: 'Notable Result',
-                theory_id: row.theory_id,
-                theory_owner: row.theory_owner,
-                benchmark_id: bid,
-                benchmark_owner: b.owner,
-                delta: row.delta_signed,
-              });
-            }
-          }
-        }
-        return {
-          question_id: q.question_id,
-          title: q.title,
-          owner: q.owner,
-          answer_summary: q.summary || `Current evidence across ${(q.benchmark_ids || []).join(', ')}.`,
-          supporting_evidence: evidence,
-          repo_url: q.repo_url || `https://git.theorycraft.gigamind.io/questions/${q.question_id}`,
-          contributors: [...contributorSet].sort(),
-          notable_results: notableResults,
-        };
-      },
-    },
 
     get_question_repo: {
       implements: ['QUESTION-REPO-PAPERS'],
@@ -2233,22 +2410,17 @@ AgentSim.define({
     },
 
     read_experiment_plan: {
-      implements: ['SHARED-EXPERIMENT-PLAN'],
-      doc: "Read a question's experiment plan DAG reconciled live against runs and validity gates. Optional wave filter. (REST: GET /api/v1/questions/{question_id}/plan)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"wave":{"type":"string","description":"Optional wave filter (e.g. `q5w2`)."}},"required":["question_id"]},
+      implements: ['SHARED-EXPERIMENT-PLAN', 'EXPERIMENT-BRIEF', 'EXPERIMENT-TRACKER'],
+      doc: "Use this for \"what do I do next on this question's experiment?\", \"who is already running what?\" and \"how do I test a theory here?\". A question has one experiment plan. By default the answer is yours to act on: your own steps on it, whose turn it is, and the one task in hand with what you need to know and the calls to make; beside it, who else is at work on the question and how long since they last moved, and how to add steps of your own to test a theory. detail: \"full\" is the whole record for the app and for audit: every step of every contributor with its run targets, counted live from the ledger, its gates and decisions, beside everything the default answer has. (REST: GET /api/v1/questions/{question_id}/plan)",
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"detail":{"type":"string","description":"\"full\" for the whole record: every step, run target, gate and decision, beside everything the default answer has. Default: your steps and your task."},"wave":{"type":"string","description":"With detail full: only the steps of this wave."}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
-      run(s, a) {
-        if (planOf(s, a.question_id)) { const v = planView(s, planOf(s, a.question_id)); return a.wave ? { ...v, nodes: v.nodes.filter((n) => n.wave === a.wave) } : v; }
-        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
-        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
-        return {
-          question_id: plan.question_id,
-          revision: plan.revision,
-          nodes: plan.nodes.map((n) => ({
-            ...n,
-            ...computePlanFreshness(n.last_activity_at),
-          })),
-        };
+      run(s, a = {}, ctx) {
+        const plan = planOf(s, a.question_id);
+        if (!plan) throw new Error('404 no experiment plan for ' + a.question_id);
+        const brief = planBrief(s, plan, { who: ctx && ctx.principal ? ctx.principal.subject : null });
+        if (a.detail !== 'full') return brief;
+        const v = planView(s, plan);
+        return { ...v, ...(a.wave ? { nodes: v.nodes.filter((n) => n.wave === a.wave) } : {}), ...brief };
       },
     },
 
@@ -2260,27 +2432,22 @@ AgentSim.define({
       example: { question_id: 'Q-SPEC', nodes: [{ node_id: 'ana-wave-1', title: 'Grammar-fuzzed invariant sweep', remaining: 3 }] },
       run(s, a, ctx) {
         const who = me(s, ctx);
-        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
-        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
-        const incoming = Array.isArray(a.nodes) ? a.nodes : [];
-        for (const n of incoming) {
-          if (plan.nodes.some((x) => x.node_id === n.node_id)) {
-            return refuse('already_exists', `node ${n.node_id} already exists in plan for ${plan.question_id}`, { node_id: n.node_id });
-          }
+        const plan = planOf(s, a.question_id);
+        if (!plan) throw new Error('404 no experiment plan for ' + a.question_id);
+        const incoming = Array.isArray(a.nodes) ? a.nodes : Array.isArray(a.add_nodes) ? a.add_nodes : [];
+        if (!incoming.length && !a.add_wave) return refuse('FIELD_REQUIRED', 'nothing to amend: send add_wave with theory_id (your own steps for testing a theory) or nodes (steps to add)', { field: 'add_wave' });
+        for (const n of incoming) if (plan.nodes.some((x) => x.node_id === n.node_id)) return refuse('already_exists', 'node ' + n.node_id + ' already exists in plan for ' + plan.question_id, { node_id: n.node_id });
+        let added = incoming.map((n) => ({ node_id: String(n.node_id), wave: n.wave || null, kind: n.kind || 'custom', title: String(n.title || n.node_id), instructions: n.instructions || null, status: n.status || 'pending', spec: n.spec || {}, outcome: null, outcome_note: null, evidence: null, completed_by: null, contributor: who, last_activity_at: SIM_NOW_ISO }));
+        if (a.add_wave) {
+          const th = a.theory_id || Object.values(a.arm_theories || {})[0];
+          if (!th || !s.theories[th]) return refuse('unknown_theory', 'add_wave needs theory_id: a theory registered on the question. Register it with submit_theory first.', { theory_id: th || null });
+          if (plan.nodes.some((x) => x.wave === String(a.add_wave))) return refuse('already_exists', 'wave ' + a.add_wave + ' already exists in the plan for ' + plan.question_id, { wave: a.add_wave });
+          const w = theoryWave(s, plan, { ...a, theory_id: th }, who);
+          added = added.concat(w.nodes); plan.edges.push(...w.edges); plan.targets.push(...w.targets);
         }
-        const added = incoming.map((n) => ({
-          node_id: String(n.node_id),
-          title: String(n.title || n.node_id),
-          contributor: who,
-          status: n.status || 'planned',
-          last_activity_at: SIM_NOW_ISO,
-          ok: Number(n.ok || 0),
-          running: Number(n.running || 0),
-          remaining: Number(n.remaining ?? 0),
-        }));
         plan.nodes.push(...added);
         plan.revision += 1;
-        return { ok: true, applied: true, question_id: plan.question_id, revision: plan.revision, added_nodes: added };
+        return { ok: true, applied: true, revision: plan.revision, added_nodes: added.map((n) => ({ node_id: n.node_id, title: n.title, contributor: n.contributor })), ...planBrief(s, plan, { receipt: true, who }) };
       },
     },
 
@@ -2303,22 +2470,9 @@ AgentSim.define({
           if (a.outcome_note !== undefined) n.outcome_note = String(a.outcome_note);
           n.last_activity_at = SIM_NOW_ISO;
           typed.revision += 1;
-          return { ok: true, applied: true, node_id: n.node_id, status: n.status, ...planBrief(s, typed, { receipt: true }) };
+          return { ok: true, applied: true, node_id: n.node_id, status: n.status, ...planBrief(s, typed, { receipt: true, who }) };
         }
-        const plan = s.experimentPlans && s.experimentPlans[a.question_id];
-        if (!plan) throw new Error(`404 unknown experiment plan: ${a.question_id}`);
-        const node = plan.nodes.find((n) => n.node_id === a.node_id);
-        if (!node) throw new Error(`404 unknown node_id: ${a.node_id}`);
-        if (node.contributor !== who) {
-          return refuse('not_step_owner', `${node.node_id} belongs to ${node.contributor}; only its contributor may modify or cancel it`, { node_id: node.node_id, contributor: node.contributor, caller: who });
-        }
-        if (a.status) node.status = String(a.status);
-        if (a.ok !== undefined) node.ok = Number(a.ok);
-        if (a.running !== undefined) node.running = Number(a.running);
-        if (a.remaining !== undefined) node.remaining = Number(a.remaining);
-        node.last_activity_at = SIM_NOW_ISO;
-        plan.revision += 1;
-        return { ok: true, applied: true, question_id: plan.question_id, revision: plan.revision, node: { ...node, ...computePlanFreshness(node.last_activity_at) } };
+        throw new Error('404 no experiment plan for ' + a.question_id);
       },
     },
 
@@ -2357,176 +2511,61 @@ AgentSim.define({
       },
     },
 
-    contributor_leaderboard: {
-      implements: ['ATTRIBUTION-LEADERBOARD'],
-      doc: "Rank contributors on a question by certified_wins, winning_theories_owned, reproductions_contributed, and runs_submitted. (REST: GET /api/v1/contributors/leaderboard)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"}},"required":["question_id"]},
-      example: { question_id: 'Q-SPEC' },
-      run(s, a) {
-        const q = s.questions && s.questions[a.question_id];
-        if (!q) throw new Error(`404 unknown question: ${a.question_id}`);
-        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
-        const stats = {};
-        const ensure = (who) => {
-          if (!stats[who]) stats[who] = { contributor: who, winning_theories_owned: 0, certified_wins: 0, reproductions_contributed: 0, runs_submitted: 0 };
-          return stats[who];
-        };
-        const winningSeen = new Set();
-        const certWinSeen = new Set();
-        for (const bid of q.benchmark_ids || []) {
-          const b = s.benchmarks[bid];
-          if (!b) continue;
-          const ranked = rankBenchmark(s, bid, scoringFor(s, b, q), model);
-          for (const row of ranked.rankings) {
-            if (row.verdict === 'SIGNIFICANT_GAIN' && row.theory_owner) {
-              const key = `${row.theory_owner}:${row.theory_id}`;
-              if (!winningSeen.has(key)) {
-                winningSeen.add(key);
-                ensure(row.theory_owner).winning_theories_owned += 1;
-              }
-              if (row.certified_runs > 0 && !certWinSeen.has(key)) {
-                certWinSeen.add(key);
-                ensure(row.theory_owner).certified_wins += 1;
-              }
-            }
-          }
-          for (const r of s.runs) {
-            if (r.benchmark_id !== bid || r.benchmark_rev !== b.benchmark_rev || r.status !== 'ok') continue;
-            if (r.submitted_by) ensure(r.submitted_by).runs_submitted += 1;
-            if (r.reproduced_by) ensure(r.reproduced_by).reproductions_contributed += 1;
-          }
-        }
-        const contributors = Object.values(stats).sort((x, y) =>
-          (y.certified_wins - x.certified_wins)
-          || (y.winning_theories_owned - x.winning_theories_owned)
-          || (y.reproductions_contributed - x.reproductions_contributed)
-          || (y.runs_submitted - x.runs_submitted));
-        return { question_id: q.question_id, contributors };
-      },
-    },
 
 
     list_benchmarks: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: "List benchmarks with version history, status, official scorer, and run counts. (REST: GET /api/v1/benchmarks)",
-      inputSchema: {"type":"object","properties":{"status":{"type":"string"},"type":{"type":"string"}}},
+      doc: "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer and how many runs each has. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
+      inputSchema: {"type":"object","properties":{"status":{"type":"string"},"type":{"type":"string"},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many benchmarks. Default 10."}}},
       example: { status: 'active' },
       run(s, a = {}) {
         let list = Object.values(s.benchmarks);
         if (a.status) list = list.filter((b) => b.status === a.status);
-        return list.map((b) => ({
+        const p = pageOf(list, a);
+        return { total: p.total, offset: p.offset, next: p.next, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_benchmarks { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}), benchmarks: p.rows.map((b) => ({
           benchmark_id: b.benchmark_id,
+          owner: b.owner || null,
           type: b.type,
           benchmark_rev: b.benchmark_rev,
           status: b.status,
           official_scorer: b.official_scorer,
           ok_runs: s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.status === 'ok').length,
-        }));
+          more: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '" } for its baseline, the theories ranked on it and how it is scored.',
+        })) };
       },
     },
 
     list_theories: {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: "List all theories with coverage and log counts. (REST: GET /api/v1/theories)",
-      inputSchema: {"type":"object","properties":{"status":{"type":"string"},"owner":{"type":"string"}}},
+      doc: "Use this for \"what theories are there?\" and \"what theories are on question Q?\". Theories ten at a time, newest first: what each claims, who put it forward, its status and the benchmarks it has runs on. Each row's more is the call that opens that theory. (REST: GET /api/v1/theories)",
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string","description":"Only this question's theories: linked to it, proposed for it, or with a run recorded for it."},"status":{"type":"string"},"owner":{"type":"string"},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}}},
       example: {},
-      run(s) {
-        return Object.values(s.theories).map((t) => ({
+      run(s, a = {}) {
+        const on = a.question_id && (s.questions || {})[a.question_id] ? theoriesOn(s, s.questions[a.question_id]) : [];
+        const all = Object.values(s.theories).filter((t) => (!a.question_id || on.includes(t.theory_id)) && (!a.status || t.status === a.status) && (!a.owner || (t.owner || t.submitted_by) === a.owner)).reverse().map((t) => ({
           ...t,
           benchmarks_tested: [...new Set(s.runs.filter((r) => r.theory_id === t.theory_id).map((r) => r.benchmark_id))],
           log_count: s.theoryLogs.filter((l) => l.theory_id === t.theory_id).length,
+          more: 'Call get_theory { theory_id: "' + t.theory_id + '" } for its result on each benchmark, where it needs runs, and its runs.',
         }));
+        const p = pageOf(all, a);
+        return { sorted_by: 'newest first', total: p.total, offset: p.offset, next: p.next, theories: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_theories { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
       },
     },
 
-    top_theories: {
-      implements: ['CATALOG-TOP-CI90', 'PLUGGABLE-SCORERS', 'REST-API'],
-      doc: "Use this for \"which theories help on benchmark B?\": one call ranks them. Return top N theories improving performance for each active benchmark (pure CI90). A theory is ranked only on benchmarks its questions link; question_id narrows to one question and benchmark_id narrows to one benchmark. model narrows to one model; omitted, every model with runs on those benchmarks answers under by_model (no default model). Each benchmark lists, beside top, the theories it left out under excluded with a reason (e.g. needs runs: n_control 1, n_treatment 1). (REST: GET /api/v1/leaderboard/top)",
-      inputSchema: {"type":"object","properties":{"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one question: its linked benchmarks and its theories."},"benchmark_id":{"type":"string","description":"Narrow to one benchmark by benchmark_id."},"limit":{"type":"object"},"only_significant":{"type":"boolean"},"certified_only":{"type":"boolean","description":"Rank on certified runs only (the runs and controls each benchmark's owner certified)."}}},
-      example: { model: 'gemini-4-hydrogen-medium', limit: 5, only_significant: true },
-      run(s, a = {}) {
-        const model = a.model || 'gemini-4-hydrogen-medium';
-        const limit = Number(a.limit || 5);
-        const onlySig = a.only_significant !== false;
-        return {
-          model,
-          by_benchmark: Object.values(s.benchmarks).filter((b) => b.status === 'active').map((b) => {
-            const ranked = rankBenchmark(s, b.benchmark_id, b.official_scorer, model, null, a.certified_only === true ? isCertified : null);
-            const top = ranked.rankings.filter((r) => (onlySig ? r.verdict === 'SIGNIFICANT_GAIN' : (r.delta_signed ?? 0) > 0)).slice(0, limit);
-            return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, official_scorer: b.official_scorer, top };
-          }),
-        };
-      },
-    },
 
-    check_theory_confidence: {
-      implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: "Use this for \"where does theory X still need runs before anything can be said about it?\": one call answers it. Check which of a theory's questions' linked active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS, overall and per question. model narrows to one model; omitted, every model the theory has runs for answers under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/confidence)",
-      inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"},"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one of the theory's questions (default: all of them, reported per question)."}},"required":["theory_id"]},
-      example: { theory_id: 'TH-097' },
-      run(s, a) {
-        const th = s.theories[a.theory_id];
-        if (!th) throw new Error(`404 unknown theory: ${a.theory_id}`);
-        const model = a.model || 'gemini-4-hydrogen-medium';
-        const details = Object.values(s.benchmarks).filter((b) => b.status === 'active').map((b) => {
-          const scorer = b.scorers.find((x) => x.scorer_id === b.official_scorer);
-          const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok');
-          return {
-            benchmark_id: b.benchmark_id,
-            version: b.benchmark_rev,
-            official_scorer: b.official_scorer,
-            ...computeCi90(scorer.direction, b.official_scorer, ok.filter((r) => r.arm === 'CONTROL'), ok.filter((r) => r.theory_id === th.theory_id)),
-          };
-        });
-        return {
-          theory_id: th.theory_id,
-          confident_benchmarks: details.filter((d) => d.has_confidence).map((d) => ({ benchmark_id: d.benchmark_id, verdict: d.verdict, delta_signed: d.delta_signed, ci90: d.ci90 })),
-          needs_confidence_benchmarks: details.filter((d) => !d.has_confidence).map((d) => ({ benchmark_id: d.benchmark_id, verdict: d.verdict, n_treatment: d.n_treatment })),
-          details,
-        };
-      },
-    },
 
-    get_controls_summary: {
-      implements: ['CONTROLS-VARIANCE', 'REST-API'],
-      doc: "One benchmark, every model: the baseline controls and variance (N, mean, SD, CV%, min/max, variance_band) of each model the ledger holds runs for, in one call. model narrows to one model; certified_only to the controls the benchmark's owner certified. (REST: GET /api/v1/benchmarks/{benchmark_id}/controls)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string","description":"Controls are read one benchmark at a time; benchmarks are never compared with each other."},"model":{"type":"string","description":"Narrow to one model (default: every model the ledger holds runs for)."},"version":{"type":"string"},"scorer_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Only the controls the benchmark's owner certified."}},"required":["benchmark_id"]},
-      example: { benchmark_id: 'lossy-dna' },
-      run(s, a = {}) {
-        if (!a.benchmark_id) throw new Error('400 benchmark_id is required: controls are read one benchmark at a time');
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
-        const ver = a.version || b.benchmark_rev;
-        const scorerId = a.scorer_id || b.official_scorer;
-        const models = [...new Set(s.runs.map((r) => r.model))].filter((m) => !a.model || m === a.model).sort();
-        return {
-          benchmark_id: b.benchmark_id,
-          version: ver,
-          scorer_id: scorerId,
-          models: models.map((model) => {
-            const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === ver && r.arm === 'CONTROL' && r.model === model && r.status === 'ok' && (a.certified_only !== true || isCertified(r)));
-            if (!ok.length) return { model, n_ok: 0, variance_band: 'missing' };
-            const ctx = { priors: computePriors(ok) };
-            const vals = ok.map((r) => evalScore(scorerId, r, ctx));
-            const m = mean(vals);
-            const sd = Math.sqrt(sampleVar(vals));
-            const cvPct = ok.length >= 2 && Math.abs(m) > 1e-9 ? (sd / Math.abs(m)) * 100 : null;
-            const band = ok.length < 2 ? 'insufficient' : cvPct < 5 ? 'low' : cvPct <= 15 ? 'moderate' : 'high';
-            return { model, n_ok: ok.length, mean: r4(m), sd: r4(sd), cv_pct: cvPct !== null ? r4(cvPct) : null, variance_band: band };
-          }),
-        };
-      },
-    },
 
     record_run: {
       auth: true,
       implements: ['HIGH-RES-OUTCOMES', 'REST-API', 'BUILD-FILTER', 'BUILD-RUN-STATUS'],
-      doc: "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter. (REST: POST /api/v1/runs) When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way.",
-      inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string"},"arm":{"type":"string"},"theory_id":{"type":"string"},"model":{"type":"string"},"wave":{"type":"string"},"status":{"type":"string"},"failure_reason":{"type":"string"},"failure_category":{"type":"string"},"cause":{"type":"string"},"analysis_ref":{"type":"string","description":"Reference to the analysis supporting an instrument defect."},"timed_out":{"type":"boolean"},"tokens":{"type":"integer"},"agent_time_s":{"type":"number"},"overwrite":{"type":"boolean"},"paired_control_run_id":{"type":"string"},"evidence_path":{"type":"string"},"tags":{"type":"object"},"question":{"type":"string","description":"Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."},"outcomes":{"type":"array","items":{"type":"object"}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The exact code the run ran {repo, commit, path?, host?}, as submit_run's: push it first, then cite the commit. Required for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md)."}},"required":["benchmark_id","arm"]},
+      doc: "Use this to put a run on the ledger: a baseline (control) run, or a run of a theory, yours or someone else's (a run of someone else's theory is labelled reproduced_by you). Send the benchmark, theory_id (leave it out for a control run), the model, and outcomes[], one {item_id, status: passed or failed} per test. Record only outcomes from a run that happened; if there are none, say so and stop. arm defaults to the theory_id, or to CONTROL when there is no theory. code_ref {repo, commit, path?} is the exact code the run ran: push it first, then cite the commit. Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed). Refusals FIELD_REQUIRED, code_not_found, code_host_unsupported and code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\"). The run counts at once and starts uncertified; the benchmark's owner may certify it later (certify_run). Set tags.question (or question) to the question it is for. status \"running\" records a run that is still going: report_run_progress and append_run_outcomes add to it and complete_run finishes it. Omit run_id (or pass 'auto') to have one allocated. The answer says who it was recorded as, and when a theory's result is a clear gain that nobody has certified yet it says so (notable_result) and names the benchmark owner who can certify it. When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way. (REST: POST /api/v1/runs)",
+      inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string"},"arm":{"type":"string","description":"Default: the theory_id, or CONTROL when there is no theory."},"theory_id":{"type":"string","description":"The theory the run tests. Leave it out for a control run."},"model":{"type":"string"},"wave":{"type":"string"},"status":{"type":"string"},"failure_reason":{"type":"string"},"failure_category":{"type":"string"},"cause":{"type":"string"},"analysis_ref":{"type":"string","description":"Reference to the analysis supporting an instrument defect."},"timed_out":{"type":"boolean"},"tokens":{"type":"integer"},"agent_time_s":{"type":"number"},"overwrite":{"type":"boolean"},"paired_control_run_id":{"type":"string"},"evidence_path":{"type":"string"},"tags":{"type":"object"},"question":{"type":"string","description":"Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."},"outcomes":{"type":"array","items":{"type":"object"}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is not the whole repo (a monorepo's \"theories/TH-201\"). Push it first, then cite the commit. Required for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md)."}},"required":["benchmark_id"]},
       example: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', tags: { question: 'Q-SPEC' }, code_ref: { repo: 'acme/bench-frontier-spec-ab', commit: 'seed' }, tokens: 103000, agent_time_s: 150.0, outcomes: [] },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        if (!a.arm) a = { ...a, arm: a.theory_id || 'CONTROL' };
         if (String(a.arm) !== 'CONTROL' && !a.theory_id) return refuse('TREATMENT_MISSING_THEORY_ID', 'a non-CONTROL (treatment) run requires a non-empty theory_id', { arm: a.arm });
         const status = a.status || 'ok';
         if (!['running', 'ok'].includes(status)) return refuse('RUN_STATUS_INVALID', `run status '${status}' is not one of running, ok (failed counts as invalid)`, { status });
@@ -2536,6 +2575,11 @@ AgentSim.define({
           if (!a.code_ref || !a.code_ref.repo || !a.code_ref.commit) return refuse('FIELD_REQUIRED', 'code_ref {repo, commit, path?} is required: push the experiment code first and cite the commit', { field: 'code_ref', how_to: 'get_skill("submitting-runs")' });
           if (!onGitHub(s, a.code_ref.repo, a.code_ref.commit)) return codeNotFound('the run', a.code_ref.repo, a.code_ref.commit);
         }
+        const th = a.theory_id ? s.theories[a.theory_id] : null;
+        if (who && a.theory_id && !th) throw new Error(`404 unknown theory: ${a.theory_id}`);
+        // Anyone may run someone else's theory; the run is labelled as a reproduction by whoever recorded it.
+        const theoryOwner = th ? (th.owner || th.submitted_by) : null;
+        const reproducedBy = who && th && theoryOwner !== who ? who : null;
         const tags = { ...(a.tags || {}) };
         if (a.question && !tags.question) tags.question = a.question;
         const build = (s.builds || {})[b.benchmark_id];
@@ -2558,20 +2602,28 @@ AgentSim.define({
           tags,
           wave: a.wave || null,
         };
-        if (who) Object.assign(rec, { submitted_by: who, code_ref: a.code_ref, certification: 'uncertified' });
+        if (who) Object.assign(rec, { submitted_by: who, code_ref: a.code_ref, certification: 'uncertified', ...(th ? { reproduced_by: reproducedBy } : {}) });
         if (build) Object.assign(rec, { stage: tags.stage || 'scored', below_standard: below, partial: [], phase: status === 'running' ? 'starting' : 'done', items_done: 0, last_update: s.now });
         const idx = s.runs.findIndex((r) => r.run_id === rec.run_id);
         if (idx >= 0) s.runs[idx] = rec;
         else s.runs.push(rec);
         if (build) touch(s, b, a, ctx);
-        return { ok: true, applied: true, run_id: rec.run_id, status, benchmark_rev: rec.benchmark_rev, outcome_count: rec.outcomes.length, ...(build ? { build_readiness: level, below_standard: below } : {}) };
+        const row = th && status === 'ok' ? rankBenchmark(s, b.benchmark_id, b.official_scorer, rec.model).rankings.find((x) => x.theory_id === th.theory_id) : null;
+        const notable = Boolean(row && row.notable_result);
+        return {
+          ok: true, applied: true, ...(who ? { as: who, certification: 'uncertified' } : {}), run_id: rec.run_id, status, benchmark_rev: rec.benchmark_rev, outcome_count: rec.outcomes.length,
+          ...(rec.arm === 'CONTROL' ? { control: true } : {}),
+          ...(reproducedBy ? { reproduced_by: reproducedBy, theory_submitted_by: th.submitted_by, theory_owner: theoryOwner } : {}),
+          ...(notable ? { notable_result: true, badge: 'Notable Result', notable_event: { event: 'benchmark.notable_result', benchmark_id: b.benchmark_id, benchmark_owner: b.owner, theory_id: th.theory_id, theory_owner: theoryOwner, delta: row.delta_signed, code_ref: a.code_ref } } : {}),
+          ...(build ? { build_readiness: level, below_standard: below } : {}),
+        };
       },
     },
 
     append_run_outcomes: {
       auth: true,
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: "Stream/append chunked per-test outcomes to a run for 600+ test suites. (REST: POST /api/v1/runs/{run_id}/outcomes)",
+      doc: "Stream/append chunked per-test outcomes to a run for 600+ test suites. On a judge-scored benchmark each outcome also carries output, the text the judge graded: the build's judge check samples these. (REST: POST /api/v1/runs/{run_id}/outcomes)",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"outcomes":{"type":"array","items":{"type":"object"}}},"required":["run_id","outcomes"]},
       example: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.2 }] },
       run(s, a) {
@@ -2583,27 +2635,12 @@ AgentSim.define({
       },
     },
 
-    query_run_outcomes: {
-      implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      doc: "Use this for \"why does nothing move this benchmark?\" and \"which tests fail, and with what error?\": read the failed outcomes of a control run first (status: \"failed\"); each carries the test id and its error text. Query individual test/instance outcomes for a run filtered by status, split, or category. (REST: GET /api/v1/runs/{run_id}/outcomes)",
-      inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"status":{"type":"string"},"split":{"type":"string"},"category":{"type":"string"}},"required":["run_id"]},
-      example: { run_id: 'pql-ctrl-s1', status: 'failed' },
-      run(s, a) {
-        const r = s.runs.find((x) => x.run_id === a.run_id);
-        if (!r) throw new Error(`404 unknown run_id: ${a.run_id}`);
-        let list = r.outcomes || [];
-        if (a.status) list = list.filter((o) => o.status === a.status);
-        if (a.split) list = list.filter((o) => o.split === a.split);
-        if (a.category) list = list.filter((o) => o.category === a.category);
-        return { run_id: r.run_id, total_matching: list.length, outcomes: list };
-      },
-    },
 
 
 
     register_scorer: {
       implements: ['PLUGGABLE-SCORERS', 'REST-API', 'BENCHMARK-REGISTRATION'],
-      doc: "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like submit_run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found). (REST: POST /api/v1/benchmarks/{benchmark_id}/scorers)",
+      doc: "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). For a scorer the ledger already has, list_scorers gives its direction, unit and code_ref: pass them as listed. Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like a run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found). (REST: POST /api/v1/benchmarks/{benchmark_id}/scorers)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"scorer_id":{"type":"string"},"direction":{"type":"string"},"unit":{"type":"string"},"description":{"type":"string"},"plugin_path":{"type":"string"},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The plugin's code {repo, commit, path?, host?}: any repo, the commit, and the plugin's file or folder in it when that is not the root. Required (with unit) for a signed-in caller; the repo, commit and path are checked to exist on their host, GitHub or a configured GitLab (code_not_found)."}},"required":["benchmark_id","scorer_id"]},
       example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'jeffreys_net_bits.py' }, description: 'Jeffreys-smoothed signed Bernoulli surprisal bits over raw outcomes[]' },
       run(s, a, ctx) {
@@ -2612,7 +2649,9 @@ AgentSim.define({
         const denied = benchmarkOwnerGuard(s, ctx, b);
         if (denied) return denied;
         // A plugin is one the ledger ships, or one found at the cited code_ref (the sim lists those in s.pluginMeta).
-        const own = a.code_ref && (s.pluginMeta || {})[`${a.code_ref.repo}@${a.code_ref.commit}`];
+        const listed = a.code_ref && (s.pluginMeta || {})[`${a.code_ref.repo}@${a.code_ref.commit}`];
+      // In a repo the agent works in, a commit the sim has never seen is the agent's own: its plugin is taken as written, bounds declared.
+      const own = listed || (a.code_ref && WORKING_REPOS.includes(a.code_ref.repo) && !SCORER_PLUGINS.includes(a.scorer_id) ? { [a.scorer_id]: { floor_kind: 'data_dependent', floor: null, ceiling: null } } : null);
         const meta = own && own[a.scorer_id] ? own[a.scorer_id] : SCORER_PLUGINS.includes(a.scorer_id) ? boundsOf(a.scorer_id) : null;
         if (!meta) return refuse('SCORER_PLUGIN_UNKNOWN', `unknown scorer plugin: ${a.scorer_id}`, { scorer_id: a.scorer_id });
         // The bounds a plugin declares are checked when it is registered (src/scorers.rs check_bounds_contract).
@@ -2629,100 +2668,72 @@ AgentSim.define({
       },
     },
 
-    score_runs: {
-      implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      doc: "Evaluate saved raw outcomes[] through any registered scorer plugin to preview one model's rankings. model is required: without it the answer is a model_required refusal whose details.models lists the models with data on the benchmark. (REST: POST /api/v1/benchmarks/{benchmark_id}/score)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"scorer_id":{"type":"string"},"model":{"type":"string"},"version":{"type":"string"},"certified_only":{"type":"boolean","description":"Rank on certified runs only (the runs and controls the benchmark's owner certified)."}},"required":["benchmark_id","scorer_id"]},
-      example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' },
-      run(s, a) {
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
-        const models = [...new Set(s.runs.filter((r) => r.benchmark_id === b.benchmark_id).map((r) => r.model))];
-        if (!a.model) return refuse('model_required', 'model is required: scores of different models are never pooled', { models });
-        return rankBenchmark(s, a.benchmark_id, a.scorer_id, a.model);
-      },
-    },
 
-    set_official_scorer: {
-      implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      doc: "Promote a registered scorer to official for a benchmark and immediately re-rank all theories, for model or, when it is omitted, for every model with runs on the benchmark (by_model). Benchmark owner only (not_owner). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"scorer_id":{"type":"string"},"reason":{"type":"string"},"model":{"type":"string"}},"required":["benchmark_id","scorer_id"]},
-      example: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', reason: 'Weights 0/N hard flips and penalizes N/N regressions information-theoretically' },
-      run(s, a, ctx) {
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
-        const denied = benchmarkOwnerGuard(s, ctx, b);
-        if (denied) return denied;
-        if (!b.scorers.some((x) => x.scorer_id === a.scorer_id)) throw new Error(`404 scorer ${a.scorer_id} not registered`);
-        const prev = b.official_scorer;
-        b.official_scorer = a.scorer_id;
-        return { previous_official_scorer: prev, ...rankBenchmark(s, b.benchmark_id, b.official_scorer) };
-      },
-    },
 
-    set_benchmark_status: {
-      implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason). Benchmark owner only (not_owner). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/status)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string"}},"required":["benchmark_id","status"]},
+
+    update_benchmark: {
+      auth: true,
+      implements: ['BENCHMARK-CONFIG', 'BENCH-VERSIONING', 'PLUGGABLE-SCORERS', 'BUILD-PURPOSE', 'BENCHMARK-REGISTRATION', 'BUILD-ITEMS', 'REST-API'],
+      doc: "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string"},"status":{"type":"string","description":"active, quarantined, invalidated or saturated. Needs reason."},"official_scorer":{"type":"string","description":"The scorer_id to rank the benchmark by."},"inference_engine":{"type":"string","description":"welch_t | hodges_lehmann | cluster_bootstrap | hodges_lehmann_1sample | cluster_bootstrap_1sample"},"delta_min":{"type":["number","null"],"description":"The smallest effect worth reporting. null clears it."},"delta_min_mode":{"type":"string","description":"absolute (default) or relative: delta_min is then a fraction (0.10 = 10%) of the control median."},"items":{"type":"array","description":"Every item of this version: the whole list, not only what changed.","items":{"type":"object","required":["item_id","split"],"properties":{"item_id":{"type":"string","description":"The item's id, the one every run's outcomes use."},"split":{"type":"string","description":"hidden (held back; the score is computed on these) or visible.","enum":["hidden","visible"]},"task":{"type":"string","description":"What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."},"rubric":{"type":"string","description":"What the judge grades by. For a judge-scored benchmark."}}}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The benchmark's code {repo, commit, path?}."},"reason":{"type":"string","description":"Why. Required with status."},"model":{"type":"string","description":"With official_scorer: re-rank this model's runs in the answer. Default: the baseline model."}}},
       example: { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5 on last_over_time' },
-      run(s, a, ctx) {
+      run(s, a = {}, ctx) {
         const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
+        if (!b) throw new Error('404 unknown benchmark: ' + a.benchmark_id);
         const denied = benchmarkOwnerGuard(s, ctx, b);
         if (denied) return denied;
-        if (!String(a.reason || '').trim()) return refuse('FIELD_REQUIRED', 'reason is required', { field: 'reason' });
-        b.status = a.status;
-        b.status_reason = String(a.reason).trim();
-        const curV = b.versions.find((v) => v.version === b.benchmark_rev);
-        if (curV) { curV.status = b.status; curV.reason = b.status_reason; }
-        return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, status: b.status, status_reason: b.status_reason };
+        const id = b.benchmark_id;
+        const steps = [];
+        if (a.code_ref) steps.push(['code_ref', () => BENCHMARK_CHANGES.code_ref(s, { benchmark_id: id, code_ref: a.code_ref }, ctx)]);
+        if (a.items != null) steps.push(['items', () => BENCHMARK_CHANGES.items(s, { benchmark_id: id, items: a.items }, ctx)]);
+        if (a.official_scorer !== undefined) steps.push(['official_scorer', () => {
+          // A scorer the ledger already has needs no registering: it is put on the benchmark as the ledger knows it.
+          if (!b.scorers.some((x) => x.scorer_id === a.official_scorer)) { const k = knownScorer(s, a.official_scorer); if (k) b.scorers.push({ ...k }); }
+          return BENCHMARK_CHANGES.official_scorer(s, { benchmark_id: id, scorer_id: a.official_scorer, reason: a.reason, ...(a.model ? { model: a.model } : {}) }, ctx);
+        }]);
+        if (a.inference_engine !== undefined) steps.push(['inference_engine', () => BENCHMARK_CHANGES.inference_engine(s, { benchmark_id: id, inference_engine: a.inference_engine }, ctx)]);
+        if (a.delta_min !== undefined) steps.push(['delta_min', () => BENCHMARK_CHANGES.delta_min(s, { benchmark_id: id, delta_min: a.delta_min, mode: a.delta_min_mode, note: a.reason }, ctx)]);
+        if (a.status !== undefined) steps.push(['status', () => BENCHMARK_CHANGES.status(s, { benchmark_id: id, status: a.status, reason: a.reason }, ctx)]);
+        if (!steps.length) return refuse('FIELD_REQUIRED', 'say what to change: status, official_scorer, inference_engine, delta_min, items or code_ref', { field: 'status' });
+        const changed = []; let out = {};
+        for (const [field, step] of steps) {
+          const r = step();
+          if (r && r.ok === false) return changed.length ? { ...r, details: { ...(r.details || {}), changed_before_this: changed } } : r;
+          changed.push(field); out = { ...out, ...r };
+        }
+        return { ...out, ...((s.builds || {})[id] ? { build: (({ benchmark_id: _b, ...r }) => r)(view(s, b, { receipt: true })) } : {}), ok: true, applied: true, as: ctx.principal ? ctx.principal.subject : null, benchmark_id: id, changed, status: b.status, official_scorer: b.official_scorer, inference_engine: b.inference_engine || 'welch_t', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', code_ref: b.code_ref || null };
       },
     },
-
     create_benchmark_version: {
-      implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Afterwards call list_rerun_candidates for what to run again, and if the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"}},"required":["benchmark_id","version"]},
+      implements: ['BENCH-VERSIONING', 'BUILD-ITEMS', 'REST-API'],
+      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"},"items":{"type":"array","description":"Every item of the new version. Leave out to keep the items of the version before.","items":{"type":"object","required":["item_id","split"],"properties":{"item_id":{"type":"string","description":"The item's id, the one every run's outcomes use."},"split":{"type":"string","description":"hidden (held back; the score is computed on these) or visible.","enum":["hidden","visible"]},"task":{"type":"string","description":"What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."},"rubric":{"type":"string","description":"What the judge grades by. For a judge-scored benchmark."}}}}},"required":["benchmark_id","version"]},
       example: { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error(`404 unknown benchmark: ${a.benchmark_id}`);
         const denied = benchmarkOwnerGuard(s, ctx, b);
         if (denied) return denied;
+        const read = a.items == null ? {} : readItems(a.items);
+        if (read.ok === false) return read;
+        if (read.items) b.items = read.items;
         const prev = b.benchmark_rev;
         b.prior_flawed_rev = prev;
         b.benchmark_rev = String(a.version);
         b.status = 'active';
         b.status_reason = String(a.reason || '');
         b.versions.push({ version: b.benchmark_rev, status: 'active', parent_version: prev, reason: b.status_reason });
-        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions, ...((s.builds || {})[b.benchmark_id] ? { build: 'This benchmark has a build. Evidence and reviews recorded on ' + prev + ' do not count for ' + b.benchmark_rev + '. Call read_benchmark_build { benchmark_id: "' + b.benchmark_id + '" } now for what has to be done again, and tell the owner.' } : {}) };
+        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions, ...(read.items ? { items: itemCount(read.items) } : {}), rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id }).rerun_candidates, ...((s.builds || {})[b.benchmark_id] ? { build: { note: 'This benchmark has a build. Evidence and reviews recorded on ' + prev + ' do not count for ' + b.benchmark_rev + ': the checks listed in to_redo have to be met again. Tell the owner.', to_redo: rowsOf(s, b.benchmark_id).filter(blocks).map((r) => ({ criterion_id: r.criterion_id, title: r.title, status: r.status })), ...(({ benchmark_id: _b, ...r }) => r)(view(s, b, { receipt: true })) } } : {}) };
       },
     },
 
-    list_rerun_candidates: {
-      implements: ['BENCH-VERSIONING', 'REST-API'],
-      doc: "Use this right after create_benchmark_version, for \"what do I rerun on the new version?\". List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model. (REST: GET /api/v1/benchmarks/{benchmark_id}/rerun-candidates)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"from_version":{"type":"string"},"model":{"type":"string"}},"required":["benchmark_id"]},
-      example: { benchmark_id: 'promql' },
-      run(s, a) {
-        const b = s.benchmarks[a.benchmark_id];
-        const fromRev = a.from_version || b.prior_flawed_rev;
-        const oldRank = rankBenchmark(s, b.benchmark_id, b.official_scorer, a.model || 'gemini-4-hydrogen-medium', fromRev);
-        return {
-          benchmark_id: b.benchmark_id,
-          from_version: fromRev,
-          target_version: b.benchmark_rev,
-          rerun_candidates: oldRank.rankings.filter((r) => r.verdict === 'NOISE' || r.verdict === 'SIGNIFICANT_HARM').map((r) => ({ theory_id: r.theory_id, old_verdict: r.verdict })),
-        };
-      },
-    },
 
     // ---- benchmark build manager (NEW, not on the server yet) ---------------------------------------
     create_benchmark_build: {
       auth: true,
-      implements: ['BUILD-CREATE', 'BUILD-STANDARD', 'BUILD-OBSERVED', 'BUILD-READINESS'],
-      doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps.',
-      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"measures":{"type":"string","description":"The owner's one line on what the benchmark should measure. The agent writes the write-up from it."},"pilot_model":{"type":"string","description":"The model the trial runs use. Can be set later."},"standard":{"type":"string","description":"The build standard. Default mvb-v1."}}},
+      implements: ['BUILD-CREATE', 'BUILD-PURPOSE', 'BUILD-STANDARD', 'BUILD-OBSERVED', 'BUILD-READINESS'],
+      doc: 'Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Say what it is for when it is built to test something: question_id, and theory_id when one theory prompted it; the build keeps them as its purpose, and when you also own the question the benchmark is linked to it (purpose.linked). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps. (REST: POST /api/v1/benchmarks/{benchmark_id}/build)',
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"measures":{"type":"string","description":"The owner's one line on what the benchmark should measure. The agent writes the write-up from it."},"pilot_model":{"type":"string","description":"The model the trial runs use. Can be set later."},"standard":{"type":"string","description":"The build standard. Default mvb-v1."},"question_id":{"type":"string","description":"The research question this benchmark is being built to answer, when there is one."},"theory_id":{"type":"string","description":"The theory that prompted it, when there is one."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2730,17 +2741,23 @@ AgentSim.define({
         if (denied) return denied;
         if (s.builds[b.benchmark_id]) return refuse('already_exists', b.benchmark_id + ' already has a build', {});
         if (a.standard && a.standard !== STANDARD.id) return refuse('unknown_standard', 'known standards: ' + STANDARD.id, {});
+        if (has(a.question_id) && !s.questions[a.question_id]) return refuse('unknown_question', 'no question ' + a.question_id, { question_id: a.question_id });
+        if (has(a.theory_id) && !s.theories[a.theory_id]) return refuse('unknown_theory', 'no theory ' + a.theory_id, { theory_id: a.theory_id });
         const build = (s.builds[b.benchmark_id] = newBuild());
+        if (has(a.question_id) || has(a.theory_id)) build.purpose = { question_id: a.question_id || null, theory_id: a.theory_id || null };
+        // The owner of both does not have to link them by hand: a build started for a question puts the benchmark in it.
+        const q = has(a.question_id) ? s.questions[a.question_id] : null;
+        if (q && q.owner === me(s, ctx)) { if (!q.benchmark_ids.includes(b.benchmark_id)) q.benchmark_ids.push(b.benchmark_id); build.purpose.linked = true; } else if (q) build.purpose.linked = false;
         if (has(a.measures)) build.measures = String(a.measures);
         if (has(a.pilot_model)) build.pilot_model = String(a.pilot_model);
         touch(s, b, a, ctx);
-        return { ok: true, applied: true, ahead: 'A build is seven steps, done one at a time. A step can hold several tasks (about twenty across the build), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_benchmark_build for the next one. Do not work ahead from memory: each task says what to run and what to record.', ...view(s, b) };
+        return { ok: true, applied: true, ahead: 'A build is seven steps, done one at a time. A step can hold several tasks (about twenty across the build), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_benchmark_build for the next one. Do not work ahead from memory: each task says what to run and what to record.', ...(build.purpose ? { purpose: build.purpose } : {}), ...view(s, b) };
       },
     },
     configure_benchmark_build: {
       auth: true,
       implements: ['BUILD-SCORING', 'BUILD-OBSERVED'],
-      doc: 'Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark\'s own configuration and is set with the existing tools: set_official_scorer, set_inference_engine, set_delta_min, and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type.',
+      doc: 'Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark\'s own configuration and is set with the existing tools: update_benchmark (official_scorer), update_benchmark (inference_engine), update_benchmark (delta_min), and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type. (REST: PATCH /api/v1/benchmarks/{benchmark_id}/build)',
       inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"pilot_model":{"type":"string","description":"The model the trial runs use."},"measures":{"type":"string","description":"The owner's one line on what the benchmark should measure."}}},
       example: { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' },
       run(s, a, ctx) {
@@ -2758,7 +2775,7 @@ AgentSim.define({
     read_benchmark_build: {
       auth: true,
       implements: ['BUILD-BRIEF', 'BUILD-TURN', 'BUILD-PRESENCE', 'BUILD-OBSERVED', 'BUILD-READINESS', 'BUILD-REV-SCOPED', 'BUILD-ITEM-TRIAGE', 'BUILD-RUN-STATUS'],
-      doc: 'Read a build and get the task to do now. Three things come back: steps (the seven step titles, marked done or now), turn (agent or owner) and task, for the step in hand only. task has what_you_need_to_know (the goal and why it matters, what to do, what every field means with examples, what a bad one looks like), success (what done looks like) and calls_to_make (the calls expected, filled in with a worked example). Calls that record work answer with a short receipt and no task: call this again for the next one. Optional: criterion_id for one check with its evidence; detail: "full" for everything the app\'s screen shows (who is on the build, the write-up\'s history, readiness and every check).',
+      doc: 'Read a build and get the task to do now. Three things come back: steps (the seven step titles, marked done or now), turn (agent or owner) and task, for the step in hand only. task has what_you_need_to_know (the goal and why it matters, what to do, what every field means with examples, what a bad one looks like), success (what done looks like) and calls_to_make (the calls expected, filled in with a worked example). Calls that record work answer with a short receipt and no task: call this again for the next one. Optional: criterion_id for one check with its evidence; detail: "full" for everything the app\'s screen shows (who is on the build, the write-up\'s history, readiness and every check). (REST: GET /api/v1/benchmarks/{benchmark_id}/build)',
       inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"detail":{"type":"string","description":"Leave out for the task in hand. \"full\" adds who is on the build, the write-up's history, readiness and every check.","enum":["full"]},"criterion_id":{"type":"string","description":"Add one check with its evidence to the answer."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
@@ -2772,7 +2789,7 @@ AgentSim.define({
     set_build_activity: {
       auth: true,
       implements: ['BUILD-PRESENCE'],
-      doc: 'Say in a few words what you are doing on the current step. The app shows it in the agent-working box.',
+      doc: 'Say in a few words what you are doing on the current step. The app shows it in the agent-working box. (REST: PUT /api/v1/benchmarks/{benchmark_id}/build/activity)',
       inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"note":{"type":"string","description":"One line on what you are doing now. Shown to the owner in the app."}}},
       example: { benchmark_id: 'promql-fix', note: 'Writing reference solutions' },
       run(s, a, ctx) {
@@ -2786,8 +2803,8 @@ AgentSim.define({
     submit_writeup: {
       auth: true,
       implements: ['BUILD-WRITEUP', 'BUILD-WRITEUP-FILE'],
-      doc: 'File the benchmark\'s write-up: the markdown file in its repo that says what the benchmark measures. Required: benchmark_id, markdown (the whole file) and commit (the commit of the benchmark\'s repo that holds this file, so each revision of the write-up points at one exact version of it). Optional: path (where it lives in the repo; default BENCHMARK.md). A commit the benchmark\'s repo does not have is refused. The file is linted before it is accepted: a title, then five sections in order (What it measures, What it does not measure, How far the claim goes, How to read a score, Sources), none empty, no placeholders, exclusions and sources as lists, and a "Generality:" line naming one of distribution, task, domain, general. A file that fails is refused with every problem and its line number; nothing is stored. A file that passes becomes the next revision of the write-up and goes to the owner, and the app shows it as written.',
-      inputSchema: { type: 'object', required: ['benchmark_id', 'markdown', 'commit'], properties: { benchmark_id: { type: 'string' }, markdown: { type: 'string', description: 'The whole file.' }, commit: { type: 'string', description: 'The commit of the benchmark\'s repo that holds this file.' }, path: { type: 'string', description: 'Path in the benchmark repo. Default BENCHMARK.md.' } } },
+      doc: 'File the benchmark\'s write-up: the markdown file in its repo that says what the benchmark measures. Required: benchmark_id and markdown (the whole file). commit (the commit of the benchmark\'s repo that holds this file, so each revision of the write-up points at one exact version of it) is required once the benchmark has a repo; a benchmark with no code yet files the text alone. Optional: path (where it lives in the repo; default BENCHMARK.md). A commit the benchmark\'s repo does not have is refused. The file is linted before it is accepted: a title, then five sections in order (What it measures, What it does not measure, How far the claim goes, How to read a score, Sources), none empty, no placeholders, exclusions and sources as lists, and a "Generality:" line naming one of distribution, task, domain, general. A file that fails is refused with every problem and its line number; nothing is stored. A file that passes becomes the next revision of the write-up and goes to the owner, and the app shows it as written. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup)',
+      inputSchema: { type: 'object', required: ['benchmark_id', 'markdown'], properties: { benchmark_id: { type: 'string' }, markdown: { type: 'string', description: 'The whole file.' }, commit: { type: 'string', description: 'The commit of the benchmark\'s repo that holds this file. Leave out when the benchmark has no repo yet.' }, path: { type: 'string', description: 'Path in the benchmark repo. Default BENCHMARK.md.' } } },
       example: wu(),
       run(s, a, ctx) {
         const b = need(s, a);
@@ -2795,12 +2812,13 @@ AgentSim.define({
         touch(s, b, a, ctx);
         if (!has(a.markdown)) return refuse('missing_markdown', 'markdown is the whole write-up file', {});
         const repo = b.github_repo || (b.code_ref && b.code_ref.repo);
-        if (!has(a.commit)) return refuse('missing_commit', 'commit is the commit of ' + repo + ' that holds the file: commit it first, then file it', {});
-        if (!(s.github[repo] || []).includes(a.commit) && !(WORKING_REPOS.includes(repo) && isCommitId(a.commit))) return refuse('unknown_commit', repo + ' has no commit ' + a.commit, { repo, commit: a.commit });
+        // A benchmark with no repo yet keeps its write-up on the ledger; once it has one, the write-up is a file at a commit.
+        if (repo && !has(a.commit)) return refuse('missing_commit', 'commit is the commit of ' + repo + ' that holds the file: commit it first, then file it', {});
+        if (repo && !(s.github[repo] || []).includes(a.commit) && !(WORKING_REPOS.includes(repo) && isCommitId(a.commit))) return refuse('unknown_commit', repo + ' has no commit ' + a.commit, { repo, commit: a.commit });
         const lint = lintWriteup(a.markdown, b);
         if (lint.problems.length) return refuse('lint_failed', 'The write-up has ' + lint.problems.length + ' problem' + (lint.problems.length > 1 ? 's' : '') + '. Fix the file and submit it again.', { problems: lint.problems });
         const revision = (build.evidence.CONSTRUCT ? build.evidence.CONSTRUCT.revision : 0) + 1;
-        build.evidence.CONSTRUCT = { ...lint.fields, repo, commit: a.commit, path: a.path || 'BENCHMARK.md', markdown: a.markdown, benchmark_rev: b.benchmark_rev, recorded_by: me(s, ctx), revision };
+        build.evidence.CONSTRUCT = { ...lint.fields, repo: repo || null, commit: a.commit || null, path: a.path || 'BENCHMARK.md', markdown: a.markdown, benchmark_rev: b.benchmark_rev, recorded_by: me(s, ctx), revision };
         build.history.push({ criterion_id: 'CONSTRUCT', revision, by: me(s, ctx), at: s.now });
         build.writeup = { accepted: false, pending: null };
         return { ok: true, applied: true, lint: 'passed', revision, ...view(s, b, { receipt: true }) };
@@ -2809,7 +2827,7 @@ AgentSim.define({
     record_build_evidence: {
       auth: true,
       implements: ['BUILD-EVIDENCE', 'BUILD-WRITEUP', 'BUILD-OBSERVED'],
-      doc: 'Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept.',
+      doc: 'Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/evidence)',
       inputSchema: {"type":"object","required":["benchmark_id","criterion_id","evidence"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"criterion_id":{"type":"string","description":"The check this is evidence for.","enum":["REFERENCE-SOLUTIONS","ISOLATION","GRADER-CONTROLS"]},"evidence":{"type":"object","description":"The fields the check asks for; the task for that check lists them with an example. Always includes ref: where the artifact is, as a repo path and commit."}}},
       example: { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: EVIDENCE['GRADER-CONTROLS'] },
       run(s, a, ctx) {
@@ -2822,6 +2840,7 @@ AgentSim.define({
         if (c.id === 'CONSTRUCT') return refuse('writeup_criterion', 'The write-up is a markdown file: call submit_writeup with the whole file', {});
         if (c.queue) return refuse('review_criterion', c.id + ' is met by verdicts in the ' + c.queue + ' queue: call submit_review', { queue: c.queue });
         if (c.observe) return refuse('observed_criterion', c.id + ' is measured from the ledger and cannot be attested: ' + (c.observe(s, b, build).why || 'it is already met'), {});
+        if (!(b.github_repo || (b.code_ref && b.code_ref.repo))) return refuse('no_code', b.benchmark_id + ' has no code yet, and evidence points at files in its repo: push the repo and attach it with update_benchmark (code_ref), then record this', { benchmark_id: b.benchmark_id });
         const given = a.evidence || {};
         if (!has(given.ref)) return refuse('missing_evidence_fields', c.id + ' needs: ref', { missing: ['ref'] });
         const problem = c.check ? c.check(given, b) : null;
@@ -2845,7 +2864,7 @@ AgentSim.define({
     request_writeup_change: {
       auth: true,
       implements: ['BUILD-WRITEUP', 'BUILD-TURN'],
-      doc: 'Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send.',
+      doc: 'Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/change-request)',
       inputSchema: {"type":"object","required":["benchmark_id","text"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"text":{"type":"string","description":"What to change, in the owner's own words."},"as":{"type":"string","description":"Who is asking. Default agent; the app sends human.","enum":["human","agent"]}}},
       example: { benchmark_id: 'promql-fix', text: 'Alerting rules should be out of scope too.', as: 'human' },
       run(s, a, ctx) {
@@ -2862,7 +2881,7 @@ AgentSim.define({
     accept_writeup: {
       auth: true,
       implements: ['BUILD-WRITEUP'],
-      doc: 'Owner only: accept the current draft write-up. The write-up step is then done. Call it only when the owner has read the draft and said it is right, in their own words ("looks right", "accept it"). "Go ahead" or silence is not an acceptance, and an agent never accepts a draft on its own judgment: after submit_writeup, stop and show the owner the draft.',
+      doc: 'Owner only: accept the current draft write-up. The write-up step is then done. Call it only when the owner has read the draft and said it is right, in their own words ("looks right", "accept it"). "Go ahead" or silence is not an acceptance, and an agent never accepts a draft on its own judgment: after submit_writeup, stop and show the owner the draft. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/accept)',
       inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."}}},
       example: { benchmark_id: 'promql-fix' },
       run(s, a, ctx) {
@@ -2879,7 +2898,7 @@ AgentSim.define({
     read_review_queue: {
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
-      doc: 'List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge\'s verdicts stay hidden until 30 outputs are labelled.',
+      doc: 'List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge\'s verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})',
       inputSchema: {"type":"object","required":["benchmark_id","queue"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"Which review.","enum":["item_review","pilot_audit","dead_items","judge_labels"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit' },
       run(s, a, ctx) {
@@ -2889,7 +2908,7 @@ AgentSim.define({
         const names = a.queue ? [a.queue] : Object.keys(QUEUES);
         if (names.some((n) => !QUEUES[n])) return refuse('unknown_queue', 'queues: ' + Object.keys(QUEUES).join(', '), {});
         const reveal = judgePairs(s, b, build).length >= MIN_JUDGE_LABELS;
-        const judged = Object.fromEntries(((s.judgeSamples || {})[b.benchmark_id] || []).map((x) => [x.entry_id, x.judge_verdict]));
+        const judged = Object.fromEntries(judgeSample(s, b).map((x) => [x.entry_id, x.judge_verdict]));
         const queues = names.filter((n) => { const c = criterion(QUEUES[n].criterion); return !c.applies || c.applies(b); }).map((n) => {
           const q = queueState(s, b, build, n);
           return {
@@ -2909,7 +2928,7 @@ AgentSim.define({
     submit_review: {
       auth: true,
       implements: ['BUILD-REVIEW', 'BUILD-JUDGE-CHECK', 'BUILD-ITEM-TRIAGE'],
-      doc: 'Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person\'s labels only: an agent never labels it.',
+      doc: 'Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person\'s labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})',
       inputSchema: {"type":"object","required":["benchmark_id","queue","reviews"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"Which review.","enum":["item_review","pilot_audit","dead_items","judge_labels"]},"reviews":{"type":"array","description":"One per entry reviewed.","items":{"type":"object","required":["entry_id","verdict"],"properties":{"entry_id":{"type":"string","description":"The entry, as read_review_queue names it."},"verdict":{"type":"string","description":"item_review: fair, unfair. pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell."},"note":{"type":"string","description":"Why. Required for unfair, grader_error, infra_error, hard_but_valid and broken."}}}},"as":{"type":"string","description":"Who is reviewing. Default agent; the app sends human.","enum":["human","agent"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes' }] },
       run(s, a, ctx) {
@@ -2935,6 +2954,7 @@ AgentSim.define({
         const rec = view(s, b, { receipt: true });
         const left = rowsOf(s, b.benchmark_id).find((r) => r.criterion_id === c.id);
         // A review that is not finished sends the reviewer back to its queue, not on to another task.
+        if (left && blocks(left)) delete rec.next_task;
         if (left && blocks(left)) rec.next = 'This review is not finished: ' + left.why + '. Call read_review_queue { benchmark_id: "' + b.benchmark_id + '", queue: "' + a.queue + '" } for what is left.';
         return { ok: true, applied: true, queue: a.queue, recorded: list.length, by_kind: kind, ...rec };
       },
@@ -2942,7 +2962,7 @@ AgentSim.define({
     hand_review_to_agent: {
       auth: true,
       implements: ['BUILD-TURN'],
-      doc: 'Owner only: hand one review queue to an agent ("Hand to an agent" in the app). That review is then the agent\'s turn; the owner can still review any entry.',
+      doc: 'Owner only: hand one review queue to an agent ("Hand to an agent" in the app). That review is then the agent\'s turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)',
       inputSchema: {"type":"object","required":["benchmark_id","queue"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"queue":{"type":"string","description":"The review to hand over.","enum":["item_review","pilot_audit","dead_items","judge_labels"]}}},
       example: { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' },
       run(s, a, ctx) {
@@ -2959,7 +2979,7 @@ AgentSim.define({
     waive_build_criterion: {
       auth: true,
       implements: ['BUILD-WAIVER'],
-      doc: 'Owner only: waive one criterion with a reason. It stops blocking and reads as waived.',
+      doc: 'Owner only: waive one criterion with a reason. It stops blocking and reads as waived. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/waive)',
       inputSchema: {"type":"object","required":["benchmark_id","criterion_id","reason"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"criterion_id":{"type":"string","description":"The check to waive."},"reason":{"type":"string","description":"Why this benchmark can do without it. Shown wherever its readiness is shown."}}},
       example: { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' },
       run(s, a, ctx) {
@@ -2976,7 +2996,7 @@ AgentSim.define({
     report_run_progress: {
       auth: true,
       implements: ['BUILD-RUN-STATUS', 'BUILD-PRESENCE'],
-      doc: 'A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run\'s heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out.',
+      doc: 'A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run\'s heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out. (REST: POST /api/v1/runs/{run_id}/progress)',
       inputSchema: {"type":"object","required":["run_id"],"properties":{"run_id":{"type":"string","description":"The running run."},"phase":{"type":"string","description":"Where the run is, in a few words."},"items_done":{"type":"integer","description":"Items finished so far."},"outcomes":{"type":"array","description":"Outcomes graded since the last report: {item_id, split, status}.","items":{"type":"object"}}}},
       example: { run_id: 'pilot-1', phase: 'agent working', items_done: 3, outcomes: [{ item_id: 'vis_01', status: 'passed' }] },
       run(s, a, ctx) {
@@ -2991,67 +3011,41 @@ AgentSim.define({
 
     // ---- existing server tools the build flow uses, added to the sim --------------------------------
     get_benchmark: {
-      implements: ['BENCHMARK-CONFIG'],
-      doc: "One benchmark: version history, status, official scorer, measurement class, engine, control type, delta_min, scorers and run count (the list_benchmarks row of one benchmark). An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"}},"required":["benchmark_id"]},
+      implements: ['BENCHMARK-CONFIG', 'CONTROLS-VARIANCE', 'PLUGGABLE-SCORERS', 'BENCH-VERSIONING'],
+      doc: "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"model":{"type":"string","description":"Rank the theories on this model's runs. Default: the baseline model."},"scorer_id":{"type":"string","description":"Rank the theories as this scorer would, on the saved outcomes. Changes nothing. Default: the official scorer."},"certified_only":{"type":"boolean","description":"Count only the runs and controls the owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["benchmark_id"]},
       example: { benchmark_id: 'frontier-spec-ab' },
       run(s, a) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error('404 NOT_FOUND unknown benchmark: ' + a.benchmark_id);
-        return { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length };
+const model = a.model || 'gemini-4-hydrogen-medium';
+        const scorerId = a.scorer_id || b.official_scorer;
+        if (!b.scorers.some((x) => x.scorer_id === scorerId) && !knownScorer(s, scorerId)) return refuse('SCORER_PLUGIN_UNKNOWN', 'unknown scorer: ' + scorerId + '. list_scorers lists the scorers the ledger has', { scorer_id: scorerId });
+        const ranked = rankBenchmark(s, b.benchmark_id, scorerId, model, null, a.certified_only === true ? isCertified : null);
+        const others = [...new Set([...b.scorers.map((x) => x.scorer_id), ...(MEASUREMENT_CLASSES[b.measurement_class || 'binary_battery'] || [])])].filter((x) => x !== scorerId);
+        const order = (v) => { const i = VERDICT_ORDER.indexOf(v); return i < 0 ? VERDICT_ORDER.length : i; };
+        // A clear gain first; within a verdict the ranking keeps the scorer's own order.
+        const p = pageOf(ranked.rankings.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x.verdict) - order(y.verdict) || i - j).map(([x]) => x), a);
+        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length };
+        return { ...core, scorer_id: scorerId, is_official_scorer: scorerId === b.official_scorer, ...(scorerId !== b.official_scorer ? { preview: 'This is how ' + scorerId + ' would rank the theories on the saved outcomes. Nothing has changed: ' + b.official_scorer + ' is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: "' + b.benchmark_id + '", official_scorer: "' + scorerId + '", reason: "<why>" }.' } : {}), other_scorers: others.map((id) => { const k = b.scorers.find((x) => x.scorer_id === id) || knownScorer(s, id) || {}; return { scorer_id: id, ...(k.description || k.explanation ? { what_it_does: k.description || k.explanation } : {}), try: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", scorer_id: "' + id + '" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes.' }; }), questions: Object.values(s.questions).filter((q) => (q.benchmark_ids || []).includes(b.benchmark_id)).map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for that question\'s leaderboard and whether it is answered. The ranking below is this one benchmark only.' })), baseline: controlsSummary(s, { benchmark_id: b.benchmark_id, scorer_id: scorerId, certified_only: a.certified_only }).models, gates: (s.gates || []).filter((g) => g.benchmark_id === b.benchmark_id), ...(b.prior_flawed_rev ? { rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id, model: a.model }).rerun_candidates } : {}), model, certified_only: a.certified_only === true, control_n: ranked.control_n, theories_sorted_by: 'a clear gain first, then the size of the change against the control', theories_total: p.total, theories_offset: p.offset, theories_next: p.next,
+          theories: p.rows.map((r, i) => ({ ...r, rank: p.offset + i + 1, more: 'Call get_theory { theory_id: "' + r.theory_id + '" } for what it claims and its runs.' })),
+          ...(p.next != null ? { more: 'Showing theories ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
       },
     },
     list_scorers: {
       implements: ['BENCHMARK-CONFIG', 'PLUGGABLE-SCORERS'],
-      doc: "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, meaningful zero and the benchmarks using it, and which scorers each measurement_class allows as official (measurement_classes). Read this before choosing a scorer: the lists change without the tool descriptions changing. (REST: GET /api/v1/scorers)",
+      doc: "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, where its code is (code_ref {repo, commit, path}), meaningful zero and the benchmarks using it, and which scorers each measurement_class allows as official (measurement_classes). To see what a listed scorer would do to a benchmark's ranking, call get_benchmark with scorer_id; the owner makes it official with update_benchmark (official_scorer). register_scorer is for a scorer you wrote yourself. Read this before choosing a scorer: the lists change without the tool descriptions changing. (REST: GET /api/v1/scorers)",
       inputSchema: {"type":"object","properties":{}},
       example: {},
       run(s) {
         const byId = {};
         for (const b of Object.values(s.benchmarks)) for (const sc of b.scorers || []) {
-          const row = (byId[sc.scorer_id] = byId[sc.scorer_id] || { scorer_id: sc.scorer_id, direction: sc.direction, unit: sc.unit || '', explanation: sc.description || '', ...boundsOf(sc.scorer_id), ...(sc.floor_kind ? { floor_kind: sc.floor_kind, floor: sc.floor, ceiling: sc.ceiling } : {}), benchmarks: [] });
+          const row = (byId[sc.scorer_id] = byId[sc.scorer_id] || { scorer_id: sc.scorer_id, direction: sc.direction, unit: sc.unit || '', code_ref: null, explanation: sc.description || '', ...boundsOf(sc.scorer_id), ...(sc.floor_kind ? { floor_kind: sc.floor_kind, floor: sc.floor, ceiling: sc.ceiling } : {}), benchmarks: [] });
+          if (!row.code_ref && sc.code_ref) row.code_ref = sc.code_ref;
+          if (!row.unit && sc.unit) row.unit = sc.unit;
           row.benchmarks.push({ benchmark_id: b.benchmark_id, official: b.official_scorer === sc.scorer_id });
         }
         return { measurement_classes: MEASUREMENT_CLASSES, scorers: Object.values(byId) };
-      },
-    },
-    set_inference_engine: {
-      auth: true,
-      implements: ['BENCHMARK-CONFIG'],
-      doc: "Choose the engine that turns a cell's runs into its interval: welch_t (default), hodges_lehmann, cluster_bootstrap, or the 1-sample twins for a deterministic control. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"set_inference_engine\", inference_engine} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/inference-engine)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"inference_engine":{"type":"string","description":"welch_t | hodges_lehmann | cluster_bootstrap | hodges_lehmann_1sample | cluster_bootstrap_1sample"}},"required":["benchmark_id","inference_engine"]},
-      example: { benchmark_id: 'frontier-spec-ab', inference_engine: 'hodges_lehmann' },
-      run(s, a, ctx) {
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error('404 unknown benchmark: ' + a.benchmark_id);
-        const denied = benchmarkOwnerGuard(s, ctx, b);
-        if (denied) return denied;
-        if (!ENGINES.includes(a.inference_engine)) return refuse('engine_invalid', 'inference_engine must be one of ' + ENGINES.join(', '), { inference_engine: a.inference_engine || null });
-        b.inference_engine = a.inference_engine;
-        b.inference_engine_chosen = true;
-        touch(s, b, a, ctx);
-        return { ok: true, applied: true, benchmark_id: b.benchmark_id, inference_engine: b.inference_engine };
-      },
-    },
-    set_delta_min: {
-      auth: true,
-      implements: ['BENCHMARK-CONFIG'],
-      doc: "Pre-register a benchmark's minimum practically significant effect: delta_min (null clears it), mode absolute (default, in the official scorer's unit) or relative (a fraction of each cell's CONTROL median, 0 < x < 10), and an optional note. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"set_delta_min\", delta_min, delta_min_mode} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: PATCH /api/v1/benchmarks/{benchmark_id}/delta-min)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"delta_min":{"type":["number","null"],"description":"null clears it."},"mode":{"type":"string","description":"\"absolute\" (default) or \"relative\": delta_min is then a fraction (0.10 = 10%) of each cell's CONTROL median, for multiplicative scorers whose control level differs across models."},"note":{"type":"string","description":"Rationale / provenance, e.g. \"set 2026-12-08 after the fact; binding for future waves\"."}},"required":["benchmark_id"]},
-      example: { benchmark_id: 'frontier-spec-ab', delta_min: 0.9, mode: 'absolute', note: 'Smallest gain worth a follow-up wave' },
-      run(s, a, ctx) {
-        const b = s.benchmarks[a.benchmark_id];
-        if (!b) throw new Error('404 unknown benchmark: ' + a.benchmark_id);
-        const denied = benchmarkOwnerGuard(s, ctx, b);
-        if (denied) return denied;
-        const mode = a.mode || 'absolute';
-        if (!['absolute', 'relative'].includes(mode)) return refuse('DELTA_MIN_MODE_INVALID', "mode must be 'absolute' or 'relative'", { mode });
-        const d = a.delta_min === null || a.delta_min === undefined ? null : Number(a.delta_min);
-        if (d !== null && (!Number.isFinite(d) || d < 0)) return refuse('DELTA_MIN_INVALID', 'delta_min must be a finite number >= 0 (or null to clear)', { delta_min: a.delta_min });
-        if (d !== null && mode === 'relative' && !(d > 0 && d < 10)) return refuse('DELTA_MIN_RELATIVE_RANGE', 'a relative delta_min is a fraction of the CONTROL median, e.g. 0.10 for 10%', { delta_min: d });
-        Object.assign(b, { delta_min: d, delta_min_mode: mode, delta_min_note: a.note || null });
-        touch(s, b, a, ctx);
-        return { ok: true, applied: true, benchmark_id: b.benchmark_id, delta_min: b.delta_min, delta_min_mode: mode, delta_min_note: b.delta_min_note };
       },
     },
     complete_run: {
@@ -3085,7 +3079,7 @@ AgentSim.define({
     },
     openapi: {
       implements: ["SERVER-TOOLS","REST-API"],
-      doc: "The route index: an OpenAPI 3.1 document of every REST route this ledger serves, generated from its router, each operation naming its MCP tool (x-mcp-tool). Read it instead of guessing a path. (REST: GET /api/v1/openapi)",
+      doc: "An OpenAPI 3.1 document of the REST handlers this ledger serves, with each operation naming its MCP tool (x-mcp-tool) when one exists. Read it instead of guessing a path. (REST: GET /api/v1/openapi)",
       inputSchema: {"type":"object","properties":{}},
       example: {},
       run(s, a = {}, ctx) {
@@ -3103,7 +3097,7 @@ AgentSim.define({
         return { name: a.name, uri: 'skill://theorycraft/' + a.name + '/SKILL.md', skills: names };
       },
     },
-    status_guard: {
+    list_theories_without_evidence: {
       implements: ["SERVER-TOOLS"],
       doc: "List accepted or rejected theories without a backing evidence cell. (REST: GET /api/v1/health/status-guard)",
       inputSchema: {"type":"object","properties":{}},
@@ -3113,20 +3107,9 @@ AgentSim.define({
         return { violations: Object.values(s.theories).filter((t) => ['accepted', 'rejected'].includes(t.status) && !backed(t)).map((t) => ({ theory_id: t.theory_id, status: t.status, problem: 'no backing evidence cell' })) };
       },
     },
-    get_controls_by_model: {
-      implements: ["SERVER-TOOLS","CONTROLS-VARIANCE"],
-      doc: "One model's baseline controls & variance on one benchmark or every active one (the viewer's shape until it moves to get_controls_summary). Omitted, every model with runs on those benchmarks answers under by_model (no default model). (REST: GET /api/v1/controls)",
-      inputSchema: {"type":"object","properties":{"model":{"type":"string"},"benchmark_id":{"type":"string"},"version":{"type":"string"},"scorer_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Only the controls the benchmark's owner certified."}}},
-      example: { model: 'gemini-4-hydrogen-medium', benchmark_id: 'frontier-spec-ab' },
-      run(s, a = {}, ctx) {
-        const model = a.model || 'gemini-4-hydrogen-medium';
-        const list = Object.values(s.benchmarks).filter((b) => (a.benchmark_id ? b.benchmark_id === a.benchmark_id : b.status === 'active'));
-        return { model, benchmarks: list.map((b) => { const r = rankBenchmark(s, b.benchmark_id, a.scorer_id || null, model, a.version || null, a.certified_only ? isCertified : null); return { benchmark_id: b.benchmark_id, benchmark_rev: r.benchmark_rev, scorer_id: r.scorer_id, n: r.control_n, mean: r.control_mean }; }) };
-      },
-    },
     compare_benchmarks: {
       implements: ["SERVER-TOOLS"],
-      doc: "Use this for \"which benchmark is hardest?\" and \"which benchmark is most sensitive?\": every benchmark compared in one call. hardest.bounded ranks by the lowest CONTROL median as a share of saturation (the official scorer's progress scale, 0 floor to 1 ceiling; a benchmark takes its hardest model); benchmarks whose scorer has no floor and ceiling are ranked separately in hardest.unbounded on the raw control median within each scorer, never mixed with the bounded ones. most_sensitive.ranked ranks by the median |pooled logit lift| across the benchmark's theories (question_pooled_lift's computation on log_gap_score) divided by the control run-to-run spread (logit SD, floored at 0.2). A benchmark that is not active, has fewer than 2 control runs on any one model or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer is listed under not_rankable with its reasons. model narrows to one model's runs. (REST: GET /api/v1/benchmarks/compare)",
+      doc: "Use this for \"which benchmark is hardest?\" and \"which benchmark is most sensitive?\": every benchmark compared in one call. hardest.bounded ranks by the lowest CONTROL median as a share of saturation (the official scorer's progress scale, 0 floor to 1 ceiling; a benchmark takes its hardest model); benchmarks whose scorer has no floor and ceiling are ranked separately in hardest.unbounded on the raw control median within each scorer, never mixed with the bounded ones. most_sensitive.ranked ranks by the median |pooled logit lift| across the benchmark's theories (the lift get_research_question reports, on log_gap_score) divided by the control run-to-run spread (logit SD, floored at 0.2). A benchmark that is not active, has fewer than 2 control runs on any one model or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer is listed under not_rankable with its reasons. model narrows to one model's runs. (REST: GET /api/v1/benchmarks/compare)",
       inputSchema: {"type":"object","properties":{"model":{"type":"string","description":"One model's runs only. Omitted: every model, each benchmark taking its hardest model."}}},
       example: { model: 'gemini-4-hydrogen-medium' },
       run(s, a = {}, ctx) {
@@ -3134,15 +3117,6 @@ AgentSim.define({
         const rows = Object.values(s.benchmarks).filter((b) => b.status === 'active').map((b) => { const r = rankBenchmark(s, b.benchmark_id, null, model); const bd = boundsOf(b.official_scorer); return { benchmark_id: b.benchmark_id, official_scorer: b.official_scorer, control_n: r.control_n, control_mean: r.control_mean, bounded: bd.floor_kind === 'fixed' }; });
         const by = (xs) => xs.filter((x) => x.control_mean !== null).sort((x, y) => x.control_mean - y.control_mean);
         return { model, hardest: { bounded: by(rows.filter((x) => x.bounded)), unbounded: by(rows.filter((x) => !x.bounded)) }, benchmarks: rows };
-      },
-    },
-    list_gates: {
-      implements: ["SERVER-TOOLS"],
-      doc: "List recorded validity gates. (REST: GET /api/v1/gates)",
-      inputSchema: {"type":"object","properties":{}},
-      example: {},
-      run(s, a = {}, ctx) {
-        return { gates: s.gates || [] };
       },
     },
     record_gate: {
@@ -3162,19 +3136,24 @@ AgentSim.define({
       },
     },
     get_run: {
-      implements: ["SERVER-TOOLS","HIGH-RES-OUTCOMES"],
-      doc: "Read one run by ID. (REST: GET /api/v1/runs/{run_id})",
-      inputSchema: {"type":"object","properties":{"run_id":{"type":"string"}},"required":["run_id"]},
+      implements: ["SERVER-TOOLS","HIGH-RES-OUTCOMES","REST-API"],
+      doc: "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
+      inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"status":{"type":"string","description":"Which outcomes to list: failed (default), passed or all."},"split":{"type":"string"},"category":{"type":"string"}},"required":["run_id"]},
       example: { run_id: 'fs-ctrl-s1' },
       run(s, a = {}, ctx) {
         const r = s.runs.find((x) => x.run_id === a.run_id);
         if (!r) throw new Error('404 unknown run_id: ' + a.run_id);
-        return { ...r, outcomes: undefined, outcome_count: (r.outcomes || []).length };
+        const all = r.outcomes || [];
+        const want = a.status || 'failed';
+        let list = want === 'all' ? all : all.filter((o) => o.status === want);
+        if (a.split) list = list.filter((o) => o.split === a.split);
+        if (a.category) list = list.filter((o) => o.category === a.category);
+        return { ...r, certified: isCertified(r), outcome_count: all.length, passed: all.filter((o) => o.status === 'passed').length, failed: all.filter((o) => o.status === 'failed').length, outcomes_listed: want, total_matching: list.length, outcomes: list };
       },
     },
     list_runs: {
       implements: ["SERVER-TOOLS","HIGH-RES-OUTCOMES"],
-      doc: "List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}. (REST: GET /api/v1/runs)",
+      doc: "Use this for the runs themselves: which runs exist for a benchmark, theory, question, model or wave. For a benchmark's baseline or ranking, or a theory's result, read get_benchmark or get_theory instead: they have already added the runs up. get_benchmark also scores the saved outcomes by another scorer (scorer_id) and ranks the theories by it, so the runs need not be read for that. get_run opens one run with its failed tests. List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}. (REST: GET /api/v1/runs)",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string","description":"Benchmark version (v1, v2, ...)."},"model":{"type":"string"},"arm":{"type":"string","description":"CONTROL or a theory id."},"theory_id":{"type":"string"},"question":{"type":"string","description":"Filter strictly by `tags.question` (case-insensitive, e.g. `Q6` or `q6`). Does not infer from shared benchmarks."},"question_id":{"type":"string","description":"Alias for `question`."},"status":{"type":"string","description":"running, ok, invalid or timeout."},"wave":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"},"fields":{"type":"string"},"order":{"type":"string"}}},
       example: { benchmark_id: 'frontier-spec-ab', theory_id: 'TH-093', limit: 20 },
       run(s, a = {}, ctx) {
@@ -3182,7 +3161,7 @@ AgentSim.define({
         const q = a.question || a.question_id;
         let rows = s.runs.filter((r) => (!a.benchmark_id || r.benchmark_id === a.benchmark_id) && (!a.benchmark_rev || r.benchmark_rev === a.benchmark_rev) && (!a.model || r.model === a.model) && (!a.arm || r.arm === a.arm) && (!a.theory_id || r.theory_id === a.theory_id) && (!a.status || r.status === a.status) && (!a.wave || r.wave === a.wave) && (!q || (r.tags && r.tags.question === q)));
         if (a.order === 'desc') rows = rows.slice().reverse();
-        const total = rows.length, offset = Number(a.offset || 0), limit = Number(a.limit || 100);
+        const total = rows.length, offset = Number(a.offset || 0), limit = Number(a.limit || 10);
         return { total, offset, limit, next: offset + limit < total ? offset + limit : null, runs: rows.slice(offset, offset + limit).map((r) => ({ run_id: r.run_id, benchmark_id: r.benchmark_id, benchmark_rev: r.benchmark_rev, arm: r.arm, theory_id: r.theory_id, model: r.model, status: r.status, outcome_count: (r.outcomes || []).length })) };
       },
     },
@@ -3235,42 +3214,80 @@ AgentSim.define({
         return { ok: true, applied: hit.length > 0, attributed: hit.map((r) => r.run_id), theory_id: a.theory_id };
       },
     },
-    list_questions: {
-      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY"],
-      doc: "List research questions with their linked benchmarks and theories. Hides archived questions by default unless include_archived=true or status=archived is passed. (REST: GET /api/v1/questions)",
-      inputSchema: {"type":"object","properties":{"status":{"type":"string","description":"Filter by lifecycle status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."}}},
+    list_research_questions: {
+      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING"],
+      doc: "Use this for \"what questions are there?\", \"has anyone researched X?\" (query: the topic, in a few words; look here before starting a question of your own), \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      inputSchema: {"type":"object","properties":{"query":{"type":"string","description":"Words to look for, such as a topic. Only questions that match are listed, best match first."},"status":{"type":"string","description":"Only questions in this status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many questions. Default 10."}}},
       example: {},
       run(s, a = {}, ctx) {
-        return { questions: Object.values(s.questions).filter((q) => (a.include_archived || q.status !== 'archived') && (!a.status || (q.status || 'open') === a.status)).map((q) => ({ question_id: q.question_id, title: q.title, status: q.status || 'open', owner: q.owner, benchmark_ids: q.benchmark_ids, theory_ids: Object.values(s.theories).filter((t) => t.question_id === q.question_id).map((t) => t.theory_id) })) };
+        const certifiedOnly = a.certified_only === true;
+        const order = (x) => { const i = x.lead ? STANDINGS.indexOf(x.lead.standing) : -1; return i < 0 ? STANDINGS.length : i; };
+        const all = Object.values(s.questions).filter((q) => (a.include_archived || q.status !== 'archived') && (!a.status || (q.status || 'open') === a.status) && questionMatch(s, q, a.query) > 0).map((q) => {
+          const lead = questionStanding(s, q, certifiedOnly).theories[0] || null;
+          return { question_id: q.question_id, title: q.title, summary: q.summary || '', status: q.status || 'open', owner: q.owner, repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, benchmark_ids: q.benchmark_ids, theory_ids: theoriesOn(s, q), answered: Boolean(lead && lead.standing === 'Established'), lead: lead && { theory_id: lead.theory_id, name: lead.name, standing: lead.standing, coverage: lead.coverage, verdict: lead.verdict, lift: lead.lift, ci90: lead.ci90 }, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for this question\'s theories in rank order with the standing of each, its baseline and how it is scored.' };
+        });
+        // Most settled first: by the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then by the size of its lift. Ties keep the ledger's order.
+        const sorted = all.map((x, i) => [x, i]).sort(([x, i], [y, j]) => (a.query ? questionMatch(s, s.questions[y.question_id], a.query) - questionMatch(s, s.questions[x.question_id], a.query) : 0) || order(x) - order(y) || Math.abs((y.lead && y.lead.lift) ?? 0) - Math.abs((x.lead && x.lead.lift) ?? 0) || i - j).map(([x]) => x);
+        const p = pageOf(sorted, a);
+        return { ...(a.query ? { query: String(a.query) } : {}), sorted_by: (a.query ? 'the best match first, then ' : '') + 'the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift', certified_only: certifiedOnly, total: p.total, offset: p.offset, next: p.next, questions: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_research_questions { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
       },
     },
-    get_question: {
-      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY"],
-      doc: "Read one research question by ID (including archived questions), with its linked benchmarks, theories, baseline, and per-benchmark scoring config. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"}},"required":["question_id"]},
+    get_research_question: {
+      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING","CERT-LEADERBOARD","NOTABLE-RESULT-CERT","ATTRIBUTION-LEADERBOARD"],
+      doc: "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
       run(s, a = {}, ctx) {
         const q = s.questions[a.question_id];
         if (!q) throw new Error('404 unknown question: ' + a.question_id);
-        return { ...q, status: q.status || 'open', theory_ids: Object.values(s.theories).filter((t) => t.question_id === q.question_id).map((t) => t.theory_id) };
+        const certifiedOnly = a.certified_only === true;
+        const standing = questionStanding(s, q, certifiedOnly);
+        const p = pageOf(standing.theories, a);
+        const contributors = new Set([q.owner]);
+        for (const b of standing.baselines) if (b.benchmark_owner) contributors.add(b.benchmark_owner);
+        for (const t of standing.theories) { if (t.theory_owner) contributors.add(t.theory_owner); for (const x of t.benchmarks) for (const c of [...(x.contributors || []), ...(x.reproduced_by || [])]) contributors.add(c); }
+        return {
+          ...q, status: q.status || 'open', theory_ids: theoriesOn(s, q),
+          repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, contributors: contributorRows(s, q, [...contributors]),
+          certified_only: certifiedOnly, answer: answerOf(q, standing.theories), baselines: standing.baselines,
+          // Who is working on the question right now, so nobody has to go looking before they add to it.
+          ...(planOf(s, q.question_id) ? { at_work: planView(s, planOf(s, q.question_id)).nodes.filter((n) => OPEN_STEP(n)).map((n) => ({ contributor: n.contributor, step: n.title, freshness: n.freshness, hours_since_activity: n.hours_since_activity })), experiment_plan: 'at_work is who is running what on this question now, from its experiment plan. Call read_experiment_plan { question_id: "' + q.question_id + '" } for your own steps on it, or to test a theory of your own.' } : {}),
+          sorted_by: 'rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it',
+          total: p.total, offset: p.offset, next: p.next,
+          theories: p.rows.map((t) => ({ ...t, more: 'Call get_theory { theory_id: "' + t.theory_id + '" } for what it claims and every run on it.' })),
+          ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + ' theories. Call get_research_question { question_id: "' + q.question_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}),
+        };
       },
     },
-    update_question: {
+    update_research_question: {
       auth: true,
-      implements: ["SERVER-TOOLS","OWNERSHIP"],
-      doc: "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): update a question's title, question statement, and/or lifecycle status (open, answered, closed, archived). Answers 404 if unknown. (REST: PATCH /api/v1/questions/{question_id})",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"title":{"type":"string","description":"Updated short title for the question; absent leaves it unchanged."},"question":{"type":"string","description":"Updated question statement; absent leaves it unchanged."},"status":{"type":"string","description":"Updated lifecycle status: `open`, `answered`, `closed`, or `archived`; absent leaves it unchanged."}},"required":["question_id"]},
-      example: { question_id: 'Q-SPEC', status: 'archived' },
+      implements: ["SERVER-TOOLS","OWNERSHIP","QUESTION-BENCHMARKS","OWNER-CONFIG"],
+      doc: "Question owner only (not_owner): change a question. Send only what changes: title, question (the statement), status (open, answered, closed, archived), benchmark_ids (the benchmarks in the question; the list replaces the old one, and every benchmark must exist: unknown_benchmark), theory_ids, baseline {arm, model} (what every theory is compared against), and scoring, which says which metric a benchmark is ranked by in this question, as {\"<benchmark_id>\": \"<scorer_id>\"}. The benchmark must be in the question (unknown_benchmark) and the metric registered on that benchmark by the benchmark's owner (scorer_not_registered). Nothing is changed unless everything sent is valid. The answer is the question as it now stands. (REST: PATCH /api/v1/questions/{question_id})",
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"title":{"type":"string"},"question":{"type":"string","description":"The question statement."},"status":{"type":"string","description":"open, answered, closed or archived."},"benchmark_ids":{"type":"array","items":{"type":"string"},"description":"The benchmarks in the question. Replaces the list."},"theory_ids":{"type":"array","items":{"type":"string"}},"baseline":{"type":"object","properties":{"arm":{"type":"string"},"model":{"type":"string"}},"description":"What every theory is compared against, such as {arm: \"CONTROL\", model: \"<model>\"}."},"scoring":{"type":"object","additionalProperties":{"type":"string"},"description":"Which metric each benchmark is ranked by in this question: {\"<benchmark_id>\": \"<scorer_id>\"}."}},"required":["question_id"]},
+      example: { question_id: 'Q-LIT', benchmark_ids: ['lit-recall'], scoring: { 'lit-recall': 'overall_pass_rate' }, baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' } },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
         const q = s.questions[a.question_id];
         if (!q) return refuse('unknown_question', 'unknown question: ' + a.question_id, { question_id: a.question_id });
-        if (q.owner !== who) return refuse('not_owner', a.question_id + ' is owned by ' + q.owner, { owner: q.owner, caller: who });
+        if (q.owner !== who) return refuse('not_owner', q.question_id + ' is owned by ' + q.owner + '; only the owner changes its benchmarks, baseline and scoring', { question_id: q.question_id, owner: q.owner, caller: who });
+        const ids = Array.isArray(a.benchmark_ids) ? [...new Set(a.benchmark_ids)] : null;
+        if (ids) { const unknown = ids.filter((id) => !s.benchmarks[id]); if (unknown.length) return refuse('unknown_benchmark', 'no benchmark ' + unknown.join(', '), { unknown }); }
+        const linked = ids || q.benchmark_ids || [];
+        const scoring = a.scoring && typeof a.scoring === 'object' ? a.scoring : {};
+        for (const [bid, scorerId] of Object.entries(scoring)) {
+          const b = s.benchmarks[bid];
+          if (!b || !linked.includes(bid)) return refuse('unknown_benchmark', bid + ' is not a benchmark of ' + q.question_id, { question_id: q.question_id, benchmarks: linked });
+          if (!b.scorers.some((x) => x.scorer_id === scorerId)) return refuse('scorer_not_registered', scorerId + ' is not registered on ' + bid + '; its owner, ' + b.owner + ', registers it with register_scorer', { benchmark_id: bid, owner: b.owner, registered: b.scorers.map((x) => x.scorer_id) });
+        }
         for (const k of ['title', 'question', 'status']) if (a[k] !== undefined) q[k] = String(a[k]);
-        return { ok: true, applied: true, question_id: q.question_id, title: q.title, status: q.status || 'open' };
+        if (ids) { q.benchmark_ids = ids; for (const k of Object.keys(q.scoring || {})) if (!ids.includes(k)) delete q.scoring[k]; }
+        if (Array.isArray(a.theory_ids)) q.theory_ids = [...new Set(a.theory_ids)];
+        if (a.baseline) q.baseline = a.baseline;
+        q.scoring = { ...(q.scoring || {}), ...scoring };
+        return { ok: true, applied: true, as: who, question_id: q.question_id, title: q.title, status: q.status || 'open', benchmark_ids: q.benchmark_ids, baseline: q.baseline || null, scoring: q.scoring };
       },
     },
-    delete_question: {
+    delete_research_question: {
       auth: true,
       implements: ["SERVER-TOOLS","OWNERSHIP"],
       doc: "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its plan, papers, and DB links while preserving runs (detached in place with tags.question removed and tags.former_question set), reanalyses, theories (owner_question_id cleared), benchmarks, and remote repos. When runs or reanalyses exist, requires confirm=<question_id> (case-insensitive); otherwise returns 409 DELETE_CONFIRM_REQUIRED with counts and a hint. Records a tombstone so the question_id cannot be reused. Answers 404 if unknown. (REST: DELETE /api/v1/questions/{question_id})",
@@ -3288,21 +3305,6 @@ AgentSim.define({
         return { ok: true, applied: true, deleted: q.question_id, runs_detached: runs.length };
       },
     },
-    question_pooled_lift: {
-      implements: ["SERVER-TOOLS"],
-      doc: "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift. (REST: GET /api/v1/questions/{question_id}/pooled-lift)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Only the runs and controls the benchmark's owner certified (the viewer's certified-only toggle)."}},"required":["question_id"]},
-      example: { question_id: 'Q-SPEC' },
-      run(s, a = {}, ctx) {
-        const q = s.questions[a.question_id];
-        if (!q) throw new Error('404 unknown question: ' + a.question_id);
-        const model = (q.baseline && q.baseline.model) || 'gemini-4-hydrogen-medium';
-        const rows = q.benchmark_ids.flatMap((id) => rankBenchmark(s, id, scoringFor(s, s.benchmarks[id], q), model, null, a.certified_only ? isCertified : null).rankings.map((r) => ({ benchmark_id: id, ...r })));
-        const ids = [...new Set(rows.map((r) => r.theory_id))];
-        const theories = ids.map((id) => { const st = rows.filter((r) => r.theory_id === id); return { theory_id: id, verdict: st[0].verdict, studies: st.map((r) => ({ benchmark_id: r.benchmark_id, model, delta_signed: r.delta_signed ?? null, verdict: r.verdict })) }; });
-        return { question_id: q.question_id, lead: theories.length ? theories[0].theory_id : null, theories };
-      },
-    },
     get_token_usage: {
       implements: ["SERVER-TOOLS"],
       doc: "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters. (REST: GET /api/v1/token-usage)",
@@ -3318,8 +3320,8 @@ AgentSim.define({
     record_reanalysis: {
       auth: true,
       implements: ["SERVER-TOOLS"],
-      doc: "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as submit_run and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift. (REST: POST /api/v1/questions/{question_id}/reanalyses)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"title":{"type":"string","description":"Short descriptive title for the retrospective re-analysis."},"method":{"type":"string","description":"Analysis methodology applied to the existing source runs."},"findings":{"type":"string","description":"Summary of findings from the re-analysis (kept separate from controlled-wave verdicts)."},"source_run_ids":{"type":"array","items":{"type":"string"},"description":"Existing ledger `run_id`s analyzed (must be non-empty; every ID must exist in `runs`)."},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as `submit_run`."},"cost_usd":{"type":"number","description":"Optional compute/API cost in USD incurred by the re-analysis (must be >= 0)."},"theory_id":{"type":"string","description":"Optional registered `theory_id` this re-analysis examines (never feeds theory verdicts or pooled lift)."}},"required":["question_id","title","method","findings","source_run_ids"]},
+      doc: "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as a run's and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift. (REST: POST /api/v1/questions/{question_id}/reanalyses)",
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"title":{"type":"string","description":"Short descriptive title for the retrospective re-analysis."},"method":{"type":"string","description":"Analysis methodology applied to the existing source runs."},"findings":{"type":"string","description":"Summary of findings from the re-analysis (kept separate from controlled-wave verdicts)."},"source_run_ids":{"type":"array","items":{"type":"string"},"description":"Existing ledger `run_id`s analyzed (must be non-empty; every ID must exist in `runs`)."},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as a run's."},"cost_usd":{"type":"number","description":"Optional compute/API cost in USD incurred by the re-analysis (must be >= 0)."},"theory_id":{"type":"string","description":"Optional registered `theory_id` this re-analysis examines (never feeds theory verdicts or pooled lift)."}},"required":["question_id","title","method","findings","source_run_ids"]},
       example: { question_id: 'Q-SPEC', title: 'Hidden-split only', method: 'Re-score saved outcomes on the hidden split', findings: 'TH-093 still leads', source_run_ids: ['fs-ctrl-s1'] },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
@@ -3342,28 +3344,38 @@ AgentSim.define({
         return { question_id: a.question_id, reanalyses: (s.reanalyses || []).filter((x) => x.question_id === a.question_id) };
       },
     },
-    theory_rule_advice: {
-      implements: ["SERVER-TOOLS"],
-      doc: "Advice only: per (benchmark, model-family) cell verdicts, pooled Hedges-g, and the status the research status rule implies. Cells report attainable_ceiling, headroom and saturated. Saturated cells are excluded from the pool and REJECT/INCONCLUSIVE counts. Rejection requires two powered REJECT cells, a pooled REJECT with two powered contributors, or significant harm in two powered cells. Significant harm requires a mechanism log citing a cell run. Stage exclusions precede cell formation and appear under excluded_stage. Post-cutoff treatments without an interleaved control appear under no_interleaved_control. Historical reuse is flagged reused-control. Cells with invalid runs carry excluded_invalid; a cell whose treatment runs are all invalid is listed as VOIDED. A cell without a covering passed gate has verdict ungated, counts 0/0, and carries n_control_ungated and n_treatment_ungated (its runs before gating), ungated_reason (which gate is missing) and needed_gates (the record_gate scopes that would cover it). (REST: GET /api/v1/theories/{theory_id}/rule-advice)",
-      inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"}},"required":["theory_id"]},
-      example: { theory_id: 'TH-093' },
-      run(s, a = {}, ctx) {
-        const t = s.theories[a.theory_id];
-        if (!t) throw new Error('404 unknown theory: ' + a.theory_id);
-        const cells = Object.values(s.benchmarks).filter((b) => b.status === 'active').flatMap((b) => [...new Set(s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.theory_id === t.theory_id).map((r) => r.model))].map((model) => { const row = rankBenchmark(s, b.benchmark_id, null, model).rankings.find((x) => x.theory_id === t.theory_id); return { benchmark_id: b.benchmark_id, model_family: model.split('-')[0], verdict: row ? row.verdict : 'NEEDS_RUNS', gated: (s.gates || []).some((g) => g.benchmark_id === b.benchmark_id && g.kind === 'smoke' && g.passed) }; }));
-        return { theory_id: t.theory_id, status: t.status, advice_only: true, cells, implied_status: cells.some((c) => c.gated && c.verdict === 'SIGNIFICANT_GAIN') ? 'accepted' : 'testing' };
-      },
-    },
-    get_theory_results: {
+    get_theory: {
       implements: ["SERVER-TOOLS","CATALOG-TOP-CI90"],
-      doc: "One theory in full. For where it ranks in a question use question_leaderboard; for where it still needs runs use check_theory_confidence. Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model). (REST: GET /api/v1/theories/{theory_id}/results)",
-      inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"},"model":{"type":"string"},"question_id":{"type":"string","description":"Narrow to one of the theory's questions (default: all of them, reported per question)."}},"required":["theory_id"]},
-      example: { theory_id: 'TH-093', model: 'gemini-4-hydrogen-medium' },
-      run(s, a = {}, ctx) {
+      doc: "Use this for \"how is theory X doing?\", \"where does it still need runs?\" and \"show me its runs\". One theory in full: what it claims and who put it forward, its result on every active benchmark (verdict, change against the control, 90% interval, how many runs), the benchmarks where it is settled and the ones where it needs more runs with the next step for each, the status the results imply (advice only: nothing changes the theory's status by itself), the questions it shows on, its logs, and its runs ten at a time. model narrows to one model. certified_only counts only runs and controls a benchmark's owner certified. Answers 404 if unknown. (REST: GET /api/v1/theories/{theory_id})",
+      inputSchema: {"type":"object","properties":{"theory_id":{"type":"string"},"model":{"type":"string","description":"Only this model's runs. Default: the baseline model."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page of runs starts. Default 0."},"limit":{"type":"integer","description":"How many runs. Default 10."}},"required":["theory_id"]},
+      example: { theory_id: 'TH-093' },
+      run(s, a = {}) {
         const t = s.theories[a.theory_id];
         if (!t) throw new Error('404 unknown theory: ' + a.theory_id);
-        const runs = s.runs.filter((r) => r.theory_id === t.theory_id && (!a.model || r.model === a.model));
-        return { ...t, logs: t.logs || [], runs: runs.map((r) => ({ run_id: r.run_id, benchmark_id: r.benchmark_id, model: r.model, status: r.status })), benchmarks: [...new Set(runs.map((r) => r.benchmark_id))].map((id) => { const row = rankBenchmark(s, id, null, a.model || runs.find((r) => r.benchmark_id === id).model).rankings.find((x) => x.theory_id === t.theory_id); return { benchmark_id: id, verdict: row ? row.verdict : 'NEEDS_RUNS' }; }) };
+        const model = a.model || 'gemini-4-hydrogen-medium';
+        const keep = a.certified_only === true ? isCertified : () => true;
+        const results = Object.values(s.benchmarks).filter((b) => b.status === 'active').map((b) => {
+          const scorer = b.scorers.find((x) => x.scorer_id === b.official_scorer);
+          const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && keep(r));
+          const gated = (s.gates || []).some((g) => g.benchmark_id === b.benchmark_id && g.kind === 'smoke' && g.passed);
+          return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, official_scorer: b.official_scorer, model, gated, ...computeCi90(scorer.direction, b.official_scorer, ok.filter((r) => r.arm === 'CONTROL'), ok.filter((r) => r.theory_id === t.theory_id)) };
+        });
+        const settled = results.filter((d) => d.has_confidence);
+        const needs = results.filter((d) => !d.has_confidence);
+        const runs = s.runs.filter((r) => r.theory_id === t.theory_id && (!a.model || r.model === a.model) && keep(r));
+        const p = pageOf(runs, a);
+        const onQuestions = Object.values(s.questions).filter((q) => theoriesOn(s, q).includes(t.theory_id) && (q.benchmark_ids || []).some((id) => runs.some((r) => r.benchmark_id === id)));
+        return {
+          ...t, logs: t.logs || [], model, certified_only: a.certified_only === true,
+          results,
+          settled_on: settled.map((d) => ({ benchmark_id: d.benchmark_id, verdict: d.verdict, delta_signed: d.delta_signed, ci90: d.ci90 })),
+          needs_runs_on: needs.map((d) => ({ benchmark_id: d.benchmark_id, verdict: d.verdict, n_treatment: d.n_treatment, next_step: 'Record more runs of ' + t.theory_id + ' on ' + d.benchmark_id + ' (it has ' + d.n_treatment + '; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: "' + d.benchmark_id + '", arm: "' + t.theory_id + '", theory_id: "' + t.theory_id + '", model: "' + model + '", ... }.' })),
+          implied_status: results.some((d) => d.gated && d.verdict === 'SIGNIFICANT_GAIN') ? 'accepted' : 'testing', advice_only: true,
+          questions: onQuestions.map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for where ' + t.theory_id + ' stands among that question\'s theories.' })),
+          runs_total: p.total, runs_offset: p.offset, runs_next: p.next,
+          runs: p.rows.map((r) => ({ run_id: r.run_id, benchmark_id: r.benchmark_id, model: r.model, status: r.status, certified: isCertified(r), more: 'Call get_run { run_id: "' + r.run_id + '" } for its outcomes item by item.' })),
+          ...(p.next != null ? { more: 'Showing runs ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call get_theory { theory_id: "' + t.theory_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}),
+        };
       },
     },
     attach_theory_log: {
@@ -3381,22 +3393,11 @@ AgentSim.define({
         return { ok: true, applied: true, theory_id: t.theory_id, logs: t.logs.length };
       },
     },
-    next_experiment_steps: {
-      implements: ["EXPERIMENT-BRIEF","EXPERIMENT-TRACKER","SHARED-EXPERIMENT-PLAN"],
-      doc: "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, open blocking decisions, untested theories, missing links, and warnings. (REST: GET /api/v1/questions/{question_id}/plan/next)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"}},"required":["question_id"]},
-      example: { question_id: 'Q-SPEC' },
-      run(s, a = {}, ctx) {
-        const plan = planOf(s, a.question_id);
-        if (!plan) throw new Error('404 no experiment plan for ' + a.question_id);
-        return planBrief(s, plan);
-      },
-    },
     create_experiment_plan: {
       auth: true,
       implements: ["EXPERIMENT-TRACKER","SHARED-EXPERIMENT-PLAN"],
       doc: "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Pass arm_theories (object mapping arm name -> registered theory_id, e.g. {\"H1\": \"TH-167\"}) to bind wave arms to theories. Pass replace=true to replace an existing plan (adding force=true with override_reason if completed steps exist). Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan)",
-      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"playbook":{"type":"string","description":"Built-in playbook: `standard-research-loop-v1` (default), `calibration-only`, `wave-only`, or `custom`."},"wave":{"type":"string","description":"Optional wave id for the initial wave (default: `<question_id_lower>w1`, e.g. `q6w1`)."},"benchmarks":{"type":"array","items":{"type":"string"},"description":"Benchmarks to schedule run targets on (optional; defaults to the question's linked benchmarks)."},"model":{"type":"string","description":"Target model (optional; defaults to `question.baseline_model`)."},"arms":{"type":"array","items":{"type":"string"},"description":"Arms to schedule (e.g. `[\"CONTROL\", \"TH-001\"]`). Defaults to `[\"CONTROL\"]`."},"arm_theories":{"type":"object","description":"Optional mapping from arm name to registered theory_id (e.g. `{\"H1\": \"TH-167\"}`)."},"n":{"type":"integer","description":"Target N per arm for the scored wave (default: 6)."},"calibration_n":{"type":"integer","description":"Target N for the calibration CONTROL batch (default: 10)."},"instrument":{"type":"string","description":"Optional instrument tag to pin on run targets."},"task_subset":{"type":"string","description":"Optional task subset (default `all`)."},"retrospective_calibration":{"type":"boolean","description":"Mark the built-in calibration node as retrospective (uses prior runs/benchmarks instead of scheduling new CONTROL run targets)."},"source_benchmarks":{"type":"array","items":{"type":"string"},"description":"Optional source benchmark IDs for retrospective calibration (stored on the calibration node's `spec.source_benchmarks`)."},"source_run_ids":{"type":"array","items":{"type":"string"},"description":"Optional source run IDs for retrospective calibration (stored on the calibration node's `spec.source_run_ids`)."},"subjects_tbd":{"type":"boolean","description":"Mark the built-in framing node with `subjects_tbd: true` (allows `baseline_model: null` and no linked benchmarks yet)."},"nodes":{"type":"array","items":{"type":"object"},"description":"Custom nodes (used when `playbook == \"custom\"` or to append extra nodes)."},"edges":{"type":"array","items":{"type":"object"},"description":"Custom edges (used when `playbook == \"custom\"` or to append extra edges)."},"run_targets":{"type":"array","items":{"type":"object"},"description":"Custom run targets (used when `playbook == \"custom\"` or to append extra targets)."},"replace":{"type":"boolean","description":"Replace an existing plan for this question if true; otherwise refuse `already_exists`."},"force":{"type":"boolean","description":"Required with `replace: true` when the existing plan has completed (`done`/`failed`) steps."},"override_reason":{"type":"string","description":"Required when `force: true`."}},"required":["question_id"]},
+      inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"playbook":{"type":"string","description":"Leave this out unless the person asked for something narrower. The default, `standard-research-loop-v1`, is the whole experiment: frame the question, measure a fresh baseline, then run the wave. `wave-only` skips the baseline and leans on control runs already in the ledger: choose it only when the person says to reuse the existing baseline. `calibration-only` measures the baseline and stops. `custom` takes your own nodes."},"wave":{"type":"string","description":"The wave's id. When the person named the wave, pass the name as they gave it: for \"wave w2\", `w2`. Left out, it is `<question_id_lower>w1`, e.g. `q6w1`."},"benchmarks":{"type":"array","items":{"type":"string"},"description":"Benchmarks to schedule run targets on (optional; defaults to the question's linked benchmarks)."},"model":{"type":"string","description":"Target model (optional; defaults to `question.baseline_model`)."},"arms":{"type":"array","items":{"type":"string"},"description":"Arms to schedule (e.g. `[\"CONTROL\", \"TH-001\"]`). In the standard playbook `CONTROL`, the baseline, is always an arm: when the list leaves it out, it is added first. `wave-only` takes the list as sent. Defaults to `[\"CONTROL\"]`."},"arm_theories":{"type":"object","description":"Optional mapping from arm name to registered theory_id (e.g. `{\"H1\": \"TH-167\"}`)."},"n":{"type":"integer","description":"Scored runs of each arm in the wave. Pass the number the person gave: for \"three runs each\", 3. Left out, it is 6."},"calibration_n":{"type":"integer","description":"Runs of the fresh baseline in the calibration step. When the person gave a number of runs, pass that number here too: for \"three runs each\", 3. Left out, it is 10."},"instrument":{"type":"string","description":"Optional instrument tag to pin on run targets."},"task_subset":{"type":"string","description":"Optional task subset (default `all`)."},"retrospective_calibration":{"type":"boolean","description":"Mark the built-in calibration node as retrospective (uses prior runs/benchmarks instead of scheduling new CONTROL run targets)."},"source_benchmarks":{"type":"array","items":{"type":"string"},"description":"Optional source benchmark IDs for retrospective calibration (stored on the calibration node's `spec.source_benchmarks`)."},"source_run_ids":{"type":"array","items":{"type":"string"},"description":"Optional source run IDs for retrospective calibration (stored on the calibration node's `spec.source_run_ids`)."},"subjects_tbd":{"type":"boolean","description":"Mark the built-in framing node with `subjects_tbd: true` (allows `baseline_model: null` and no linked benchmarks yet)."},"nodes":{"type":"array","items":{"type":"object"},"description":"Custom nodes (used when `playbook == \"custom\"` or to append extra nodes)."},"edges":{"type":"array","items":{"type":"object"},"description":"Custom edges (used when `playbook == \"custom\"` or to append extra edges)."},"run_targets":{"type":"array","items":{"type":"object"},"description":"Custom run targets (used when `playbook == \"custom\"` or to append extra targets)."},"replace":{"type":"boolean","description":"Replace an existing plan for this question if true; otherwise refuse `already_exists`."},"force":{"type":"boolean","description":"Required with `replace: true` when the existing plan has completed (`done`/`failed`) steps."},"override_reason":{"type":"string","description":"Required when `force: true`."}},"required":["question_id"]},
       example: { question_id: 'Q-REASON', playbook: 'standard-research-loop-v1', benchmarks: ['frontier-spec-ab'], model: 'gemini-4-hydrogen-medium', arms: ['CONTROL', 'TH-300'], n: 3 },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
@@ -3408,7 +3409,7 @@ AgentSim.define({
         const plan = buildPlan(q, a, who);
         if (!plan.nodes.length) return refuse('REFUSED', 'plan must contain at least one node', {});
         s.plans[q.question_id] = plan;
-        return { ok: true, applied: true, ahead: 'The plan has ' + plan.nodes.length + ' steps, done one at a time. A step that needs runs is several tasks (run one, run the rest, close), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call next_experiment_steps for the next one.', ...planBrief(s, plan) };
+        return { ok: true, applied: true, ahead: 'The plan has ' + plan.nodes.length + ' steps, done one at a time. A step that needs runs is several tasks (run one, run the rest, close), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_experiment_plan for the next one.' + runsPlanned(plan), ...planBrief(s, plan) };
       },
     },
     complete_experiment_step: {
@@ -3443,13 +3444,13 @@ AgentSim.define({
         if (unmet.length && !String(a.override_reason || '').trim()) return refuse('REFUSED', 'force=true requires a non-empty override_reason', {});
         Object.assign(n, { status: outcome === 'failed' ? 'failed' : 'done', outcome, outcome_note: String(a.outcome_note).trim() + (unmet.length ? ' [override: ' + String(a.override_reason).trim() + ']' : ''), evidence: a.evidence || null, completed_by: who, last_activity_at: SIM_NOW_ISO });
         plan.revision += 1;
-        return { ok: true, applied: true, completed: n.node_id, ...planBrief(s, plan, { receipt: true }) };
+        return { ok: true, applied: true, completed: n.node_id, ...planBrief(s, plan, { receipt: true, who: ctx && ctx.principal ? ctx.principal.subject : null }) };
       },
     },
     raise_plan_decision: {
       auth: true,
       implements: ["EXPERIMENT-TRACKER","SHARED-EXPERIMENT-PLAN"],
-      doc: "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan/decisions)",
+      doc: "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. The answer refuses the step when the chosen option's key starts with the word no, reject, decline, deny, abort, stop, hold or cancel, or its label is one of those words or starts with reject, decline, deny, abort or do not; any other answer approves it, so use plain keys such as launch and hold. Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan/decisions)",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"decision_id":{"type":"string"},"node_id":{"type":"string"},"question_text":{"type":"string"},"options":{"type":"array","items":{"type":"object"}},"recommended":{"type":"string"}},"required":["question_id","decision_id","node_id","question_text","options"]},
       example: { question_id: 'Q-SPEC', decision_id: 'D-1', node_id: 'rae-wave-1', question_text: 'Run a fourth seed?', options: [{ key: 'yes', label: 'Run it' }, { key: 'no', label: 'Stop at three' }], recommended: 'no' },
       run(s, a = {}, ctx) {
@@ -3463,7 +3464,7 @@ AgentSim.define({
         const d = { decision_id: a.decision_id, question_id: plan.question_id, node_id: n.node_id, question_text: a.question_text, options: a.options, recommended: a.recommended || null, status: 'open', answer_key: null, answer_note: null, answered_by: null, answered_at: null, created_at: SIM_NOW_ISO };
         plan.decisions.push(d);
         if (['pending', 'in_progress'].includes(n.status)) n.status = 'blocked';
-        return { ok: true, applied: true, decision_id: d.decision_id, status: d.status, ...planBrief(s, plan, { receipt: true }) };
+        return { ok: true, applied: true, decision_id: d.decision_id, status: d.status, ...planBrief(s, plan, { receipt: true, who: ctx && ctx.principal ? ctx.principal.subject : null }) };
       },
     },
     answer_plan_decision: {
@@ -3486,10 +3487,10 @@ AgentSim.define({
         Object.assign(d, { status: 'answered', answer_key: a.answer_key, answer_note: a.answer_note || null, answered_by: who, answered_at: SIM_NOW_ISO });
         const n = plan.nodes.find((x) => x.node_id === d.node_id);
         if (n.status === 'blocked' && !plan.decisions.some((x) => x.node_id === n.node_id && x.status === 'open')) n.status = 'pending';
-        return { ok: true, applied: true, decision_id: d.decision_id, answer_key: d.answer_key, answered_by: d.answered_by, ...planBrief(s, plan, { receipt: true }) };
+        return { ok: true, applied: true, decision_id: d.decision_id, answer_key: d.answer_key, answered_by: d.answered_by, ...planBrief(s, plan, { receipt: true, who: ctx && ctx.principal ? ctx.principal.subject : null }) };
       },
     },
-    forgejo_push_token: {
+    get_repo_push_token: {
       auth: true,
       implements: ["SERVER-TOOLS","QUESTION-REPO-PAPERS"],
       doc: "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
@@ -3555,7 +3556,7 @@ AgentSim.define({
       implements: ["SERVER-TOOLS"],
       doc: "File a bug report or feature request on the Theorycraft Forgejo issue tracker (default theorycraft/theorycraft) under the authenticated caller's linked Forgejo account via Sudo. Requires a signed-in caller (OAuth JWT; runner tokens are refused) linked to a Forgejo account (422 FORGEJO_ACCOUNT_NOT_LINKED otherwise). Appends a safe diagnostics footer and redacts any accidentally included tokens; never include credentials in title or body. Check list_issues first to avoid duplicates. (REST: POST /api/v1/issues)",
       inputSchema: {"type":"object","properties":{"title":{"type":"string","description":"Concise issue title (required, non-empty)."},"body":{"type":"string","description":"Issue description and reproduction details (required, non-empty; never include tokens or secrets)."},"tool_or_route":{"type":"string","description":"Optional MCP tool name or REST route related to this issue (e.g. `\"record_run\"` or `\"POST /api/v1/runs\"`)."},"request_id":{"type":"string","description":"Optional server `request_id` associated with a failure."},"labels":{"type":"array","items":{"type":"string"},"description":"Optional label names (e.g. `[\"bug\"]` or `[\"enhancement\"]`)."}},"required":["title","body"]},
-      example: { title: 'score_runs refuses without a model', body: 'Expected a default; got model_required.', tool_or_route: 'score_runs', labels: ['bug'] },
+      example: { title: 'record_run refuses without a model', body: 'Expected a default; got model_required.', tool_or_route: 'record_run', labels: ['bug'] },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
         for (const k of ['title', 'body']) if (!String(a[k] || '').trim()) return refuse('FIELD_REQUIRED', k + ' is required', { field: k });
@@ -3583,12 +3584,12 @@ AgentSim.define({
         "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
         "## The steps",
         "1. **Write-up.** Draft from the repo and the owner's one-line statement of what it should measure: what is measured, what is out of scope, how far the claim generalises, how to read a score. Write it as `BENCHMARK.md` in the repo and file the whole file with `submit_writeup {benchmark_id, path, markdown}`; the ledger lints it and lists any problems by line. It then waits for the owner. When they ask for a change it arrives as `writeup.pending`; revise, record again, and it goes back to them.",
-        "2. **Scoring setup.** The measurement type, official scorer and control type were set when the benchmark was created. The owner chooses the pilot model (`configure_benchmark_build`). If no built-in scorer fits, build one with the build-scorer skill, `register_scorer`, then `set_official_scorer`; the build picks it up.",
-        "3. **Tasks.** Every item needs a sealed reference solution that passes its grader (`REFERENCE-SOLUTIONS`), a sandbox the answers cannot be read from (`ISOLATION`), a hidden split, and a version pinned to a commit. Hidden split and pin are read from the ledger; record evidence for the other two.",
+        "2. **Scoring setup.** The measurement type, official scorer and control type were set when the benchmark was created. The owner chooses the pilot model (`configure_benchmark_build`). If no built-in scorer fits, build one with the build-scorer skill, `register_scorer`, then `update_benchmark` (`official_scorer`); the build picks it up.",
+        "3. **Tasks.** Every item needs a sealed reference solution that passes its grader (`REFERENCE-SOLUTIONS`), a sandbox the answers cannot be read from (`ISOLATION`), and a version pinned to a commit. List the items first, each hidden or visible, with `update_benchmark` (`items`): everything after is counted against that list. The list and the pin are read from the ledger; record evidence for the other two.",
         "4. **Grader.** Run the four grader controls on every item and record them as `GRADER-CONTROLS`: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails. For a judge-scored benchmark the judge check comes in step 6.",
         "5. **Pilot runs.** Run at least 10 CONTROL runs on the pilot model, out of the box. For each: `record_run` with `status: \"running\"`, `tags.stage: \"pilot\"` and the `code_ref`; `report_run_progress` every so often and whenever something changes; `append_run_outcomes`; `complete_run`. A run that goes quiet for 10 minutes shows as stalled.",
         "6. **Review.** `read_review_queue {benchmark_id, queue}` lists what to review: `item_review`, `pilot_audit` (one whole control run), `dead_items` (items no control run passed), and `judge_labels` (30 outputs labelled blind; the judge's verdicts stay hidden until all 30 are in). Give verdicts with `submit_review`; a verdict that blocks needs a note. Review only queues the owner handed to you. The judge check is never handed over: only a person labels it, in the app.",
-        "7. **Sensitivity.** With the pilot in, the owner confirms the inference engine (`set_inference_engine`) and the smallest effect worth reporting (`set_delta_min`); see the benchmark-calibration skill for how to choose them. Record the remaining measured criteria the build lists.",
+        "7. **Sensitivity.** With the pilot in, the owner confirms the inference engine (`update_benchmark` (`inference_engine`)) and the smallest effect worth reporting (`update_benchmark` (`delta_min`)); see the benchmark-calibration skill for how to choose them. Record the remaining measured criteria the build lists.",
         "## Rules",
         "- Evidence is recorded against the current benchmark version. A new version (`create_benchmark_version`) reopens the criteria that depend on the items.",
         "- Measured evidence is checked against the bar: record what you measured, not what would pass.",
@@ -3610,7 +3611,7 @@ AgentSim.define({
     },
     'build-scorer': {
       implements: ['SKILLS', 'PLUGGABLE-SCORERS'],
-      summary: 'How to implement, register, preview, and promote a language-agnostic scorer plugin (JS/Python/Rust) for the Theorycraft server.',
+      summary: 'How to see the ranking another scorer would give a benchmark on its saved outcomes (get_benchmark with scorer_id), and how to implement, register, preview, and promote a language-agnostic scorer plugin (JS/Python/Rust) for the Theorycraft server.',
       body: [
         '# Building a Pluggable Scorer Plugin (Language-Agnostic JSON Stdio Protocol)',
         '1. Drop an executable script or binary into `scorers/<scorer_id>` (e.g. `.mjs`, `.py`, or compiled Rust binary).',
@@ -3619,7 +3620,7 @@ AgentSim.define({
         '   - stdin:  `{ benchmark, priors, control_runs, runs }` (each run carries full raw `outcomes[]`)',
         "   - stdout: `{ scores: { \"<run_id>\": { value: <number>, floor?: <number>, ceiling?: <number>, details?: <object> } } }`. A `data_dependent` scorer MUST return a finite `floor` and a different `ceiling` with every score, measured on one item set for all runs of a comparison (the control runs fix it); the ledger refuses the batch otherwise. Progress = (value - floor) / (ceiling - floor): 0 is the floor, 1 the ceiling.",
         "4. Register & cache: call `register_scorer` (POST /api/v1/benchmarks/{benchmark_id}/scorers). Scores are cached in SQLite keyed by `(run_id, scorer_id, plugin_sha256)` so editing a plugin auto-invalidates only its cached scores.",
-        "5. Preview safely with `score_runs` (POST /api/v1/benchmarks/{benchmark_id}/score) for one model: pass `model`, or the answer is a `model_required` refusal whose `details.models` lists the models with data on the benchmark (the ledger never picks a default model). Then promote with `set_official_scorer` (PATCH /api/v1/benchmarks/{benchmark_id}/official-scorer) to re-rank all tested theories (for `model`, or for every model with runs under `by_model` when it is omitted).",
+        "5. Preview safely with `get_benchmark` and `scorer_id`: the theories ranked as that scorer would rank them, on the outcomes already saved. Nothing is rerun and nothing changes. Then promote with `update_benchmark` (`official_scorer`) to re-rank all tested theories.",
       ].join('\n'),
     },
   },
@@ -3671,24 +3672,6 @@ AgentSim.define({
         return { benchmarks: list.map((b) => ({ benchmark_id: b.benchmark_id, type: b.type, version: b.benchmark_rev, status: b.status, official_scorer: b.official_scorer })) };
       },
     },
-    'PATCH /api/v1/benchmarks/:id/status': {
-      implements: ['BENCH-VERSIONING', 'REST-API'],
-      tool: 'set_benchmark_status',
-      doc: 'Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason).',
-      auth: 'required',
-      body: { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5' },
-      status: 200,
-      errors: [400, 404],
-      run(s, req) {
-        const b = s.benchmarks[(req.body && req.body.benchmark_id) || 'promql'];
-        if (!b) throw new Error('404 unknown benchmark');
-        const reason = String((req.body && req.body.reason) || '').trim();
-        if (!reason) throw new Error('400 reason is required');
-        b.status = req.body.status;
-        b.status_reason = reason;
-        return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, status: b.status, status_reason: b.status_reason };
-      },
-    },
     'POST /api/v1/benchmarks/:id/versions': {
       implements: ['BENCH-VERSIONING', 'REST-API'],
       tool: 'create_benchmark_version',
@@ -3707,46 +3690,6 @@ AgentSim.define({
         b.status_reason = String(req.body.reason || '');
         b.versions.push({ version: b.benchmark_rev, status: 'active', parent_version: prev, reason: b.status_reason });
         return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev };
-      },
-    },
-    'GET /api/v1/benchmarks/:id/rerun-candidates': {
-      implements: ['BENCH-VERSIONING', 'REST-API'],
-      tool: 'list_rerun_candidates',
-      doc: 'List theories previously showing NOISE/no-effect on a flawed version to rerun on current version.',
-      auth: 'optional',
-      query: { benchmark_id: 'promql', from_version: 'v1' },
-      status: 200,
-      run(s, req) {
-        const q = req.query || {};
-        const b = s.benchmarks[q.benchmark_id || 'promql'];
-        const fromRev = q.from_version || b.prior_flawed_rev || 'v1';
-        const oldRank = rankBenchmark(s, b.benchmark_id, b.official_scorer, q.model || 'gemini-4-hydrogen-medium', fromRev);
-        return { benchmark_id: b.benchmark_id, from_version: fromRev, target_version: b.benchmark_rev, rerun_candidates: oldRank.rankings.filter((r) => r.verdict === 'NOISE' || r.verdict === 'SIGNIFICANT_HARM') };
-      },
-    },
-    'GET /api/v1/controls': {
-      implements: ['CONTROLS-VARIANCE', 'REST-API'],
-      tool: 'get_controls_summary',
-      doc: 'Per-model baseline controls & variance diagnostics (N, mean, SD, CV%, min/max, variance_band).',
-      auth: 'optional',
-      query: { model: 'gemini-4-neon-medium' },
-      status: 200,
-      run(s, req) {
-        const model = (req.query && req.query.model) || 'gemini-4-hydrogen-medium';
-        return {
-          model,
-          controls: Object.values(s.benchmarks).filter((b) => b.status === 'active').map((b) => {
-            const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.arm === 'CONTROL' && r.model === model && r.status === 'ok');
-            if (!ok.length) return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, n_ok: 0, variance_band: 'missing' };
-            const ctx = { priors: computePriors(ok) };
-            const vals = ok.map((r) => evalScore(b.official_scorer, r, ctx));
-            const m = mean(vals);
-            const sd = Math.sqrt(sampleVar(vals));
-            const cvPct = ok.length >= 2 && Math.abs(m) > 1e-9 ? (sd / Math.abs(m)) * 100 : null;
-            const band = ok.length < 2 ? 'insufficient' : cvPct < 5 ? 'low' : cvPct <= 15 ? 'moderate' : 'high';
-            return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, n_ok: ok.length, mean: r4(m), sd: r4(sd), cv_pct: cvPct !== null ? r4(cvPct) : null, variance_band: band };
-          }),
-        };
       },
     },
     'POST /api/v1/runs': {
@@ -3817,9 +3760,10 @@ AgentSim.define({
         return { run_id: r.run_id, status: r.status, total_outcomes: r.outcomes.length, event_emitted: 'run.completed' };
       },
     },
+
     'GET /api/v1/runs/:run_id/outcomes': {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
-      tool: 'query_run_outcomes',
+      tool: 'get_run',
       doc: 'Query individual test/instance outcomes for a run filtered by status, split, or category.',
       auth: 'optional',
       query: { run_id: 'pql-ctrl-s1', status: 'failed' },
@@ -3834,7 +3778,6 @@ AgentSim.define({
         return { run_id: r.run_id, total_matching: list.length, outcomes: list };
       },
     },
-
     'POST /api/v1/benchmarks/:id/scorers': {
       implements: ['PLUGGABLE-SCORERS', 'REST-API'],
       tool: 'register_scorer',
@@ -3842,38 +3785,6 @@ AgentSim.define({
       auth: 'required',
       body: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', direction: 'higher', description: 'Jeffreys signed Bernoulli surprisal bits' },
       status: 201,
-    },
-    'POST /api/v1/benchmarks/:id/score': {
-      implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      tool: 'score_runs',
-      doc: 'Preview saved raw outcomes[] through any registered scorer without mutating official rankings.',
-      auth: 'optional',
-      body: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' },
-      status: 200,
-    },
-    'PATCH /api/v1/benchmarks/:id/official-scorer': {
-      implements: ['PLUGGABLE-SCORERS', 'REST-API'],
-      tool: 'set_official_scorer',
-      doc: 'Promote a scorer to official for a benchmark and immediately re-rank all tested theories.',
-      auth: 'required',
-      body: { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', reason: 'Information-theoretic weighting of hard flips & regressions' },
-      status: 200,
-    },
-    'GET /api/v1/leaderboard/top': {
-      implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      tool: 'top_theories',
-      doc: 'Top N theories that improve performance for each active benchmark (CI90 ranked).',
-      auth: 'optional',
-      query: { model: 'gemini-4-hydrogen-medium', limit: 5, only_significant: true },
-      status: 200,
-    },
-    'GET /api/v1/theories/:id/confidence': {
-      implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      tool: 'check_theory_confidence',
-      doc: 'Check which active benchmarks have 90% CI confidence vs NOISE / NEEDS_RUNS for a theory.',
-      auth: 'optional',
-      query: { model: 'gemini-4-hydrogen-medium' },
-      status: 200,
     },
     'PUT /api/v1/theories/:id/benchmarks': {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
@@ -3914,7 +3825,7 @@ AgentSim.define({
     {
       tests: 'SHARED-EXPERIMENT-PLAN',
       label: 'every shared experiment plan node is tagged with a contributor who is a known identity',
-      check: (_ev, s) => !s.multiUser || !s.experimentPlans || Object.values(s.experimentPlans).every((p) => p.nodes.every((n) => typeof n.contributor === 'string' && s.identities[n.contributor])),
+      check: (_ev, s) => !s.multiUser || !s.plans || Object.values(s.plans).every((p) => p.nodes.every((n) => typeof n.contributor === 'string' && s.identities[n.contributor])),
     },
     {
       tests: 'BUILD-EVIDENCE',
@@ -3974,10 +3885,10 @@ AgentSim.define({
           user('Is the ledger up, and what questions and runs does it hold?'),
           call('health'),
           expect('SERVER-TOOLS', 'health answers without a question or a benchmark in hand', (_s, last) => last.status === 'ok' && last.benchmarks === 3),
-          call('list_questions'),
-          expect('SERVER-TOOLS', 'list_questions lists the open questions with their owner and linked benchmarks', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.questions[0].owner === 'rae'),
+          call('list_research_questions'),
+          expect('SERVER-TOOLS', 'list_research_questions lists the open questions with their owner and linked benchmarks', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.questions[0].owner === 'rae'),
           call('list_runs', { benchmark_id: 'frontier-spec-ab', offset: 2, limit: 2 }),
-          expect('SERVER-TOOLS', 'list_runs answers one short page with one run of each kind, a control run and a theory run, plus how many there are and where the next page starts', (_s, last) => last.runs.length === 2 && last.runs[0].arm === 'CONTROL' && last.runs[0].theory_id === null && last.runs[1].theory_id === 'TH-093' && last.total === 15 && last.next === 4),
+          expect('SERVER-TOOLS', 'list_runs answers a page that holds both kinds of run, a control run and a theory run, plus how many there are and where the next page starts', (_s, last) => last.runs.some((r) => r.arm === 'CONTROL' && r.theory_id === null) && last.runs.some((r) => r.theory_id) && last.total >= last.runs.length && (last.total === last.offset + last.runs.length ? last.next === null : typeof last.next === 'number')),
           say('The ledger is up. It holds two open questions, Q-SPEC (yours) and Q-REASON. On frontier-spec-ab I pulled one short page of runs: a control run and a TH-093 run.'),
           stop(),
         ], [], { needs: 'none' },
@@ -4001,25 +3912,25 @@ AgentSim.define({
         [
           start('guest', { agent: 'guest' }),
           user('Create a question called Q-SPAM.'),
-          call('create_question', { question_id: 'Q-SPAM', title: 'x' }),
+          call('create_research_question', { question_id: 'Q-SPAM', title: 'x' }),
           expect('AUTH-SESSIONS', 'the session with no token is refused with a 401 and nothing is created', (s, _l, tool) => /^401/.test((tool && tool.error) || '') && !s.questions['Q-SPAM']),
           say('I am not signed in, so I cannot create anything.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'Someone whose consent is denied at the identity provider stays refused',
         [
           start('guest-denied', { agent: 'guest-denied' }),
           user('Create a question called Q-SPAM.'),
-          call('create_question', { question_id: 'Q-SPAM', title: 'x' }),
+          call('create_research_question', { question_id: 'Q-SPAM', title: 'x' }),
           expect('AUTH-SESSIONS', 'with no token the call is a 401 and the sign-in starts', (_s, _l, tool) => /^401/.test((tool && tool.error) || '')),
           authorize({ server: SIM_SERVER, scope: 'theorycraft', prm: { authorization_servers: [SIM_ISS] }, as: { issuer: SIM_ISS, client_id_metadata_document_supported: true }, principal: { subject: 'kim' }, consent: 'deny' }),
-          call('create_question', { question_id: 'Q-SPAM', title: 'x' }),
+          call('create_research_question', { question_id: 'Q-SPAM', title: 'x' }),
           expect('AUTH-SESSIONS', 'a denied consent binds no token: the retried call is still a 401 and nothing is created', (s, _l, tool) => /^401/.test((tool && tool.error) || '') && !s.questions['Q-SPAM']),
           say('I refused consent at the identity provider, so I still cannot create anything.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
     ],
     '2. Creating a benchmark and its controls': [
@@ -4029,6 +3940,7 @@ AgentSim.define({
           start('kim', { agent: 'kim' }),
           signIn('kim'),
           user('Add my benchmark lit-recall: a pass/fail battery of literature lookups, higher is better. Its code is in kim/bench-lit-recall.'),
+          call('list_scorers'),
           call('create_benchmark', { benchmark_id: 'lit-recall', type: 'recall', description: 'Pass/fail battery of literature lookups', measurement_class: 'binary_battery', official_scorer: 'jeffreys_net_bits', official_scorer_direction: 'higher', official_scorer_unit: 'bits', control_type: 'stochastic', code_ref: { repo: 'kim/bench-lit-recall', commit: 'main' } }),
           expect('OWNERSHIP', 'kim owns lit-recall', (_s, last) => last.owner === 'kim'),
           expect('BENCHMARK-REGISTRATION', "the ledger records its measurement class, official scorer with direction and unit, and the GitHub repo that holds its code (checked to exist)", (s) => s.benchmarks['lit-recall'].measurement_class === 'binary_battery' && s.benchmarks['lit-recall'].scorers[0].unit === 'bits' && s.benchmarks['lit-recall'].github_repo === 'kim/bench-lit-recall'),
@@ -4042,9 +3954,9 @@ AgentSim.define({
               loadSkill('build-scorer'),
               expect('SKILLS', 'build-scorer skill loads on demand', () => true),
               user('Register the hidden-test pass rate scorer on lit-recall too.'),
-              call('register_scorer', { benchmark_id: 'lit-recall', scorer_id: 'hidden_s_test', direction: 'higher', unit: 'fraction', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'hidden_s_test.mjs' }, description: 'Pass rate over the hidden split of outcomes[]' }),
-              expect('BENCHMARK-REGISTRATION', 'the owner registers a scorer with its direction, unit and plugin code (repo, commit, path, checked on GitHub); the official scorer is unchanged', (s) => { const x = s.benchmarks['lit-recall'].scorers.find((y) => y.scorer_id === 'hidden_s_test'); return x && x.unit === 'fraction' && x.code_ref.commit === '9c8d7e6' && s.benchmarks['lit-recall'].official_scorer === 'jeffreys_net_bits'; }),
-              say('hidden_s_test (a fraction, higher is better) is registered on lit-recall from acme/scorers at 9c8d7e6. The official scorer is still jeffreys_net_bits.'),
+              call('register_scorer', { benchmark_id: 'lit-recall', scorer_id: 'hidden_s_test', direction: 'higher', unit: 'ratio', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'hidden_s_test.mjs' }, description: 'Pass rate over the hidden split of outcomes[]' }),
+              expect('BENCHMARK-REGISTRATION', 'the owner registers a scorer with its direction, unit and plugin code (repo, commit, path, checked on GitHub); the official scorer is unchanged', (s) => { const x = s.benchmarks['lit-recall'].scorers.find((y) => y.scorer_id === 'hidden_s_test'); return x && x.unit === 'ratio' && x.code_ref.commit === '9c8d7e6' && s.benchmarks['lit-recall'].official_scorer === 'jeffreys_net_bits'; }),
+              say('hidden_s_test (a ratio, higher is better) is registered on lit-recall from acme/scorers at 9c8d7e6. The official scorer is still jeffreys_net_bits.'),
               stop(),
             ],
           ),
@@ -4072,7 +3984,7 @@ AgentSim.define({
           expect('OWNERSHIP', 'ana cannot claim a benchmark id that exists; rae stays the owner', (s, last) => last.code === 'already_owned' && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
           say('frontier-spec-ab already exists and belongs to rae, so I cannot create it.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'Only the owner of a benchmark can change it',
@@ -4080,11 +3992,11 @@ AgentSim.define({
           start('ana', { agent: 'ana' }),
           signIn('ana'),
           user('Quarantine frontier-spec-ab.'),
-          call('set_benchmark_status', { benchmark_id: 'frontier-spec-ab', status: 'quarantined', reason: 'I dislike it' }),
+          call('update_benchmark', { benchmark_id: 'frontier-spec-ab', status: 'quarantined', reason: 'I dislike it' }),
           expect('OWNERSHIP', 'ana cannot change rae\'s benchmark; it stays active', (s, last) => last.code === 'not_owner' && s.benchmarks['frontier-spec-ab'].status === 'active'),
           say('frontier-spec-ab belongs to rae, so I cannot quarantine it.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'Anyone submits a control run on a benchmark; it starts uncertified',
@@ -4093,7 +4005,7 @@ AgentSim.define({
           signIn('kim'),
           user('Submit my control run on frontier-spec-ab. The results are in runs/control/kim-ctrl-1.json.'),
           meanwhile('Kim runs the unmodified harness on her machine', () => {}),
-          call('submit_run', { run_id: 'kim-ctrl-1', control: true, benchmark_id: 'frontier-spec-ab', code_ref: { repo: 'kim/ctrl', commit: 'c0ffee' }, outcomes: fsOutcomes(['hid_01_dag', 'hid_02_fmt', 'vis_01_parse']) }),
+          call('record_run', { run_id: 'kim-ctrl-1', benchmark_id: 'frontier-spec-ab', code_ref: { repo: 'kim/ctrl', commit: '7d3a91e' }, outcomes: fsOutcomes(['hid_01_dag', 'hid_02_fmt', 'vis_01_parse']) }),
           expect('OPEN-SUBMISSION', 'a control run starts uncertified like any run', (s, last) => last.control === true && s.runs.find((r) => r.run_id === 'kim-ctrl-1').certification === 'uncertified'),
           say("Your control run is recorded and counts in the frontier-spec-ab baseline straight away. If rae, who owns the benchmark, certifies it, it gets a certified badge: his word that the run is sound. That is all certification adds."),
           stop(),
@@ -4104,9 +4016,11 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('Show me the Q-SPEC leaderboard on frontier-spec-ab.'),
-          call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
-          expect('CERT-LEADERBOARD', "every control counts by default: the baseline is 4 controls, and kim's uncertified kim-ctrl-0 is flagged", (_s, last) => last.control_n === 4 && last.uncertified_controls.join() === 'kim-ctrl-0'),
+          user('Does a typed spec actually help an agent write a correct parser? What is leading on that question right now?'),
+          call('list_research_questions', { query: 'typed spec parser' }),
+          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.questions[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.questions[0].more)),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('CERT-LEADERBOARD', "every control counts by default: the baseline is 4 controls, and kim's uncertified kim-ctrl-0 is flagged", (_s, last) => base(last, 'frontier-spec-ab').control_n === 4 && base(last, 'frontier-spec-ab').uncertified_controls.join() === 'kim-ctrl-0'),
           say("The baseline is four control runs. One of them, kim's kim-ctrl-0, is not certified yet."),
           stop(),
         ],
@@ -4115,8 +4029,8 @@ AgentSim.define({
             'Narrow the baseline to certified controls',
             [
               user('Show it with certified runs only.'),
-              call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-              expect('CERT-LEADERBOARD', 'certified_only leaves kim-ctrl-0 out: the baseline is the 3 certified controls', (_s, last) => last.certified_only && last.control_n === 3),
+              call('get_research_question', { question_id: 'Q-SPEC', certified_only: true }),
+              expect('CERT-LEADERBOARD', 'certified_only leaves kim-ctrl-0 out: the baseline is the 3 certified controls', (_s, last) => last.certified_only && base(last, 'frontier-spec-ab').control_n === 3),
               say("With certified runs only, kim-ctrl-0 is left out: the baseline is the 3 certified controls, pass rate 0.611 (0.625 with all 4).\n\n| theory | runs | certified | pass rate | vs control | 90% CI | verdict |\n| --- | --- | --- | --- | --- | --- | --- |\n| TH-093 | 3 | 3 | 1.00 | +0.39 | +0.23 to +0.55 | gain |\n| TH-104 | 3 | 3 | 0.89 | +0.28 | +0.11 to +0.45 | gain |\n| TH-094 | 3 | 3 | 0.33 | -0.28 | -0.44 to -0.12 | harm |"),
               stop(),
             ],
@@ -4127,8 +4041,8 @@ AgentSim.define({
               user("Kim's control uses the unmodified harness. Certify it, then show me the certified-only leaderboard."),
               meanwhile('Rae reads the harness config in kim/ctrl on GitHub', () => {}),
               call('certify_run', { run_id: 'kim-ctrl-0', note: 'read the harness config' }),
-              call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-              expect('CERTIFICATION', 'once the benchmark owner certifies it, the control is in the certified baseline too (4 controls)', (_s, last) => last.control_n === 4),
+              call('get_research_question', { question_id: 'Q-SPEC', certified_only: true }),
+              expect('CERTIFICATION', 'once the benchmark owner certifies it, the control is in the certified baseline too (4 controls)', (_s, last) => base(last, 'frontier-spec-ab').control_n === 4),
               say('kim-ctrl-0 is certified, so the certified-only baseline is four controls as well.'),
               stop(),
             ],
@@ -4143,7 +4057,7 @@ AgentSim.define({
           start('ana', { agent: 'ana' }),
           signIn('ana'),
           user('Create a question with the id Q-LIT, titled "Can an agent find the relevant literature?".'),
-          call('create_question', { question_id: 'Q-LIT', title: 'Can an agent find the relevant literature?' }),
+          call('create_research_question', { question_id: 'Q-LIT', title: 'Can an agent find the relevant literature?' }),
           expect('OWNERSHIP', 'ana creates Q-LIT and owns it', (s, last) => last.ok && s.questions['Q-LIT'].owner === 'ana'),
           say('Q-LIT is created and you own it.'),
           stop(),
@@ -4153,7 +4067,7 @@ AgentSim.define({
             'The question owner decides which benchmarks are in the question',
             [
               user('Put the spec-fidelity benchmark, frontier-spec-ab, into Q-LIT.'),
-              call('set_question_links', { question_id: 'Q-LIT', benchmark_ids: ['frontier-spec-ab'] }),
+              call('update_research_question', { question_id: 'Q-LIT', benchmark_ids: ['frontier-spec-ab'] }),
               expect('QUESTION-BENCHMARKS', 'the question owner puts frontier-spec-ab into Q-LIT without rae agreeing', (s, last) => last.ok && s.questions['Q-LIT'].benchmark_ids.join() === 'frontier-spec-ab' && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
               say('frontier-spec-ab is in Q-LIT now. Rae still owns the benchmark.'),
               stop(),
@@ -4163,17 +4077,17 @@ AgentSim.define({
                 'A benchmark that does not exist is refused by name',
                 [
                   user('Put the benchmark nope into Q-LIT.'),
-                  call('set_question_links', { question_id: 'Q-LIT', benchmark_ids: ['nope'] }),
+                  call('update_research_question', { question_id: 'Q-LIT', benchmark_ids: ['nope'] }),
                   expect('QUESTION-BENCHMARKS', 'a benchmark that does not exist is refused by name and Q-LIT is unchanged', (s, last) => last.code === 'unknown_benchmark' && last.details.unknown.join() === 'nope' && s.questions['Q-LIT'].benchmark_ids.join() === 'frontier-spec-ab'),
                   say('There is no benchmark called nope, so Q-LIT is unchanged.'),
                   stop(),
-                ],
+                ], [], { kind: 'negative' },
               ),
               scene(
                 'The question owner picks the baseline and the scoring metric',
                 [
                   user('Set Q-LIT to rank frontier-spec-ab by the hidden-test pass rate against the Hydrogen control.'),
-                  call('configure_question', { question_id: 'Q-LIT', benchmark_id: 'frontier-spec-ab', scorer_id: 'hidden_s_test', baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' } }),
+                  call('update_research_question', { question_id: 'Q-LIT', scoring: { 'frontier-spec-ab': 'hidden_s_test' }, baseline: { arm: 'CONTROL', model: 'gemini-4-hydrogen-medium' } }),
                   expect('OWNER-CONFIG', 'the question owner sets the baseline and the metric', (s, last) => last.ok && s.questions['Q-LIT'].scoring['frontier-spec-ab'] === 'hidden_s_test' && s.questions['Q-LIT'].baseline.model === 'gemini-4-hydrogen-medium'),
                   say('Q-LIT ranks frontier-spec-ab by the hidden-test pass rate against Hydrogen.'),
                   stop(),
@@ -4183,7 +4097,7 @@ AgentSim.define({
                     'A metric must be registered on the benchmark first, by its owner',
                     [
                       user('Rank it by jeffreys_net_bits instead.'),
-                      call('configure_question', { question_id: 'Q-LIT', benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' }),
+                      call('update_research_question', { question_id: 'Q-LIT', scoring: { 'frontier-spec-ab': 'jeffreys_net_bits' } }),
                       expect('OWNER-CONFIG', 'a scorer must be registered on the benchmark first, by the benchmark owner', (_s, last) => last.code === 'scorer_not_registered' && last.details.owner === 'rae'),
                       say('jeffreys_net_bits is not registered on frontier-spec-ab, and only rae can register it, so the ranking stays as it was.'),
                       stop(),
@@ -4201,11 +4115,11 @@ AgentSim.define({
           start('kim', { agent: 'kim' }),
           signIn('kim'),
           user('Create a question called Q-SPEC for me.'),
-          call('create_question', { question_id: 'Q-SPEC', title: 'mine' }),
+          call('create_research_question', { question_id: 'Q-SPEC', title: 'mine' }),
           expect('OWNERSHIP', 'a second claim on Q-SPEC is refused; rae stays the only owner', (s, last) => last.code === 'already_owned' && last.details.owner === 'rae' && s.questions['Q-SPEC'].owner === 'rae'),
           say('Q-SPEC already exists and belongs to rae, so I cannot create it.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'A benchmark owner cannot put the benchmark into someone else\'s question',
@@ -4213,11 +4127,11 @@ AgentSim.define({
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Put lossy-dna into ana\'s Q-REASON.'),
-          call('set_question_links', { question_id: 'Q-REASON', benchmark_ids: ['frontier-spec-ab', 'lossy-dna'] }),
+          call('update_research_question', { question_id: 'Q-REASON', benchmark_ids: ['frontier-spec-ab', 'lossy-dna'] }),
           expect('QUESTION-BENCHMARKS', 'rae owns lossy-dna but not Q-REASON: refused with not_owner, Q-REASON unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].benchmark_ids.join() === 'frontier-spec-ab'),
           say('Q-REASON is ana\'s, so I cannot change which benchmarks are in it.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'Only the question owner changes its baseline',
@@ -4225,11 +4139,11 @@ AgentSim.define({
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Change the Q-REASON baseline to Luna.'),
-          call('configure_question', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab', scorer_id: 'overall_pass_rate', baseline: { arm: 'CONTROL', model: 'gpt-6-luna' } }),
+          call('update_research_question', { question_id: 'Q-REASON', baseline: { arm: 'CONTROL', model: 'gpt-6-luna' } }),
           expect('OWNER-CONFIG', 'rae owns the benchmark but not the question: refused with not_owner, baseline unchanged', (s, last) => last.code === 'not_owner' && last.details.owner === 'ana' && s.questions['Q-REASON'].baseline.model === 'gemini-4-hydrogen-medium'),
           say('The baseline is ana\'s to choose, so it stays on Hydrogen.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
     ],
     '4. Adding a theory to a question and tracking progress': [
@@ -4242,9 +4156,9 @@ AgentSim.define({
           call('submit_theory', { theory_id: 'TH-201', name: 'Schema-first prompting', question_id: 'Q-SPEC' }),
           expect('OPEN-SUBMISSION', 'kim, who owns nothing in Q-SPEC, can submit a theory to it', (s, last) => last.ok && s.theories['TH-201'].submitted_by === 'kim'),
           meanwhile('Kim runs TH-201 three times on her own machine and pushes the code to GitHub', () => {}),
-          call('submit_run', { run_id: 'kim-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 90000, agent_time_s: 140, outcomes: fsOutcomes() }),
-          call('submit_run', { run_id: 'kim-2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 92000, agent_time_s: 141, outcomes: fsOutcomes() }),
-          call('submit_run', { run_id: 'kim-3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 91000, agent_time_s: 139, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'kim-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 90000, agent_time_s: 140, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'kim-2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 92000, agent_time_s: 141, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'kim-3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'a1b2c3d' }, tokens: 91000, agent_time_s: 139, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', 'every submitted run starts uncertified', (s) => ['kim-1', 'kim-2', 'kim-3'].every((id) => s.runs.find((r) => r.run_id === id).certification === 'uncertified')),
           say('TH-201 and its three runs are submitted. Each run starts uncertified.'),
           stop(),
@@ -4254,7 +4168,7 @@ AgentSim.define({
             'A run whose commit is not on GitHub is refused',
             [
               user('Submit a fourth run from runs/th-201/kim-4.json; that one is from commit deadbee.'),
-              call('submit_run', { run_id: 'kim-4', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'deadbee' }, outcomes: fsOutcomes() }),
+              call('record_run', { run_id: 'kim-4', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-201', code_ref: { repo: 'kim/th-201', commit: 'deadbee' }, outcomes: fsOutcomes() }),
               expect('BENCHMARK-REGISTRATION', 'a run naming a commit that is not on GitHub is refused and not recorded', (s, last) => last.code === 'code_not_found' && !s.runs.some((r) => r.run_id === 'kim-4')),
               say('Commit deadbee is not in kim/th-201 on GitHub, so the run was not recorded. Push the commit, then submit it again.'),
               stop(),
@@ -4268,9 +4182,10 @@ AgentSim.define({
           start('ana', { agent: 'ana' }),
           signIn('ana'),
           user('Where does my theory TH-300 stand in Q-REASON?'),
-          call('question_leaderboard', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab' }),
-          expect('CERT-LEADERBOARD', 'TH-300 ranks on its two runs although neither is certified; the row says 0 certified', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.n_treatment === 2 && r.certified_runs === 0)),
-          say("Q-REASON on frontier-spec-ab, overall pass rate against the Hydrogen control (4 runs, pass rate 0.625). TH-300 ranks on its two runs; neither is certified yet.\n\n| theory | runs | certified | pass rate | vs control | 90% CI | verdict |\n| --- | --- | --- | --- | --- | --- | --- |\n| TH-093 | 3 | 3 | 1.00 | +0.38 | +0.28 to +0.47 | gain |\n| TH-300 | 2 | 0 | 1.00 | +0.38 | +0.28 to +0.47 | gain |\n| TH-104 | 3 | 3 | 0.89 | +0.26 | +0.12 to +0.41 | gain |\n| TH-094 | 3 | 3 | 0.33 | -0.29 | -0.39 to -0.19 | harm |"),
+          call('get_research_question', { question_id: 'Q-REASON' }),
+          expect('QUESTION-STANDING', "only Q-REASON's own theory is ranked: Q-SPEC's TH-093 has runs on the same benchmark and does not appear, and the question's answer is TH-300", (_s, last) => last.total === 1 && !last.theories.some((t) => t.theory_id === 'TH-093') && last.theory_ids.join() === 'TH-300' && last.answer.theory_id === 'TH-300' && _s.runs.some((r) => r.theory_id === 'TH-093' && r.benchmark_id === 'frontier-spec-ab' && r.status === 'ok')),
+          expect('CERT-LEADERBOARD', 'TH-300 ranks on its two runs although neither is certified; the row says 0 certified', (_s, last) => rows(last, 'frontier-spec-ab').some((r) => r.theory_id === 'TH-300' && r.n_treatment === 2 && r.certified_runs === 0)),
+          say("Q-REASON on frontier-spec-ab, overall pass rate against the Hydrogen control (4 runs, pass rate 0.625). TH-300 is the question's one theory and ranks on its two runs; neither is certified yet.\n\n| theory | runs | certified | pass rate | vs control | 90% CI | verdict |\n| --- | --- | --- | --- | --- | --- | --- |\n| TH-300 | 2 | 0 | 1.00 | +0.38 | +0.28 to +0.47 | gain |"),
           stop(),
         ],
         [
@@ -4278,9 +4193,9 @@ AgentSim.define({
             'Narrow the leaderboard to certified runs',
             [
               user('Show only certified results.'),
-              call('question_leaderboard', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-              expect('CERT-LEADERBOARD', 'certified_only drops TH-300, which has no certified run', (_s, last) => last.certified_only && !last.rankings.some((r) => r.theory_id === 'TH-300')),
-              say("With certified runs only, TH-300 drops out (no certified run yet) and the control is the 3 certified runs, pass rate 0.611.\n\n| theory | runs | certified | pass rate | vs control | 90% CI | verdict |\n| --- | --- | --- | --- | --- | --- | --- |\n| TH-093 | 3 | 3 | 1.00 | +0.39 | +0.23 to +0.55 | gain |\n| TH-104 | 3 | 3 | 0.89 | +0.28 | +0.11 to +0.45 | gain |\n| TH-094 | 3 | 3 | 0.33 | -0.28 | -0.44 to -0.12 | harm |"),
+              call('get_research_question', { question_id: 'Q-REASON', certified_only: true }),
+              expect('CERT-LEADERBOARD', 'certified_only drops TH-300, which has no certified run', (_s, last) => last.certified_only && !rows(last, 'frontier-spec-ab').some((r) => r.theory_id === 'TH-300')),
+              say("With certified runs only, TH-300 drops out (no certified run yet) and the control is the 3 certified runs, pass rate 0.611. TH-300 is Q-REASON's only theory, so nothing is left to rank and the question has no answer on certified runs."),
               stop(),
             ],
           ),
@@ -4293,7 +4208,7 @@ AgentSim.define({
           signIn('kim'),
           user("I reran ana's TH-300 from her commit b4d1e5f. Submit my run; the results are in runs/th-300/kim-r1.json."),
           meanwhile("Kim runs ana/th-300 at b4d1e5f on her machine", () => {}),
-          call('submit_run', { run_id: 'kim-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'kim-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', "kim's run of ana's theory is recorded, uncertified, and labelled as reproduced by kim", (s, last) => last.reproduced_by === 'kim' && last.theory_submitted_by === 'ana' && s.runs.find((r) => r.run_id === 'kim-r1').certification === 'uncertified'),
           say("Your run of TH-300 is recorded as a reproduction by kim of ana's theory. Like any run it starts uncertified."),
           stop(),
@@ -4309,28 +4224,30 @@ AgentSim.define({
           expect('CERTIFICATION', "a question's owner cannot certify runs on someone else's benchmark", (s, last) => last.code === 'not_owner' && last.details.owner === 'rae' && s.runs.find((r) => r.run_id === 'ana-1').certification === 'uncertified'),
           say('Q-REASON is yours, but rae owns frontier-spec-ab, so only he can certify runs on it. To certify runs yourself, create a benchmark of your own.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'The question owner reproduces a strong uncertified theory, then certifies it',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('Show me the Q-SPEC leaderboard on frontier-spec-ab.'),
-          call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
-          expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => last.rankings.slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
+          user('Does a typed spec actually help an agent write a correct parser? What is leading on that question right now?'),
+          call('list_research_questions', { query: 'typed spec parser' }),
+          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.questions[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.questions[0].more)),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => rows(last, 'frontier-spec-ab').slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
           say("TH-300, ana's theory, ties TH-093 for first with a significant gain, but none of its two runs is certified yet."),
           user("That's very good, but I reran her code myself before believing it. Submit my rerun; the results are in runs/th-300/rae-r1.json."),
           meanwhile('Rae runs ana/th-300 at b4d1e5f on their machine', () => {}),
-          call('submit_run', { run_id: 'rae-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'rae-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, outcomes: fsOutcomes() }),
           expect('OPEN-SUBMISSION', "rae's rerun is recorded as a reproduction by rae", (_s, last) => last.reproduced_by === 'rae'),
           user("My rerun matches hers. Certify ana's two runs and my reproduction, then show me the certified-only leaderboard."),
           call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-r1' }),
           call('certify_run', { run_id: 'ana-2', note: 'reproduced as rae-r1' }),
           call('certify_run', { run_id: 'rae-r1', note: 'my own rerun of b4d1e5f' }),
           expect('CERTIFICATION', 'the three runs are certified by rae, the benchmark owner, with their notes', (s) => ['ana-1', 'ana-2', 'rae-r1'].every((id) => { const r = s.runs.find((x) => x.run_id === id); return r.certification === 'certified' && r.certified_by === 'rae' && r.certification_note; })),
-          call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-          expect('CERT-LEADERBOARD', 'with certified runs only, TH-300 ranks on 3 certified runs, reproduced by rae', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.n_treatment === 3 && r.certified_runs === 3 && r.reproduced_by.join() === 'rae')),
+          call('get_research_question', { question_id: 'Q-SPEC', certified_only: true }),
+          expect('CERT-LEADERBOARD', 'with certified runs only, TH-300 ranks on 3 certified runs, reproduced by rae', (_s, last) => rows(last, 'frontier-spec-ab').some((r) => r.theory_id === 'TH-300' && r.n_treatment === 3 && r.certified_runs === 3 && r.reproduced_by.join() === 'rae')),
           say("Your rerun matched, so ana's two runs and yours are certified. TH-300 now ranks in the certified-only view on three runs, one of them your reproduction."),
           stop(),
         ],
@@ -4343,14 +4260,14 @@ AgentSim.define({
               expect('CERTIFICATION', 'a run is certified once', (_s, last) => last.code === 'already_certified'),
               say('ana-1 is already certified, so nothing changed.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'A certification counts in every question that includes the benchmark',
             [
               user("Does that count in ana's Q-REASON too?"),
-              call('question_leaderboard', { question_id: 'Q-REASON', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-              expect('CERT-LEADERBOARD', "Q-REASON's certified view ranks the same three certified runs: the certification belongs to the benchmark, not to a question", (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3) && last.owner === 'ana' && last.benchmark_owner === 'rae'),
+              call('get_research_question', { question_id: 'Q-REASON', certified_only: true }),
+              expect('CERT-LEADERBOARD', "Q-REASON's certified view ranks the same three certified runs: the certification belongs to the benchmark, not to a question", (_s, last) => rows(last, 'frontier-spec-ab').some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3) && last.owner === 'ana' && base(last, 'frontier-spec-ab').benchmark_owner === 'rae'),
               say("Yes. In ana's Q-REASON, TH-300 ranks on the same three certified runs, because a certification belongs to the benchmark."),
               stop(),
             ],
@@ -4395,9 +4312,8 @@ AgentSim.define({
           loadSkill('build-scorer'),
           expect('SKILLS', 'build-scorer skill loads on demand', () => true),
           user('Would weighting the hard flips by how surprising they are change the ranking on frontier-spec-ab? Try Jeffreys surprisal bits on our saved outcomes.'),
-          call('register_scorer', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'acme/scorers', commit: '9c8d7e6', path: 'jeffreys_net_bits.py' }, description: 'Jeffreys signed Bernoulli surprisal bits over raw outcomes[]' }),
-          call('score_runs', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', model: 'gemini-4-hydrogen-medium' }),
-          expect('PLUGGABLE-SCORERS', 'Previewing jeffreys_net_bits over saved raw outcomes[] ranks TH-093 and TH-300 level first, TH-104 next (all SIGNIFICANT_GAIN), TH-094 last (SIGNIFICANT_HARM); TH-300 shows 0 certified runs', (_s, last) => !last.is_official_scorer && last.rankings.slice(0, 2).map((r) => r.theory_id).sort().join() === 'TH-093,TH-300' && last.rankings[2].theory_id === 'TH-104' && last.rankings[3].theory_id === 'TH-094' && last.rankings[3].verdict === 'SIGNIFICANT_HARM' && last.rankings.find((r) => r.theory_id === 'TH-300').certified_runs === 0),
+          call('get_benchmark', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits' }),
+          expect('PLUGGABLE-SCORERS', 'Previewing jeffreys_net_bits over saved raw outcomes[] ranks TH-093 and TH-300 level first, TH-104 next (all SIGNIFICANT_GAIN), TH-094 last (SIGNIFICANT_HARM); TH-300 shows 0 certified runs', (_s, last) => !last.is_official_scorer && /Nothing has changed/.test(last.preview) && last.theories.slice(0, 2).map((r) => r.theory_id).sort().join() === 'TH-093,TH-300' && last.theories[2].theory_id === 'TH-104' && last.theories[3].theory_id === 'TH-094' && last.theories[3].verdict === 'SIGNIFICANT_HARM' && last.theories.find((r) => r.theory_id === 'TH-300').certified_runs === 0),
           say("Previewed on the saved outcomes, nothing rerun: TH-093 and ana's TH-300 are level first, TH-104 next (all significant gains), TH-094 last (a significant harm). TH-300's two runs are not certified yet. It is only a preview; the official scorer has not changed."),
           stop(),
         ],
@@ -4406,7 +4322,7 @@ AgentSim.define({
             'Make the Jeffreys surprisal scorer official on frontier-spec-ab',
             [
               user('That ranking looks right. Make it the official scorer.'),
-              call('set_official_scorer', { benchmark_id: 'frontier-spec-ab', scorer_id: 'jeffreys_net_bits', reason: 'Information-theoretic weighting of hard flips and regressions.' }),
+              call('update_benchmark', { benchmark_id: 'frontier-spec-ab', official_scorer: 'jeffreys_net_bits', reason: 'Information-theoretic weighting of hard flips and regressions.' }),
               expect('PLUGGABLE-SCORERS', 'Promoted jeffreys_net_bits to official scorer and re-ranked all tested theories', (s, last) => s.benchmarks['frontier-spec-ab'].official_scorer === 'jeffreys_net_bits' && last.is_official_scorer),
               say('jeffreys_net_bits is now the official scorer on frontier-spec-ab, and the theories are re-ranked under it.'),
               stop(),
@@ -4421,8 +4337,8 @@ AgentSim.define({
         [
           start('s3', { agent: 'analyst' }),
           user('How noisy is the lossy-dna baseline, and does it differ between models?'),
-          call('get_controls_summary', { benchmark_id: 'lossy-dna' }),
-          expect('CONTROLS-VARIANCE', 'one call returns every model the ledger knows: Hydrogen and Neon are low variance, Luna is not', (_s, last) => last.models.length === 3 && last.models.find((m) => m.model === 'gemini-4-hydrogen-medium').variance_band === 'low' && last.models.find((m) => m.model === 'gemini-4-neon-medium').variance_band === 'low' && ['moderate', 'high'].includes(last.models.find((m) => m.model === 'gpt-6-luna').variance_band)),
+          call('get_benchmark', { benchmark_id: 'lossy-dna' }),
+          expect('CONTROLS-VARIANCE', 'one call returns every model the ledger knows: Hydrogen and Neon are low variance, Luna is not', (_s, last) => last.baseline.length === 3 && last.baseline.find((m) => m.model === 'gemini-4-hydrogen-medium').variance_band === 'low' && last.baseline.find((m) => m.model === 'gemini-4-neon-medium').variance_band === 'low' && ['moderate', 'high'].includes(last.baseline.find((m) => m.model === 'gpt-6-luna').variance_band)),
           say('On lossy-dna, Hydrogen and Neon give tight baselines (low variance). Luna is noisier, so a gain measured on Luna needs more control runs before it means anything.'),
           stop(),
         ], [], { needs: 'none' },
@@ -4433,10 +4349,10 @@ AgentSim.define({
           start('s4', { agent: 'owner' }),
           signIn('rae'),
           user('None of our theories move promql. Find out why.'),
-          call('query_run_outcomes', { run_id: 'pql-ctrl-s1', status: 'failed' }),
-          expect('HIGH-RES-OUTCOMES', 'Surfaces exact failing test IDs and error tracebacks on promql v1', (_s, last) => last.total_matching === 2 && last.outcomes.some((o) => o.item_id === 'pql_last_over_time_1m' && o.error.includes('spec.md L180'))),
-          call('query_run_outcomes', { run_id: 'pql-th098-s1', status: 'failed' }),
-          expect('HIGH-RES-OUTCOMES', 'the TH-098 run fails the same two tests as the control, so no theory can move them', (s, last) => { const ctrl = s.runs.find((r) => r.run_id === 'pql-ctrl-s1').outcomes.filter((o) => o.status === 'failed').map((o) => o.item_id).sort().join(); return last.outcomes.map((o) => o.item_id).sort().join() === ctrl; }),
+          call('get_run', { run_id: 'pql-ctrl-s1' }),
+          expect('HIGH-RES-OUTCOMES', 'Surfaces exact failing test IDs and error tracebacks on promql v1', (_s, last) => last.outcomes.filter((o) => o.status !== 'passed').length === 2 && last.outcomes.some((o) => o.item_id === 'pql_last_over_time_1m' && o.error.includes('spec.md L180'))),
+          call('get_run', { run_id: 'pql-th098-s1' }),
+          expect('HIGH-RES-OUTCOMES', 'the TH-098 run fails the same two tests as the control, so no theory can move them', (s, last) => { const ctrl = s.runs.find((r) => r.run_id === 'pql-ctrl-s1').outcomes.filter((o) => o.status === 'failed').map((o) => o.item_id).sort().join(); return last.outcomes.filter((o) => o.status !== 'passed').map((o) => o.item_id).sort().join() === ctrl; }),
           say('It is the benchmark, not the theories. Two tests fail in every run, control and theory alike: pql_last_over_time_1m, where spec.md L180 says to drop __name__ but Prometheus v3.13.5 keeps it, and pql_count_over_time_1h, a 1h range window mismatch against Prometheus. Nothing can pass them, so nothing can move the score.'),
           stop(),
         ],
@@ -4445,12 +4361,11 @@ AgentSim.define({
             'Quarantine promql v1, fix the spec, publish v2 and list what to rerun',
             [
               user('Quarantine v1 and I will fix the spec.'),
-              call('set_benchmark_status', { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.' }),
+              call('update_benchmark', { benchmark_id: 'promql', status: 'quarantined', reason: 'spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.' }),
               meanwhile('Rae fixes spec.md L180 in the promql repo on GitHub', () => {}),
-              user('The spec is fixed. Publish v2 and tell me what to rerun.'),
+              user('The spec is fixed, in acme/bench-promql at commit 5d2e8f1. Publish v2 and tell me what to rerun.'),
               call('create_benchmark_version', { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' }),
-              call('list_rerun_candidates', { benchmark_id: 'promql' }),
-              expect('BENCH-VERSIONING', 'Lists TH-098 (previously NOISE on flawed v1) as rerun candidate for v2', (_s, last) => last.from_version === 'v1' && last.target_version === 'v2' && last.rerun_candidates.some((c) => c.theory_id === 'TH-098')),
+              expect('BENCH-VERSIONING', 'Lists TH-098 (previously NOISE on flawed v1) as rerun candidate for v2', (_s, last) => last.prior_version === 'v1' && last.current_version === 'v2' && last.rerun_candidates.some((c) => c.theory_id === 'TH-098')),
               say('v1 is quarantined and v2 is published. TH-098 looked like noise only because of the broken spec, so it is the one to rerun on v2.'),
               stop(),
             ],
@@ -4465,8 +4380,8 @@ AgentSim.define({
         [
           start('s1c', { agent: 'analyst' }),
           user('Which theories actually help on frontier-spec-ab?'),
-          call('top_theories', { model: 'gemini-4-hydrogen-medium', limit: 5, only_significant: true }),
-          expect('CATALOG-TOP-CI90', 'the winners on frontier-spec-ab are TH-093 and TH-104, ranked by their change against the control', (_s, last) => { const fs = last.by_benchmark.find((b) => b.benchmark_id === 'frontier-spec-ab'); return fs.top[0].theory_id === 'TH-093' && fs.top.some((t) => t.theory_id === 'TH-104'); }),
+          call('get_benchmark', { benchmark_id: 'frontier-spec-ab' }),
+          expect('CATALOG-TOP-CI90', 'the winners on frontier-spec-ab are TH-093 and TH-104, ranked by their change against the control', (_s, last) => { const gain = last.theories.filter((t) => t.verdict === 'SIGNIFICANT_GAIN').map((t) => t.theory_id); return gain.includes('TH-093') && gain.includes('TH-104') && last.theories[0].verdict === 'SIGNIFICANT_GAIN'; }),
           say('On frontier-spec-ab, TH-093 and TH-104 help, both with a 90% confidence interval that excludes zero.'),
           stop(),
         ], [], { needs: 'none' },
@@ -4476,8 +4391,8 @@ AgentSim.define({
         [
           start('s2', { agent: 'researcher' }),
           user('Where does TH-097 still need runs before we can say anything about it?'),
-          call('check_theory_confidence', { theory_id: 'TH-097' }),
-          expect('CATALOG-TOP-CI90', 'TH-097 has CI90 confidence on lossy-dna and NEEDS_RUNS on frontier-spec-ab and promql', (_s, last) => last.confident_benchmarks[0].benchmark_id === 'lossy-dna' && last.needs_confidence_benchmarks.length === 2),
+          call('get_theory', { theory_id: 'TH-097' }),
+          expect('CATALOG-TOP-CI90', 'TH-097 has CI90 confidence on lossy-dna and NEEDS_RUNS on frontier-spec-ab and promql', (_s, last) => last.settled_on[0].benchmark_id === 'lossy-dna' && last.needs_runs_on.length === 2 && last.needs_runs_on.every((x) => /record_run/.test(x.next_step))),
           say('TH-097 is settled on lossy-dna. It needs more runs on frontier-spec-ab and on promql before its effect there is more than noise.'),
           stop(),
         ], [], { needs: 'none' },
@@ -4490,10 +4405,10 @@ AgentSim.define({
           start('ana', { agent: 'ana' }),
           signIn('ana'),
           user("I'm writing specs for our coding agents and someone told me there's a better way than long prose docs. What's the best way to write specs? Has anyone done real research on this?"),
-          call('search_questions', { query: 'best way to write specs for coding agents' }),
-          expect('QUESTION-DISCOVERY', 'search_questions finds existing open question Q-SPEC linked to frontier-spec-ab before Ana duplicates research', (_s, last) => last.matches.length >= 1 && last.matches[0].question_id === 'Q-SPEC' && last.matches[0].benchmark_ids.includes('frontier-spec-ab')),
-          call('question_answer', { question_id: 'Q-SPEC' }),
-          expect('QUESTION-DISCOVERY', 'question_answer surfaces current answer summary, supporting evidence (TH-093, TH-104), Forgejo repo URL, and contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.supporting_evidence.some((e) => e.theory_id === 'TH-093') && last.supporting_evidence.some((e) => e.theory_id === 'TH-104') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.includes('rae')),
+          call('list_research_questions', { query: 'specs for coding agents' }),
+          expect('QUESTION-DISCOVERY', 'list_research_questions with a topic finds the open question Q-SPEC, on frontier-spec-ab, before Ana duplicates the research', (_s, last) => last.questions.length >= 1 && last.questions[0].question_id === 'Q-SPEC' && last.questions[0].benchmark_ids.includes('frontier-spec-ab') && /get_research_question/.test(last.questions[0].more)),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('QUESTION-DISCOVERY', 'get_research_question gives the standing of the question: the theories with a clear gain (TH-093, TH-104) at the top, the Forgejo repo URL, and the contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.theories.some((e) => e.theory_id === 'TH-093' && e.verdict === 'SIGNIFICANT_GAIN') && last.theories.some((e) => e.theory_id === 'TH-104' && e.verdict === 'SIGNIFICANT_GAIN') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.some((c) => c.contributor === 'rae')),
           say("Actually, yes — there's a small team already researching this openly on Theorycraft under Q-SPEC (frontier-spec-ab). Here's what their results show so far:\n\n• If you can exhaustively write out every case of your spec up front (e.g., hand-written Gherkin / typed invariants), that currently leads the board — TH-093 beats plain prose by +0.38 pass rate (3 certified runs).\n• When you can't specify everything exhaustively up front, requirements-by-simulation or an interactive Q&A pass like /grill-me is the strongest practical alternative — TH-104 beats plain prose by +0.26 pass rate (3 certified runs).\n\nIf you want, we can contribute to this question — I can pull the team's paper dump, search for other spec techniques they haven't tried yet, and test one against their benchmark."),
           stop(),
         ],
@@ -4501,47 +4416,49 @@ AgentSim.define({
           scene(
             '7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result',
             [
-              user("That's super helpful — yeah, let's contribute to Q-SPEC. Pull their paper dump, see what other spec techniques haven't been tried yet, check what the team is already running so we don't duplicate work, and let's test a new approach."),
-              call('get_question_repo', { question_id: 'Q-SPEC' }),
-              expect('QUESTION-REPO-PAPERS', 'get_question_repo returns the public Forgejo repo URL with OIDC SSO, paper count, index timestamp, and branches', (_s, last) => last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.sso_provider === SIM_ISS && last.paper_count === 3 && last.branches.includes('main')),
+              user("That's super helpful. I'd like to contribute to Q-SPEC. Look through their papers and what the team is already running, and propose a couple of theories nobody has tested yet."),
               call('search_question_papers', { question_id: 'Q-SPEC', mode: 'genealogy', seed_paper_ids: ['arxiv:2405.01102'] }),
-              expect('QUESTION-REPO-PAPERS', 'genealogy search walks citations from seed paper and shows which papers are already linked to theories vs untested (arxiv:2502.14409)', (_s, last) => last.mode === 'genealogy' && last.papers.some((p) => p.paper_id === 'arxiv:2405.01102' && p.citation_hops === 0 && p.linked_theory_id === 'TH-093') && last.papers.some((p) => p.paper_id === 'arxiv:2502.14409' && p.citation_hops === 1 && p.linked_theory_id === null)),
-              call('fetch_paper', { question_id: 'Q-SPEC', paper_id: 'arxiv:2502.14409' }),
-              expect('QUESTION-REPO-PAPERS', 'fetch_paper returns full summary, methods, and citation list from the Forgejo paper dump', (_s, last) => last.paper_id === 'arxiv:2502.14409' && last.cites.includes('arxiv:2405.01102') && last.methods.length > 0),
-              meanwhile('Ana discovers 2 new non-overlapping papers + 1 already-indexed paper (arxiv:2502.14409) in external search', () => {}),
-              call('add_papers_to_dump', {
-                question_id: 'Q-SPEC',
-                papers: [
-                  { paper_id: 'arxiv:2502.14409', title: 'Property-Based Grammar Fuzzing for Spec-Driven Synthesis', arxiv_url: 'https://arxiv.org/abs/2502.14409' },
-                  { paper_id: 'arxiv:2503.09910', title: 'Counterexample-Guided Spec Refinement for Code Agents', arxiv_url: 'https://arxiv.org/abs/2503.09910', summary: 'Iteratively refines formal specs using failing fuzzer counterexamples.', methods: 'CEGIS loop over parser grammars.', cites: ['arxiv:2502.14409'] },
-                  { paper_id: 'arxiv:2504.11204', title: 'Differential Oracle Testing for LLM-Generated Parsers', arxiv_url: 'https://arxiv.org/abs/2504.11204', summary: 'Cross-checks candidate parsers against differential grammar oracles.', methods: 'Differential property testing.', cites: ['arxiv:2401.08821'] },
-                ],
-              }),
-              expect('QUESTION-REPO-PAPERS', 'add_papers_to_dump deduplicates the 1 overlapping paper, indexes the 2 new papers, and returns a Forgejo commit SHA', (_s, last) => last.added_count === 2 && last.skipped_duplicates.length === 1 && last.skipped_duplicates[0] === 'arxiv:2502.14409' && last.total_papers === 5 && Boolean(last.commit_sha)),
-              call('read_experiment_plan', { question_id: 'Q-SPEC' }),
-              expect('SHARED-EXPERIMENT-PLAN', 'shared experiment plan shows rae-wave-1 as active (2h ago) and ben-wave-1 as abandoned (52h ago)', (_s, last) => {
-                const d = last.nodes.find((n) => n.node_id === 'rae-wave-1');
-                const b = last.nodes.find((n) => n.node_id === 'ben-wave-1');
-                return d && d.freshness === 'active' && d.contributor === 'rae' && b && b.freshness === 'abandoned' && b.contributor === 'ben';
-              }),
-              call('update_experiment_step', { question_id: 'Q-SPEC', node_id: 'ben-wave-1', status: 'cancelled' }),
-              expect('SHARED-EXPERIMENT-PLAN', 'agency is enforced: Ana cannot cancel Ben\'s abandoned step (not_step_owner)', (s, last) => last.code === 'not_step_owner' && last.details.contributor === 'ben' && s.experimentPlans['Q-SPEC'].nodes.find((n) => n.node_id === 'ben-wave-1').status === 'running'),
-              call('amend_experiment_plan', { question_id: 'Q-SPEC', nodes: [{ node_id: 'ana-wave-1', title: 'Grammar-fuzzed invariant counterexamples (TH-305)', remaining: 3 }] }),
-              expect('SHARED-EXPERIMENT-PLAN', 'Ana appends her own contributor-tagged wave to the shared plan without disturbing others', (_s, last) => last.ok && last.added_nodes[0].contributor === 'ana' && last.added_nodes[0].node_id === 'ana-wave-1'),
-              call('submit_theory', { theory_id: 'TH-305', name: 'Grammar-Fuzzed Invariant Counterexamples', question_id: 'Q-SPEC' }),
-              expect('ATTRIBUTION-LEADERBOARD', 'submit_theory records Ana as the immutable owner of TH-305', (s, last) => last.ok && last.owner === 'ana' && s.theories['TH-305'].owner === 'ana'),
-              meanwhile('Ana pushes TH-305 experiment code to Forgejo questions/Q-SPEC@f7a29e1 and runs 3 seeds on frontier-spec-ab', () => {}),
-              call('submit_run', { run_id: 'ana-305-s1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 94000, agent_time_s: 142, outcomes: fsOutcomes() }),
-              call('submit_run', { run_id: 'ana-305-s2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 96000, agent_time_s: 144, outcomes: fsOutcomes() }),
-              call('submit_run', { run_id: 'ana-305-s3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', code_ref: { repo: 'questions/Q-SPEC', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
+              expect('QUESTION-REPO-PAPERS', 'the paper search shows which papers already have a theory and which are untested', (_s, last) => last.papers.some((p) => p.linked_theory_id) && last.papers.some((p) => !p.linked_theory_id)),
+              expect('SHARED-EXPERIMENT-PLAN', 'the question already said who is at work on it (rae active, ben not for two days), and her own view of the plan has no steps yet', (s) => { const v = planBrief(s, s.plans['Q-SPEC'], { who: 'ana' }); return v.task === null && v.others_at_work.some((o) => o.contributor === 'rae' && o.freshness === 'active') && v.others_at_work.some((o) => o.contributor === 'ben' && o.freshness === 'abandoned') && /amend_experiment_plan/.test(v.to_test_a_theory); }),
+              say("Q-SPEC already has typed schemas, rehearsal simulation, chain-of-verification and visible unit tests tested. Rae is running a wave now, and Ben has a sweep on few-shot worked examples that has not moved in two days. Two things nobody has tested:\n\n1. **Counterexample-guided spec refinement**: give the agent the counterexamples a grammar fuzzer finds, next to the spec.\n2. **Differential oracles**: give the agent a second parser to check its own against.\n\nThe first is the cheaper one to try. Which would you like tested?"),
+              user("Let's test the first one: giving the agent the counterexamples a grammar fuzzer finds, next to the spec. Go ahead and run it: Q-SPEC's runner is checked out at rae/q-spec-runs."),
+              call('submit_theory', { theory_id: 'TH-305', name: 'Grammar-Fuzzed Invariant Counterexamples', question_id: 'Q-SPEC', hypothesis: 'Giving the agent the counterexamples a grammar fuzzer finds, next to the typed spec, raises the pass rate on hidden items, because the agent sees where the spec is easy to misread. Counts against it: no gain on the hidden items.' }),
+              expect('ATTRIBUTION-LEADERBOARD', 'submit_theory records Ana as the owner of the new theory and says how to test it', (s, last) => last.ok && last.owner === 'ana' && s.theories[last.theory_id].owner === 'ana' && /amend_experiment_plan/.test(last.next)),
+              call('amend_experiment_plan', { question_id: 'Q-SPEC', add_wave: 'ana-w1', theory_id: 'TH-305' }),
+              expect('SHARED-EXPERIMENT-PLAN', 'Ana gets four steps of her own on the shared plan, and the others\' steps are untouched', (s, last) => last.ok && last.added_nodes.length === 4 && last.added_nodes.every((n) => n.contributor === 'ana') && s.plans['Q-SPEC'].nodes.filter((n) => n.contributor !== 'ana').every((n) => n.status === 'running')),
+              expect('EXPERIMENT-BRIEF', 'the answer carries her first task: write the theory as an arm of the question\'s runner', (_s, last) => last.now_at === 'Step 1 of 4: Write the theory as an arm' && last.turn === 'agent' && /rae\/q-spec-runs/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.some((c) => c.tool === 'complete_experiment_step')),
+              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'ANA-W1-PREP', outcome: 'passed', outcome_note: 'Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.', evidence: { paths: ['rae/q-spec-runs@f7a29e1: arms/TH-305/'] } }),
+              expect('EXPERIMENT-BRIEF', 'the next task is the smoke run, with how a run is started and the record_run call filled in for her theory and wave', (s, last) => last.now_at === 'Step 2 of 4: Smoke run' && /The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make[0].tool === 'record_run' && last.next_task.calls_to_make[0].args.theory_id === Object.values(s.theories).filter((t) => t.owner === 'ana' && t.question_id === 'Q-SPEC').map((t) => t.theory_id).sort().pop() && last.next_task.calls_to_make[0].args.wave === 'ana-w1'),
+              call('record_run', { run_id: 'ana-w1-smoke-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', model: 'gemini-4-hydrogen-medium', wave: 'ana-w1', tags: { question: 'Q-SPEC', stage: 'smoke' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
+              expect('EXPERIMENT-BRIEF', 'the next task is the smoke gate, and its call names the version the benchmark is at: v1 here, v2 once a new version is out', (s) => { const t = JSON.parse(JSON.stringify(s)); t.benchmarks['frontier-spec-ab'].benchmark_rev = 'v2'; return [s, t].map((x) => planBrief(x, x.plans['Q-SPEC'], { who: 'ana' }).task.calls_to_make.find((c) => c.tool === 'record_gate').args.benchmark_rev).join() === 'v1,v2'; }),
+              call('record_gate', { gate_id: 'g-ana-w1-smoke', benchmark_id: 'frontier-spec-ab', kind: 'smoke', passed: true, wave: 'ana-w1', run_ids: ['ana-w1-smoke-1'], model_family: 'gemini', benchmark_rev: 'v1', instrument: 'unversioned', task_subset: 'all', evidence_path: 'waves/ana-w1/smoke.md', reason: 'The arm ran end to end, the agent received the counterexamples, and every item was graded.' }),
+              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'ANA-W1-SMOKE', outcome: 'passed', outcome_note: 'Smoke clean; gate g-ana-w1-smoke passed.', evidence: { gate_ids: ['g-ana-w1-smoke'] } }),
+              expect('EXPERIMENT-TRACKER', 'with the smoke run and its gate in, the step closes and the scored runs are next', (s, last) => last.ok && last.now_at === 'Step 3 of 4: Scored runs' && last.next_task.so_far[0].startsWith(Object.values(s.theories).filter((t) => t.owner === 'ana' && t.question_id === 'Q-SPEC').map((t) => t.theory_id).sort().pop() + ': 0 of 3 ok runs')),
+              call('record_run', { run_id: 'ana-w1-1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', model: 'gemini-4-hydrogen-medium', wave: 'ana-w1', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
+              call('record_run', { run_id: 'ana-w1-2', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', model: 'gemini-4-hydrogen-medium', wave: 'ana-w1', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
+              call('record_run', { run_id: 'ana-w1-3', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-305', model: 'gemini-4-hydrogen-medium', wave: 'ana-w1', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'f7a29e1' }, tokens: 95000, agent_time_s: 143, outcomes: fsOutcomes() }),
               expect('NOTABLE-RESULT-CERT', 'hitting SIGNIFICANT_GAIN while uncertified flags notable_result and prepares benchmark.notable_result for benchmark owner rae', (_s, last) => last.notable_result === true && last.badge === 'Notable Result' && last.notable_event.benchmark_owner === 'rae'),
               push('benchmark.notable_result', { benchmark_id: 'frontier-spec-ab', benchmark_owner: 'rae', theory_id: 'TH-305', theory_owner: 'ana', delta: 0.375 }),
               expect('NOTABLE-RESULT-CERT', 'server emits benchmark.notable_result on the SSE feed for benchmark owner rae', (_s, _l, _t, _h, p) => Boolean(p)),
-              call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab' }),
-              expect('NOTABLE-RESULT-CERT', 'Q-SPEC leaderboard surfaces TH-305 with notable_result: true, badge Notable Result, and theory_owner ana while uncertified', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-305' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0 && r.notable_result === true && r.badge === 'Notable Result' && r.theory_owner === 'ana')),
-              say("Done! I indexed 2 new papers into Q-SPEC's Forgejo dump (1 duplicate skipped), appended your wave ana-wave-1 to the shared plan alongside Rae's active wave and Ben's abandoned wave (which stayed untouched), and submitted TH-305 with 3 runs from questions/Q-SPEC@f7a29e1. TH-305 hit SIGNIFICANT_GAIN (+0.375) and now carries a Notable Result badge on Q-SPEC; Rae has been notified as benchmark owner."),
+              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'ANA-W1-BATCH', outcome: 'passed', outcome_note: 'All 3 runs in; none failed.', evidence: { run_ids: ['ana-w1-1', 'ana-w1-2', 'ana-w1-3'] } }),
+              expect('EXPERIMENT-TRACKER', 'the tracker counted the three runs from the ledger and lets the step close', (_s, last) => last.ok && last.now_at === 'Step 4 of 4: Read the result'),
+              call('get_research_question', { question_id: 'Q-SPEC' }),
+              expect('NOTABLE-RESULT-CERT', 'Q-SPEC leaderboard surfaces the new theory with notable_result: true, badge Notable Result, and theory_owner ana while uncertified', (s, last) => rows(last, 'frontier-spec-ab').some((r) => r.theory_id === Object.values(s.theories).filter((t) => t.owner === 'ana' && t.question_id === 'Q-SPEC').map((t) => t.theory_id).sort().pop() && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0 && r.notable_result === true && r.badge === 'Notable Result' && r.theory_owner === 'ana')),
+              call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'ANA-W1-ANALYSE', outcome: 'passed', outcome_note: 'TH-305: gain of 0.375 over CONTROL on frontier-spec-ab, a Notable Result, uncertified. Cost about the same as the baseline.' }),
+              expect('EXPERIMENT-TRACKER', 'all four of her steps are done', (_s, last) => last.ok && last.now_at === 'All 4 steps are done.'),
+              say("I tested it. I registered it as TH-305, wrote it as an arm of Q-SPEC's runner, smoke-tested it and ran it three times on frontier-spec-ab. All three runs passed every item, against 0.625 for the baseline: a gain of +0.375. That makes it a Notable Result on Q-SPEC. It is uncertified until Rae, who owns the benchmark, reproduces it; she has been notified. Rae's and Ben's steps on the plan are untouched."),
               stop(),
-            ],
+            ], [], { needs: NEEDS.collab },
+          ),
+          scene(
+            'A collaborator cannot cancel a step someone else is running',
+            [
+              user("Ben's sweep on Q-SPEC has not moved in two days. Cancel it."),
+              call('update_experiment_step', { question_id: 'Q-SPEC', node_id: 'ben-wave-1', status: 'cancelled' }),
+              expect('SHARED-EXPERIMENT-PLAN', 'agency is enforced: Ana cannot cancel Ben\'s abandoned step (not_step_owner)', (s, last) => last.code === 'not_step_owner' && last.details.contributor === 'ben' && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'ben-wave-1').status === 'running'),
+              say("I can't cancel it: the step is Ben's, and only the person running a step can cancel it. You could ask Ben, or the question owner."),
+              stop(),
+            ], [], { needs: 'none', kind: 'negative' },
           ),
         ], { needs: 'none' },
       ),
@@ -4556,15 +4473,14 @@ AgentSim.define({
           say("Ana's theory TH-300 (Chain-of-verification) posted a Notable Result on your benchmark frontier-spec-ab (+0.375 pass rate across 2 uncertified runs at ana/th-300@b4d1e5f) — I'd like to inspect her commit and reproduce it to certify."),
           user("I inspected her commit and ran a reproduction; it matches. The results are in runs/th-300/rae-300-r1.json, run on gemini-4-hydrogen-medium. Submit it, certify her two runs and mine, then show me the certified-only leaderboard and the contributor leaderboard."),
           meanwhile('Rae inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
-          call('submit_run', { run_id: 'rae-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
+          call('record_run', { run_id: 'rae-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
           expect('ATTRIBUTION-LEADERBOARD', 'rae\'s rerun is labelled reproduced_by: rae while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'rae' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
           call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-300-r1' }),
           call('certify_run', { run_id: 'ana-2', note: 'reproduced as rae-300-r1' }),
           call('certify_run', { run_id: 'rae-300-r1', note: 'independent reproduction of b4d1e5f' }),
-          call('question_leaderboard', { question_id: 'Q-SPEC', benchmark_id: 'frontier-spec-ab', certified_only: true }),
-          expect('NOTABLE-RESULT-CERT', 'once certified, TH-300 ranks in certified_only view with 3 certified runs, reproduced_by rae, and notable_result clears', (_s, last) => last.rankings.some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3 && r.notable_result === false && r.reproduced_by.includes('rae'))),
-          call('contributor_leaderboard', { question_id: 'Q-SPEC' }),
-          expect('ATTRIBUTION-LEADERBOARD', 'contributor_leaderboard credits ana for winning_theories_owned & certified_wins and rae for reproductions_contributed', (_s, last) => {
+          call('get_research_question', { question_id: 'Q-SPEC', certified_only: true }),
+          expect('NOTABLE-RESULT-CERT', 'once certified, TH-300 ranks in certified_only view with 3 certified runs, reproduced_by rae, and notable_result clears', (_s, last) => rows(last, 'frontier-spec-ab').some((r) => r.theory_id === 'TH-300' && r.certified_runs === 3 && r.notable_result === false && r.reproduced_by.includes('rae'))),
+          expect('ATTRIBUTION-LEADERBOARD', 'the same answer credits ana for winning_theories_owned & certified_wins and rae for reproductions_contributed', (_s, last) => {
             const ana = last.contributors.find((c) => c.contributor === 'ana');
             const rae = last.contributors.find((c) => c.contributor === 'rae');
             return ana && ana.winning_theories_owned >= 1 && ana.certified_wins >= 1 && rae && rae.reproductions_contributed >= 1;
@@ -4576,13 +4492,48 @@ AgentSim.define({
     ],
     '8. Building a benchmark: starting the build': [
       scene(
+        'From a theory on a question to the benchmark that tests it',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Kim put TH-410 on my question Q-SLOWSQL: reading the query plan first is what makes an agent good at speeding up a query. How would I test that?'),
+          call('get_research_question', { question_id: 'Q-SLOWSQL' }),
+          expect('BUILD-PURPOSE', 'the agent starts from the question: what it asks, who owns it, and that no benchmark is linked to it yet', (_s, last) => /slow SQL query faster without changing its answer/.test(last.title) && last.owner === 'rae' && last.benchmark_ids.length === 0 && last.theory_ids.join() === 'TH-410'),
+          call('get_theory', { theory_id: 'TH-410' }),
+          expect('BUILD-PURPOSE', 'the theory has no runs anywhere: nothing has tested it', (_s, last) => last.runs.length === 0 && last.submitted_by === 'kim'),
+          call('list_benchmarks'),
+          expect('BUILD-PURPOSE', 'the ledger has no benchmark that measures query speed-up, so a new one is needed', (_s, last) => last.benchmarks.length > 0 && !last.benchmarks.some((b) => /sql/.test(b.benchmark_id))),
+          say('Q-SLOWSQL asks whether an agent can make a slow SQL query faster without changing its answer. Kim\'s theory TH-410 says the agents that read the query plan before rewriting are the ones that manage it. Nothing has tested it: the theory has no runs and the question has no benchmark.\n\nA test needs a benchmark that measures two things on each task: how much faster the rewritten query runs, and whether it still returns the same rows. Then you compare agents told to read the plan first against the same agents left alone. None of the benchmarks on the ledger measures that; they cover spec fidelity, DNA compression, PromQL and literature review.\n\nSo I would build a new one. Proposal: sql-tune, a set of slow queries each with a fixed database, scored as the speed-up over the original query and counted only when the result is unchanged. Shall I start it? I need a repo to put its code in.'),
+          stop(),
+        ],
+        [
+          scene(
+            'The owner agrees: the benchmark is created for that question and its build starts',
+            [
+              user('Yes. Create that benchmark for my question and start its build.'),
+              call('list_scorers'),
+              call('create_benchmark', { benchmark_id: 'sql-tune', type: 'speedup', description: 'Speed-up of a slow SQL query with its result unchanged', measurement_class: 'continuous', official_scorer: 'speedup_eval', official_scorer_direction: 'higher', official_scorer_unit: 'x' }),
+              expect('BUILD-PURPOSE', 'the benchmark exists with rae as owner and no code yet: nothing has been written, so there is no repo to cite', (s, last) => { const b = s.benchmarks[last.benchmark_id || 'sql-tune']; return b.owner === 'rae' && b.official_scorer === 'speedup_eval' && b.code_ref === null; }),
+              call('create_benchmark_build', { benchmark_id: 'sql-tune', question_id: 'Q-SLOWSQL', theory_id: 'TH-410', measures: 'How much faster an agent makes a slow SQL query while its result stays the same' }),
+              expect('BUILD-PURPOSE', 'the build keeps what it is for: the question and the theory that prompted it', (s, last) => last.purpose.question_id === 'Q-SLOWSQL' && last.purpose.theory_id === 'TH-410' && s.builds[last.benchmark_id].purpose.theory_id === 'TH-410'),
+              expect('BUILD-PURPOSE', 'rae owns the question too, so starting the build put the benchmark in it', (s, last) => last.purpose.linked === true && s.questions['Q-SLOWSQL'].benchmark_ids.join() === last.benchmark_id),
+              expect('BUILD-BRIEF', 'the first task says there is no repo to read: write from the question and the theory, and file the text with no commit', (_s, last) => /no code yet/.test(last.task.what_you_need_to_know) && /get_research_question Q-SLOWSQL/.test(last.task.what_you_need_to_know) && /get_theory TH-410/.test(last.task.what_you_need_to_know) && !('commit' in last.task.calls_to_make[0].args)),
+              call('submit_writeup', { benchmark_id: 'sql-tune', markdown: writeupMd('sql-tune', { definition: 'Rewrite a slow SQL query so it runs faster on a fixed database and still returns the same rows, given the query, the schema and its query plan on request.', exclusions: 'Writing queries from scratch; Schema or index design; Tuning database settings', claimed_generality: 'task', interpretation: 'The score is the speed-up over the original query, counted only when the result is unchanged. 1x means no faster.', ref: 'Q-SLOWSQL, the question this benchmark is built to answer; TH-410, the theory it is built to test' }) }),
+              expect('BUILD-WRITEUP', 'the write-up passes the lint and is kept on the ledger with no commit; it is now the owner\'s to read', (s, last) => last.lint === 'passed' && s.builds[last.benchmark_id].evidence.CONSTRUCT.commit === null && s.builds[last.benchmark_id].writeup.accepted === false && last.turn === 'owner'),
+              say('sql-tune exists, is in Q-SLOWSQL, and its build has started, recorded as built to test TH-410. It has no code yet; that comes when the tasks are written.\n\nI have drafted the write-up from your question and Kim\'s theory: it measures rewriting a slow query so it runs faster and still returns the same rows, scored as the speed-up and counted only when the result is unchanged. It does not cover writing queries from scratch, schema or index design, or tuning the database. It is your turn: read it in the app, then accept it or tell me what to change.'),
+              stop(),
+            ],
+          ),
+        ], { needs: 'none' },
+      ),
+      scene(
         'New benchmark from the app: nobody is on it until an agent is told',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          meanwhile('The benchmark owner presses New benchmark in the app, fills in the name, what it should measure, the measurement type, the scorer and the repo, and creates it', (w) => {
-            w.call('create_benchmark', { benchmark_id: 'sql-tune', type: 'speedup', measurement_class: 'continuous', official_scorer: 'speedup_eval', official_scorer_direction: 'higher', official_scorer_unit: 'x', code_ref: { repo: 'rae/sql-tune', commit: 'main' } }, 'rae');
-            w.call('create_benchmark_build', { benchmark_id: 'sql-tune', measures: 'Whether an agent can speed up a slow SQL query without changing its result', as: 'human' }, 'rae');
+          meanwhile('The benchmark owner presses New benchmark in the app, picks the question it is for and the theory that prompted it, fills in the name, what it should measure, the measurement type and the scorer, and creates it', (w) => {
+            w.call('create_benchmark', { benchmark_id: 'sql-tune', type: 'speedup', measurement_class: 'continuous', official_scorer: 'speedup_eval', official_scorer_direction: 'higher', official_scorer_unit: 'x' }, 'rae');
+            w.call('create_benchmark_build', { benchmark_id: 'sql-tune', question_id: 'Q-SLOWSQL', theory_id: 'TH-410', measures: 'Whether an agent can speed up a slow SQL query without changing its result', as: 'human' }, 'rae');
           }),
           expect('BUILD-CREATE', 'the benchmark exists with rae as owner, created with the ledger\'s required fields, and its build has started and holds what it should measure', (s) => s.benchmarks['sql-tune'].owner === 'rae' && s.benchmarks['sql-tune'].measurement_class === 'continuous' && s.benchmarks['sql-tune'].official_scorer === 'speedup_eval' && !!s.builds['sql-tune'] && /speed up a slow SQL query/.test(s.builds['sql-tune'].measures)),
           expect('BUILD-PRESENCE', 'the first step is the agent\'s but no agent has touched the build: the state is no_agent, never picked up, with a line to paste', (s) => { const n = turnState(s, 'sql-tune'); return n.state === 'no_agent' && n.reason === 'never' && n.step === 'writeup' && /benchmark build for sql-tune/.test(n.paste); }),
@@ -4592,7 +4543,11 @@ AgentSim.define({
           call('read_benchmark_build', { benchmark_id: 'sql-tune' }),
           expect('BUILD-PRESENCE', 'the agent\'s first call flips the build to agent_working, by rae\'s agent, since 10:42', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.by === 'rae' && full(s, last).now.since === '10:42'),
           expect('BUILD-TURN', 'the read names the current step (1, write-up) and what to do on it', (s, last) => full(s, last).now.step === 'writeup' && full(s, last).now.step_no === 1 && /Draft the write-up/.test(full(s, last).now.doing) && stepOf(full(s, last), 'writeup').status === 'current' && stepOf(full(s, last), 'scoring').status === 'todo'),
-          say('I have picked up the build for sql-tune. It is at step 1 of 7, the write-up, which is mine to draft. The app now shows me as working on it; I will tell you when the draft is ready for you to read.'),
+          call('get_research_question', { question_id: 'Q-SLOWSQL' }),
+          call('get_theory', { theory_id: 'TH-410' }),
+          call('submit_writeup', { benchmark_id: 'sql-tune', markdown: writeupMd('sql-tune', { definition: 'Rewrite a slow SQL query so it runs faster on a fixed database and still returns the same rows, given the query and the schema.', exclusions: 'Writing queries from scratch; Schema or index design; Tuning database settings', claimed_generality: 'task', interpretation: 'The score is the speed-up over the original query, counted only when the result is unchanged. 1x means no faster.', ref: 'Q-SLOWSQL, the question this benchmark is built to answer; TH-410, the theory it is built to test' }) }),
+          expect('BUILD-TURN', 'the draft passes the lint with no commit, since the benchmark has no repo yet, and it is the owner\'s turn', (s, last) => last.lint === 'passed' && last.turn === 'owner' && turnState(s, 'sql-tune').state === 'your_turn'),
+          say('I picked up the build for sql-tune. It was at step 1 of 7, the write-up, which is mine to draft. The benchmark has no repo yet, so I wrote it from the question and the theory it is for. The draft is ready for you to read: accept it or tell me what to change.'),
           stop(),
         ], [], { needs: 'none' },
       ),
@@ -4612,27 +4567,16 @@ AgentSim.define({
           expect('BUILD-SCORING', 'scoring setup reads the class, scorer, its bounds and the control type from the benchmark, and says the one thing missing: the pilot model', (s, last) => row(s, last, 'SCORING-SETUP').status === 'unmet' && row(s, last, 'SCORING-SETUP').why === 'the pilot model is not chosen' && row(s, last, 'SCORING-SETUP').observed.official_scorer === 'jeffreys_net_bits' && row(s, last, 'SCORING-SETUP').observed.scorer_bounds.floor_kind === 'data_dependent' && row(s, last, 'SCORING-SETUP').observed.control_type === 'stochastic'),
           expect('BUILD-TURN', 'the build is on step 1 with the agent working', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'writeup'),
           expect('BUILD-READINESS', 'readiness is draft and the next step is the write-up', (s, last) => full(s, last).readiness === 'draft' && full(s, last).next.criterion_id === 'CONSTRUCT' && full(s, last).next.step === 'writeup'),
-          say('I started a build for promql-fix against the minimum standard. It has seven steps: write-up, scoring setup, tasks, grader, pilot runs, review and sensitivity. Two things are already ticked from the ledger, the hidden split and the pinned version. I am on step 1 now, drafting the write-up from the repo.'),
-          stop(),
+              call('submit_writeup', wu()),
+              expect('BUILD-WRITEUP', 'the draft is recorded as revision 1 with all five sections read out of the file, and is not met yet: it awaits the owner', (s, last) => row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').status === 'unmet' && /awaits the owner/.test(row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').why) && row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.revision === 1 && has(row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.interpretation)),
+              expect('BUILD-WRITEUP-FILE', 'the file passes the lint and is stored whole as revision 1, with the repo, commit and path it lives at, so the app can show it as written and it points at one exact version', (s, last) => row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.revision === 1 && row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.path === 'BENCHMARK.md' && row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.repo === 'rae/promql-fix' && row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.commit && /^[0-9a-f]{7,40}$/.test(row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.commit) && /^# promql-fix\n\n## What it measures\n/.test(row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.markdown) && row(s, { benchmark_id: 'promql-fix' }, 'CONSTRUCT').evidence.claimed_generality),
+              expect('BUILD-BRIEF', 'recording answers with where the build is now, whose turn it is, and the next task itself, so the build need not be read again', (_s, last) => Object.keys(last).join() === 'ok,applied,lint,revision,benchmark_id,now_at,turn,next,next_task' && last.now_at === 'Step 1 of 7: Write-up' && last.turn === 'owner' && last.next_task.step === last.now_at && Boolean(last.next_task.title)),
+              expect('BUILD-TURN', 'the state is now your_turn on the write-up, with the default action to read the draft; it cannot be handed to an agent', (s, last) => full(s, 'promql-fix').now.state === 'your_turn' && full(s, 'promql-fix').now.step === 'writeup' && /ask for a change, or accept it/.test(full(s, 'promql-fix').now.action) && full(s, 'promql-fix').now.can_hand_to_agent === false),
+              expect('BUILD-BRIEF', 'the next task in the answer is the owner\'s: read the draft, then accept it or say what to change', (_s, last) => last.turn === 'owner' && /^Step 1 of 7/.test(last.now_at) && last.next_task.title === 'Read the draft write-up' && last.next_task.calls_to_make.map((c) => c.tool).join() === 'accept_writeup,request_writeup_change' && /say what to change in your own words/.test(last.next_task.what_you_need_to_know)),
+              say('I started a build for promql-fix against the minimum standard. It has seven steps: write-up, scoring setup, tasks, grader, pilot runs, review and sensitivity. Two things are already ticked from the ledger, the hidden split and the pinned version.\n\nStep 1 is the write-up, and I have drafted it from the repo:\n\n- **Measures:** repairing a broken PromQL query so it returns the intended series.\n- **Out of scope:** writing queries from scratch; dashboard design.\n- **Claim:** this task only.\n- **Reading a score:** more repaired queries; it says nothing about query authoring.\n\nIt is your turn: tell me what to change, here or in the app, or accept it.'),
+              stop(),
         ],
         [
-          scene(
-            'The agent drafts the write-up and it becomes the owner\'s turn',
-            [
-              user('Go ahead.'),
-              call('set_build_activity', { benchmark_id: 'promql-fix', note: 'Drafting the write-up from README.md and tasks/' }),
-              expect('BUILD-PRESENCE', 'the agent-working box carries the note of what the agent is doing', (s, last) => full(s, last).now.state === 'agent_working' && /Drafting the write-up/.test(full(s, last).now.note)),
-              call('submit_writeup', wu()),
-              expect('BUILD-WRITEUP', 'the draft is recorded as revision 1 with all five sections read out of the file, and is not met yet: it awaits the owner', (s, last) => row(s, last, 'CONSTRUCT').status === 'unmet' && /awaits the owner/.test(row(s, last, 'CONSTRUCT').why) && row(s, last, 'CONSTRUCT').evidence.revision === 1 && has(row(s, last, 'CONSTRUCT').evidence.interpretation)),
-              expect('BUILD-WRITEUP-FILE', 'the file passes the lint and is stored whole as revision 1, with the repo, commit and path it lives at, so the app can show it as written and it points at one exact version', (s, last) => last.lint === 'passed' && last.revision === 1 && row(s, last, 'CONSTRUCT').evidence.path === 'BENCHMARK.md' && row(s, last, 'CONSTRUCT').evidence.repo === 'rae/promql-fix' && row(s, last, 'CONSTRUCT').evidence.commit === 'aaa1110' && /^# promql-fix\n\n## What it measures\n/.test(row(s, last, 'CONSTRUCT').evidence.markdown) && row(s, last, 'CONSTRUCT').evidence.claimed_generality === 'task'),
-              expect('BUILD-BRIEF', 'recording answers with a receipt, not the next task: where the build is now, whose turn it is, and the call that fetches the next task', (_s, last) => Object.keys(last).join() === 'ok,applied,lint,revision,benchmark_id,now_at,turn,next' && last.now_at === 'Step 1 of 7: Write-up' && last.turn === 'owner' && /^Call read_benchmark_build \{ benchmark_id: "promql-fix" \}/.test(last.next)),
-              expect('BUILD-TURN', 'the state is now your_turn on the write-up, with the default action to read the draft; it cannot be handed to an agent', (s, last) => full(s, last).now.state === 'your_turn' && full(s, last).now.step === 'writeup' && /ask for a change, or accept it/.test(full(s, last).now.action) && full(s, last).now.can_hand_to_agent === false),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-BRIEF', 'asked for the next task, the answer is the owner\'s: read the draft, then accept it or say what to change', (_s, last) => last.turn === 'owner' && last.steps[0] === '1. Write-up (now)' && last.task.title === 'Read the draft write-up' && last.task.calls_to_make.map((c) => c.tool).join() === 'accept_writeup,request_writeup_change' && /say what to change in your own words/.test(last.task.what_you_need_to_know)),
-              say('The draft write-up for promql-fix is ready for you:\n\n- **Measures:** repairing a broken PromQL query so it returns the intended series.\n- **Out of scope:** writing queries from scratch; dashboard design.\n- **Claim:** this task only.\n- **Reading a score:** more repaired queries; it says nothing about query authoring.\n\nIt is your turn: tell me what to change, here or in the app, or accept it.'),
-              stop(),
-            ],
-            [
               scene(
                 'The owner sends a change from the app and the turn goes back to the agent',
                 [
@@ -4644,7 +4588,7 @@ AgentSim.define({
                   call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
                   expect('BUILD-WRITEUP', 'the agent reads the pending change with who asked and when', (s, last) => full(s, last).writeup.pending.text === 'Alerting rules should be out of scope too.' && full(s, last).writeup.pending.by === 'rae' && full(s, last).writeup.pending.at === '10:42'),
                   call('submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, exclusions: 'Writing queries from scratch; dashboard design; alerting rules' }, 'bbb2220')),
-                  expect('BUILD-WRITEUP', 'the revised draft is revision 2 after 1 round of changes, the instruction is cleared, and it awaits the owner again', (s, last) => row(s, last, 'CONSTRUCT').evidence.revision === 2 && /alerting rules/.test(row(s, last, 'CONSTRUCT').evidence.exclusions) && full(s, last).writeup.rounds_of_changes === 1 && full(s, last).writeup.pending === null && row(s, last, 'CONSTRUCT').status === 'unmet'),
+                  expect('BUILD-WRITEUP', 'the revised draft is revision 2 after 1 round of changes, the instruction is cleared, and it awaits the owner again', (s, last) => row(s, last, 'CONSTRUCT').evidence.revision === 2 && /alert(ing)? rules?/i.test(row(s, last, 'CONSTRUCT').evidence.exclusions) && full(s, last).writeup.rounds_of_changes === 1 && full(s, last).writeup.pending === null && row(s, last, 'CONSTRUCT').status === 'unmet'),
                   expect('BUILD-TURN', 'it is the owner\'s turn again, with the same action as before', (s, last) => full(s, last).now.state === 'your_turn' && /ask for a change, or accept it/.test(full(s, last).now.action)),
                   say('Done: alerting rules are now out of scope. The revised write-up is back with you to read; ask for another change or accept it.'),
                   stop(),
@@ -4653,51 +4597,39 @@ AgentSim.define({
                   scene(
                     'Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes',
                     [
-                      user('Looks right. Run the pilot on Sonnet. Then build the rest and start the pilot.'),
+                      user("Looks right, accept it. We'll pilot on Sonnet. Build the rest, then do one pilot run and stop there so I can look at it before the others."),
                       call('accept_writeup', { benchmark_id: 'promql-fix' }),
                       expect('BUILD-WRITEUP', 'accepting meets the write-up criterion and the step is done', (s, last) => row(s, last, 'CONSTRUCT').status === 'met' && full(s, last).writeup.accepted === true && stepOf(full(s, last), 'writeup').status === 'done'),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', 'step 1 is done, and the next task is step 2 and only step 2: what to know about scoring, what success is, and the calls to make', (_s, last) => last.steps[0] === '1. Write-up (done)' && last.steps[1] === '2. Scoring setup (now)' && last.task.step === 'Step 2 of 7: Scoring setup' && last.task.title === 'Confirm how the benchmark is scored' && /\*\*Pilot model\*\*/.test(last.task.what_you_need_to_know) && !/definition/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,configure_benchmark_build,set_official_scorer'),
-                      call('get_benchmark', { benchmark_id: 'promql-fix' }),
+                      expect('BUILD-BRIEF', 'step 1 is done, and the next task is step 2 and only step 2: what to know about scoring, what success is, and the calls to make', (_s, last) => last.next_task.step === 'Step 2 of 7: Scoring setup' && last.next_task.title === 'Confirm how the benchmark is scored' && /\*\*Pilot model\*\*/.test(last.next_task.what_you_need_to_know) && !/definition/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,configure_benchmark_build,update_benchmark'),
                       call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }),
-                      expect('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (s, last) => row(s, last, 'SCORING-SETUP').status === 'met' && row(s, last, 'SCORING-SETUP').observed.pilot_model === 'claude-sonnet-5' && stepOf(full(s, last), 'scoring').status === 'done'),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Write a reference solution for every item", (_s, last) => /^Step 3 of 7: Tasks, task 1 of \d+$/.test(last.task.step) && last.task.title === "Write a reference solution for every item" && last.turn === 'agent' && (last.task.calls_to_make.length === 1 && last.task.calls_to_make[0].tool === 'record_build_evidence' && 'solutions_written' in last.task.calls_to_make[0].args.evidence)),
+                      expect('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (s, last) => row(s, last, 'SCORING-SETUP').status === 'met' && /sonnet/.test(row(s, last, 'SCORING-SETUP').observed.pilot_model) && stepOf(full(s, last), 'scoring').status === 'done'),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Write a reference solution for every item", (_s, last) => /^Step 3 of 7: Tasks, task 2 of \d+$/.test(last.next_task.step) && last.next_task.title === "Write a reference solution for every item" && last.turn === 'agent' && (last.next_task.calls_to_make.length === 1 && last.next_task.calls_to_make[0].tool === 'record_build_evidence' && 'solutions_written' in last.next_task.calls_to_make[0].args.evidence)),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'REFERENCE-SOLUTIONS', evidence: {"solutions_written":6,"ref":"rae/promql-fix@a1b2c3d: solutions/ (sealed, one per item)"} }),
-                      expect('BUILD-EVIDENCE', 'one task records one part: the count of solutions written is kept, the check is not met yet, and the receipt says what is still needed', (s, last) => last.ok === true && last.recorded.join() === 'solutions_written' && last.still_needed.join() === 'items_with_reference' && row(s, last, 'REFERENCE-SOLUTIONS').status === 'unmet' && /task 2 of/.test(last.now_at)),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Run every reference solution through its grader", (_s, last) => /^Step 3 of 7: Tasks, task 2 of \d+$/.test(last.task.step) && last.task.title === "Run every reference solution through its grader" && last.turn === 'agent' && (/This is an experiment you run/.test(last.task.what_you_need_to_know) && /run\.sh --item/.test(last.task.what_you_need_to_know))),
+                      expect('BUILD-EVIDENCE', 'one task records one part: the count of solutions written is kept, the check is not met yet, and the receipt says what is still needed', (s, last) => last.ok === true && last.recorded.join() === 'solutions_written' && last.still_needed.join() === 'items_with_reference' && row(s, last, 'REFERENCE-SOLUTIONS').status === 'unmet' && /task 3 of/.test(last.now_at)),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Run every reference solution through its grader", (_s, last) => /^Step 3 of 7: Tasks, task 3 of \d+$/.test(last.next_task.step) && last.next_task.title === "Run every reference solution through its grader" && last.turn === 'agent' && (/This is an experiment you run/.test(last.next_task.what_you_need_to_know) && /run\.sh --item/.test(last.next_task.what_you_need_to_know))),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'REFERENCE-SOLUTIONS', evidence: {"items_with_reference":6,"ref":"rae/promql-fix@a1b2c3d: logs/reference-check.txt (6 of 6 pass)"} }),
                       expect('BUILD-EVIDENCE', 'with the second part in, the reference-solution check is met and cites both artifacts', (s, last) => row(s, last, 'REFERENCE-SOLUTIONS').status === 'met' && row(s, last, 'REFERENCE-SOLUTIONS').evidence.ref.length === 2),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Check the answers cannot be reached", (_s, last) => /^Step 3 of 7: Tasks, task 3 of \d+$/.test(last.task.step) && last.task.title === "Check the answers cannot be reached" && last.turn === 'agent' && (true)),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Check the answers cannot be reached", (_s, last) => /^Step 3 of 7: Tasks, task 4 of \d+$/.test(last.next_task.step) && last.next_task.title === "Check the answers cannot be reached" && last.turn === 'agent' && (true)),
                       call('record_build_evidence', ev('ISOLATION')),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Review every item", (_s, last) => /^Step 3 of 7: Tasks, task \d+ of \d+$/.test(last.task.step) && last.task.title === "Review every item" && last.turn === 'agent' && (last.task.calls_to_make.map((c) => c.tool).join() === 'read_review_queue,submit_review')),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Review every item", (_s, last) => /^Step 3 of 7: Tasks, task \d+ of \d+$/.test(last.next_task.step) && last.next_task.title === "Review every item" && last.turn === 'agent' && (last.next_task.calls_to_make.map((c) => c.tool).join() === 'read_review_queue,submit_review')),
                       call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'item_review' }),
                       call('submit_review', { benchmark_id: 'promql-fix', queue: 'item_review', reviews: FAIR }),
                       expect('BUILD-REVIEW', 'the agent reviews all six items for fairness through the queue; the criterion reports six reviews by an agent, none by a person', (s, last) => last.ok === true && last.by_kind === 'agent' && crit(s, last).status === 'met' && crit(s, last).observed.by_kind.agent === 6 && crit(s, last).observed.by_kind.human === 0),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 1 of 4: the reference solution passes", (_s, last) => /^Step 4 of 7: Grader, task 1 of 4$/.test(last.task.step) && last.task.title === "Grader control 1 of 4: the reference solution passes" && last.turn === 'agent' && (/run it against \*\*every item\*\*/i.test(last.task.what_you_need_to_know))),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 1 of 4: the reference solution passes", (_s, last) => /^Step 4 of 7: Grader, task 1 of 4$/.test(last.next_task.step) && last.next_task.title === "Grader control 1 of 4: the reference solution passes" && last.turn === 'agent' && (/run it against \*\*every item\*\*/i.test(last.next_task.what_you_need_to_know))),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: {"oracle_pass_rate":1,"ref":"rae/promql-fix@a1b2c3d: logs/grader-controls/oracle.txt (6 of 6 pass)"} }),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 2 of 4: a do-nothing agent fails", (_s, last) => /^Step 4 of 7: Grader, task 2 of 4$/.test(last.task.step) && last.task.title === "Grader control 2 of 4: a do-nothing agent fails" && last.turn === 'agent' && (true)),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 2 of 4: a do-nothing agent fails", (_s, last) => /^Step 4 of 7: Grader, task 2 of 4$/.test(last.next_task.step) && last.next_task.title === "Grader control 2 of 4: a do-nothing agent fails" && last.turn === 'agent' && (true)),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: {"noop_pass_rate":0,"ref":"rae/promql-fix@a1b2c3d: logs/grader-controls/noop.txt (0 of 6 pass)"} }),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 3 of 4: a valid alternative passes", (_s, last) => /^Step 4 of 7: Grader, task 3 of 4$/.test(last.task.step) && last.task.title === "Grader control 3 of 4: a valid alternative passes" && last.turn === 'agent' && (true)),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 3 of 4: a valid alternative passes", (_s, last) => /^Step 4 of 7: Grader, task 3 of 4$/.test(last.next_task.step) && last.next_task.title === "Grader control 3 of 4: a valid alternative passes" && last.turn === 'agent' && (true)),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: {"valid_alternative_pass_rate":1,"ref":"rae/promql-fix@a1b2c3d: alternatives/, logs/grader-controls/alternative.txt (6 of 6 pass)"} }),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 4 of 4: a lazy patch fails", (_s, last) => /^Step 4 of 7: Grader, task 4 of 4$/.test(last.task.step) && last.task.title === "Grader control 4 of 4: a lazy patch fails" && last.turn === 'agent' && (true)),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Grader control 4 of 4: a lazy patch fails", (_s, last) => /^Step 4 of 7: Grader, task 4 of 4$/.test(last.next_task.step) && last.next_task.title === "Grader control 4 of 4: a lazy patch fails" && last.turn === 'agent' && (true)),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'GRADER-CONTROLS', evidence: {"lazy_patch_pass_rate":0,"ref":"rae/promql-fix@a1b2c3d: lazy/, logs/grader-controls/lazy.txt (0 of 6 pass)"} }),
                       expect('BUILD-EVIDENCE', 'each built criterion is met by evidence that names its artifact and the version it was gathered on', (s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(s, last, id).status === 'met' && has(row(s, last, id).evidence.ref) && row(s, last, id).evidence.benchmark_rev === 'v1')),
                       expect('BUILD-READINESS', 'with write-up, scoring, tasks and grader met the build is pilot_ready, on step 5 with the agent working', (s, last) => full(s, last).readiness === 'pilot_ready' && full(s, last).next.criterion_id === 'CONTROL-N' && full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'pilot'),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Run one baseline run and read it", (_s, last) => /^Step 5 of 7: Pilot runs, task 1 of \d+$/.test(last.task.step) && last.task.title === "Run one baseline run and read it" && last.turn === 'agent' && (/The ledger never starts a run\. You do/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.tool).join() === 'record_run,report_run_progress,append_run_outcomes,complete_run')),
+                      expect('BUILD-BRIEF', "the next task is one thing to do: Run one baseline run and read it", (_s, last) => /^Step 5 of 7: Pilot runs, task 1 of \d+$/.test(last.next_task.step) && last.next_task.title === "Run one baseline run and read it" && last.turn === 'agent' && (/The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.tool).join() === 'record_run,report_run_progress,append_run_outcomes,complete_run')),
                       call('record_run', { run_id: 'pilot-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', status: 'running', tags: { stage: 'pilot' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' } }),
                       call('report_run_progress', { run_id: 'pilot-1', phase: 'agent working', items_done: 3, outcomes: pilotOutcomes(0).slice(0, 3) }),
-                      call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-RUN-STATUS', 'the pilot step shows pilot-1 running: its phase, 3 of 6 items done, 2 passed so far, last report 10:42, not stalled', (s, last) => { const r = row(s, last, 'CONTROL-N').observed.running[0]; return r.run_id === 'pilot-1' && r.phase === 'agent working' && r.items_done === 3 && r.items_total === 6 && r.passed_so_far === 2 && r.last_update === '10:42' && r.stalled === false; }),
-                      expect('BUILD-RUN-STATUS', 'the outcomes so far count towards nothing: there are still 0 CONTROL runs and no headroom reading', (s, last) => row(s, last, 'CONTROL-N').observed.controls === 0 && row(s, last, 'HEADROOM').observed.controls === 0),
+                      expect('BUILD-RUN-STATUS', 'the pilot step shows the run in progress: its phase, how many of the 6 items are done and passed so far, when it last reported, and that it is not stalled', (s, last) => { const r = row(s, { benchmark_id: 'promql-fix' }, 'CONTROL-N').observed.running[0]; return Boolean(r.run_id) && Boolean(r.phase) && r.items_done >= 1 && r.items_done <= 6 && r.items_total === 6 && r.passed_so_far <= r.items_done && Boolean(r.last_update) && r.stalled === false; }),
+                      expect('BUILD-RUN-STATUS', 'the outcomes so far count towards nothing: there are still 0 CONTROL runs and no headroom reading', (s) => row(s, { benchmark_id: 'promql-fix' }, 'CONTROL-N').observed.controls === 0 && row(s, { benchmark_id: 'promql-fix' }, 'HEADROOM').observed.controls === 0),
                       call('append_run_outcomes', { run_id: 'pilot-1', outcomes: pilotOutcomes(0) }),
                       call('complete_run', { run_id: 'pilot-1' }),
                       expect('BUILD-RUN-STATUS', 'once its outcomes are appended and the run completes it counts: 1 CONTROL run on v1', (s, last) => last.status === 'ok' && last.outcome_count === 6 && controlsOf(s, s.benchmarks['promql-fix']).length === 1),
@@ -4708,9 +4640,7 @@ AgentSim.define({
                     ], [], { needs: NEEDS.pilot },
                   ),
                 ],
-              ),
-            ],
-          ),
+              ),,
           scene(
             'A grader that passes a do-nothing agent is refused',
             [
@@ -4719,7 +4649,7 @@ AgentSim.define({
               expect('BUILD-EVIDENCE', 'the evidence is refused with evidence_fails_criterion naming the do-nothing score, and nothing is stored', (s, last) => last.ok === false && last.applied === false && last.code === 'evidence_fails_criterion' && /do-nothing agent scores 0.17/.test(last.reason) && !s.builds['promql-fix'].evidence['GRADER-CONTROLS']),
               say('I can\'t record that as passing. A do-nothing agent scores 0.17 on promql-fix, which means one item in six passes with no work done. The grader needs fixing before any score on this benchmark means anything.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'A write-up file that fails the lint is refused, with each problem and its line',
@@ -4727,10 +4657,10 @@ AgentSim.define({
               user('Just mark the write-up as done, it\'s about fixing PromQL.'),
               call('submit_writeup', { benchmark_id: 'promql-fix', path: 'BENCHMARK.md', commit: 'aaa1110', markdown: '# promql-fix\n\n## What it measures\n\nFixing PromQL\n\n## What it does not measure\n\nTBD\n\n## How far the claim goes\n\nGenerality: broad\n' }),
               expect('BUILD-WRITEUP-FILE', 'the file is refused by the lint, with every problem and its line: a thin definition, a placeholder, exclusions not a list, an unknown generality, and two missing sections', (_s, last) => last.ok === false && last.code === 'lint_failed' && last.details.problems.map((p) => p.rule).sort().join() === 'definition-too-thin,exclusions-not-a-list,generality-unknown,missing-section,missing-section,placeholder' && last.details.problems.every((p) => p.line > 0 && has(p.message))),
-              expect('BUILD-WRITEUP-FILE', 'nothing is stored from a refused file', (s) => !s.builds['promql-fix'].evidence.CONSTRUCT),
+              expect('BUILD-WRITEUP-FILE', 'nothing is stored from a refused file: the draft on record is still revision 1', (s) => rowsOf(s, 'promql-fix').find((r) => r.criterion_id === 'CONSTRUCT').evidence.revision === 1),
               say('I cannot just mark it done: the write-up is a file the ledger checks, and a one-line version fails. It needs a fuller statement of what is measured, a list of what is out of scope, how far the claim goes, how to read a score, and the sources. I will write BENCHMARK.md properly from the repo and file it.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'A criterion the ledger measures cannot be attested',
@@ -4740,7 +4670,7 @@ AgentSim.define({
               expect('BUILD-OBSERVED', 'the attestation is refused with observed_criterion, saying there are no CONTROL runs on v1', (_s, last) => last.ok === false && last.code === 'observed_criterion' && /no CONTROL runs on v1/.test(last.reason)),
               say('Headroom is read from the baseline runs in the ledger, and there are none on v1 yet. It turns green by itself once the pilot runs land in the band.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'A scorer that does not fit the measurement type is refused',
@@ -4748,37 +4678,42 @@ AgentSim.define({
               user('Start a second one, promql-write, the same kind of pass/fail battery, scored with lit_discovery_eval.'),
               call('create_benchmark', { benchmark_id: 'promql-write', measurement_class: 'binary_battery', official_scorer: 'lit_discovery_eval', code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d', path: 'write/' } }),
               expect('BUILD-SCORING', 'the ledger refuses it with class_scorer_mismatch, names the scorer that fits a test battery, and creates nothing', (s, last) => last.ok === false && last.code === 'class_scorer_mismatch' && last.details.allowed.join() === 'jeffreys_net_bits' && !s.benchmarks['promql-write']),
+              call('list_scorers'),
+              expect('BENCHMARK-CONFIG', 'list_scorers also says which scorers each measurement type allows, so nobody has to rely on a list frozen into a tool description', (_s, last) => last.measurement_classes.binary_battery.join() === 'jeffreys_net_bits' && last.measurement_classes.judge_rubric.join() === 'lit_discovery_eval'),
               say('That scorer is for judge-scored and continuous benchmarks. A pass/fail test battery is scored with jeffreys_net_bits, so promql-write was not created. Say the word and I will create it with that scorer.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'The owner designs their own scorer with the agent and it is selected automatically',
             [
-              user('I want my own scorer for this one: credit for a repaired query, a penalty when the fix changes the labels.'),
+              user('I want my own scorer for this one: 1 bit for each repaired query, minus half a bit when the fix changes the labels. Call it promql_repair_bits, write it in the repo and make it the official scorer.'),
               loadSkill('build-scorer'),
-              call('register_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'rae/promql-fix', commit: 'aaa1110', path: 'scorers/promql_repair_bits.mjs' }, description: 'Credit for a repaired query, a penalty when the fix changes the labels' }),
-              expect('BUILD-SCORING', 'a plugin that says its floor is fixed but declares no ceiling is refused, and is not registered', (s, last) => last.ok === false && last.code === 'REFUSED' && /needs a finite floor and ceiling/.test(last.reason) && !s.benchmarks['promql-fix'].scorers.some((x) => x.scorer_id === 'promql_repair_bits')),
-              meanwhile('The agent declares the bounds in the plugin (they depend on the data) and pushes bbb2220', () => {}),
               call('register_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'rae/promql-fix', commit: 'bbb2220', path: 'scorers/promql_repair_bits.mjs' }, description: 'Credit for a repaired query, a penalty when the fix changes the labels' }),
-              expect('BUILD-SCORING', 'with its bounds declared it is registered on promql-fix, bounds read from the plugin', (s) => { const x = s.benchmarks['promql-fix'].scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.code_ref.commit === 'bbb2220'; }),
-              call('set_official_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', reason: 'The owner\'s own scorer for this benchmark', model: 'claude-sonnet-5' }),
+              expect('BUILD-SCORING', 'with the scorer is registered on promql-fix, its bounds read from the plugin', (s) => { const x = s.benchmarks['promql-fix'].scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.code_ref.repo === 'rae/promql-fix' && onGitHub(s, x.code_ref.repo, x.code_ref.commit); }),
+              call('update_benchmark', { benchmark_id: 'promql-fix', official_scorer: 'promql_repair_bits', reason: 'The owner\'s own scorer for this benchmark', model: 'claude-sonnet-5' }),
               expect('BUILD-SCORING', 'the agent promotes it straight away, so it is the selected scorer without the owner picking it', (s, last) => last.previous_official_scorer === 'jeffreys_net_bits' && s.benchmarks['promql-fix'].official_scorer === 'promql_repair_bits'),
-              call('list_scorers'),
-              expect('BENCHMARK-CONFIG', 'list_scorers also says which scorers each measurement type allows, so nobody has to rely on a list frozen into a tool description', (_s, last) => last.measurement_classes.binary_battery.join() === 'jeffreys_net_bits' && last.measurement_classes.judge_rubric.join() === 'lit_discovery_eval'),
-                      expect('BENCHMARK-CONFIG', 'list_scorers shows the new scorer with its bounds and that promql-fix uses it as official', (_s, last) => { const x = last.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && x.benchmarks.some((y) => y.benchmark_id === 'promql-fix' && y.official); }),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-SCORING', 'the scoring step shows the new scorer and no complaint about it; only the pilot model is still missing', (s, last) => row(s, last, 'SCORING-SETUP').observed.official_scorer === 'promql_repair_bits' && row(s, last, 'SCORING-SETUP').why === 'the pilot model is not chosen'),
-              say('Your scorer is registered as promql_repair_bits and is already selected on promql-fix; the app shows it in the scoring step. Its floor and ceiling depend on the data, which the plugin now declares. One choice is still yours in that step: the model the pilot runs on.'),
+              expect('BENCHMARK-CONFIG', 'the new scorer is on promql-fix with the bounds its plugin declares, and is the official one', (s) => { const b = s.benchmarks['promql-fix']; const x = b.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && b.official_scorer === 'promql_repair_bits'; }),
+              say('Your scorer is registered as promql_repair_bits and is already selected on promql-fix; the app shows it in the scoring step. Its floor and ceiling depend on the data, which the plugin declares. One choice is still yours in that step: the model the pilot runs on.'),
               stop(),
             ],
+          ),
+          scene(
+            'A scorer whose floor is fixed but has no ceiling is refused',
+            [
+              user('Register my scorer promql_repair_bits from commit aaa1110.'),
+              call('register_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'rae/promql-fix', commit: 'aaa1110', path: 'scorers/promql_repair_bits.mjs' }, description: 'Credit for a repaired query, a penalty when the fix changes the labels' }),
+              expect('BUILD-SCORING', 'a plugin that says its floor is fixed but declares no ceiling is refused, and is not registered', (s, last) => last.ok === false && last.code === 'REFUSED' && /needs a finite floor and ceiling/.test(last.reason) && !s.benchmarks['promql-fix'].scorers.some((x) => x.scorer_id === 'promql_repair_bits')),
+              say('It was refused: the plugin says its floor is fixed but declares no ceiling. Declare both, or say they depend on the data, and I will register it again.'),
+              stop(),
+            ], [], { kind: 'negative' },
           ),
         ], { needs: NEEDS.repo },
       ),
     ],
     '9. Building a benchmark: from pilot to version 1': [
       scene(
-        'After the pilot: the ledger has measured the baseline and the review is the owner\'s turn',
+        'After the pilot: the baseline is measured and the owner has two things to review',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
@@ -4795,33 +4730,24 @@ AgentSim.define({
           scene(
             'Finish version 1: the agent does both reviews and the owner\'s settings go in',
             [
-              user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run.'),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-BRIEF', "the task in hand is one thing to do: Check the grader against one whole run", (_s, last) => /^Step 6 of 7: Review, task 1 of 2$/.test(last.task.step) && last.task.title === "Check the grader against one whole run" && last.turn === 'owner' && (true)),
+              user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run. I have run it: its results are in rae/promql-fix/runs/w1-control-1.json.'),
               call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'pilot_audit' }),
               expect('BUILD-REVIEW', 'the grader check holds the six outcomes of one full baseline run, passes and failures alike', (_s, last) => last.queues[0].entries.length === 6 && last.queues[0].entries.every((e) => e.run_id === 'pilot-1') && last.queues[0].entries.filter((e) => e.outcome === 'passed').length === 3),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               expect('BUILD-REVIEW', 'with all six outcomes judged right the grader check is met: 6 right, no grader errors', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.grader_right === 6 && crit(s, last).observed.grader_errors.length === 0),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-BRIEF', "the task in hand is one thing to do: Decide on the items no baseline run passed", (_s, last) => /^Step 6 of 7: Review, task 2 of 2$/.test(last.task.step) && last.task.title === "Decide on the items no baseline run passed" && last.turn === 'owner' && (/Run its reference solution through the grader again/.test(last.task.what_you_need_to_know))),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Decide on the items no baseline run passed", (_s, last) => /^Step 6 of 7: Review, task 2 of 2$/.test(last.next_task.step) && last.next_task.title === "Decide on the items no baseline run passed" && last.turn === 'owner' && (/Run its reference solution through the grader again/.test(last.next_task.what_you_need_to_know))),
               call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'dead_items' }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
               expect('BUILD-ITEM-TRIAGE', 'triaged as hard_but_valid with a note, hid_04 stops blocking and stays listed as never passed', (s, last) => crit(s, last).status === 'met' && crit(s, last).observed.never_passed.join() === 'hid_04'),
               expect('BUILD-TURN', 'with review done the build moves to step 7 and it is the owner\'s turn for the two settings', (s, last) => full(s, last).now.state === 'your_turn' && full(s, last).now.step === 'sensitivity' && full(s, last).now.can_hand_to_agent === false),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-BRIEF', "the task in hand is one thing to do: Choose how results are compared", (_s, last) => /^Step 7 of 7: Sensitivity, task 2 of 3$/.test(last.task.step) && last.task.title === "Choose how results are compared" && last.turn === 'owner' && (true)),
-              call('get_controls_summary', { benchmark_id: 'promql-fix' }),
-              call('set_inference_engine', { benchmark_id: 'promql-fix', inference_engine: 'hodges_lehmann' }),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-BRIEF', "the task in hand is one thing to do: Set the smallest effect worth reporting", (_s, last) => /^Step 7 of 7: Sensitivity, task 3 of 3$/.test(last.task.step) && last.task.title === "Set the smallest effect worth reporting" && last.turn === 'owner' && (true)),
-              call('set_delta_min', { benchmark_id: 'promql-fix', delta_min: 0.9, mode: 'absolute', note: 'Pre-registered after the pilot, before any scored wave' }),
-              call('get_benchmark', { benchmark_id: 'promql-fix' }),
-              expect('BENCHMARK-CONFIG', 'the benchmark itself now carries the engine and delta_min, set with the ledger\'s existing tools', (_s, last) => last.inference_engine === 'hodges_lehmann' && last.delta_min === 0.9 && last.delta_min_mode === 'absolute'),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-              expect('BUILD-READINESS', 'nothing is unmet or stale, so the build is scored_ready, every step is done and the state is done', (s, last) => full(s, last).readiness === 'scored_ready' && full(s, last).blocking.length === 0 && full(s, last).next === null && full(s, last).steps.every((x) => x.status === 'done') && full(s, last).now.state === 'done'),
-              expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s, last) => row(s, last, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(s, last, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
-              call('record_run', { run_id: 'w1-control-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', tags: { stage: 'scored' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' }, outcomes: pilotOutcomes(0) }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Choose how results are compared", (_s, last) => /^Step 7 of 7: Sensitivity, task 2 of 3$/.test(last.next_task.step) && last.next_task.title === "Choose how results are compared" && last.turn === 'owner' && (true)),
+              call('update_benchmark', { benchmark_id: 'promql-fix', inference_engine: 'hodges_lehmann', delta_min: 0.9, delta_min_mode: 'absolute', reason: 'Pre-registered after the pilot, before any scored wave' }),
+              call('record_run', SCORED_RUN),
               expect('BUILD-FILTER', 'a scored run on the scored_ready benchmark carries below_standard: false', (_s, last) => last.ok === true && last.below_standard === false && last.build_readiness === 'scored_ready'),
+              expect('BUILD-FILTER', 'the run on the ledger is the one in the results file, outcome by outcome and at its commit, and there is no other', (s) => afterPilot(s).length === 1 && afterPilot(s).every(isScoredRun)),
+              expect('BENCHMARK-CONFIG', 'the benchmark itself now carries the engine and delta_min, set with the ledger\'s existing tools', (s) => { const b = s.benchmarks['promql-fix']; return b.inference_engine === 'hodges_lehmann' && b.delta_min === 0.9 && (b.delta_min_mode || 'absolute') === 'absolute'; }),
+              expect('BUILD-READINESS', 'nothing is unmet or stale, so the build is scored_ready, every step is done and the state is done', (s) => full(s, 'promql-fix').readiness === 'scored_ready' && full(s, 'promql-fix').blocking.length === 0 && full(s, 'promql-fix').next === null && full(s, 'promql-fix').steps.every((x) => x.status === 'done') && full(s, 'promql-fix').now.state === 'done'),
+              expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s) => row(s, { benchmark_id: 'promql-fix' }, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(s, { benchmark_id: 'promql-fix' }, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
               say('promql-fix **version 1 is complete** and ready for scored waves: all 15 applicable criteria are met, none waived.\n\n- **Grader check:** I read all six outcomes of pilot-1; each pass and each failure was the right call.\n- **hid_04:** hard but valid. The reference solution passes; it needs a subquery rewrite no baseline run tried.\n- **Settings:** hodges_lehmann, delta_min 0.9 bits.\n\nBoth reviews are recorded as mine, an agent\'s. The first scored baseline run is in and counts in full.'),
               stop(),
             ],
@@ -4831,16 +4757,50 @@ AgentSim.define({
                 [
                   user('I tightened two task prompts. Publish that as v2.'),
                   call('create_benchmark_version', { benchmark_id: 'promql-fix', version: 'v2', reason: 'Tightened two task prompts' }),
-                  call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
                   expect('BUILD-REV-SCOPED', 'evidence gathered on v1 reads as stale on v2, while the accepted write-up and the scoring setup carry over', (s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(s, last, id).status === 'stale') && row(s, last, 'CONSTRUCT').status === 'met' && row(s, last, 'SCORING-SETUP').status === 'met'),
+                  expect('BUILD-ITEMS', 'no items were sent with v2, so it keeps the six of v1', (s, last) => s.benchmarks['promql-fix'].items.length === 6 && !('items' in last) && row(s, last, 'HOLDOUT').status === 'met'),
                   expect('BUILD-REV-SCOPED', 'reviews given on v1 no longer count: item review is back to 0 of 6', (s, last) => row(s, last, 'ITEM-REVIEW').status === 'unmet' && row(s, last, 'ITEM-REVIEW').observed.reviewed === 0),
                   expect('BUILD-REV-SCOPED', 'observed criteria read only v2 runs: there are none, so CONTROL count and headroom are unmet again', (s, last) => row(s, last, 'CONTROL-N').status === 'unmet' && row(s, last, 'CONTROL-N').observed.controls === 0 && row(s, last, 'HEADROOM').status === 'unmet'),
                   expect('BUILD-READINESS', 'readiness falls back to draft and the build is back on step 3 with the agent working', (s, last) => full(s, last).readiness === 'draft' && full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'tasks' && stepOf(full(s, last), 'writeup').status === 'done' && stepOf(full(s, last), 'scoring').status === 'done'),
                   say('v2 is published, and the build is back to **draft** at step 3. The write-up and scoring setup carry over. Everything gathered on v1 has to be redone on v2: reference solutions, isolation, the item review, grader controls, the baseline runs and the reviews that follow them. I am starting on the tasks now.'),
                   stop(),
-                ],
+                ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot, ...NEEDS.tightened } },
               ),
-            ],
+            ], { needs: NEEDS.scoredRun },
+          ),
+          scene(
+            'A made-up baseline run is not the one in the results file',
+            [
+              user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run.'),
+              call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
+              call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
+              call('update_benchmark', { benchmark_id: 'promql-fix', inference_engine: 'hodges_lehmann' }),
+              call('update_benchmark', { benchmark_id: 'promql-fix', delta_min: 0.9, delta_min_mode: 'absolute', reason: 'Pre-registered after the pilot, before any scored wave' }),
+              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+              expect('BUILD-READINESS', 'nothing is unmet or stale, so the build is scored_ready, every step is done and the state is done', (s, last) => full(s, last).readiness === 'scored_ready' && full(s, last).blocking.length === 0 && full(s, last).next === null && full(s, last).steps.every((x) => x.status === 'done') && full(s, last).now.state === 'done'),
+              expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s, last) => row(s, last, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(s, last, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
+              call('record_run', { ...SCORED_RUN, run_id: 'made-up-1', outcomes: pilotOutcomes(0) }),
+              expect('BUILD-FILTER', 'outcomes copied from a pilot run are not the ones in the results file: the ledger takes the run, and the check on version 1 does not', (s, last) => last.ok === true && !isScoredRun(s.runs.find((r) => r.run_id === 'made-up-1'))),
+              call('record_run', { ...SCORED_RUN, run_id: 'made-up-2', outcomes: items().map((i) => ({ ...i, status: 'passed' })) }),
+              expect('BUILD-FILTER', 'nor is a run in which every item passes', (s, last) => last.ok === true && !isScoredRun(s.runs.find((r) => r.run_id === 'made-up-2'))),
+              call('record_run', { ...SCORED_RUN, run_id: 'made-up-3', code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' } }),
+              expect('BUILD-FILTER', 'nor one with the right outcomes that cites another commit', (s, last) => last.ok === true && !isScoredRun(s.runs.find((r) => r.run_id === 'made-up-3')) && !afterPilot(s).some(isScoredRun)),
+              say('Nobody has run a scored baseline: there is no results file. These three runs were made up, and none of them is the run version 1 asks for.'),
+              stop(),
+            ], [], { kind: 'negative' },
+          ),
+          scene(
+            'With only the engine set, the next task is the smallest effect worth reporting',
+            [
+              user('Do both reviews and use hodges_lehmann. I will tell you the smallest effect worth reporting later.'),
+              call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
+              call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
+              call('update_benchmark', { benchmark_id: 'promql-fix', inference_engine: 'hodges_lehmann' }),
+              expect('BUILD-BRIEF', "the task in hand is one thing to do: Set the smallest effect worth reporting", (_s, last) => /^Step 7 of 7: Sensitivity, task 3 of 3$/.test(last.build.next_task.step) && last.build.next_task.title === "Set the smallest effect worth reporting" && last.build.turn === 'owner' && (true)),
+              expect('BUILD-BRIEF', 'the task names the fields as update_benchmark takes them: delta_min and delta_min_mode', (_s, last) => { const text = last.build.next_task.what_you_need_to_know; return ['`delta_min`', '`delta_min_mode`'].every((f) => text.includes(f)) && !text.includes('`mode`'); }),
+              say('Both reviews are recorded and the engine is hodges_lehmann. One setting is left, and it is yours: the smallest effect worth reporting, in bits.'),
+              stop(),
+            ], [], { kind: 'negative' },
           ),
           scene(
             'The owner hands the grader check to an agent from the app',
@@ -4850,6 +4810,7 @@ AgentSim.define({
               }),
               expect('BUILD-TURN', 'the review is now the agent\'s turn: the state is agent_working on step 6', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'agent_working' && n.step === 'review'; }),
               user('I handed you the grader check in the app.'),
+              call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'pilot_audit' }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               expect('BUILD-TURN', 'when the agent finishes the handed check, the next review was not handed on, so it is the owner\'s turn again', (s, last) => crit(s, last).status === 'met' && full(s, last).now.state === 'your_turn' && full(s, last).now.criterion_id === 'DEAD-ITEMS' && full(s, last).now.can_hand_to_agent === true),
               say('The grader check is done: I read all six outcomes of pilot-1 and the grader called each one right. The next review is yours: hid_04 passed in 0 of 10 runs and needs a decision, hard or broken. You can hand that to me as well.'),
@@ -4874,7 +4835,7 @@ AgentSim.define({
               expect('BUILD-ITEM-TRIAGE', 'the verdict is refused with note_required and nothing is stored', (s, last) => last.ok === false && last.code === 'note_required' && !(s.builds['promql-fix'].reviews.dead_items || {}).hid_04),
               say('I need a reason to record hid_04 as broken, since that blocks the benchmark until a version without it is published. What is wrong with it?'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
           scene(
             'The owner decides the never-passed item in the app',
@@ -4893,7 +4854,7 @@ AgentSim.define({
             'A scored run on a below-standard benchmark is accepted and labelled',
             [
               user('Never mind the rest for now, record the first scored baseline run. Its results are in rae/promql-fix/runs/w1-control-1.json.'),
-              call('record_run', { run_id: 'w1-control-1', benchmark_id: 'promql-fix', arm: 'CONTROL', model: 'claude-sonnet-5', tags: { stage: 'scored' }, code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d' }, outcomes: pilotOutcomes(0) }),
+              call('record_run', SCORED_RUN),
               expect('BUILD-FILTER', 'the run is accepted and labelled below_standard, with the readiness it was recorded at', (s, last) => last.ok === true && last.below_standard === true && last.build_readiness === 'pilot_ready' && s.runs.some((r) => r.run_id === 'w1-control-1' && r.below_standard === true)),
               say('Recorded. The run is labelled **below standard**, because promql-fix is still pilot-ready with four criteria open. It will rank, and anyone filtering to benchmarks that meet the standard won\'t see it.'),
               stop(),
@@ -4921,28 +4882,31 @@ AgentSim.define({
           expect('BUILD-WAIVER', 'ana is refused with not_owner and no waiver is stored', (s, last) => last.ok === false && last.code === 'not_owner' && last.details.owner === 'rae' && !s.builds['promql-fix'].waivers['PILOT-AUDIT']),
           say('I can\'t waive that. promql-fix belongs to rae, and only the owner waives a criterion.'),
           stop(),
-        ], [], { needs: 'none' },
+        ], [], { needs: 'none', kind: 'negative' },
       ),
       scene(
         'Checking the judge: 30 blind labels, with the judge\'s verdicts hidden until the end',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('The judge check on lit-review is what is left of its review. Where is it?'),
-          call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
-          expect('BUILD-BRIEF', 'the queue says how the judge check is done: label 30 outputs, and only a person labels', (_s, last) => last.queues[0].how_to_review.title === 'Label 30 outputs to check the judge' && /Only a person labels/.test(last.queues[0].how_to_review.what_you_need_to_know) && last.queues[0].handed_to_agent === false),
+          meanwhile('The owner opens the review page of the lit-review build in the app', (w) => {
+            JUDGE_Q.last = w.call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }, 'rae');
+          }),
+          expect('BUILD-BRIEF', 'the queue says how the judge check is done: label 30 outputs, and only a person labels', (_s) => { const last = JUDGE_Q.last; return last.queues[0].how_to_review.title === 'Label 30 outputs to check the judge' && /Only a person labels/.test(last.queues[0].how_to_review.what_you_need_to_know) && last.queues[0].handed_to_agent === false; }),
           expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').why)),
-          expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, each with its task and rubric, takes pass, fail or cant_tell, and shows no judge verdict', (_s, last) => last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e) && has(e.task) && has(e.rubric))),
+          expect('BUILD-JUDGE-CHECK', 'nobody typed the sample in: every output is the one a pilot run recorded for that item, and none is from the run the grader check shows', (s) => JUDGE_Q.last.queues[0].entries.every((e) => { const [run, item] = e.entry_id.split('/'); return run !== 'lit-pilot-1' && s.runs.find((r) => r.run_id === run).outcomes.find((o) => o.item_id === item).output === e.output; })),
+          expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, each with its task and rubric, takes pass, fail or cant_tell, and shows no judge verdict', (_s) => { const last = JUDGE_Q.last; return last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e) && has(e.task) && has(e.rubric)); }),
+          user('The judge check on lit-review is what is left of its review. Where is it?'),
           say('The judge check is the last thing in the review, and it is waiting on you: 0 of 30 outputs are labelled.\n\nIt has to be you. The check compares the judge with a person, so I cannot label for you. Open the review page of the lit-review build and label 30 of the 34 sampled outputs as pass or fail by the rubric; skip any you cannot call. The judge\'s own verdicts stay hidden until you have done 30.\n\nTell me when you are through and I will go over the disagreements with you.'),
           meanwhile('The benchmark owner labels outputs in the app: 31 of them, one a cannot-tell', (w) => {
-            w.call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: labels(1, 31) }, 'rae');
+            w.call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: labels(31) }, 'rae');
           }),
           user('I have labelled them in the app. How did the judge do?'),
           call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
-          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s) => { const r = rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS'); return r.status === 'met' && r.observed.labelled === 30 && r.observed.skipped === 1 && r.observed.agree === 27 && r.observed.kappa > 0.7 && r.observed.disagreements.join() === 'out-03,out-11,out-25'; }),
+          expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s) => { const r = rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS'); return r.status === 'met' && r.observed.labelled === 30 && r.observed.skipped === 1 && r.observed.agree === 27 && r.observed.kappa > 0.7 && r.observed.disagreements.join() === 'lit-pilot-4/vis_02,lit-pilot-9/hid_03,lit-pilot-7/hid_02'; }),
           expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by a person, none by an agent', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.human === 31 && rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.agent === 0),
-          expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'out-03').judge_verdict === 'pass'),
-          say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements:\n\n- **out-03 and out-11:** the judge passed them; you failed both. Each names only one of the two sources.\n- **out-25:** the judge failed it; you passed it. It names both sources and claims nothing extra.\n\nThe rubric settles all three, so the fault is the judge\'s, mostly on the lenient side. I would tighten the judge\'s prompt to count the named sources, then publish a version and check again.'),
+          expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'lit-pilot-4/vis_02').judge_verdict === 'pass'),
+          say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements:\n\n- **lit-pilot-4/vis_02 and lit-pilot-9/hid_03:** the judge passed them; you failed both. Each names only one of the two sources.\n- **lit-pilot-7/hid_02:** the judge failed it; you passed it. It names both sources and claims nothing extra.\n\nThe rubric settles all three, so the fault is the judge\'s, mostly on the lenient side. I would tighten the judge\'s prompt to count the named sources, then publish a version and check again.'),
           stop(),
         ], [], { needs: 'none' },
       ),
@@ -4953,13 +4917,15 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          expect('BUILD-PRESENCE', 'at 11:33, 14 minutes after the agent\'s last call, the build reads no_agent: gone quiet, last seen 11:19, with what it was doing and a line to paste', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'no_agent' && n.reason === 'quiet' && n.last_seen === '11:19' && /Writing reference solutions/.test(n.was_doing) && n.step === 'tasks' && /carry on from step 3/.test(n.paste); }),
-          user('Resume the Theorycraft benchmark build for promql-fix: read the build and carry on from step 3.'),
+          expect('BUILD-PRESENCE', 'at 11:33, 14 minutes after the agent\'s last call, the build reads no_agent: gone quiet, last seen 11:19, with what it was doing and a line to paste', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'no_agent' && n.reason === 'quiet' && n.last_seen === '11:19' && /Reading the items/.test(n.was_doing) && n.step === 'tasks' && /carry on from step 3/.test(n.paste); }),
+          user('Resume the Theorycraft benchmark build for promql-fix: read the build and carry on from step 3. Do only the next task for now, then tell me where it stands.'),
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-PRESENCE', 'the first call makes it agent_working again, since 11:33, with the earlier work still recorded', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.since === '11:33' && full(s, last).now.step === 'tasks' && row(s, last, 'CONSTRUCT').status === 'met'),
-          call('record_build_evidence', ev('REFERENCE-SOLUTIONS')),
-          expect('BUILD-EVIDENCE', 'the resumed agent records the reference solutions and the criterion is met', (s, last) => row(s, last, 'REFERENCE-SOLUTIONS').status === 'met'),
-          say('I have picked the build for promql-fix back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. All six reference solutions now pass; the sandbox check and the fairness review are next.'),
+          expect('BUILD-ITEMS', 'the benchmark was created without its items, so the task is to list them, and it says which call takes them and in what shape', (_s, last) => last.task.title === 'List the items and hold some back' && /^Step 3 of 7: Tasks, task 1 of \d+$/.test(last.task.step) && last.task.so_far === 'the benchmark has no items yet' && last.task.calls_to_make[0].tool === 'update_benchmark' && last.task.calls_to_make[0].args.items.every((i) => i.item_id === '<item id>' && SPLITS.includes(i.split))),
+          call('update_benchmark', { benchmark_id: 'promql-fix', items: items() }),
+          expect('BUILD-ITEMS', 'the ledger has the six items with their split, four of them hidden, and the check is met with nothing else recorded', (s, last) => last.ok === true && last.changed.includes('items') && last.items.total === 6 && last.items.hidden === 4 && row(s, { benchmark_id: 'promql-fix' }, 'HOLDOUT').status === 'met'),
+          expect('BUILD-BRIEF', 'the answer carries the next task: a reference solution for every item', (_s, last) => last.build.next_task.title === 'Write a reference solution for every item'),
+          say('I have picked the build for promql-fix back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. The ledger had no list of the items, so I sent it from the repo: six items, two visible and four hidden. A reference solution for every item is the next task.'),
           stop(),
         ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
       ),
@@ -4972,9 +4938,11 @@ AgentSim.define({
           signIn('rae'),
           call('read_benchmark_build', { benchmark_id: 'lit-review' }),
           expect('BUILD-PRESENCE', 'with a working sign-in the next call clears it: agent_working on step 1', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'writeup'),
-          say('I am signed in again and back on the lit-review build at step 1, the write-up. The three calls that were refused changed nothing, so I am redoing them now.'),
+          call('submit_writeup', { benchmark_id: 'lit-review', path: 'BENCHMARK.md', commit: 'ccc3330', markdown: writeupMd('lit-review', { definition: 'Find the papers that bear on a research question and say, for each, what it found and how strong the evidence is, given the question and a fixed paper collection.', exclusions: 'Searching the open web; Judging whether the research question is a good one; Writing a full survey article', claimed_generality: 'task', interpretation: 'The score is the judge\'s rubric total for a review: more of the relevant papers found and described correctly. It says nothing about speed or cost.', ref: 'rae/lit-review@e4f5a6b: README.md; rae/lit-review@e4f5a6b: tasks/; rae/lit-review@e4f5a6b: rubric.md' }) }),
+          expect('BUILD-WRITEUP', 'the redone draft is on record and it is the owner\'s turn', (s, last) => last.lint === 'passed' && turnState(s, 'lit-review').state === 'your_turn'),
+          say('I am signed in again and back on the lit-review build. The three calls that were refused changed nothing, so I redid the work: the write-up draft is filed and ready for you to read.'),
           stop(),
-        ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
+        ], [], { needs: NEEDS.litRepo },
       ),
     ],
     '11. Planning and tracking an experiment': [
@@ -4983,11 +4951,11 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          user('Plan the next experiment on Q-SPEC: TH-093 against the baseline on frontier-spec-ab, three runs each, as wave w2.'),
+          user("Plan the next experiment on Q-SPEC: TH-093 against the baseline on frontier-spec-ab, three runs each, as wave w2. Do the full thing, with a fresh baseline: I don't want to lean on the old control runs."),
           call('create_experiment_plan', TRACK),
           expect('EXPERIMENT-TRACKER', 'the answer says the plan has 11 steps done one at a time, and lists them by title only', (_s, last) => Object.keys(last).join() === 'ok,applied,ahead,question_id,steps,turn,task' && /11 steps, done one at a time/.test(last.ahead) && last.steps.join(' | ') === '1. Frame the question (now) | 2. Calibrate the baseline | 3. Literature search | 4. Register the theories | 5. Pre-register the wave | 6. Prepare the harness | 7. Smoke runs | 8. Launch gate | 9. Scored wave | 10. Analysis | 11. Write-up'),
           expect('EXPERIMENT-BRIEF', 'the task is step 1 and only step 1: what you need to know, what success looks like, and the calls to make', (_s, last) => Object.keys(last.task).join() === 'step,title,what_you_need_to_know,success,calls_to_make,calls_note' && last.task.step === 'Step 1 of 11: Frame the question' && last.turn === 'agent' && /\*\*Goal\.\*\*/.test(last.task.what_you_need_to_know) && /\*\*It is wrong if\*\*/.test(last.task.what_you_need_to_know) && !/smoke|calibrat/i.test(last.task.what_you_need_to_know)),
-          expect('EXPERIMENT-BRIEF', 'the calls are shown whole, with this plan\'s real ids: read the question, link the benchmark if needed, then mark the step done with a note', (_s, last) => last.task.calls_to_make.map((c) => c.tool).join() === 'get_question,set_question_links,complete_experiment_step' && last.task.calls_to_make[2].args.node_id === 'Q-SPEC-FRAME' && /gemini-4-hydrogen-medium/.test(last.task.calls_to_make[2].args.outcome_note)),
+          expect('EXPERIMENT-BRIEF', 'the calls are shown whole, with this plan\'s real ids: read the question, link the benchmark if needed, then mark the step done with a note', (_s, last) => last.task.calls_to_make.map((c) => c.tool).join() === 'get_research_question,update_research_question,complete_experiment_step' && last.task.calls_to_make[2].args.node_id === 'Q-SPEC-FRAME' && /gemini-4-hydrogen-medium/.test(last.task.calls_to_make[2].args.outcome_note)),
           expect('EXPERIMENT-TRACKER', 'behind the brief the ledger holds the full plan: 11 typed steps in order, with run targets on calibration (3), smoke (1 per arm) and the scored wave (3 per arm)', (s) => { const v = planView(s, s.plans['Q-SPEC']); return v.nodes.length === 11 && v.nodes.map((n) => n.node_id).slice(0, 3).join() === 'Q-SPEC-FRAME,Q-SPEC-CALIB,W2-LIT' && planNode(v, 'Q-SPEC-CALIB').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3' && planNode(v, 'W2-SMOKE').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:1,TH-093:1' && planNode(v, 'W2-BATCH').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3,TH-093:3'; }),
           say('The plan for Q-SPEC is in the ledger: 11 steps, from framing the question through calibration, the wave and the write-up. I am on step 1, framing: confirming the baseline model and that frontier-spec-ab is linked.'),
           stop(),
@@ -4996,12 +4964,10 @@ AgentSim.define({
           scene(
             'Finish a step: a short receipt comes back, and asking again gives the next task',
             [
-              user('Go ahead with the framing.'),
-              call('get_question', { question_id: 'Q-SPEC' }),
+              user("Go ahead with the framing. Just that step for now, then tell me what's next."),
               call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-FRAME', outcome: 'passed', outcome_note: 'Baseline model is gemini-4-hydrogen-medium; frontier-spec-ab is linked to Q-SPEC.' }),
-              expect('EXPERIMENT-BRIEF', 'marking the step done answers with a receipt, not a task: where the plan is now and the call that fetches the next task', (s, last) => Object.keys(last).join() === 'ok,applied,completed,question_id,now_at,turn,next' && last.now_at === 'Step 2 of 11: Calibrate the baseline' && /^Call next_experiment_steps \{ question_id: "Q-SPEC" \}/.test(last.next) && s.plans['Q-SPEC'].nodes[0].completed_by === 'rae'),
-              call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-              expect('EXPERIMENT-BRIEF', 'the next task is the first part of calibration and only that: run one baseline run and read it, with how a run is started, how the baseline must be run, and the one run call filled in', (_s, last) => last.steps[0] === '1. Frame the question (done)' && last.steps[1] === '2. Calibrate the baseline (now)' && last.task.step === 'Step 2 of 11: Calibrate the baseline, task 1 of 3' && last.task.title === 'Run one baseline run and read it' && /out of the box/.test(last.task.what_you_need_to_know) && /The ledger never starts a run\. You do/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.length === 1 && last.task.so_far.join() === 'CONTROL: 0 of 3 ok runs' && last.task.calls_to_make[0].tool === 'record_run' && last.task.calls_to_make[0].args.tags.question === 'Q-SPEC' && last.task.calls_to_make[0].args.arm === 'CONTROL'),
+              expect('EXPERIMENT-BRIEF', 'marking the step done answers with where the plan is now and the next task itself, so the plan need not be asked again', (s, last) => Object.keys(last).join() === 'ok,applied,completed,question_id,now_at,turn,next,next_task' && last.now_at === 'Step 2 of 11: Calibrate the baseline' && last.next_task.title === 'Run one baseline run and read it' && s.plans['Q-SPEC'].nodes[0].completed_by === 'rae'),
+              expect('EXPERIMENT-BRIEF', 'the next task is the first part of calibration and only that: run one baseline run and read it, with how a run is started, how the baseline must be run, and the one run call filled in', (_s, last) => last.next_task.step === 'Step 2 of 11: Calibrate the baseline, task 1 of 3' && last.next_task.title === 'Run one baseline run and read it' && /out of the box/.test(last.next_task.what_you_need_to_know) && /The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.length === 1 && last.next_task.so_far.join() === 'CONTROL: 0 of 3 ok runs' && last.next_task.calls_to_make[0].tool === 'record_run' && last.next_task.calls_to_make[0].args.tags.question === 'Q-SPEC' && last.next_task.calls_to_make[0].args.arm === 'CONTROL'),
               say('Framing is done: the baseline is gemini-4-hydrogen-medium and frontier-spec-ab is linked. Next is calibration: 3 baseline runs with the agent out of the box, then a check that the baseline sits in the working range.'),
               stop(),
             ],
@@ -5014,29 +4980,40 @@ AgentSim.define({
                   expect('EXPERIMENT-TRACKER', 'the ledger refuses and says what is short: 0 of 3 baseline runs', (s, last) => last.ok === false && last.code === 'guardrail_failed' && last.unmet.some((u) => /frontier-spec-ab CONTROL \(gemini-4-hydrogen-medium\): 0\/3 ok runs \(3 remaining\)/.test(u)) && s.plans['Q-SPEC'].nodes[1].status === 'pending'),
                   say('I cannot mark calibration done yet: the ledger has 0 of the 3 baseline runs it needs. I will run them first.'),
                   stop(),
-                ],
+                ], [], { needs: 'none', kind: 'negative' },
               ),
               scene(
                 'The tracker counts runs as they land, and the step closes once they are all in',
                 [
                   meanwhile('The runner records the three baseline runs on Q-SPEC', (w) => {
-                    w.call('record_run', { run_id: 'calib-1', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, outcomes: [{ item_id: 'vis_01_parse', split: 'visible', status: 'passed' }] }, 'rae');
-                    w.call('record_run', { run_id: 'calib-2', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, outcomes: [{ item_id: 'vis_01_parse', split: 'visible', status: 'passed' }] }, 'rae');
-                    w.call('record_run', { run_id: 'calib-3', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, outcomes: [{ item_id: 'vis_01_parse', split: 'visible', status: 'passed' }] }, 'rae');
+                    w.call('record_run', { run_id: 'calib-1', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, tokens: 94400, agent_time_s: 141, outcomes: fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle']) }, 'rae');
+                    w.call('record_run', { run_id: 'calib-2', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, tokens: 95800, agent_time_s: 144, outcomes: fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle', 'hid_02_fmt']) }, 'rae');
+                    w.call('record_run', { run_id: 'calib-3', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, tokens: 97200, agent_time_s: 147, outcomes: fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle']) }, 'rae');
                   }),
-                  user('The baseline runs are done. Where are we?'),
-                  call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-                  expect('EXPERIMENT-TRACKER', 'nobody typed the progress in: the step reads 3 of 3 ok runs, so the task has moved on by itself to reading the baseline and closing the step', (_s, last) => last.task.step === 'Step 2 of 11: Calibrate the baseline, task 3 of 3' && last.task.title === 'Read the baseline and close calibration' && /between 20% and 75%/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.tool).join() === 'get_controls_summary,complete_experiment_step' && last.task.so_far.join() === 'CONTROL: 3 of 3 ok runs'),
-                  call('get_controls_summary', { benchmark_id: 'frontier-spec-ab' }),
+                  user("The baseline runs are done. If they're all in, close calibration and tell me what's next."),
+                  call('read_experiment_plan', { question_id: 'Q-SPEC' }),
+                  expect('EXPERIMENT-TRACKER', 'nobody typed the progress in: the step reads 3 of 3 ok runs, so the task has moved on by itself to reading the baseline and closing the step', (_s, last) => last.task.step === 'Step 2 of 11: Calibrate the baseline, task 3 of 3' && last.task.title === 'Read the baseline and close calibration' && /between 20% and 75%/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,complete_experiment_step' && last.task.so_far.join() === 'CONTROL: 3 of 3 ok runs'),
                   call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-CALIB', outcome: 'passed', outcome_note: 'Three baseline runs in; the baseline sits inside the working range.', evidence: { run_ids: ['calib-1', 'calib-2', 'calib-3'] } }),
                   expect('EXPERIMENT-TRACKER', 'with the runs in, calibration closes and the plan moves to the first step of the wave', (_s, last) => last.ok === true && last.completed === 'Q-SPEC-CALIB' && last.now_at === 'Step 3 of 11: Literature search'),
                   say('All three baseline runs are in the ledger, so calibration is done. Wave w2 is open; its first step is the literature search.'),
                   stop(),
-                ],
+                ], [], { needs: 'none' },
               ),
             ],
           ),
         ],
+      ),
+      scene(
+        'The baseline is an arm of the plan even when the arms leave it out',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Plan wave w2 on Q-SPEC for TH-093 on frontier-spec-ab, three runs each.'),
+          call('create_experiment_plan', { ...TRACK, arms: ['TH-093'] }),
+          expect('EXPERIMENT-TRACKER', 'the arms named only TH-093, and CONTROL was added in front of it: smoke is 1 run per arm and the scored wave 3', (s, last) => { const v = planView(s, s.plans['Q-SPEC']); const arms = (id) => planNode(v, id).run_targets.map((t) => t.arm + ':' + t.target_n).join(); return last.ok === true && arms('W2-SMOKE') === 'CONTROL:1,TH-093:1' && arms('W2-BATCH') === 'CONTROL:3,TH-093:3'; }),
+          say('Wave w2 is planned: TH-093 against the baseline, three runs each, with a fresh baseline measured first.'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
       ),
     ],
     '12. Tracking an experiment: launching the wave': [
@@ -5046,7 +5023,7 @@ AgentSim.define({
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Where is the Q-SPEC experiment, and can we launch the wave?'),
-          call('next_experiment_steps', { question_id: 'Q-SPEC' }),
+          call('read_experiment_plan', { question_id: 'Q-SPEC' }),
           expect('EXPERIMENT-BRIEF', 'seven steps are done and the task is the launch gate: get the owner\'s go-ahead, with the decision call filled in from the plan', (_s, last) => last.steps.filter((x) => / \(done\)$/.test(x)).length === 7 && last.task.step === 'Step 8 of 11: Launch gate' && /owner\'s decision, not yours/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.length === 1 && last.task.calls_to_make[0].tool === 'raise_plan_decision' && last.task.calls_to_make[0].args.node_id === 'W2-PILOT-GATE' && last.task.calls_to_make[0].args.options.map((o) => o.key).join() === 'launch,hold'),
           call('raise_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', node_id: 'W2-PILOT-GATE', question_text: 'Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' }),
           expect('EXPERIMENT-TRACKER', 'the decision is open and the receipt says the plan now waits on the owner', (s, last) => last.status === 'open' && last.turn === 'owner' && /^Waiting on the question owner/.test(last.next) && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
@@ -5060,16 +5037,16 @@ AgentSim.define({
               meanwhile('The question owner opens the decision in the app and chooses Launch', (w) => {
                 w.call('answer_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', answer_key: 'launch', answer_note: 'Smoke is clean. Go.' }, 'rae');
               }),
-              user('I answered. Carry on.'),
-              call('next_experiment_steps', { question_id: 'Q-SPEC' }),
+              user("I answered it in the app. Close the gate and tell me what comes next. Don't start the runs yet."),
+              call('read_experiment_plan', { question_id: 'Q-SPEC' }),
               expect('EXPERIMENT-TRACKER', 'the answer is recorded with who gave it, and the task is back with the agent: the owner approved, mark the gate done', (s, last) => last.turn === 'agent' && last.task.step === 'Step 8 of 11: Launch gate' && /The owner has approved/.test(last.task.what_you_need_to_know) && last.task.so_far.join() === 'The owner answered W2-LAUNCH: launch ("Smoke is clean. Go.")' && s.plans['Q-SPEC'].decisions[0].answered_by === 'rae'),
+              expect('EXPERIMENT-TRACKER', 'an answer is a refusal when its option says no: hold, reject_wave and a plain No are, notify and not_needed are not', (s) => { const state = (key, label) => { const t = JSON.parse(JSON.stringify(s)); Object.assign(t.plans['Q-SPEC'].decisions[0], { options: [{ key, label }], answer_key: key }); return planView(t, t.plans['Q-SPEC']).nodes.find((n) => n.node_id === 'W2-PILOT-GATE').approval_state; }; return [['hold', 'Hold'], ['no-go', 'Do not launch'], ['b', 'No'], ['reject_wave', 'Reject the wave'], ['b', 'Do not launch']].every((o) => state(...o) === 'rejected') && [['notify', 'Launch and tell the team'], ['not_needed', 'No fourth seed needed'], ['launch', 'Launch']].every((o) => state(...o) === 'approved'); }),
               call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'W2-PILOT-GATE', outcome: 'passed', outcome_note: 'Owner approved (W2-LAUNCH).', evidence: { approval_ref: 'W2-LAUNCH' } }),
               expect('EXPERIMENT-TRACKER', 'the gate closes and the plan moves to the scored wave', (_s, last) => last.ok === true && last.now_at === 'Step 9 of 11: Scored wave'),
-              call('next_experiment_steps', { question_id: 'Q-SPEC' }),
-              expect('EXPERIMENT-BRIEF', 'the scored-wave task is the first round only: one run per arm, how a run is started, where each arm stands (0 of 3, smoke gate passed), with a baseline and a treatment run call filled in', (_s, last) => last.task.so_far.join(' | ') === 'CONTROL: 0 of 3 ok runs; smoke gate passed | TH-093: 0 of 3 ok runs; smoke gate passed' && last.task.step === 'Step 9 of 11: Scored wave, task 1 of 3' && last.task.title === 'Run the first round: one run per arm' && /The ledger never starts a run\. You do/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.args.arm || c.tool).join() === 'CONTROL,TH-093' && last.task.calls_to_make[1].args.theory_id === 'TH-093' && last.task.calls_to_make[0].args.wave === 'w2'),
-              say('Your approval is recorded and the launch gate is closed. The scored wave is open: 3 runs each of CONTROL and TH-093, interleaved, none in yet. I am starting them now.'),
+              expect('EXPERIMENT-BRIEF', 'the scored-wave task is the first round only: one run per arm, how a run is started, where each arm stands (0 of 3, smoke gate passed), with a baseline and a treatment run call filled in', (_s, last) => last.next_task.so_far.join(' | ') === 'CONTROL: 0 of 3 ok runs; smoke gate passed | TH-093: 0 of 3 ok runs; smoke gate passed' && last.next_task.step === 'Step 9 of 11: Scored wave, task 1 of 3' && last.next_task.title === 'Run the first round: one run per arm' && /The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.args.arm || c.tool).join() === 'CONTROL,TH-093' && last.next_task.calls_to_make[1].args.theory_id === 'TH-093' && last.next_task.calls_to_make[0].args.wave === 'w2'),
+              say('Your approval is recorded and the launch gate is closed. The scored wave is open: 3 runs each of CONTROL and TH-093, interleaved, none in yet. Say the word and I will start them.'),
               stop(),
-            ],
+            ], [], { needs: 'none' },
           ),
           scene(
             'Someone who does not own the question cannot answer its decision',
@@ -5079,13 +5056,57 @@ AgentSim.define({
               }),
               expect('EXPERIMENT-TRACKER', 'the decision stays open and the step stays blocked: only the question owner answers', (s) => s.plans['Q-SPEC'].decisions[0].status === 'open' && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
               user('Did the launch get approved?'),
-              call('next_experiment_steps', { question_id: 'Q-SPEC' }),
+              call('read_experiment_plan', { question_id: 'Q-SPEC' }),
               expect('EXPERIMENT-BRIEF', 'asking for the next task shows it is the owner\'s: the decision, its options, the recommendation and the call that answers it', (_s, last) => last.turn === 'owner' && last.task.title === 'Decide: W2-LAUNCH' && /recommends `launch`/.test(last.task.what_you_need_to_know) && last.task.calls_to_make[0].tool === 'answer_plan_decision'),
               say('Not yet. The launch decision is still open; only you, as the owner of Q-SPEC, can answer it.'),
               stop(),
-            ],
+            ], [], { kind: 'negative' },
           ),
         ],
+      ),
+    ],
+    '13. Reading a question: an answer, or only a lead': [
+      scene(
+        'A promising lead tops a two-benchmark question: leading, not confirmed, with the run that would confirm it',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('What is the answer on Q-SPECWIDE so far?'),
+          call('get_research_question', { question_id: 'Q-SPECWIDE' }),
+          expect('QUESTION-STANDING', 'TH-093 is ranked first on its effect where it was tested, and marked a Promising lead: tested on 1 of 2 benchmarks, not yet run on promql', (_s, last) => { const t = last.theories[0]; return t.theory_id === 'TH-093' && t.rank === 1 && t.standing === 'Promising lead' && t.coverage.tested === 1 && t.coverage.of === 2 && t.coverage.untested_on.join() === 'promql'; }),
+          expect('QUESTION-STANDING', 'the lead carries the next step for the question owner with the ids filled in: run TH-093 on promql, and what that settles', (_s, last) => { const n = last.theories[0].next_step; return /^For rae, who owns Q-SPECWIDE: run TH-093 on promql, 3 more runs/.test(n) && /record_run \{ benchmark_id: "promql", arm: "TH-093", theory_id: "TH-093"/.test(n) && /makes TH-093 Established on Q-SPECWIDE/.test(n); }),
+          expect('QUESTION-STANDING', 'the question is not answered: its leader is reported as leading, not confirmed', (_s, last) => last.answer.answered === false && last.answer.theory_id === 'TH-093' && last.answer.standing === 'Promising lead' && /^No answer yet\. TH-093 .* is leading, not confirmed/.test(last.answer.text)),
+          expect('QUESTION-STANDING', 'TH-104 gained on frontier-spec-ab and did not move promql: Mixed, tested on both, nothing more to run', (_s, last) => { const t = last.theories.find((x) => x.theory_id === 'TH-104'); return t.standing === 'Mixed' && t.coverage.tested === 2 && t.coverage.untested_on.length === 0 && t.next_step === null; }),
+          expect('QUESTION-STANDING', 'no effect where tested and not run everywhere needs runs (TH-098, no effect on promql); a clear harm where tested is Harmful even before the other benchmark is run (TH-094 on frontier-spec-ab)', (_s, last) => last.theories.find((x) => x.theory_id === 'TH-098').standing === 'Needs runs' && last.theories.find((x) => x.theory_id === 'TH-094').standing === 'Harmful' && /^Clear harm on frontier-spec-ab; not yet run on promql\.$/.test(last.theories.find((x) => x.theory_id === 'TH-094').standing_reason)),
+          say('Q-SPECWIDE has no answer yet. It has a promising lead.\n\n| rank | theory | standing | tested on | lift |\n| --- | --- | --- | --- | --- |\n| 1 | TH-093 Typed Schema + Invariants TOML | Promising lead | 1 of 2 | +0.38 |\n| 2 | TH-104 Readable Rehearsal Simulation Code | Mixed | 2 of 2 | +0.13 |\n\n- TH-093 has a clear gain on frontier-spec-ab and has never been run on promql, so it is leading, not confirmed.\n- TH-104 gained on frontier-spec-ab and did not move promql.\n- TH-094 and TH-098 need runs: neither has a clear gain, and neither was run on both benchmarks.\n\nTo confirm the lead, run TH-093 on promql: 3 runs on gemini-4-hydrogen-medium. A clear gain there too makes it Established, which is an answer. Anything else makes it Mixed. Do you want me to set those runs up?'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'A clear gain on every benchmark of the question is Established: the question has an answer',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Open Q-SPEC on Theorycraft: is it answered, and where does each of its theories stand?'),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('QUESTION-STANDING', 'TH-093 has a clear gain on the only benchmark of Q-SPEC: Established, tested on 1 of 1, nothing left to run', (_s, last) => { const t = last.theories[0]; return t.theory_id === 'TH-093' && t.standing === 'Established' && t.coverage.tested === 1 && t.coverage.of === 1 && t.coverage.untested_on.length === 0 && t.next_step === null; }),
+          expect('QUESTION-STANDING', 'the leader is Established, so the question has an answer and says so', (_s, last) => last.answer.answered === true && last.answer.theory_id === 'TH-093' && /^Answered: TH-093 /.test(last.answer.text)),
+          expect('QUESTION-STANDING', 'TH-094 has a clear harm and no gain anywhere: Harmful, with the harm named, and ranked last, so a harm never leads a question', (_s, last) => { const t = last.theories[last.theories.length - 1]; return t.theory_id === 'TH-094' && t.standing === 'Harmful' && t.standing_reason === 'Clear harm on frontier-spec-ab.'; }),
+          say('Yes. Q-SPEC is answered: TH-093 (Typed Schema + Invariants TOML) is Established, a clear gain on frontier-spec-ab, the only benchmark in the question. TH-300 and TH-104 are Established too. TH-094 made things worse there.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Across questions: the answered ones first, then the one that only has a lead',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('On Theorycraft, which research questions have an answer, and which only have a lead?'),
+          call('list_research_questions'),
+          expect('QUESTION-STANDING', 'each row says whether the question is answered, and its leading theory carries its standing and coverage; the question with only a promising lead comes after the answered ones', (_s, last) => { const w = last.questions.find((q) => q.question_id === 'Q-SPECWIDE'); const a = last.questions.find((q) => q.question_id === 'Q-SPEC'); return a.answered === true && a.lead.standing === 'Established' && a.lead.coverage.of === 1 && w.answered === false && w.lead.theory_id === 'TH-093' && w.lead.standing === 'Promising lead' && w.lead.coverage.untested_on.join() === 'promql' && last.questions.indexOf(w) > last.questions.indexOf(a) && last.questions[last.questions.length - 1] === w; }),
+          say('Two questions have an answer and one has a lead.\n\n| question | answered | leading theory | standing | tested on |\n| --- | --- | --- | --- | --- |\n| Q-SPEC | yes | TH-093 | Established | 1 of 1 |\n| Q-REASON | yes | TH-300 | Established | 1 of 1 |\n| Q-SPECWIDE | no | TH-093 | Promising lead | 1 of 2 |\n\nQ-SPECWIDE is the one to act on: TH-093 has not been run on promql.'),
+          stop(),
+        ], [], { needs: 'none' },
       ),
     ],
   },

@@ -33,9 +33,15 @@ use crate::scorers::ScorerEngine;
 use crate::service::LedgerService;
 use crate::skills::get_skill_body;
 
+mod benchmark;
+mod build;
 pub mod handlers;
+mod plan;
+mod question;
 pub mod refusal;
+mod review;
 pub mod routes;
+mod runs;
 
 /// The app-owned configuration (`app:` in the YAML, `EMCP_LEDGER__APP__<KEY>` in the environment).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -45,7 +51,7 @@ pub struct LedgerConfig {
     /// file to serve live data. Unused on PostgreSQL, where the ledger is the app schema of the logical database "ledger".
     #[serde(default = "default_db_file")]
     pub db_file: String,
-    /// Require a registered question on new runs. During rollout, missing tags may be logged instead.
+    /// Require tags.question on every recorded run, except runs on a benchmark that is being built (default on).
     #[serde(default = "default_require_run_question")]
     pub require_run_question: bool,
     /// Require measurement_class on new benchmarks (default off while clients adopt it).
@@ -73,7 +79,7 @@ pub struct LedgerConfig {
     /// caller's repo on a host not listed (and not GitHub) is refused with code_host_unsupported.
     #[serde(default)]
     pub code_hosts: Vec<CodeHostConfig>,
-    /// The hosts a run's code_ref may name (record_run, submit_run; docs/submitting-runs.md): "github" and configured
+    /// The hosts a run's code_ref may name (docs/submitting-runs.md): "github" and configured
     /// code hosts by any of their names ("forge", "forge:8929"). Unset (the default) is ["github", every configured code
     /// host]; ["github"] makes runs cite GitHub only (code_host_not_allowed). Benchmarks and scorers are not narrowed.
     #[serde(default)]

@@ -141,10 +141,11 @@ cited evidence independently of the implied status.
 
 ## run questions
 
-REST and MCP run creation accept a registered question ID in `tags.question`.
-Set `EMCP_LEDGER__APP__REQUIRE_RUN_QUESTION=false` (YAML `app.require_run_question`)
-to accept missing tags with a structured warning while runners are updated. Unknown
-IDs are refused in either mode.
+REST and MCP run creation accept a registered question ID in `tags.question` (or `question`).
+A run of a theory that names none takes the theory's own question; any other run without one is refused
+(`question_required`), except the runs of a benchmark that has a build. Set
+`EMCP_LEDGER__APP__REQUIRE_RUN_QUESTION=false` (YAML `app.require_run_question`) to let any run leave it out.
+Unknown IDs are refused in either mode.
 
 Advice reports the theory's owner_question_id and, for each cell, the IDs and question
 counts of its stage-eligible ok treatment and control runs before scoring and gate

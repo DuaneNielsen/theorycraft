@@ -1,6 +1,6 @@
 # Code hosts: where a code_ref may point
 
-Signed in (multi-user), `create_benchmark`, `register_scorer`, `record_run` and `submit_run` name their code as
+Signed in (multi-user), `create_benchmark`, `register_scorer` and `record_run` name their code as
 `code_ref {repo, commit, path?, host?}` (`create_benchmark` also takes the older `github_repo`), and the ledger checks
 that the repo and commit exist with one API call to the code's host, and that the path (a folder or file in the repo,
 when given) exists at that commit with one more. Nothing is cloned or run. A missing repo or commit is the `code_not_found` refusal and nothing is

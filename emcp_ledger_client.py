@@ -273,7 +273,7 @@ class LedgerClient:
                 raise RuntimeError(f"{method} {path} -> HTTP {exc.code}: {msg}") from None
             raise RuntimeError(f"{method} {path} failed: {exc}") from None
 
-    def status_guard(self) -> dict[str, Any] | None:
+    def theories_without_evidence(self) -> dict[str, Any] | None:
         """Report accepted or rejected theories without a backing evidence cell (v2)."""
         return self._req("GET", "/api/v1/health/status-guard")
 
@@ -327,7 +327,7 @@ class LedgerClient:
         """Supply owner_question_id on creation. Omit it on updates to keep the stored owner.
 
         relevant_benchmarks is retired: the server ignores it with a warning. A theory's benchmarks are
-        its questions' benchmark_ids; link them with set_question_links.
+        its questions' benchmark_ids; link them with link_question.
         """
         payload: dict[str, Any] = {
             "theory_id": theory_id,
@@ -375,10 +375,10 @@ class LedgerClient:
             "task_subset": task_subset, "model_family": model_family, "benchmark_rev": benchmark_rev,
         })
 
-    def list_gates(self) -> dict[str, Any] | None:
+    def gates(self) -> dict[str, Any] | None:
         return self._req("GET", "/api/v1/gates")
 
-    def set_question_links(
+    def link_question(
         self, question_id: str, *, benchmark_ids: list[str] | None = None, theory_ids: list[str] | None = None,
     ) -> dict[str, Any] | None:
         """Replace a question's linked benchmarks and/or theories. The benchmark_ids are every linked theory's benchmarks."""
@@ -390,7 +390,7 @@ class LedgerClient:
         return self._req("PUT", f"/api/v1/questions/{urllib.parse.quote(question_id, safe='')}/links", payload)
 
     def map_theory_benchmarks(self, theory_id: str, benchmark_ids: list[str]) -> dict[str, Any] | None:
-        """Deprecated no-op: returns the theory's derived relevance (applied=False). Use set_question_links."""
+        """Deprecated no-op: returns the theory's derived relevance (applied=False). Use link_question."""
         return self._req(
             "PUT",
             f"/api/v1/theories/{theory_id}/benchmarks",

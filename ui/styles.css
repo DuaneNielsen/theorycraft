@@ -1699,6 +1699,22 @@ table.data-table tbody tr.selected {
 .q-row-models { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 8px; }
 .q-row-models .theory-id { margin-right: 4px; }
 
+/* Where a theory stands in the question: its standing, how much of the question it was tested on, the next step. */
+.q-standing { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11.5px; }
+.standing-pill { padding: 2px 8px; border-radius: 999px; border: 1px solid; font-size: 11px; font-weight: 650; white-space: nowrap; }
+.standing-established { color: #86efac; background: var(--green-soft); border-color: var(--green-border); }
+.standing-promising { color: #bae6fd; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.45); }
+.standing-mixed { color: #fcd34d; background: var(--amber-soft); border-color: var(--amber-border); }
+.standing-harmful { color: #fca5a5; background: var(--red-soft); border-color: var(--red-border); }
+.standing-none { color: #cbd5e1; background: var(--slate-soft); border-color: var(--slate-border); }
+.standing-needs { color: #cbd5e1; border-color: var(--slate-border); border-style: dashed; }
+.standing-cover { color: var(--text-muted); }
+.standing-next { color: var(--text); overflow-wrap: anywhere; }
+.q-standing-detail { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; }
+.q-standing-detail > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 10px; padding: 3px 0; }
+.q-standing-detail dt { color: var(--text-muted); }
+.q-standing-detail dd { margin: 0; overflow-wrap: anywhere; }
+
 /* Benchmarks & Controls full-width cards */
 .bm-filter-bar .search-input {
   min-width: 220px;

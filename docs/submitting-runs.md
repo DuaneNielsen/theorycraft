@@ -15,15 +15,15 @@ Every code reference has one shape, `code_ref {repo, commit, path?, host?}`, on 
 | write | route | code it cites |
 |---|---|---|
 | `record_run` (the runner path) | `POST /api/v1/runs` | `code_ref` |
-| `submit_run` | `POST /api/v1/runs/submit` | `code_ref` |
+| a finished run (older runners; no MCP tool) | `POST /api/v1/runs/submit` | `code_ref` |
 | `create_benchmark` | `POST /api/v1/benchmarks` | `code_ref` (or `github_repo`) |
 | `register_scorer` | `POST /api/v1/benchmarks/{benchmark_id}/scorers` | `code_ref` |
 
-- `record_run` and `submit_run` check `code_ref` the same way (one helper in `src/service.rs`, `run_code`).
+- Both run routes check `code_ref` the same way (one helper in `src/service.rs`, `run_code`).
 - A runner token acts as its minter, so a runner's `record_run` needs `code_ref` like a signed-in session's.
 - `append_run_outcomes` and `complete_run` take no code: the run already has it from `record_run`.
-- `create_benchmark` still takes the older `github_repo` (the repo alone, no commit or path); `code_ref` wins when
-  both are given.
+- `create_benchmark` needs only the repo: `code_ref` with no commit, or the older `github_repo` (the repo alone).
+  `code_ref` wins when both are given.
 - Every read returns the code as `code_ref {repo, commit, path, url}`: a run (`GET /api/v1/runs/{run_id}`, `list_runs`
   with `fields=code_ref`), a benchmark and each of its scorers (`GET /api/v1/benchmarks/{benchmark_id}`,
   `list_benchmarks`), on REST and MCP alike. `path` is null for the repo root; `url` opens that folder or file at that
@@ -53,7 +53,8 @@ Every code reference has one shape, `code_ref {repo, commit, path?, host?}`, on 
      of their own for it. The ledger treats both the same.
 4. **Hosts.** `owner/name` is GitHub. A configured code host (such as Forgejo or a self-hosted GitLab, [code-hosts.md](code-hosts.md)) is
    named by URL (`https://git.theorycraft.gigamind.io/<owner>/<repo>`) or by `code_ref.host` (e.g. `"forgejo"`) with a bare
-   `<owner>/<repo>`. Any other host is refused.
+   `<owner>/<repo>`. Any other host is refused. A run may always cite its own question's repo (the URL `get_question_repo`
+   gives, or `questions/<question id>`), at a commit the ledger recorded there or one that is on the Forgejo.
 
 ## Examples
 
@@ -93,14 +94,14 @@ With a token (a signed-in ledger) the client refuses to start a run without `cod
 ## Refusals
 
 Each answers `{"ok": false, "applied": false, "code", "reason", "details"}` (HTTP 200; on MCP a normal tool result),
-and nothing is recorded. The reason ends with what to send, e.g.
+and nothing is recorded. The reason says what is wrong; `details.how_to.message` says what to send, e.g.
 
 > Push your experiment code and cite the commit: code_ref {"repo": "<owner>/<repo>", "commit": "<sha>", "path":
 > "theories/TH-201"} (GitHub). The code can be anywhere: one monorepo with a path per theory, benchmark or scorer, or a
 > repo of its own; give repo and commit, plus path when it is not the repo root. See get_skill("submitting-runs") or
 > docs/submitting-runs.md.
 
-`details.how_to` carries the same as data: `message`, `example` (a body to send), `hosts` (where this code may be),
+`details.how_to` is `message`, `example` (a body to send), `hosts` (where this code may be),
 `skill` (`submitting-runs`) and `docs` (`docs/submitting-runs.md`).
 
 | code | meaning | fix |
@@ -112,9 +113,9 @@ and nothing is recorded. The reason ends with what to send, e.g.
 
 - `code_not_found` has `details.repo` and `details.commit`, plus `details.host` for a configured GitLab, and
   `details.path` when it is the path that is missing (the repo and commit were found). A bare
-  `owner/name` is a GitHub repo: code on a self-hosted GitLab must name its host (the reason says how).
+  `owner/name` is a GitHub repo: code on a self-hosted GitLab must name its host (`details.how_to` says how).
 - `code_host_unsupported` names the host (`details.host`) and the supported ones (`details.supported`).
-- `code_host_not_allowed` applies to runs only (`record_run`, `submit_run`), when `app.run_code_hosts` leaves the
+- `code_host_not_allowed` applies to runs only, when `app.run_code_hosts` leaves the
   host out (`details.allowed`).
 
 ## Configuration: `app.run_code_hosts`

@@ -223,6 +223,21 @@ async function fetchAllRuns(filters = {}, fields = 'all') {
   }
 }
 
+// Answers a plan decision with the option of the button pressed. A refusal is shown beside the buttons.
+async function answerPlanDecision(btn) {
+  const { planAnswerQ: qid, planAnswerId: did, planAnswerKey: key } = btn.dataset;
+  const msgEl = btn.closest('.plan-decision-actions')?.querySelector('[data-plan-decision-msg]');
+  if (msgEl) msgEl.textContent = '';
+  btn.disabled = true;
+  try {
+    await apiPost(`/api/v1/questions/${encodeURIComponent(qid)}/plan/decisions/${encodeURIComponent(did)}/answer`, { answer_key: key, answer_note: 'Approved in UI' });
+    await renderRunsLedgerView();
+  } catch (err) {
+    if (msgEl) msgEl.textContent = err.message;
+    btn.disabled = false;
+  }
+}
+
 async function apiPost(path, body) {
   const res = await fetch(path, {
     method: 'POST',
@@ -556,6 +571,61 @@ async function fetchQuestionPooledLift(questionId) {
   return apiGet(`/api/v1/questions/${encodeURIComponent(questionId)}/pooled-lift${certifiedOnly ? '?certified_only=true' : ''}`);
 }
 
+// Where each theory of a question stands (GET /api/v1/questions/{id}): its rank, its standing, how many of the
+// question's benchmarks it was tested on, and what to run next. The ledger works all of this out.
+async function fetchQuestion(questionId) {
+  const certifiedOnly = state.lbCertifiedOnly === true;
+  return apiGet(`/api/v1/questions/${encodeURIComponent(questionId)}${certifiedOnly ? '?certified_only=true' : ''}`);
+}
+
+const STANDING_CLASS = {
+  Established: 'standing-established',
+  'Promising lead': 'standing-promising',
+  Mixed: 'standing-mixed',
+  'No effect': 'standing-none',
+  Harmful: 'standing-harmful',
+  'Needs runs': 'standing-needs',
+};
+
+// A theory's row in the ledger's answer. A linked theory with no run on the question's benchmarks has none there: it needs
+// runs on all of them. Null when the answer has no standings (the read failed, or an older ledger).
+function theoryStanding(question, theoryId) {
+  if (!question || !Array.isArray(question.theories) || !Array.isArray(question.baselines)) return null;
+  const row = question.theories.find((t) => t.theory_id === theoryId);
+  if (row) return row.standing && row.coverage ? row : null;
+  const ids = question.baselines.map((b) => b.benchmark_id);
+  const model = question.baselines[0] && question.baselines[0].model;
+  return {
+    theory_id: theoryId,
+    standing: 'Needs runs',
+    standing_reason: `No runs${model ? ` on ${model}` : ''} on this question's benchmarks yet.`,
+    coverage: { tested: 0, of: ids.length, untested_on: ids },
+    next_step: null,
+  };
+}
+
+// The standing cell of a theory row: the standing, how much of the question it was tested on, and where to run it next.
+// The whole next step is in the expanded part (standingDetailHtml).
+function standingHtml(t) {
+  const { tested, of, untested_on: untested = [] } = t.coverage;
+  const coverTip = untested.length ? `Not tested on: ${untested.join(', ')}` : 'Tested on every benchmark of the question';
+  const next = t.next_step && untested.length
+    ? `<span class="standing-next" title="${esc(t.next_step)}">Next: ${esc(untested[0])}</span>`
+    : '';
+  return `<div class="q-standing"><span class="standing-pill ${STANDING_CLASS[t.standing] || 'standing-needs'}" title="${esc(t.standing_reason || '')}">${esc(t.standing)}</span>
+    <span class="standing-cover" title="${esc(coverTip)}">Tested on ${tested} of ${of}</span>${next}</div>`;
+}
+
+// pooledHtml is empty for a theory the pooled lift does not know.
+function standingDetailHtml(t, pooledHtml) {
+  const line = (label, html) => `<div><dt>${label}</dt><dd>${html}</dd></div>`;
+  return `<dl class="q-standing-detail">
+    ${line('Standing', `${esc(t.standing)}. ${esc(t.standing_reason || '')}`)}
+    ${t.next_step ? line('Next step', esc(t.next_step)) : ''}
+    ${pooledHtml ? line('Pooled verdict', pooledHtml) : ''}
+  </dl>`;
+}
+
 async function fetchBenchmarkRanking(benchId, scorerId, model) {
   const certifiedOnly = state.lbCertifiedOnly === true;
   const key = `${benchId}::${scorerId}::${model}${certifiedOnly ? '::certified' : ''}`;
@@ -626,7 +696,7 @@ function uncertifiedBadgeHtml(k) {
   return k > 0 ? `<span class="cert-pill cert-none" title="Controls the benchmark owner has not certified; they count in the baseline">+${k} uncertified</span>` : '';
 }
 
-// Controls: one benchmark across models, in one call (get_controls_summary: {benchmark_id, version, scorer_id, models:[...]}).
+// Controls: one benchmark across models, in one call (GET /benchmarks/{id}/controls: {benchmark_id, version, scorer_id, models:[...]}).
 async function fetchBenchmarkControls(benchId, opts = {}) {
   const qs = [];
   if (opts.model) qs.push(`model=${encodeURIComponent(opts.model)}`);
@@ -1795,10 +1865,16 @@ async function renderQuestionsView() {
       }
     }
     await Promise.all(fetchJobs);
-    // The pooled logit lift and active experiment plan of each shown question.
+    // Each shown question's standings, pooled logit lift and active experiment plan.
+    const answerByQ = {};
     const liftByQ = {};
     const planByQ = {};
     await Promise.all([
+      ...shownQuestions.map((q) =>
+        fetchQuestion(q.question_id)
+          .then((d) => { answerByQ[q.question_id] = d; })
+          .catch(() => { answerByQ[q.question_id] = null; })
+      ),
       ...shownQuestions.map((q) =>
         fetchQuestionPooledLift(q.question_id)
           .then((d) => { liftByQ[q.question_id] = d; })
@@ -1823,6 +1899,11 @@ async function renderQuestionsView() {
         const rawQBenches = q.benchmark_ids || [];
         const qTheories = q.theory_ids || [];
         const qLift = liftByQ[q.question_id];
+        const qAnswer = answerByQ[q.question_id];
+        const hasStandings = theoryStanding(qAnswer, '') !== null;
+        // The question's own theories: linked to it, proposed for it, or with a run recorded for it. An older ledger's
+        // theory_ids leave out the last kind, so the ranked ones are added.
+        const rowTheories = hasStandings ? [...new Set([...qTheories, ...qAnswer.theories.map((t) => t.theory_id)])] : qTheories;
         const liftTheory = (tid) => (qLift && (qLift.theories || []).find((t) => t.theory_id === tid)) || null;
 
         // Compute each benchmark's difficulty = lowest CONTROL progress (0% = hardest, 100% = easiest).
@@ -1959,7 +2040,7 @@ async function renderQuestionsView() {
         const summarySpan = controlAlignedSpan(ctrlAvg01 !== null ? [ctrlAvg01] : qBenchCtrlMeds);
         const ctrlModels = [...ctrlModelsSet];
 
-        const theoryRowObjs = qTheories
+        const theoryRowObjs = rowTheories
           .map((tid) => {
             const th = state.theories.find((t) => t.theory_id === tid);
             const tname = th ? th.name : tid;
@@ -2100,7 +2181,9 @@ async function renderQuestionsView() {
             const aggMax = lift && Number.isFinite(lift.treatment_max) ? lift.treatment_max : null;
             const ctrlMed01 = ctrlNormVals.length > 0 ? medianOf(ctrlNormVals) : null;
             const aggMid = aggMin !== null && aggMax !== null ? 0.5 * (aggMin + aggMax) : -1;
-            // The ledger's lead order (rank 1 leads); a theory it did not list goes last.
+            // The question's ranking (rank 1 leads); a theory it did not list goes last, in the order of the pooled lift.
+            const stands = theoryStanding(qAnswer, tid);
+            const rank = stands && Number.isFinite(stands.rank) ? stands.rank : Infinity;
             const liftRank = lift && Number.isFinite(lift.rank) ? lift.rank : Infinity;
             const barStyle = splitViolinConfidenceStyle(pooled ? pooled.verdict : 'NEEDS_RUNS', pooled && pooled.verdict === 'SIGNIFICANT_GAIN' ? 0.01 : (pooled && pooled.verdict === 'SIGNIFICANT_HARM' ? 0.01 : 0.4));
             const barCol = barStyle.color;
@@ -2182,12 +2265,13 @@ async function renderQuestionsView() {
               </td>
               ${metaCellHtml}
               <td class="num">${formatCostMultipleHtml(theoryMedianCostMult, theoryHasCrossModelCost)}</td>
-              <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${tallyHtml}</div></td>
+              <td>${stands ? standingHtml(stands) : `<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${tallyHtml}</div>`}</td>
               <td class="num-col"><span class="ghost-btn row-studies-btn" style="font-size:11.5px;padding:3px 8px;">▸ ${countNorm}</span></td>
             </tr>
             <tr class="hidden" data-q-detail="${esc(rowKey)}" style="background:rgba(11,15,23,0.55);">
               <td colspan="6" style="padding:10px 18px 14px;border-left:2px solid rgba(56,189,248,0.35);">
                 ${rowModelsHtml(tid, theoryModels, qModelChipHtml)}
+                ${stands ? standingDetailHtml(stands, lift ? tallyHtml : '') : ''}
                 ${detailRows
                   ? `<table class="data-table" style="font-size:12px;">
                       <thead>
@@ -2208,10 +2292,11 @@ async function renderQuestionsView() {
                 ${detailFooterHtml}
               </td>
             </tr>`;
-            return { tid, min: aggMin, max: aggMax, mid: aggMid, liftRank, col: barCol, op: barOp, trVals: theoryTrVals, ctrlVals: theoryCtrlVals, html };
+            return { tid, min: aggMin, max: aggMax, mid: aggMid, rank, liftRank, col: barCol, op: barOp, trVals: theoryTrVals, ctrlVals: theoryCtrlVals, html };
           });
 
-        theoryRowObjs.sort((a, b) => (a.liftRank === b.liftRank ? 0 : a.liftRank < b.liftRank ? -1 : 1));
+        const byRank = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
+        theoryRowObjs.sort((a, b) => byRank(a.rank, b.rank) || byRank(a.liftRank, b.liftRank));
         const bestTheory = theoryRowObjs.find((o) => o.min !== null && o.max !== null) || null;
         const rowsHtml = theoryRowObjs.map((o) => o.html).join('');
 
@@ -2367,7 +2452,9 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
                   <th><span class="th-help" data-help="Control-aligned empirical distribution on 0–100% Log-Gap scale: top = theory runs (colored by verdict), bottom = CONTROL runs, aligned on CONTROL median.">Distribution (Top = Theory · Bottom = CONTROL)</span></th>
                   <th><span class="th-help" data-help="DerSimonian-Laird Random-Effects pooled logit lift vs same-model CONTROL across (benchmark × model) studies: w_j = 1 / (v_j + τ²). Reports I² heterogeneity across benchmarks and models.">Meta Lift (Logit · CI90)</span></th>
                   <th class="num"><span class="th-help" data-help="Median dollar cost multiple vs question CONTROL (e.g. 0.5× = half as expensive, 2.0× = twice as expensive). Within the same model this is the exact median token ratio; across models it applies relative $/token pricing.">Cost</span></th>
-                  <th>Pooled Verdict</th>
+                  <th>${hasStandings
+                    ? `<span class="th-help" data-help="What the theory's results add up to over the question's benchmarks. Established: a clear gain on every one. Promising lead: a clear gain where tested, not yet tested on all. Mixed: a gain on some, not on others. No effect: tested on all, no clear gain or harm. Harmful: a clear harm and no gain. Needs runs: too little tested to say.">Standing</span>`
+                    : 'Pooled Verdict'}</th>
                   <th class="num-col">Studies</th>
                 </tr>
               </thead>
@@ -2731,7 +2818,7 @@ async function renderBenchmarksView() {
   wrap.innerHTML = `<div class="empty-state">Loading per-model controls &amp; variance matrix…</div>`;
 
   try {
-    // One call per benchmark answers for every model (get_controls_summary), uncertified controls counted per model.
+    // One call per benchmark answers for every model, uncertified controls counted per model.
     const [ctrlByBenchmark, ctrlRunsRes] = await Promise.all([
       Promise.all(
         state.benchmarks.map((b) =>
@@ -5006,28 +5093,7 @@ function bindEvents() {
     const planAnsBtn = e.target.closest('[data-plan-answer-key]');
     if (planAnsBtn) {
       e.stopPropagation();
-      const qid = planAnsBtn.dataset.planAnswerQ;
-      const did = planAnsBtn.dataset.planAnswerId;
-      const key = planAnsBtn.dataset.planAnswerKey;
-      const msgEl = document.querySelector(`[data-plan-decision-msg="${CSS.escape(did)}"]`);
-      planAnsBtn.disabled = true;
-      try {
-        const resp = await fetch(`/api/v1/questions/${encodeURIComponent(qid)}/plan/decisions/${encodeURIComponent(did)}/answer`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ answer_key: key, answer_note: 'Approved in UI' }),
-        });
-        if (!resp.ok) {
-          const err = await resp.json().catch(() => ({}));
-          if (msgEl) msgEl.textContent = (err && err.error && err.error.message) || `Sign in as owner (HTTP ${resp.status})`;
-          planAnsBtn.disabled = false;
-          return;
-        }
-        await renderRunsLedgerView();
-      } catch {
-        if (msgEl) msgEl.textContent = 'Request failed';
-        planAnsBtn.disabled = false;
-      }
+      await answerPlanDecision(planAnsBtn);
     }
   });
   document.getElementById('runs-benchmark-select').addEventListener('change', (e) => {

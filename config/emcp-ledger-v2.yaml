@@ -17,8 +17,8 @@ shutdown:
 # Multi-user: the framework's bearer-token auth. Off by default: the ledger is single-user exactly as before
 # (every request is auth.default_user, which owns the rows written before multi-user). To turn multi-user on, set
 # enabled: true and resource to the public MCP URL (also registered as the WorkOS Resource Indicator, so the token's
-# aud matches). mode: optional keeps reads, whoami, tools/list, SSE and the viewer open; every write (create_question,
-# create_benchmark, submit_theory, submit_run, certify_run, record_run, ...) answers 401 with the protected-resource
+# aud matches). mode: optional keeps reads, whoami, tools/list, SSE and the viewer open; every write (create_research_question,
+# create_benchmark, submit_theory, certify_run, record_run, ...) answers 401 with the protected-resource
 # metadata challenge until the caller signs in. Identity provider: WorkOS AuthKit (any OIDC issuer works;
 # see the efficient-mcp auth guide); the workos preset derives the issuer https://<authkit_domain>. Check the
 # setup with `emcp-ledger-v2 auth-check` (https://github.com/DuaneNielsen/efficient-mcp/blob/main/guides/auth.md). Runner tokens: docs/runner-tokens.md.
@@ -29,10 +29,10 @@ auth:
   authkit_domain: your-environment.authkit.app   # your AuthKit domain; issuer: https://your-environment.authkit.app
   resource: ""                    # public MCP URL, e.g. https://theorycraft.example.com/mcp; the audience defaults to it (empty: request origin)
   protect: [mcp, rest]
-  # Runner tokens: a signed-in user mints a personal API token for unattended research runners with the MCP tool
-  # create_api_token {label: "research runners <host>"} (also list_api_tokens, revoke_api_token; REST POST
-  # /v1/<tool>). The plaintext is shown once. A token acts as its minter but may only read and submit runs
-  # (record_run, submit_run, append_run_outcomes, complete_run, set_run_evidence, update_run_status); every other
+  # Runner tokens: a signed-in user mints a personal API token for unattended research runners with
+  # POST /v1/create_api_token {label: "research runners <host>"} (also /v1/list_api_tokens and /v1/revoke_api_token;
+  # the framework lists the three as MCP tools too while this is on). The plaintext is shown once. A token acts as its minter but may only read and submit runs
+  # (record_run, append_run_outcomes, complete_run, report_run_progress, PATCH .../evidence and .../status); every other
   # write answers 403 with error code RUNNER_TOKEN_FORBIDDEN. Revocation applies on the next request. No lifetime set: a token lasts
   # until revoked. Inert while auth is off (the tools are listed but refuse without a user JWT).
   api_tokens:
@@ -50,7 +50,7 @@ app:
       url: http://forge:8929
       hosts: [forge]
       token_env: THEORYCRAFT_GITLAB_TOKEN
-  # The hosts a run's code_ref may name (record_run, submit_run; docs/submitting-runs.md). Unset = GitHub plus every
+  # The hosts a run's code_ref may name (docs/submitting-runs.md). Unset = GitHub plus every
   # code host above; a code_ref on any other host is refused (code_host_unsupported). Set [github] once experiment
   # code is published there, and a run citing the GitLab is refused with code_host_not_allowed.
   # run_code_hosts: [github]

@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use emcp::db::{Executor, pg::PgPool};
-use emcp_ledger::db::LedgerDb;
+use emcp_ledger::db::{LedgerDb, MIGRATIONS};
 use emcp_testkit::TestDb;
 use serde_json::Value;
 
@@ -84,7 +84,7 @@ async fn a_pre_port_ledger_with_retired_theory_benchmarks_copies_to_postgres_and
     let conn = rusqlite::Connection::open(&file).unwrap();
     let journal: Vec<i64> = conn.prepare("SELECT version FROM emcp_migrations ORDER BY version").unwrap()
         .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
-    assert_eq!(journal, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(journal, MIGRATIONS.iter().map(|m| m.identity().0).collect::<Vec<_>>());
     let source_counts = sqlite_counts(&conn);
     drop(conn);
     assert!(!source_counts.contains_key("theory_benchmarks"), "{source_counts:?}");

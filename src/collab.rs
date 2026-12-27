@@ -36,6 +36,11 @@ fn default_forgejo_org() -> String {
         .unwrap_or_else(|| "questions".to_string())
 }
 
+/// Where a question's repo is when none is recorded for it.
+pub(crate) fn default_question_repo_url(question_id: &str) -> String {
+    format!("{}/{}/{question_id}", default_forgejo_base(), default_forgejo_org())
+}
+
 fn default_sso_provider() -> Option<String> {
     std::env::var("THEORYCRAFT_SSO_PROVIDER")
         .ok()
@@ -857,7 +862,7 @@ impl LedgerService {
                 indexed_at: row.get("indexed_at")?,
             });
         }
-        let repo_url = format!("{}/{}/{}", default_forgejo_base(), default_forgejo_org(), qid);
+        let repo_url = default_question_repo_url(&qid);
         let sso = default_sso_provider();
         let now = now_iso();
         db.execute(
@@ -986,7 +991,7 @@ impl LedgerService {
                     haystack.push_str(&b.bench_type.to_ascii_lowercase());
                 }
             }
-            if let Ok(tids) = self.db.theories_of_question(&qid) {
+            if let Ok(tids) = self.db.ranked_theories(&qid) {
                 for tid in tids {
                     if let Ok(Some(t)) = self.db.get_theory(&tid) {
                         haystack.push(' ');
@@ -1008,6 +1013,7 @@ impl LedgerService {
 
             // Determine lead theory across linked benchmarks if any SIGNIFICANT_GAIN exists.
             let (baseline, scoring) = self.db.question_config(&qid)?;
+            let own = self.db.ranked_theories(&qid)?;
             let mut lead_theory: Option<Value> = None;
             let mut best_delta = f64::NEG_INFINITY;
             for bid in &bids {
@@ -1019,7 +1025,7 @@ impl LedgerService {
                 };
                 for m in models {
                     if let Ok(ranked) = self.rank_benchmark_filtered(bid, scorer, &m, None, false).await {
-                        for row in ranked.rankings {
+                        for row in ranked.rankings.into_iter().filter(|r| own.contains(&r.theory_id)) {
                             if row.ci.verdict == "SIGNIFICANT_GAIN" {
                                 let d = row.ci.delta_signed.unwrap_or(0.0);
                                 if d > best_delta {
@@ -1040,7 +1046,7 @@ impl LedgerService {
 
             let repo_url = self
                 .question_repo_url(&qid)
-                .unwrap_or_else(|_| format!("{}/{}/{}", default_forgejo_base(), default_forgejo_org(), qid));
+                .unwrap_or_else(|_| default_question_repo_url(&qid));
             scored.push((
                 score,
                 qid.clone(),
@@ -1507,6 +1513,7 @@ impl LedgerService {
             return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
         }
         let linked = self.db.list_question_benchmarks(&qid)?;
+        let own = self.db.ranked_theories(&qid)?;
         let (baseline, scoring) = self.db.question_config(&qid)?;
         let names = self.db.user_names()?;
 
@@ -1531,7 +1538,7 @@ impl LedgerService {
             };
             for m in &models {
                 if let Ok(ranked) = self.rank_benchmark_filtered(bid, scorer, m, None, false).await {
-                    for row in ranked.rankings {
+                    for row in ranked.rankings.into_iter().filter(|r| own.contains(&r.theory_id)) {
                         if row.ci.verdict == "SIGNIFICANT_GAIN" {
                             if let Some(ref owner) = row.theory_owner {
                                 let key = (owner.clone(), row.theory_id.clone());
@@ -1548,7 +1555,8 @@ impl LedgerService {
             }
             let ok_runs = self.db.list_runs(Some(bid), Some(&b.current_version), None, None, None, Some("ok"), None)?;
             let certs = self.db.run_certifications(bid)?;
-            for r in ok_runs {
+            // the controls serve every question; a theory's runs only those that rank it
+            for r in ok_runs.into_iter().filter(|r| r.theory_id.as_ref().is_none_or(|t| own.contains(t))) {
                 if let Some(ref who) = r.submitted_by {
                     stats.entry(who.clone()).or_default().runs_submitted += 1;
                 }
@@ -1624,6 +1632,7 @@ impl LedgerService {
         benchmark_ids: &[String],
     ) -> LedgerResult<(Vec<Value>, Vec<String>, Vec<Value>)> {
         let (baseline, scoring) = self.db.question_config(qid)?;
+        let own = self.db.ranked_theories(qid)?;
         let mut evidence: Vec<Value> = Vec::new();
         let mut notable_results: Vec<Value> = Vec::new();
         let mut contributors: BTreeSet<String> = BTreeSet::new();
@@ -1647,7 +1656,7 @@ impl LedgerService {
             };
             for m in models {
                 if let Ok(ranked) = self.rank_benchmark_filtered(bid, scorer, &m, None, false).await {
-                    for row in ranked.rankings {
+                    for row in ranked.rankings.into_iter().filter(|r| own.contains(&r.theory_id)) {
                         if let Some(ref to) = row.theory_owner {
                             contributors.insert(to.clone());
                         }

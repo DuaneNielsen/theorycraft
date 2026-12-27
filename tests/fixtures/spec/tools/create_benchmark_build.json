@@ -1,0 +1,225 @@
+{
+  "tool": "create_benchmark_build",
+  "cases": [
+    {
+      "id": "create_benchmark_build-03bddeed-1",
+      "scene": "8. Building a benchmark: starting the build::From a theory on a question to the benchmark that tests it > The owner agrees: the benchmark is created for that question and its build starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:17:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/sql-tune",
+          "value": {
+            "benchmark_id": "sql-tune",
+            "type": "speedup",
+            "benchmark_rev": "v1",
+            "description": "Speed-up of a slow SQL query with its result unchanged",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "continuous",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "speedup_eval",
+            "scorers": [
+              {
+                "scorer_id": "speedup_eval",
+                "direction": "higher",
+                "unit": "x",
+                "description": "speedup_eval",
+                "floor_kind": "none",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": null,
+            "code_ref": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "sql-tune",
+        "question_id": "Q-SLOWSQL",
+        "theory_id": "TH-410",
+        "measures": "How much faster an agent makes a slow SQL query while its result stays the same"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "ahead": "A build is seven steps, done one at a time. A step can hold several tasks (about twenty across the build), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_benchmark_build for the next one. Do not work ahead from memory: each task says what to run and what to record.",
+        "purpose": {
+          "question_id": "Q-SLOWSQL",
+          "theory_id": "TH-410",
+          "linked": true
+        },
+        "benchmark_id": "sql-tune",
+        "steps": [
+          "1. Write-up (now)",
+          "2. Scoring setup",
+          "3. Tasks",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "agent",
+        "task": {
+          "step": "Step 1 of 7: Write-up",
+          "title": "Write the write-up file",
+          "what_you_need_to_know": "**Goal.** Say exactly what this benchmark measures, before anything is built or run. Every later step is judged against this: an item is fair if it tests what the write-up claims, and a score means something only for the claim it makes. Benchmarks that skip this end up measuring something nearby (formatting, tool plumbing, memorised repositories) and nobody can tell, because nobody wrote down what it was supposed to be.\n\n**What to do.**\n1. This benchmark has no code yet, so there is no repo to read. Write from what it is for: read the question (get_research_question Q-SLOWSQL), the theory that prompted it (get_theory TH-410) and the owner's one line on what it should measure.\n2. Write the five sections below as the definition the tasks will later be built to. Under Sources, list the question and the theory instead of files.\n3. File it with submit_writeup, passing the whole text and no commit. The ledger lints it. If it is refused, the answer lists each problem with its line: fix it and submit again.\n4. Once it passes it goes to the owner, who accepts it or asks for a change in plain words. The repo comes later: when the tasks are written, push them and attach the repo with update_benchmark (code_ref).\n\n**The file.** A title line (`# <benchmark id>`), then these five sections, in this order, with these exact headings.\n\n`## What it measures`: the skill under test, in one or two sentences a stranger could use to decide whether a new item belongs in this benchmark. Name the skill and the conditions it is exercised under.\n- Good: \"Repair a broken PromQL query so it returns the intended series, given the query, the error message and the metric names.\"\n- Bad: \"PromQL ability.\" (Too wide: it would also fit a quiz about PromQL syntax.)\n- Bad: \"Performance on the promql-fix dataset.\" (Names the dataset, not the skill.)\n\n`## What it does not measure`: a list, one line each, of the nearby skills a reader would wrongly assume a high score covers. For the example above: writing queries from scratch, designing dashboards, writing alert rules. If you cannot think of any, the definition is too vague.\n\n`## How far the claim goes`: how far beyond these exact items a result is meant to carry. People read a benchmark score as \"this system is good at X\"; this section says how big X is allowed to be. Start it with a line `Generality: <level>`, then a sentence saying why. Pick the smallest level the items support:\n- `distribution`: only items drawn the same way as these. \"Good at fixing queries like the ones in this one company's dashboards.\" Use this when the items come from one source, one codebase or one author.\n- `task`: this kind of task wherever it occurs. \"Good at repairing PromQL queries.\" Needs items from several independent sources.\n- `domain`: the wider field. \"Good at observability work.\" Needs several kinds of task, not one.\n- `general`: a broad ability such as \"coding\" or \"reasoning\". Almost never supportable by one benchmark.\nOver-claiming is the commonest fault in published benchmarks: 40 items from one repository presented as a measure of software engineering.\n\n`## How to read a score`: what the number counts (\"the share of hidden items repaired\"), what a middling score means in practice, and what makes two systems' scores not comparable (different tools available, a different time or token budget, access to the internet).\n\n`## Sources`: a list of the files you read to write the four sections above, as repo paths with the commit, so the owner can check your reading. It is not a citation to a paper.\n\n**It is wrong if** the definition would also fit a different benchmark, it names the dataset instead of the skill, the exclusions are empty, or the generality is wider than the items support. The lint catches a missing section; it cannot catch a vague one.",
+          "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
+          "calls_to_make": [
+            {
+              "tool": "submit_writeup",
+              "args": {
+                "benchmark_id": "sql-tune",
+                "markdown": "# sql-tune\n\n## What it measures\n\nEXAMPLE (a made-up benchmark; write your own): Turn a date written any way a person might type it into ISO 8601, given the text and the country it was typed in.\n\n## What it does not measure\n\n- EXAMPLE: Working out the time zone\n- EXAMPLE: Dates in calendars other than the Gregorian\n- EXAMPLE: Deciding whether a string is a date at all\n\n## How far the claim goes\n\nGenerality: <distribution | task | domain | general>\n\nEXAMPLE: All 40 items come from one company's support tickets, so a result says how a system does on dates like these, not on date parsing in general.\n\n## How to read a score\n\nEXAMPLE: The score is the share of hidden items converted exactly. 0.5 means half of dates like these come out right. Scores are comparable only between systems given the same tools and the same time budget.\n\n## Sources\n\n- EXAMPLE: README.md at <commit>\n- EXAMPLE: items/ at <commit>\n- EXAMPLE: grader/check.py at <commit>\n"
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/builds/sql-tune",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": "How much faster an agent makes a slow SQL query while its result stays the same",
+            "pilot_model": null,
+            "purpose": {
+              "question_id": "Q-SLOWSQL",
+              "theory_id": "TH-410",
+              "linked": true
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questions/Q-SLOWSQL/benchmark_ids/0",
+          "value": "sql-tune"
+        }
+      ],
+      "requirements": [
+        "BUILD-CREATE",
+        "BUILD-PURPOSE",
+        "BUILD-STANDARD",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "create_benchmark_build-0d4abdc5-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "ahead": "A build is seven steps, done one at a time. A step can hold several tasks (about twenty across the build), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_benchmark_build for the next one. Do not work ahead from memory: each task says what to run and what to record.",
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (now)",
+          "2. Scoring setup",
+          "3. Tasks",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "agent",
+        "task": {
+          "step": "Step 1 of 7: Write-up",
+          "title": "Write the write-up file",
+          "what_you_need_to_know": "**Goal.** Say exactly what this benchmark measures, before anything is built or run. Every later step is judged against this: an item is fair if it tests what the write-up claims, and a score means something only for the claim it makes. Benchmarks that skip this end up measuring something nearby (formatting, tool plumbing, memorised repositories) and nobody can tell, because nobody wrote down what it was supposed to be.\n\n**What to do.**\n1. Read the repo: the README, three or four task files, and one grader. Read the owner's one line on what it should measure, if there is one.\n2. Write `BENCHMARK.md` in the repo, with the five sections below, from what the tasks actually ask for and not from what the README hopes. Commit it and push.\n3. File it with submit_writeup, passing the whole file and the commit that holds it. The ledger lints it. If it is refused, the answer lists each problem with its line: fix the file and submit again.\n4. Once it passes it goes to the owner, who accepts it or asks for a change in plain words. A change comes back to you as your next task.\n\n**The file.** A title line (`# <benchmark id>`), then these five sections, in this order, with these exact headings.\n\n`## What it measures`: the skill under test, in one or two sentences a stranger could use to decide whether a new item belongs in this benchmark. Name the skill and the conditions it is exercised under.\n- Good: \"Repair a broken PromQL query so it returns the intended series, given the query, the error message and the metric names.\"\n- Bad: \"PromQL ability.\" (Too wide: it would also fit a quiz about PromQL syntax.)\n- Bad: \"Performance on the promql-fix dataset.\" (Names the dataset, not the skill.)\n\n`## What it does not measure`: a list, one line each, of the nearby skills a reader would wrongly assume a high score covers. For the example above: writing queries from scratch, designing dashboards, writing alert rules. If you cannot think of any, the definition is too vague.\n\n`## How far the claim goes`: how far beyond these exact items a result is meant to carry. People read a benchmark score as \"this system is good at X\"; this section says how big X is allowed to be. Start it with a line `Generality: <level>`, then a sentence saying why. Pick the smallest level the items support:\n- `distribution`: only items drawn the same way as these. \"Good at fixing queries like the ones in this one company's dashboards.\" Use this when the items come from one source, one codebase or one author.\n- `task`: this kind of task wherever it occurs. \"Good at repairing PromQL queries.\" Needs items from several independent sources.\n- `domain`: the wider field. \"Good at observability work.\" Needs several kinds of task, not one.\n- `general`: a broad ability such as \"coding\" or \"reasoning\". Almost never supportable by one benchmark.\nOver-claiming is the commonest fault in published benchmarks: 40 items from one repository presented as a measure of software engineering.\n\n`## How to read a score`: what the number counts (\"the share of hidden items repaired\"), what a middling score means in practice, and what makes two systems' scores not comparable (different tools available, a different time or token budget, access to the internet).\n\n`## Sources`: a list of the files you read to write the four sections above, as repo paths with the commit, so the owner can check your reading. It is not a citation to a paper.\n\n**It is wrong if** the definition would also fit a different benchmark, it names the dataset instead of the skill, the exclusions are empty, or the generality is wider than the items support. The lint catches a missing section; it cannot catch a vague one.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
+          "calls_to_make": [
+            {
+              "tool": "submit_writeup",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "path": "BENCHMARK.md",
+                "commit": "<commit>",
+                "markdown": "# promql-fix\n\n## What it measures\n\nEXAMPLE (a made-up benchmark; write your own): Turn a date written any way a person might type it into ISO 8601, given the text and the country it was typed in.\n\n## What it does not measure\n\n- EXAMPLE: Working out the time zone\n- EXAMPLE: Dates in calendars other than the Gregorian\n- EXAMPLE: Deciding whether a string is a date at all\n\n## How far the claim goes\n\nGenerality: <distribution | task | domain | general>\n\nEXAMPLE: All 40 items come from one company's support tickets, so a result says how a system does on dates like these, not on date parsing in general.\n\n## How to read a score\n\nEXAMPLE: The score is the share of hidden items converted exactly. 0.5 means half of dates like these come out right. Scores are comparable only between systems given the same tools and the same time budget.\n\n## Sources\n\n- EXAMPLE: README.md at <commit>\n- EXAMPLE: items/ at <commit>\n- EXAMPLE: grader/check.py at <commit>\n"
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "requirements": [
+        "BUILD-CREATE",
+        "BUILD-PURPOSE",
+        "BUILD-STANDARD",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}

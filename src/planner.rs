@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use chrono::Utc;
-use emcp::db::{Db, Value as DbValue};
+use emcp::db::{Db, DbResult, MigrationTx, Value as DbValue};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ macro_rules! args {
 }
 
 use crate::db::LedgerDb;
-use crate::models::{GateRecord, LedgerError, LedgerResult};
+use crate::models::{GateRecord, LedgerError, LedgerResult, refused};
 
 pub const VALID_PLAYBOOKS: &[&str] = &["standard-research-loop-v1", "calibration-only", "wave-only", "custom"];
 pub const VALID_NODE_KINDS: &[&str] = &[
@@ -47,6 +47,39 @@ pub const VALID_NODE_STATUSES: &[&str] = &[
     "failed",
     "cancelled",
 ];
+
+/// Migration 29: the place of a step in its plan and of a run target in its step, so both are listed as they were added.
+/// The steps of a plan made before are placed by what they wait on, then by age. Portable SQLite + PostgreSQL DDL.
+pub fn plan_positions(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("plan_nodes", "position", "INTEGER")?;
+    tx.add_column_if_missing("plan_run_targets", "position", "INTEGER")?;
+    let mut plans: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for r in tx.query("SELECT question_id, node_id FROM plan_nodes ORDER BY question_id, created_at, node_id", &[])? {
+        plans.entry(r.get("question_id")?).or_default().push(r.get("node_id")?);
+    }
+    for (qid, mut waiting) in plans {
+        let mut edges: Vec<(String, String)> = Vec::new();
+        for r in tx.query("SELECT from_node_id, to_node_id FROM plan_edges WHERE question_id = ?", args![qid])? {
+            edges.push((r.get("from_node_id")?, r.get("to_node_id")?));
+        }
+        let mut position = 0i64;
+        while !waiting.is_empty() {
+            // the oldest step that waits on none still to be placed; a plan has no cycle, but one must not hang the start
+            let free = waiting.iter().position(|n| !edges.iter().any(|(from, to)| to == n && from != n && waiting.contains(from)));
+            let node = waiting.remove(free.unwrap_or(0));
+            tx.execute("UPDATE plan_nodes SET position = ? WHERE node_id = ?", args![position, node])?;
+            position += 1;
+        }
+    }
+    let mut places: BTreeMap<String, i64> = BTreeMap::new();
+    for r in tx.query("SELECT target_id, node_id FROM plan_run_targets ORDER BY node_id, target_id", &[])? {
+        let (target, node): (String, String) = (r.get("target_id")?, r.get("node_id")?);
+        let place = places.entry(node).or_insert(0);
+        tx.execute("UPDATE plan_run_targets SET position = ? WHERE target_id = ?", args![*place, target])?;
+        *place += 1;
+    }
+    Ok(())
+}
 
 fn is_run_bearing_kind(kind: &str) -> bool {
     matches!(kind, "calibration" | "scored_wave" | "smoke")
@@ -440,7 +473,7 @@ fn default_outcome() -> String {
     "passed".into()
 }
 
-pub const VALID_OUTCOMES: &[&str] = &["passed", "failed", "inconclusive", "imported"];
+pub const VALID_OUTCOMES: &[&str] = &["passed", "failed", "inconclusive", "skipped", "imported"];
 
 fn validate_node_spec(spec: &Value) -> LedgerResult<()> {
     let Some(obj) = spec.as_object() else {
@@ -503,6 +536,8 @@ pub struct PlanNodeInput {
     pub wave: Option<String>,
     #[serde(default = "default_node_kind")]
     pub kind: String,
+    /// Default: the node_id.
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub instructions: Option<String>,
@@ -575,10 +610,10 @@ pub struct DecisionOption {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreatePlanReq {
-    /// Built-in playbook: `standard-research-loop-v1` (default), `calibration-only`, `wave-only`, or `custom`.
+    /// Leave this out unless the person asked for something narrower. The default, `standard-research-loop-v1`, is the whole experiment: frame the question, measure a fresh baseline, then run the wave. `wave-only` skips the baseline and leans on control runs already in the ledger: choose it only when the person says to reuse the existing baseline. `calibration-only` measures the baseline and stops. `custom` takes your own nodes.
     #[serde(default = "default_playbook")]
     pub playbook: String,
-    /// Optional wave id for the initial wave (default: `<question_id_lower>w1`, e.g. `q6w1`).
+    /// The wave's id. When the person named the wave, pass the name as they gave it: for "wave w2", `w2`. Left out, it is `<question_id_lower>w1`, e.g. `q6w1`.
     #[serde(default)]
     pub wave: Option<String>,
     /// Benchmarks to schedule run targets on (optional; defaults to the question's linked benchmarks).
@@ -587,16 +622,16 @@ pub struct CreatePlanReq {
     /// Target model (optional; defaults to `question.baseline_model`).
     #[serde(default)]
     pub model: Option<String>,
-    /// Arms to schedule (e.g. `["CONTROL", "TH-001"]`). Defaults to `["CONTROL"]`.
+    /// Arms to schedule (e.g. `["CONTROL", "TH-001"]`). In the standard playbook `CONTROL`, the baseline, is always an arm: when the list leaves it out, it is added first. `wave-only` takes the list as sent. Defaults to `["CONTROL"]`.
     #[serde(default)]
     pub arms: Vec<String>,
     /// Optional mapping from arm name to registered theory_id (e.g. `{"H1": "TH-167"}`).
     #[serde(default)]
     pub arm_theories: BTreeMap<String, String>,
-    /// Target N per arm for the scored wave (default: 6).
+    /// Scored runs of each arm in the wave. Pass the number the person gave: for "three runs each", 3. Left out, it is 6.
     #[serde(default = "default_wave_n")]
     pub n: i64,
-    /// Target N for the calibration CONTROL batch (default: 10).
+    /// Runs of the fresh baseline in the calibration step. When the person gave a number of runs, pass that number here too: for "three runs each", 3. Left out, it is 10.
     #[serde(default = "default_calib_n")]
     pub calibration_n: i64,
     /// Optional instrument tag to pin on run targets.
@@ -656,6 +691,7 @@ pub struct UpdateStepReq {
     #[serde(default)]
     pub instructions: Option<String>,
     #[serde(default)]
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub spec: Option<Value>,
     #[serde(default)]
     pub outcome_note: Option<String>,
@@ -717,6 +753,9 @@ pub struct StepEvidence {
     pub gate_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub theory_log_ids: Vec<String>,
+    /// Files the step produced, as `owner/repo@commit: path`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -753,6 +792,15 @@ pub struct AmendPlanReq {
     /// Optional: append a fresh wave sub-playbook (`wave-only`) with this wave id (e.g. `q6w2`).
     #[serde(default)]
     pub add_wave: Option<String>,
+    // With `add_wave`, required: the theory the wave tests, registered on the question. The sim takes theory_id and
+    // benchmark_id too but does not list them as parameters, so the tool's schema leaves them out.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub theory_id: Option<String>,
+    // With `add_wave`: the benchmark to run on (default: the question's first).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub benchmark_id: Option<String>,
     /// Optional prerequisite node id(s) the new wave depends on (defaults to the current terminal nodes).
     #[serde(default)]
     pub after_nodes: Vec<String>,
@@ -766,13 +814,14 @@ pub struct AmendPlanReq {
     /// Applied to newly added waves and also updates matching arms on existing plan targets.
     #[serde(default)]
     pub arm_theories: BTreeMap<String, String>,
-    #[serde(default = "default_wave_n")]
-    pub n: i64,
+    // With `add_wave`: scored runs of the theory (default: 3).
+    #[serde(default)]
+    pub n: Option<i64>,
     #[serde(default)]
     pub instrument: Option<String>,
     #[serde(default)]
     pub task_subset: Option<String>,
-    /// Arbitrary additional nodes, edges, or run targets to insert (`nodes` is accepted as an alias for `add_nodes`).
+    /// Arbitrary additional nodes, edges, or run targets to insert (`nodes` is accepted as an alias for `add_nodes`). (alias: nodes)
     #[serde(default, alias = "nodes")]
     pub add_nodes: Vec<PlanNodeInput>,
     #[serde(default)]
@@ -962,6 +1011,8 @@ pub struct PlanNodeView {
     pub last_activity_at: Option<String>,
     pub freshness: String,
     pub age_hours: Option<f64>,
+    /// `age_hours` to a tenth of an hour.
+    pub hours_since_activity: Option<f64>,
     pub depends_on: Vec<String>,
     pub run_targets: Vec<RunTargetView>,
     pub open_decisions: Vec<String>,
@@ -985,6 +1036,12 @@ pub struct PlanView {
     pub missing_links: Vec<MissingLink>,
     pub warnings: Vec<String>,
     pub summary: Value,
+    /// The repo the question's runner is in, for the texts of a theory's steps.
+    #[serde(skip)]
+    pub runner_repo: Option<String>,
+    /// The version each benchmark of the plan is at now, for the texts of a gate.
+    #[serde(skip)]
+    pub benchmark_versions: BTreeMap<String, String>,
 }
 
 /// Checks whether a directed graph contains a cycle using Kahn's algorithm.
@@ -1026,7 +1083,7 @@ fn build_wave_nodes(
     instrument: Option<&str>,
     task_subset: Option<&str>,
 ) -> (Vec<PlanNodeInput>, Vec<PlanEdgeInput>, Vec<RunTargetInput>) {
-    let p = wave.to_ascii_uppercase();
+    let p = wave.to_uppercase();
     let mut theories_spec = serde_json::Map::new();
     let mut prereg_spec = serde_json::Map::new();
     prereg_spec.insert("n".into(), json!(n));
@@ -1034,6 +1091,8 @@ fn build_wave_nodes(
     prereg_spec.insert("benchmarks".into(), json!(benchmarks));
     let mut batch_spec = serde_json::Map::new();
     batch_spec.insert("n".into(), json!(n));
+    batch_spec.insert("arms".into(), json!(arms));
+    batch_spec.insert("benchmarks".into(), json!(benchmarks));
     if !arm_theories.is_empty() {
         theories_spec.insert("arm_theories".into(), json!(arm_theories));
         prereg_spec.insert("arm_theories".into(), json!(arm_theories));
@@ -1129,7 +1188,7 @@ fn build_wave_nodes(
             wave: Some(wave.into()),
             kind: "analysis".into(),
             title: format!("{wave}: Analysis, pooled lift & cost multiple"),
-            instructions: Some("Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).".into()),
+            instructions: Some("Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).".into()),
             spec: Some(json!({})),
             contributor: None,
             status: None,
@@ -1159,9 +1218,8 @@ fn build_wave_nodes(
     }
     let mut targets = Vec::new();
     if let Some(m) = model.filter(|s| !s.is_empty()) {
-        let arm_list: Vec<String> = if arms.is_empty() { vec!["CONTROL".into()] } else { arms.to_vec() };
         for bench in benchmarks {
-            for arm in &arm_list {
+            for arm in arms {
                 let tid = if arm.eq_ignore_ascii_case("CONTROL") {
                     None
                 } else if let Some(mapped) = arm_theories.get(arm) {
@@ -1207,18 +1265,23 @@ fn build_wave_nodes(
     (nodes, edges, targets)
 }
 
+fn check_playbook(playbook: &str) -> LedgerResult<()> {
+    if VALID_PLAYBOOKS.contains(&playbook) {
+        return Ok(());
+    }
+    Err(LedgerError::BadRequest(format!("unknown playbook '{playbook}'; expected one of: {}", VALID_PLAYBOOKS.join(", "))))
+}
+
 fn build_playbook_graph(
     qid: &str,
     req: &CreatePlanReq,
     default_benchmarks: &[String],
     default_model: Option<&str>,
 ) -> LedgerResult<(Vec<PlanNodeInput>, Vec<PlanEdgeInput>, Vec<RunTargetInput>)> {
-    if !VALID_PLAYBOOKS.contains(&req.playbook.as_str()) {
-        return Err(LedgerError::BadRequest(format!(
-            "unknown playbook '{}'; expected one of: {}",
-            req.playbook,
-            VALID_PLAYBOOKS.join(", ")
-        )));
+    let mut arms = req.arms.clone();
+    // wave-only leans on control runs already in the ledger, so there a list without CONTROL stands as sent.
+    if arms.is_empty() || req.playbook != "wave-only" && !arms.iter().any(|a| a.trim().eq_ignore_ascii_case("CONTROL")) {
+        arms.insert(0, "CONTROL".into());
     }
     let benches: Vec<String> = if req.benchmarks.is_empty() { default_benchmarks.to_vec() } else { req.benchmarks.clone() };
     let model = req.model.as_deref().or(default_model);
@@ -1268,7 +1331,7 @@ fn build_playbook_graph(
         let calib_instructions = if req.retrospective_calibration {
             "Perform retrospective calibration using existing CONTROL runs from spec.source_benchmarks / spec.source_run_ids, verify operating band and engine, and record calibration evidence."
         } else {
-            "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic) using the agent out of the box in its native harness (full default toolset + simple naive prompt; never restrict native tools or use a custom control tool as CONTROL — run restricted-tool baselines as separate ablation arms). Verify 20-75% operating band (adjust task pool, hidden split, or rubric for headroom, never strip native tools), calibrate cross-family judge if rubric-scored, pick non-parametric engine (hodges_lehmann/cluster_bootstrap), verify log_gap_score, and pre-register delta_min + n_req."
+            "Run 10-20 CONTROL runs on baseline_model (or 1 deterministic) using the agent out of the box in its native harness (full default toolset + simple naive prompt). Verify the 20-75% operating band, calibrate the inference engine and delta_min, and record calibration evidence."
         };
         nodes.push(PlanNodeInput {
             node_id: calib_id.clone(),
@@ -1306,7 +1369,7 @@ fn build_playbook_graph(
             }
         }
         if req.playbook == "standard-research-loop-v1" {
-            let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
+            let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
             if let Some(first) = wn.first() {
                 edges.push(PlanEdgeInput { from_node_id: calib_id, to_node_id: first.node_id.clone(), edge_kind: "blocks".into() });
             }
@@ -1315,7 +1378,7 @@ fn build_playbook_graph(
             targets.extend(wt);
         }
     } else if req.playbook == "wave-only" {
-        let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
+        let (wn, we, wt) = build_wave_nodes(qid, &wave, &benches, model, &arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
         nodes.extend(wn);
         edges.extend(we);
         targets.extend(wt);
@@ -1369,6 +1432,102 @@ fn validate_graph(nodes: &[PlanNodeInput], edges: &[PlanEdgeInput]) -> LedgerRes
     Ok(())
 }
 
+/// The four steps a contributor gets for testing one theory on a question that already has its baseline: write the arm,
+/// smoke it, run it, read it. The baseline runs are the question's own; only the theory's arm is run.
+#[allow(clippy::too_many_arguments)]
+fn build_theory_wave(
+    wave: &str,
+    theory: &str,
+    benchmark: &str,
+    model: &str,
+    n: i64,
+    instrument: Option<&str>,
+    task_subset: Option<&str>,
+) -> (Vec<PlanNodeInput>, Vec<PlanEdgeInput>, Vec<RunTargetInput>) {
+    let p = wave.to_uppercase();
+    let steps = [
+        ("PREP", "prep", "Write the theory as an arm of the runner".to_string()),
+        ("SMOKE", "smoke", "Smoke run".to_string()),
+        ("BATCH", "scored_wave", format!("Scored runs (N={n})")),
+        ("ANALYSE", "analysis", "Read the result".to_string()),
+    ];
+    let nodes: Vec<PlanNodeInput> = steps
+        .into_iter()
+        .map(|(id, kind, title)| PlanNodeInput {
+            node_id: format!("{p}-{id}"),
+            wave: Some(wave.into()),
+            kind: kind.into(),
+            title: format!("{wave}: {title}"),
+            instructions: None,
+            spec: Some(json!({"theory_wave": true, "theory_id": theory, "n": n, "benchmark_id": benchmark, "model": model})),
+            contributor: None,
+            status: None,
+            last_activity_at: None,
+            remaining: None,
+        })
+        .collect();
+    let edges = nodes
+        .windows(2)
+        .map(|pair| PlanEdgeInput { from_node_id: pair[0].node_id.clone(), to_node_id: pair[1].node_id.clone(), edge_kind: "blocks".into() })
+        .collect();
+    let slug = format!("{benchmark}-{theory}-{model}").replace(['/', ' ', ':'], "_");
+    let target = |step: &str, stage: &str, target_n: i64, gate: bool| RunTargetInput {
+        target_id: Some(format!("{p}-{step}-{slug}")),
+        node_id: format!("{p}-{step}"),
+        benchmark_id: benchmark.into(),
+        benchmark_rev: None,
+        model: model.into(),
+        arm: theory.into(),
+        theory_id: Some(theory.into()),
+        stage: stage.into(),
+        instrument: instrument.map(String::from),
+        task_subset: Some(task_subset.unwrap_or("all").into()),
+        target_n,
+        requires_smoke_gate: gate,
+        requires_canary_gate: false,
+    };
+    (nodes, edges, vec![target("SMOKE", "smoke", 1, false), target("BATCH", "scored", n, true)])
+}
+
+/// A refused write, or what the write made.
+pub type Written<T> = Result<T, Value>;
+
+/// The first of `nodes` that the question's plan already has, refused.
+fn taken_node(existing: &PlanView, nodes: &[PlanNodeInput]) -> Option<Value> {
+    let id = nodes.iter().map(|n| &n.node_id).find(|id| existing.nodes.iter().any(|n| n.node_id == **id))?;
+    Some(refused("already_exists", format!("node {id} already exists in plan for {}", existing.question_id), json!({"node_id": id})))
+}
+
+/// The next free place in a plan's order, or in the order of a step's targets.
+fn next_position(db: &Db, qid: &str, targets_of: Option<&str>) -> LedgerResult<i64> {
+    let row = match targets_of {
+        None => db.query_optional("SELECT MAX(position) AS last, COUNT(*) AS n FROM plan_nodes WHERE question_id = ?", args![qid.to_string()])?,
+        Some(node) => db.query_optional(
+            "SELECT MAX(position) AS last, COUNT(*) AS n FROM plan_run_targets WHERE question_id = ? AND node_id = ?",
+            args![qid.to_string(), node.to_string()],
+        )?,
+    };
+    let Some(row) = row else { return Ok(0) };
+    let last: Option<i64> = row.get("last")?;
+    Ok(last.map_or(0, |p| p + 1).max(row.get("n")?))
+}
+
+/// The ids of a plan's run targets with those `targets` ask for. An id asked for twice, or that the plan has, is refused:
+/// call it before anything is written.
+fn target_ids(mut taken: HashSet<String>, targets: &[RunTargetInput]) -> LedgerResult<HashSet<String>> {
+    for id in targets.iter().filter_map(|t| t.target_id.as_ref()) {
+        if !taken.insert(id.clone()) {
+            return Err(LedgerError::BadRequest(format!("duplicate target_id '{id}'")));
+        }
+    }
+    Ok(taken)
+}
+
+fn stored_target_ids(db: &Db, qid: &str) -> LedgerResult<HashSet<String>> {
+    let rows = db.query("SELECT target_id FROM plan_run_targets WHERE question_id = ?", args![qid.to_string()])?;
+    Ok(rows.iter().map(|r| r.get("target_id")).collect::<Result<_, _>>()?)
+}
+
 fn insert_nodes_edges_targets(
     db: &Db,
     qid: &str,
@@ -1378,7 +1537,9 @@ fn insert_nodes_edges_targets(
     now: &str,
     actor: Option<&str>,
 ) -> LedgerResult<()> {
-    for n in nodes {
+    let mut taken = target_ids(stored_target_ids(db, qid)?, targets)?;
+    let first = next_position(db, qid, None)?;
+    for (i, n) in nodes.iter().enumerate() {
         let mut spec_val = n.spec.clone().unwrap_or_else(|| json!({}));
         if let Some(rem) = n.remaining {
             if let Some(obj) = spec_val.as_object_mut() {
@@ -1393,21 +1554,22 @@ fn insert_nodes_edges_targets(
         let contributor = n.contributor.clone().or_else(|| actor.map(String::from));
         let last_activity_at = n.last_activity_at.clone().unwrap_or_else(|| now.to_string());
         db.execute(
-            "INSERT INTO plan_nodes (node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, created_at, updated_at, contributor, last_activity_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)",
+            "INSERT INTO plan_nodes (node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, created_at, updated_at, contributor, last_activity_at, position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)",
             args![
                 n.node_id.clone(),
                 qid.to_string(),
                 n.wave.clone(),
                 n.kind.clone(),
-                n.title.clone(),
+                if n.title.trim().is_empty() { n.node_id.clone() } else { n.title.clone() },
                 n.instructions.clone(),
                 status,
                 spec_json,
                 now.to_string(),
                 now.to_string(),
                 contributor,
-                last_activity_at
+                last_activity_at,
+                first + i as i64
             ],
         )?;
     }
@@ -1417,13 +1579,19 @@ fn insert_nodes_edges_targets(
             args![qid.to_string(), e.from_node_id.clone(), e.to_node_id.clone(), e.edge_kind.clone()],
         )?;
     }
-    for (idx, t) in targets.iter().enumerate() {
-        let tid = t.target_id.clone().unwrap_or_else(|| format!("{}-T{}", t.node_id, idx + 1));
+    for t in targets {
+        let position = next_position(db, qid, Some(&t.node_id))?;
+        // a plan from before migration 39 numbered its targets across all its steps, so the step's next number can be taken
+        let tid = t.target_id.clone().unwrap_or_else(|| {
+            (position + 1..).map(|n| format!("{}-T{n}", t.node_id)).find(|id| !taken.contains(id)).expect("a free number")
+        });
+        taken.insert(tid.clone());
         db.execute(
-            "INSERT INTO plan_run_targets (target_id, node_id, benchmark_id, benchmark_rev, model, arm, theory_id, stage, instrument, task_subset, target_n, requires_smoke_gate, requires_canary_gate)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO plan_run_targets (target_id, question_id, node_id, benchmark_id, benchmark_rev, model, arm, theory_id, stage, instrument, task_subset, target_n, requires_smoke_gate, requires_canary_gate, position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             args![
                 tid,
+                qid.to_string(),
                 t.node_id.clone(),
                 t.benchmark_id.clone(),
                 t.benchmark_rev.clone(),
@@ -1435,26 +1603,24 @@ fn insert_nodes_edges_targets(
                 t.task_subset.clone(),
                 t.target_n.max(1),
                 if t.requires_smoke_gate { 1i64 } else { 0i64 },
-                if t.requires_canary_gate { 1i64 } else { 0i64 }
+                if t.requires_canary_gate { 1i64 } else { 0i64 },
+                position
             ],
         )?;
     }
     Ok(())
 }
 
-pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: Option<&str>) -> LedgerResult<PlanView> {
+pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: Option<&str>) -> LedgerResult<Written<PlanView>> {
     let _q = ledger_db
         .get_question(qid)?
         .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {qid}")))?;
-    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
-    let linked_benches = ledger_db.list_question_benchmarks(qid)?;
-    let (baseline, _) = ledger_db.question_config(qid)?;
-    let baseline_model = baseline.map(|b| b.model);
+    check_playbook(&req.playbook)?;
     let db = ledger_db.raw_db();
     let existing = db.query_optional("SELECT question_id FROM experiment_plans WHERE question_id = ?", args![qid.to_string()])?;
     if existing.is_some() {
         if !req.replace {
-            return Err(LedgerError::Conflict(format!("experiment plan already exists for question {qid}")));
+            return Ok(Err(refused("already_exists", format!("{qid} already has an experiment plan; amend it, or pass replace"), json!({}))));
         }
         let completed_rows = db.query(
             "SELECT node_id FROM plan_nodes WHERE question_id = ? AND status IN ('done', 'failed') ORDER BY node_id ASC",
@@ -1477,15 +1643,23 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
                 return Err(LedgerError::BadRequest("force=true requires a non-empty override_reason".into()));
             }
         }
+    }
+    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
+    let linked_benches = ledger_db.list_question_benchmarks(qid)?;
+    let (baseline, _) = ledger_db.question_config(qid)?;
+    let baseline_model = baseline.map(|b| b.model);
+    let (nodes, edges, targets) = build_playbook_graph(qid, req, &linked_benches, baseline_model.as_deref())?;
+    target_ids(HashSet::new(), &targets)?;
+
+    if existing.is_some() {
         // Cleanly replace prior plan rows for this question.
-        db.execute("DELETE FROM plan_run_targets WHERE node_id IN (SELECT node_id FROM plan_nodes WHERE question_id = ?)", args![qid.to_string()])?;
+        db.execute("DELETE FROM plan_run_targets WHERE question_id = ?", args![qid.to_string()])?;
         db.execute("DELETE FROM plan_decisions WHERE question_id = ?", args![qid.to_string()])?;
         db.execute("DELETE FROM plan_edges WHERE question_id = ?", args![qid.to_string()])?;
         db.execute("DELETE FROM plan_nodes WHERE question_id = ?", args![qid.to_string()])?;
         db.execute("DELETE FROM experiment_plans WHERE question_id = ?", args![qid.to_string()])?;
     }
 
-    let (nodes, edges, targets) = build_playbook_graph(qid, req, &linked_benches, baseline_model.as_deref())?;
     let now = now_iso();
     db.execute(
         "INSERT INTO experiment_plans (question_id, playbook, status, revision, created_by, created_at, updated_at)
@@ -1493,7 +1667,7 @@ pub fn create_plan(ledger_db: &LedgerDb, qid: &str, req: &CreatePlanReq, actor: 
         args![qid.to_string(), req.playbook.clone(), actor.map(String::from), now.clone(), now.clone()],
     )?;
     insert_nodes_edges_targets(db, qid, &nodes, &edges, &targets, &now, actor)?;
-    read_plan(ledger_db, qid, None)
+    read_plan(ledger_db, qid, None).map(Ok)
 }
 
 fn verified_run_ids(db: &Db, ids: &[String]) -> LedgerResult<(Vec<String>, Vec<String>)> {
@@ -1553,23 +1727,32 @@ fn verified_theory_log_ids(db: &Db, ids: &[String]) -> LedgerResult<(Vec<String>
     Ok((found, missing))
 }
 
-fn derive_approval_state(node_decisions: &[&PlanDecisionView]) -> String {
+/// Whether an owner's answer says no. A key such as `reject_wave` is a no by its first word: a runner token's permission
+/// hangs on this, so a doubtful key refuses. A label is a sentence ("No fourth seed needed"), so it is a no only when it is
+/// one of the words alone or opens with a verb that cannot mean yes.
+fn is_refusal(answer_key: &str, options: &[DecisionOption]) -> bool {
+    const VERBS: [&str; 7] = ["reject", "rejected", "decline", "declined", "deny", "denied", "abort"];
+    const WORDS: [&str; 4] = ["no", "stop", "hold", "cancel"];
+    let words = |text: &str| -> Vec<String> {
+        text.to_ascii_lowercase().replace("don't", "do not").split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+    };
+    let key = words(answer_key);
+    let label = options.iter().find(|o| o.key == answer_key).map(|o| words(&o.label)).unwrap_or_default();
+    let opens = |text: &[String], with: &[&str]| text.first().is_some_and(|w| with.contains(&w.as_str()));
+    let do_not = |text: &[String]| text.len() > 1 && text[0] == "do" && text[1] == "not";
+    opens(&key, &VERBS) || opens(&key, &WORDS) || do_not(&key) || opens(&label, &VERBS) || do_not(&label) || (label.len() == 1 && opens(&label, &WORDS)) || label == ["no", "go"]
+}
+
+/// Whether a step has the owner's go-ahead. A launch gate needs one, so it says so before anyone has asked.
+fn derive_approval_state(kind: &str, node_decisions: &[&PlanDecisionView]) -> String {
     if node_decisions.is_empty() {
-        return "not_required".into();
+        return if kind == "pilot_gate" { "needs_owner" } else { "not_required" }.into();
     }
     if node_decisions.iter().any(|d| d.status == "open") {
         return "pending_human".into();
     }
     if let Some(last) = node_decisions.iter().rev().find(|d| d.status == "answered") {
-        if let Some(ref key) = last.answer_key {
-            let k = key.to_ascii_lowercase();
-            if matches!(k.as_str(), "reject" | "rejected" | "no" | "abort" | "stop" | "hold" | "cancel")
-                || k.starts_with("reject")
-            {
-                return "rejected".into();
-            }
-        }
-        return "approved".into();
+        return if last.answer_key.as_deref().is_some_and(|key| is_refusal(key, &last.options)) { "rejected" } else { "approved" }.into();
     }
     "not_required".into()
 }
@@ -1604,7 +1787,7 @@ fn compute_target_progress(
          ORDER BY created_at ASC, run_id ASC",
         args![t.benchmark_id.clone(), t.model.clone(), t.arm.clone()],
     )?;
-    let credit_smoke_to_scored = spec.get("credit_smoke_to_scored").and_then(Value::as_bool) != Some(false);
+    let credit_smoke_to_scored = spec.get("credit_smoke_to_scored").and_then(Value::as_bool) == Some(true);
     let allow_historical_controls = spec.get("allow_historical_controls").and_then(Value::as_bool) == Some(true);
     let source_run_set: HashSet<String> = spec_source_run_ids(spec).into_iter().collect();
 
@@ -1648,6 +1831,8 @@ fn compute_target_progress(
             if !wave_matches && !hist_ctrl_ok && !is_imported_source {
                 continue;
             }
+        } else if r_wave.is_some_and(|w| !w.trim().is_empty()) && !is_cited_source {
+            continue; // a wave's run is not a run of a step outside any wave
         }
         if let Some(ref want_rev) = t.benchmark_rev {
             let r_rev: String = r.get("benchmark_rev")?;
@@ -1826,11 +2011,11 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
     let db = ledger_db.raw_db();
     let plan_row = db
         .query_optional(
-            "SELECT question_id, playbook, status, revision, created_by, created_at, updated_at
+            "SELECT question_id, playbook, status, revision, created_by, created_at, updated_at, runner_repo
              FROM experiment_plans WHERE question_id = ?",
             args![qid.to_string()],
         )?
-        .ok_or_else(|| LedgerError::NotFound(format!("no experiment plan for question {qid}")))?;
+        .ok_or_else(|| LedgerError::NotFound(format!("no experiment plan for {qid}")))?;
 
     let linked_benches: Vec<String> = ledger_db.list_question_benchmarks(qid).unwrap_or_default();
     let linked_bench_set: HashSet<&str> = linked_benches.iter().map(String::as_str).collect();
@@ -1885,7 +2070,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
 
     let node_rows = db.query(
         "SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by, completed_at, contributor, last_activity_at, updated_at, outcome, evidence_json
-         FROM plan_nodes WHERE question_id = ? ORDER BY created_at ASC, node_id ASC",
+         FROM plan_nodes WHERE question_id = ? ORDER BY position IS NULL, position, created_at, node_id",
         args![qid.to_string()],
     )?;
     let mut status_by_id: HashMap<String, String> = HashMap::new();
@@ -1950,8 +2135,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
 
         let target_rows = db.query(
             "SELECT target_id, node_id, benchmark_id, benchmark_rev, model, arm, theory_id, stage, instrument, task_subset, target_n, requires_smoke_gate, requires_canary_gate
-             FROM plan_run_targets WHERE node_id = ? ORDER BY target_id ASC",
-            args![nid.clone()],
+             FROM plan_run_targets WHERE question_id = ? AND node_id = ? ORDER BY position IS NULL, position, target_id",
+            args![qid.to_string(), nid.clone()],
         )?;
 
         // Track planned theories and arm->theory bindings across all nodes (even if wave_filter is active) so untested_theories is accurate.
@@ -2262,7 +2447,10 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             !gates_blocked && !calib_band_failed && run_targets.iter().all(|t| t.ready_to_complete)
         };
         let active_status = matches!(status.as_str(), "pending" | "in_progress");
-        let ready_to_complete = active_status && prereqs_met && open_decisions.is_empty() && all_targets_ok;
+        let node_decisions: Vec<&PlanDecisionView> = decisions.iter().filter(|d| d.node_id == nid).collect();
+        let approval_state = derive_approval_state(&kind, &node_decisions);
+        let ready_to_complete =
+            active_status && prereqs_met && open_decisions.is_empty() && all_targets_ok && approval_state != "needs_owner";
         let ready = open_decisions.is_empty()
             && ((status == "pending" && prereqs_met)
                 || (status == "in_progress"
@@ -2299,12 +2487,9 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             None
         };
 
-        let node_decisions: Vec<&PlanDecisionView> = decisions.iter().filter(|d| d.node_id == nid).collect();
-        let approval_state = derive_approval_state(&node_decisions);
-
         let any_dep_blocked = !node_is_terminal && !blocked_reasons.is_empty();
 
-        let evidence_state = if status == "done" && outcome.as_deref() == Some("imported") {
+        let evidence_state = if status == "done" && matches!(outcome.as_deref(), Some("imported" | "passed")) {
             "satisfied"
         } else if !run_targets.is_empty() {
             if gates_blocked && ahead_of_gate_runs > 0 {
@@ -2450,6 +2635,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
             last_activity_at,
             freshness,
             age_hours,
+            hours_since_activity: age_hours.map(|h| (h * 10.0).round() / 10.0),
             depends_on,
             run_targets,
             open_decisions,
@@ -2619,7 +2805,7 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
                 .map(|(bm, w)| format!("({bm}, wave={w})"))
                 .collect();
             plan_warnings.push(format!(
-                "{} ungated scored cell(s) on {qid} have no passing smoke gate and are reported ungated by question_answer/theory_rule_advice and left out of theory verdicts: {}; once a real smoke run has passed, record it with record_gate (kind='smoke', passed=true, citing those runs) for each affected (benchmark_id, wave).",
+                "{} ungated scored cell(s) on {qid} have no passing smoke gate and are reported ungated by the rule advice and left out of theory verdicts: {}; once a real smoke run has passed, record it with record_gate (kind='smoke', passed=true, citing those runs) for each affected (benchmark_id, wave).",
                 ungated_cells.len(),
                 cell_list.join(", ")
             ));
@@ -2667,6 +2853,16 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         "warnings_count": plan_warnings.len(),
     });
 
+    let mut benchmark_versions = BTreeMap::new();
+    let of_steps = nodes.iter().filter_map(|n| n.spec["benchmark_id"].as_str());
+    for id in nodes.iter().flat_map(|n| &n.run_targets).map(|t| t.benchmark_id.as_str()).chain(of_steps) {
+        if !benchmark_versions.contains_key(id)
+            && let Some(b) = ledger_db.get_benchmark(id)?
+        {
+            benchmark_versions.insert(id.to_string(), b.current_version);
+        }
+    }
+
     Ok(PlanView {
         question_id: plan_row.get("question_id")?,
         playbook: plan_row.get("playbook")?,
@@ -2682,6 +2878,8 @@ pub fn read_plan(ledger_db: &LedgerDb, qid: &str, wave_filter: Option<&str>) -> 
         missing_links: plan_missing_links,
         warnings: plan_warnings,
         summary,
+        runner_repo: plan_row.get("runner_repo")?,
+        benchmark_versions,
     })
 }
 
@@ -2709,32 +2907,24 @@ pub fn update_step(
     node_id: &str,
     req: &UpdateStepReq,
     actor: Option<&str>,
-) -> LedgerResult<Value> {
+) -> LedgerResult<Written<PlanView>> {
     let db = ledger_db.raw_db();
+    require_plan(db, qid)?;
     let row = db
         .query_optional(
             "SELECT status, title, instructions, spec_json, outcome_note, contributor FROM plan_nodes WHERE question_id = ? AND node_id = ?",
             args![qid.to_string(), node_id.to_string()],
         )?
-        .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id} on {qid}")))?;
+        .ok_or_else(|| LedgerError::NotFound(format!("unknown node_id: {node_id}")))?;
 
-    let contributor: Option<String> = row.get("contributor")?;
-    let owner = match contributor {
-        Some(c) if !c.trim().is_empty() => Some(c),
-        _ => db
-            .query_optional(
-                "SELECT created_by FROM experiment_plans WHERE question_id = ?",
-                args![qid.to_string()],
-            )?
-            .and_then(|r| r.get::<Option<String>>("created_by").ok().flatten()),
-    };
+    let owner = step_owner(db, qid, node_id)?;
     if let (Some(who), Some(step_owner)) = (actor, owner.as_deref()) {
         if step_owner != who {
-            return Ok(crate::models::refused(
+            return Ok(Err(refused(
                 "not_step_owner",
                 format!("{node_id} belongs to {step_owner}; only its contributor may modify or cancel it"),
                 json!({"node_id": node_id, "contributor": step_owner, "caller": who}),
-            ));
+            )));
         }
     }
 
@@ -2771,6 +2961,7 @@ pub fn update_step(
         None => row.get("spec_json")?,
     };
     let new_note: Option<String> = if req.outcome_note.is_some() { req.outcome_note.clone() } else { row.get("outcome_note")? };
+    target_ids(stored_target_ids(db, qid)?, &req.add_run_targets)?;
     let now = now_iso();
     db.execute(
         "UPDATE plan_nodes SET status = ?, title = ?, instructions = ?, spec_json = ?, outcome_note = ?, updated_at = ?, last_activity_at = ?
@@ -2784,14 +2975,35 @@ pub fn update_step(
         }
         insert_nodes_edges_targets(db, qid, &[], &[], &normalized, &now, actor)?;
     }
-    db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
-    let plan = read_plan(ledger_db, qid, None)?;
-    let node = plan
-        .nodes
-        .into_iter()
-        .find(|n| n.node_id == node_id)
-        .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id}")))?;
-    Ok(serde_json::to_value(node)?)
+    db.execute("UPDATE experiment_plans SET revision = revision + 1, updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
+    read_plan(ledger_db, qid, None).map(Ok)
+}
+
+pub fn require_plan(db: &Db, qid: &str) -> LedgerResult<()> {
+    db.query_optional("SELECT question_id FROM experiment_plans WHERE question_id = ?", args![qid.to_string()])?
+        .map(|_| ())
+        .ok_or_else(|| LedgerError::NotFound(format!("no experiment plan for {qid}")))
+}
+
+/// Who may work a step: its contributor, or whoever made the plan when it has none.
+fn step_owner(db: &Db, qid: &str, node_id: &str) -> LedgerResult<Option<String>> {
+    let row = db.query_optional(
+        "SELECT n.contributor, p.created_by FROM plan_nodes n JOIN experiment_plans p ON p.question_id = n.question_id
+         WHERE n.question_id = ? AND n.node_id = ?",
+        args![qid.to_string(), node_id.to_string()],
+    )?;
+    let Some(row) = row else { return Ok(None) };
+    let contributor: Option<String> = row.get("contributor")?;
+    Ok(contributor.filter(|c| !c.trim().is_empty()).or(row.get("created_by")?))
+}
+
+/// Whether `who` works this step. Faults when the question has no plan or the plan no such step.
+pub fn is_step_owner(ledger_db: &LedgerDb, qid: &str, node_id: &str, who: Option<&str>) -> LedgerResult<bool> {
+    let db = ledger_db.raw_db();
+    require_plan(db, qid)?;
+    db.query_optional("SELECT node_id FROM plan_nodes WHERE question_id = ? AND node_id = ?", args![qid.to_string(), node_id.to_string()])?
+        .ok_or_else(|| LedgerError::NotFound(format!("unknown plan node {node_id} on {qid}")))?;
+    Ok(who.is_some() && step_owner(db, qid, node_id)?.as_deref() == who)
 }
 
 fn spec_allows_unattributed_ablations(spec: &Value) -> bool {
@@ -2812,9 +3024,9 @@ fn spec_unattributed_arms(spec: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A run stage the question page never scores. Smoke is not one of them: a clean smoke run is scored evidence
-/// unless the step opts out (credit_smoke_to_scored=false, already applied to the target's matched runs) or the
-/// theory's scope sets smoke_counts=false (applied below).
+/// A run stage the question page never scores. Smoke is not one of them: the page counts a clean smoke run unless the
+/// theory's scope sets smoke_counts=false (applied below). A plan's scored target does not count one, unless the step
+/// asks for it (credit_smoke_to_scored=true, already applied to the target's matched runs).
 fn is_non_scored_run_stage(stage: &str) -> bool {
     matches!(stage.trim().to_ascii_lowercase().as_str(), "pilot" | "screener" | "calibration")
 }
@@ -3035,7 +3247,7 @@ fn verify_verdict_wave_delivery(
         let mut reported = false;
         if !linked_benchmarks.contains(bm) && d.matched > 0 {
             unmet.push(format!(
-                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} is not linked to {qid}, so its {} scored treatment run(s) in wave {w} never reach the {qid} question page; link it via set_question_links before closing",
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} is not linked to {qid}, so its {} scored treatment run(s) in wave {w} never reach the {qid} question page; link it via update_research_question before closing",
                 d.matched,
             ));
             reported = true;
@@ -3051,7 +3263,7 @@ fn verify_verdict_wave_delivery(
         }
         if !d.unlinked_theories.is_empty() {
             unmet.push(format!(
-                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has attributed treatment run(s) in wave {w} whose theory_id(s) ({}) are not linked to {qid} in question_theories; link them via set_question_links before closing",
+                "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has attributed treatment run(s) in wave {w} whose theory_id(s) ({}) are not linked to {qid} in question_theories; link them via update_research_question before closing",
                 d.unlinked_theories.iter().cloned().collect::<Vec<_>>().join(", "),
             ));
             reported = true;
@@ -3070,7 +3282,7 @@ fn verify_verdict_wave_delivery(
                 let kinds: Vec<&str> = if missing.is_empty() { vec!["smoke"] } else { missing.iter().copied().collect() };
                 let advice = kinds.iter().map(|k| format!("record_gate (kind=\"{k}\", passed=true)")).collect::<Vec<_>>().join(" and ");
                 unmet.push(format!(
-                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {cw} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={cw}); question_answer and theory_rule_advice report such a cell as ungated and leave it out of the theory's verdict, so the question page would not credit this wave. If a real {} run did pass for these runs, {advice} citing them; never record a gate that did not pass",
+                    "verdict step {nid} (wave {w}) cannot pass: benchmark {bm} has {} attributed treatment run(s) of {tid} in wave {cw} (cell {family}/{instrument}/{subset}; runs: {}) but no passing {} gate covering them ({bm}, wave={cw}); the rule advice reports such a cell as ungated and leaves it out of the theory's verdict, so the question page would not credit this wave. If a real {} run did pass for these runs, {advice} citing them; never record a gate that did not pass",
                     ids.len(),
                     run_id_list(ids.iter().cloned()),
                     kinds.join(" and "),
@@ -3089,16 +3301,20 @@ fn verify_verdict_wave_delivery(
     Ok(())
 }
 
-pub fn complete_step(
+/// `complete_step_with_auth` for a signed-in caller, without the plan.
+#[cfg(test)]
+fn complete_step(
     ledger_db: &LedgerDb,
     qid: &str,
     node_id: &str,
     req: &CompleteStepReq,
     actor: Option<&str>,
 ) -> LedgerResult<Value> {
-    complete_step_with_auth(ledger_db, qid, node_id, req, actor, false, true)
+    let (answer, _) = complete_step_with_auth(ledger_db, qid, node_id, req, actor, false, true)?;
+    Ok(answer)
 }
 
+/// Closes a step. The first answer says what was closed, or what is still missing; the plan is the plan after it.
 pub fn complete_step_with_auth(
     ledger_db: &LedgerDb,
     qid: &str,
@@ -3107,7 +3323,7 @@ pub fn complete_step_with_auth(
     actor: Option<&str>,
     via_runner: bool,
     enforce_validity: bool,
-) -> LedgerResult<Value> {
+) -> LedgerResult<(Value, Option<PlanView>)> {
     if req.outcome_note.trim().is_empty() {
         return Err(LedgerError::BadRequest("outcome_note must be non-empty".into()));
     }
@@ -3426,13 +3642,14 @@ pub fn complete_step_with_auth(
 
     if !unmet.is_empty() {
         if !req.force {
-            return Ok(json!({
+            let refusal = json!({
                 "ok": false,
                 "applied": false,
                 "code": "guardrail_failed",
                 "reason": format!("Step {node_id} has unmet completion guardrails; satisfy them or pass force=true with override_reason."),
                 "unmet": unmet,
-            }));
+            });
+            return Ok((refusal, None));
         }
         let reason = req.override_reason.as_deref().map(str::trim).unwrap_or("");
         if reason.is_empty() {
@@ -3488,18 +3705,17 @@ pub fn complete_step_with_auth(
             node_id.to_string()
         ],
     )?;
-    db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
+    db.execute("UPDATE experiment_plans SET revision = revision + 1, updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
 
     let updated = read_plan(ledger_db, qid, None)?;
-    Ok(json!({
+    let closed = json!({
         "ok": true,
-        "applied": true,
         "node_id": node_id,
         "status": final_status,
         "outcome": outcome,
-        "evidence": req.evidence,
         "ready_nodes": updated.summary["ready_nodes"],
-    }))
+    });
+    Ok((closed, Some(updated)))
 }
 
 pub fn amend_plan(
@@ -3507,46 +3723,67 @@ pub fn amend_plan(
     qid: &str,
     req: &AmendPlanReq,
     actor: Option<&str>,
-) -> LedgerResult<(PlanView, Vec<String>)> {
-    if req.reason.trim().is_empty() && req.add_nodes.is_empty() && req.add_wave.is_none() && req.arm_theories.is_empty() {
-        return Err(LedgerError::BadRequest("amendment reason must be non-empty".into()));
-    }
+) -> LedgerResult<Written<(PlanView, Vec<String>)>> {
     let existing = read_plan(ledger_db, qid, None)?;
+    if req.add_nodes.is_empty() && req.add_wave.is_none() && req.arm_theories.is_empty() && req.add_edges.is_empty() && req.add_run_targets.is_empty() {
+        return Ok(Err(refused(
+            "FIELD_REQUIRED",
+            "nothing to amend: send add_wave with theory_id (your own steps for testing a theory) or nodes (steps to add)",
+            json!({"field": "add_wave"}),
+        )));
+    }
+    let db = ledger_db.raw_db();
+    if let Some(refusal) = taken_node(&existing, &req.add_nodes) {
+        return Ok(Err(refusal));
+    }
     let _q = ledger_db
         .get_question(qid)?
         .ok_or_else(|| LedgerError::NotFound(format!("unknown question: {qid}")))?;
-    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
-    let linked_benches = ledger_db.list_question_benchmarks(qid)?;
-    let (baseline, _) = ledger_db.question_config(qid)?;
-    let baseline_model = baseline.map(|b| b.model);
-
     let mut new_nodes = req.add_nodes.clone();
     let mut new_edges = req.add_edges.clone();
     let mut new_targets = req.add_run_targets.clone();
 
     if let Some(ref wave) = req.add_wave {
-        let benches = if req.benchmarks.is_empty() { linked_benches } else { req.benchmarks.clone() };
-        let model = req.model.as_deref().or(baseline_model.as_deref());
-        let (wn, we, wt) = build_wave_nodes(qid, wave, &benches, model, &req.arms, &req.arm_theories, req.n, req.instrument.as_deref(), req.task_subset.as_deref());
-        if let Some(first) = wn.first() {
-            let parents: Vec<String> = if !req.after_nodes.is_empty() {
-                req.after_nodes.clone()
-            } else {
-                // Attach after current terminal nodes (nodes with no outgoing edges).
-                let has_out: HashSet<&str> = existing.edges.iter().map(|e| e.from_node_id.as_str()).collect();
-                existing.nodes.iter().filter(|n| !has_out.contains(n.node_id.as_str())).map(|n| n.node_id.clone()).collect()
-            };
-            for p in parents {
-                new_edges.push(PlanEdgeInput {
-                    from_node_id: p,
-                    to_node_id: first.node_id.clone(),
-                    edge_kind: "blocks".into(),
-                });
-            }
+        let theory = req.theory_id.as_deref().or(req.arm_theories.values().next().map(String::as_str)).map(str::trim);
+        let registered = ledger_db.theories_of_question(qid)?;
+        let Some(theory) = theory.filter(|t| registered.iter().any(|r| r == t)) else {
+            return Ok(Err(refused(
+                "unknown_theory",
+                "add_wave needs theory_id: a theory registered on the question. Register it with submit_theory first.",
+                json!({"theory_id": theory}),
+            )));
+        };
+        if existing.nodes.iter().any(|n| n.wave.as_ref() == Some(wave)) {
+            return Ok(Err(refused("already_exists", format!("wave {wave} already exists in the plan for {qid}"), json!({"wave": wave}))));
         }
+        let linked = ledger_db.list_question_benchmarks(qid)?;
+        let Some(bench) = req.benchmark_id.as_ref().or(req.benchmarks.first()).or(linked.first()) else {
+            return Err(LedgerError::BadRequest("benchmark_id is required".into()));
+        };
+        if ledger_db.get_benchmark(bench)?.is_none() {
+            return Ok(Err(refused("unknown_benchmark", format!("no benchmark {bench}"), json!({"unknown": [bench]}))));
+        }
+        let Some(model) = theory_wave_model(ledger_db, qid, bench, req.model.as_deref())? else {
+            return Err(LedgerError::BadRequest("model is required".into()));
+        };
+        let n = req.n.unwrap_or(3).max(1);
+        let (wn, we, wt) = build_theory_wave(wave, theory, bench, &model, n, req.instrument.as_deref(), req.task_subset.as_deref());
+        if let Some(refusal) = taken_node(&existing, &wn) {
+            return Ok(Err(refusal));
+        }
+        new_edges.extend(req.after_nodes.iter().map(|p| PlanEdgeInput {
+            from_node_id: p.clone(),
+            to_node_id: wn[0].node_id.clone(),
+            edge_kind: "blocks".into(),
+        }));
         new_nodes.extend(wn);
         new_edges.extend(we);
         new_targets.extend(wt);
+    }
+    validate_arm_theories(ledger_db, qid, &req.arm_theories)?;
+    // a step belongs to whoever adds it
+    if let Some(who) = actor {
+        new_nodes.iter_mut().for_each(|n| n.contributor = Some(who.into()));
     }
 
     // Validate combined graph is acyclic and has no duplicate node IDs.
@@ -3577,14 +3814,12 @@ pub fn amend_plan(
 
     let added_ids: Vec<String> = new_nodes.iter().map(|n| n.node_id.clone()).collect();
     let now = now_iso();
-    let db = ledger_db.raw_db();
     insert_nodes_edges_targets(db, qid, &new_nodes, &new_edges, &new_targets, &now, actor)?;
     if !req.arm_theories.is_empty() {
         // Apply arm -> theory_id bindings to existing plan_run_targets and wave node specs for this question.
         for (arm, tid) in &req.arm_theories {
             db.execute(
-                "UPDATE plan_run_targets SET theory_id = ?
-                 WHERE arm = ? AND node_id IN (SELECT node_id FROM plan_nodes WHERE question_id = ?)",
+                "UPDATE plan_run_targets SET theory_id = ? WHERE arm = ? AND question_id = ?",
                 args![tid.clone(), arm.clone(), qid.to_string()],
             )?;
         }
@@ -3616,10 +3851,24 @@ pub fn amend_plan(
         args![now, qid.to_string()],
     )?;
     let updated = read_plan(ledger_db, qid, None)?;
-    Ok((updated, added_ids))
+    Ok(Ok((updated, added_ids)))
 }
 
-pub fn raise_decision(ledger_db: &LedgerDb, qid: &str, req: &RaiseDecisionReq) -> LedgerResult<PlanDecisionView> {
+/// The model a theory's wave runs on: the one asked for, else the question's baseline, else the one the benchmark's
+/// control runs used.
+fn theory_wave_model(ledger_db: &LedgerDb, qid: &str, bench: &str, asked: Option<&str>) -> LedgerResult<Option<String>> {
+    let (baseline, _) = ledger_db.question_config(qid)?;
+    if let Some(model) = asked.map(String::from).or(baseline.map(|b| b.model)).filter(|m| !m.trim().is_empty()) {
+        return Ok(Some(model));
+    }
+    let row = ledger_db.raw_db().query_optional(
+        "SELECT model FROM runs WHERE benchmark_id = ? AND arm = 'CONTROL' ORDER BY created_at, run_id LIMIT 1",
+        args![bench.to_string()],
+    )?;
+    Ok(row.map(|r| r.get("model")).transpose()?)
+}
+
+pub fn raise_decision(ledger_db: &LedgerDb, qid: &str, req: &RaiseDecisionReq) -> LedgerResult<Written<(PlanDecisionView, PlanView)>> {
     if req.decision_id.trim().is_empty() || req.question_text.trim().is_empty() || req.options.is_empty() {
         return Err(LedgerError::BadRequest("decision_id, question_text, and at least one option are required".into()));
     }
@@ -3630,6 +3879,9 @@ pub fn raise_decision(ledger_db: &LedgerDb, qid: &str, req: &RaiseDecisionReq) -
     )?;
     if exists.is_none() {
         return Err(LedgerError::NotFound(format!("unknown plan node {} on {qid}", req.node_id)));
+    }
+    if db.query_optional("SELECT decision_id FROM plan_decisions WHERE question_id = ? AND decision_id = ?", args![qid.to_string(), req.decision_id.clone()])?.is_some() {
+        return Ok(Err(refused("already_exists", format!("decision {} already exists", req.decision_id), json!({}))));
     }
     let now = now_iso();
     let opts_json = serde_json::to_string(&req.options).unwrap_or_else(|_| "[]".into());
@@ -3651,11 +3903,14 @@ pub fn raise_decision(ledger_db: &LedgerDb, qid: &str, req: &RaiseDecisionReq) -
         args![now.clone(), qid.to_string(), req.node_id.clone()],
     )?;
     db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
+    decision_of(ledger_db, qid, &req.decision_id).map(Ok)
+}
+
+/// A decision as it stands now, with its plan.
+fn decision_of(ledger_db: &LedgerDb, qid: &str, decision_id: &str) -> LedgerResult<(PlanDecisionView, PlanView)> {
     let plan = read_plan(ledger_db, qid, None)?;
-    plan.decisions
-        .into_iter()
-        .find(|d| d.decision_id == req.decision_id)
-        .ok_or_else(|| LedgerError::NotFound(format!("unknown decision {}", req.decision_id)))
+    let found = plan.decisions.iter().find(|d| d.decision_id == decision_id).cloned();
+    Ok((found.ok_or_else(|| LedgerError::NotFound(format!("unknown decision {decision_id} on {qid}")))?, plan))
 }
 
 pub fn answer_decision(
@@ -3664,8 +3919,9 @@ pub fn answer_decision(
     decision_id: &str,
     req: &AnswerDecisionReq,
     actor: Option<&str>,
-) -> LedgerResult<PlanDecisionView> {
+) -> LedgerResult<(PlanDecisionView, PlanView)> {
     let db = ledger_db.raw_db();
+    require_plan(db, qid)?;
     let row = db
         .query_optional(
             "SELECT node_id, options_json, status FROM plan_decisions WHERE question_id = ? AND decision_id = ?",
@@ -3707,11 +3963,7 @@ pub fn answer_decision(
         )?;
     }
     db.execute("UPDATE experiment_plans SET updated_at = ? WHERE question_id = ?", args![now, qid.to_string()])?;
-    let plan = read_plan(ledger_db, qid, None)?;
-    plan.decisions
-        .into_iter()
-        .find(|d| d.decision_id == decision_id)
-        .ok_or_else(|| LedgerError::NotFound(format!("unknown decision {decision_id}")))
+    decision_of(ledger_db, qid, decision_id)
 }
 
 /// A requested benchmark write to check against approved PREREG `evidence.benchmark_updates`.
@@ -3782,6 +4034,7 @@ fn prereg_update_matches(decl: &PreregBenchmarkUpdate, benchmark_id: &str, reque
 struct DecisionBrief {
     node_id: String,
     status: String,
+    options: Vec<DecisionOption>,
     answer_key: Option<String>,
     answered_by: Option<String>,
 }
@@ -3794,15 +4047,7 @@ fn decision_state(node_decisions: &[&DecisionBrief]) -> &'static str {
         return "pending_human";
     }
     if let Some(last) = node_decisions.iter().rev().find(|d| d.status == "answered") {
-        if let Some(ref key) = last.answer_key {
-            let k = key.to_ascii_lowercase();
-            if matches!(k.as_str(), "reject" | "rejected" | "no" | "abort" | "stop" | "hold" | "cancel")
-                || k.starts_with("reject")
-            {
-                return "rejected";
-            }
-        }
-        return "approved";
+        return if last.answer_key.as_deref().is_some_and(|key| is_refusal(key, &last.options)) { "rejected" } else { "approved" };
     }
     "not_required"
 }
@@ -3852,7 +4097,7 @@ pub fn authorize_prereg_benchmark_update(
             continue;
         }
         let dec_rows = db.query(
-            "SELECT node_id, status, answer_key, answered_by
+            "SELECT node_id, status, options_json, answer_key, answered_by
              FROM plan_decisions
              WHERE question_id = ?
              ORDER BY created_at ASC",
@@ -3864,6 +4109,7 @@ pub fn authorize_prereg_benchmark_update(
                 Ok(DecisionBrief {
                     node_id: r.get("node_id")?,
                     status: r.get("status")?,
+                    options: serde_json::from_str(&r.get::<String>("options_json")?).unwrap_or_default(),
                     answer_key: r.get("answer_key")?,
                     answered_by: r.get("answered_by")?,
                 })
@@ -3957,7 +4203,7 @@ pub fn plan_events_for_run(
     let Ok(rows) = db.query(
         "SELECT DISTINCT n.question_id, n.node_id, n.wave
          FROM plan_run_targets t
-         JOIN plan_nodes n ON n.node_id = t.node_id
+         JOIN plan_nodes n ON n.question_id = t.question_id AND n.node_id = t.node_id
          WHERE t.benchmark_id = ? AND t.model = ? AND t.arm = ? AND n.status IN ('pending', 'in_progress')",
         args![benchmark_id.to_string(), model.to_string(), arm.to_string()],
     ) else {
@@ -4012,9 +4258,69 @@ pub fn plan_events_for_run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::models::{GateRecord, QuestionRecord};
+
+    /// A question with the standard plan: CONTROL against TH-1, three runs each.
+    pub(crate) fn wave_plan(db: &LedgerDb) -> PlanView {
+        let q = QuestionRecord { question_id: "Q1".into(), title: "T".into(), question: "Does it?".into(), status: "open".into(), created_at: now_iso() };
+        db.upsert_question(&q).unwrap();
+        let req = serde_json::from_value(json!({"benchmarks": ["b"], "model": "m-1", "arms": ["CONTROL", "TH-1"], "n": 3})).unwrap();
+        create_plan(db, "Q1", &req, Some("rae")).unwrap().unwrap()
+    }
+
+    /// Only an option that says no in so many words refuses, for a step and for a runner token under PREREG alike.
+    #[test]
+    fn an_answer_that_says_no_refuses_and_a_doubtful_key_does_too() {
+        let state = |key: &str, label: &str| {
+            let options = vec![DecisionOption { key: key.into(), label: label.into(), text: String::new() }];
+            let brief = DecisionBrief { node_id: "N".into(), status: "answered".into(), options: options.clone(), answer_key: Some(key.into()), answered_by: Some("rae".into()) };
+            let view = PlanDecisionView {
+                decision_id: "D-1".into(),
+                question_id: "Q1".into(),
+                node_id: "N".into(),
+                question_text: "Go?".into(),
+                options,
+                recommended: None,
+                status: "answered".into(),
+                answer_key: Some(key.into()),
+                answer_note: None,
+                answered_by: Some("rae".into()),
+                answered_at: None,
+                created_at: now_iso(),
+            };
+            assert_eq!(derive_approval_state("pilot_gate", &[&view]), decision_state(&[&brief]), "{key}");
+            decision_state(&[&brief])
+        };
+        for (key, label) in [("no", "Stop at three"), ("No-Go", "Do not launch"), ("reject", "Reject"), ("abort", "Abort"), ("stop", "Stop"), ("hold", "Hold"), ("cancel", "Cancel"), ("b", "No"), ("reject_wave", "Reject the wave"), ("b", "Reject the wave"), ("b", "Do not launch"), ("b", "Don't launch"), ("hold_for_budget", "Wait for the budget"), ("stop_rule_ok", "Launch with the stop rule")] {
+            assert_eq!(state(key, label), "rejected", "{key} ({label})");
+        }
+        for (key, label) in [("notify", "Launch and tell the team"), ("not_needed", "No fourth seed needed"), ("holdout_ok", "The holdout is fine"), ("yes", "Stop at three"), ("launch", "Launch")] {
+            assert_eq!(state(key, label), "approved", "{key} ({label})");
+        }
+    }
+
+    /// An existing ledger's plans keep their order of work: dependencies first, not step ids.
+    #[test]
+    fn migration_29_puts_the_steps_of_an_existing_plan_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.sqlite");
+        let as_added: Vec<String> = {
+            let db = LedgerDb::open(&path).unwrap();
+            let plan = wave_plan(&db);
+            db.raw_db().execute("UPDATE plan_nodes SET position = NULL", &[]).unwrap();
+            db.raw_db().execute("UPDATE plan_run_targets SET position = NULL", &[]).unwrap();
+            db.raw_db().execute("DELETE FROM emcp_migrations WHERE version >= 29", &[]).unwrap();
+            plan.nodes.into_iter().map(|n| n.node_id).collect()
+        };
+        assert_eq!(as_added[..3], ["Q1-FRAME", "Q1-CALIB", "Q1W1-LIT"]);
+        let db = LedgerDb::open(&path).unwrap();
+        let places = db.raw_db().query("SELECT node_id FROM plan_nodes WHERE position IS NOT NULL ORDER BY position", &[]).unwrap();
+        let places: Vec<String> = places.iter().map(|r| r.get("node_id").unwrap()).collect();
+        assert_eq!(places, as_added);
+        assert!(db.raw_db().query("SELECT target_id FROM plan_run_targets WHERE position IS NULL", &[]).unwrap().is_empty());
+    }
 
     #[test]
     fn cycle_detection_rejects_cycles_and_accepts_dags() {
@@ -4058,13 +4364,13 @@ mod tests {
             force: false,
             override_reason: None,
         };
-        let plan = create_plan(&db, "Q99", &req, Some("alice")).unwrap();
+        let plan = create_plan(&db, "Q99", &req, Some("alice")).unwrap().unwrap();
         assert_eq!(plan.nodes.len(), 11);
         assert_eq!(plan.summary["ready_nodes"], json!(["Q99-FRAME"]));
         let calib_init = plan.nodes.iter().find(|n| n.node_id == "Q99-CALIB").unwrap();
         let calib_instr = calib_init.instructions.as_deref().unwrap_or("");
         assert!(calib_instr.contains("out of the box in its native harness"));
-        assert!(calib_instr.contains("never restrict native tools"));
+        assert!(calib_instr.contains("full default toolset + simple naive prompt"));
 
         // Complete FRAME -> CALIB becomes ready.
         let r = complete_step(&db, "Q99", "Q99-FRAME", &CompleteStepReq { outcome_note: "framed".into(), outcome: "passed".into(), evidence: None, force: false, override_reason: None }, Some("alice")).unwrap();
@@ -4090,7 +4396,7 @@ mod tests {
         assert_eq!(ok["ok"], json!(true));
 
         // Decisions block and unblock nodes.
-        let dec = raise_decision(
+        let (dec, _) = raise_decision(
             &db,
             "Q99",
             &RaiseDecisionReq {
@@ -4101,9 +4407,10 @@ mod tests {
                 recommended: Some("go".into()),
             },
         )
+        .unwrap()
         .unwrap();
         assert_eq!(dec.status, "open");
-        let ans = answer_decision(&db, "Q99", "Q99-DEC-1", &AnswerDecisionReq { answer_key: "go".into(), answer_note: Some("approved".into()) }, Some("alice")).unwrap();
+        let (ans, _) = answer_decision(&db, "Q99", "Q99-DEC-1", &AnswerDecisionReq { answer_key: "go".into(), answer_note: Some("approved".into()) }, Some("alice")).unwrap();
         assert_eq!(ans.status, "answered");
 
         // Record smoke gate and verify smoke target reads passed.
@@ -4163,7 +4470,7 @@ mod tests {
             force: false,
             override_reason: None,
         };
-        let plan = create_plan(&db, "Q6", &req, Some("alice")).unwrap();
+        let plan = create_plan(&db, "Q6", &req, Some("alice")).unwrap().unwrap();
 
         // FRAME has subjects_tbd: true, baseline_model: null, ready: true, ready_to_complete: true.
         let frame = plan.nodes.iter().find(|n| n.node_id == "Q6-FRAME").unwrap();
@@ -4247,7 +4554,9 @@ mod tests {
             },
             Some("alice"),
         )
+        .unwrap()
         .unwrap();
+        let updated = serde_json::to_value(updated.nodes.iter().find(|n| n.node_id == "Q6-CALIB")).unwrap();
         assert_eq!(updated["spec"]["retrospective"], json!(true));
         assert_eq!(updated["spec"]["source_benchmarks"], json!(["fcs-207"]));
         assert_eq!(updated["spec"]["source_run_ids"], json!(["RUN-FCS-1", "RUN-FCS-2"]));
@@ -4317,7 +4626,7 @@ mod tests {
             force: false,
             override_reason: None,
         };
-        let plan = create_plan(&db, "Q7", &req, Some("alice")).unwrap();
+        let plan = create_plan(&db, "Q7", &req, Some("alice")).unwrap().unwrap();
         let calib = plan.nodes.iter().find(|n| n.node_id == "Q7-CALIB").unwrap();
         assert_eq!(calib.spec["retrospective"], json!(true));
         assert_eq!(calib.spec["source_benchmarks"], json!(["fcs-207"]));
@@ -4539,6 +4848,7 @@ mod tests {
             .unwrap(),
             None,
         )
+        .unwrap()
         .unwrap();
 
         // Record 3 CONTROL runs in q6w1.

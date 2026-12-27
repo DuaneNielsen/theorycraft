@@ -188,7 +188,7 @@ impl LedgerService {
 
     async fn one_question_answer(&self, q: &Value, scorers: &Value) -> LedgerResult<Value> {
         let qid = q["question_id"].as_str().unwrap_or_default().to_string();
-        let theory_ids = self.db.theories_of_question(&qid)?;
+        let theory_ids = self.db.ranked_theories(&qid)?;
         let lift = self.question_pooled_lift(&qid, false).await?;
         let lift_of = |tid: &str| lift["theories"].as_array().and_then(|a| a.iter().find(|t| t["theory_id"] == tid));
         let mut ranked: Vec<(Value, Value)> = Vec::new();

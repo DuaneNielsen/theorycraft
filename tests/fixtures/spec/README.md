@@ -9,20 +9,28 @@ and reads the ledger back in the same shape; `tests/sim_world_adapter.rs` proves
 To try an agent on a world, `examples/sim_world.rs` writes it to a new database file and stands in for the sign-in issuer
 and GitHub, so the ordinary server can serve it. `tests/sim_world_server.rs` proves that setup.
 
-| file | sim world |
+| file | what |
 | --- | --- |
-| `2-creating-a-benchmark-and-its-controls.json` | worlds 1 to 7: they all start from this state |
-| `8-building-a-benchmark-starting-the-build.json` | world 8 |
-| `9-building-a-benchmark-from-pilot-to-version-1.json` | world 9 |
-| `11-planning-and-tracking-an-experiment.json` | world 11 |
-| `12-tracking-an-experiment-launching-the-wave.json` | world 12 |
-| `tools/<tool>.json` | the unit cases of the tools the server has, every world |
+| `<number>-<title>.json` | the starting state of that sim world, 1 to 13 (worlds 1 to 7 start from the same state) |
+| `api/tools.json` | the sim's MCP tools: name, description and parameters of each, and the hash of the sim they come from |
+| `tools/<tool>.json` | the unit cases of every tool of the sim, 165 in all; a tool with none has an empty list |
 
-`tests/sim_unit_cases.rs` runs the cases of every world but 10 (it calls only tools the server does not have yet)
-against the ordinary server and lists every place the two disagree. Each case carries its `review` state: only
-`approved` cases are agreed behaviour. The generator reads the state from the review file beside the sim, so generate
-with that file present, then copy over the files that are here:
+`tests/sim_unit_cases.rs` runs every case against the ordinary server. Every place the two disagree is listed in
+`tests/support/sim_differences`, a file per area. `tests/sim_tool_list.rs` holds the server's tools/list against `api/tools.json`. Each case carries its `review` state: only `approved` cases are agreed
+behaviour. The generator reads the state from the review file beside the sim, so generate with that file present.
 
-    rehearsal spec emcp-results.sim.js --out /tmp/spec
-    for f in tests/fixtures/spec/[0-9]*.json; do cp /tmp/spec/fixtures/$(basename $f) $f; done
-    for f in tests/fixtures/spec/tools/*.json; do cp /tmp/spec/tools/$(basename $f) $f; done
+To refresh the fixtures, generate into a temporary directory and write over the tracked files in place. Do not delete the
+directory's contents first: `git status` shows exactly what changed.
+
+    out=$(mktemp -d)
+    rehearsal spec emcp-results.sim.js --out "$out"
+    rehearsal api-spec emcp-results.sim.js --format json --out "$out/api.json"
+    cp "$out"/fixtures/*.json tests/fixtures/spec/
+    cp "$out"/tools/*.json tests/fixtures/spec/tools/
+    jq '{sim_sha256, tools: [.tools[] | {name, doc, inputSchema}]}' "$out/api.json" > tests/fixtures/spec/api/tools.json
+    diff -rq "$out/fixtures" tests/fixtures/spec | grep '^Only in tests.*json$'
+    diff -rq "$out/tools" tests/fixtures/spec/tools | grep '^Only in tests.*json$'
+
+The two `diff` lines name any file the generator no longer makes ("Only in tests/fixtures/spec"). Remove that one file by
+name with `git rm tests/fixtures/spec/<file>.json` (`tests/fixtures/spec/tools/<file>.json` for a tool's cases). Commit the
+fixtures with the sim change that caused them.

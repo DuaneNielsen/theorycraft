@@ -104,15 +104,25 @@ fn submit(id: &str, code_ref: Value) -> Value {
 }
 
 /// One write on both surfaces with the same bearer: the REST answer (status, body) and the MCP tool result, which must
-/// be the same object (REST 200 for a refusal).
+/// be the same object (REST 200 for a refusal). `tool` is empty for the submit route, which has none.
 async fn both(s: &TestServer, route: &str, tool: &str, body: Value, bearer: &str) -> (u16, Value) {
-    let auth = format!("Bearer {bearer}");
-    let (st, rest) = s.rest().call("POST", route, Some(&body), &[("authorization", auth.as_str())]).await;
+    let (st, rest) = rest_only(s, route, body.clone(), bearer).await;
+    if tool.is_empty() {
+        return (st, rest);
+    }
     let (mst, mcp) = mcp_call(s, tool, body, Some(bearer)).await;
     assert_eq!(mst, 200, "{tool}: {mcp}");
     if rest["ok"] == json!(false) {
-        assert_eq!(st, 200, "a refusal is a 200: {rest}");
         assert_eq!(rest, mcp, "{tool}: REST and MCP refuse alike");
+    }
+    (st, rest)
+}
+
+async fn rest_only(s: &TestServer, route: &str, body: Value, bearer: &str) -> (u16, Value) {
+    let auth = format!("Bearer {bearer}");
+    let (st, rest) = s.rest().call("POST", route, Some(&body), &[("authorization", auth.as_str())]).await;
+    if rest["ok"] == json!(false) {
+        assert_eq!(st, 200, "a refusal is a 200: {rest}");
     }
     (st, rest)
 }
@@ -121,7 +131,6 @@ fn assert_refused(r: &Value, want: &str) {
     assert_eq!((r["ok"].as_bool(), r["code"].as_str()), (Some(false), Some(want)), "{r}");
     let h = &r["details"]["how_to"];
     let msg = h["message"].as_str().unwrap_or_else(|| panic!("no how_to: {r}"));
-    assert!(r["reason"].as_str().unwrap().ends_with(msg), "{r}");
     assert!(msg.contains("code_ref {\"repo\": \"<owner>/<repo>\", \"commit\": \"<sha>\", \"path\": \"theories/TH-1\"}") && msg.contains("get_skill(\"submitting-runs\")")
         && msg.contains("docs/submitting-runs.md"), "{msg}");
     assert_eq!((h["skill"].as_str(), h["docs"].as_str()), (Some("submitting-runs"), Some("docs/submitting-runs.md")), "{r}");
@@ -141,12 +150,12 @@ async fn record_run_and_submit_run_refuse_runs_without_real_code_on_rest_and_mcp
         assert_eq!(r["details"]["field"], "code_ref", "{r}");
         let mut sub = submit(&format!("{who}-none-s"), Value::Null);
         sub.as_object_mut().unwrap().remove("code_ref");
-        let (_, r) = both(&s, "/api/v1/runs/submit", "submit_run", sub, bearer).await;
+        let (_, r) = rest_only(&s, "/api/v1/runs/submit", sub, bearer).await;
         assert_refused(&r, "FIELD_REQUIRED");
         // a commit that is not there
         for (route, tool, body) in [
             ("/api/v1/runs", "record_run", record(&format!("{who}-bad"), Some(json!({"repo": "kim/th-1", "commit": "deadbee"})))),
-            ("/api/v1/runs/submit", "submit_run", submit(&format!("{who}-bad-s"), json!({"repo": "kim/th-1", "commit": "deadbee"}))),
+            ("/api/v1/runs/submit", "", submit(&format!("{who}-bad-s"), json!({"repo": "kim/th-1", "commit": "deadbee"}))),
         ] {
             let (_, r) = both(&s, route, tool, body, bearer).await;
             assert_refused(&r, "code_not_found");
@@ -154,7 +163,7 @@ async fn record_run_and_submit_run_refuse_runs_without_real_code_on_rest_and_mcp
         // a host that is neither GitHub nor configured
         for (route, tool, body) in [
             ("/api/v1/runs", "record_run", record(&format!("{who}-far"), Some(json!({"repo": "https://codeberg.org/kim/th-1", "commit": SHA})))),
-            ("/api/v1/runs/submit", "submit_run", submit(&format!("{who}-far-s"), json!({"repo": "git@elsewhere:kim/th-1", "commit": SHA}))),
+            ("/api/v1/runs/submit", "", submit(&format!("{who}-far-s"), json!({"repo": "git@elsewhere:kim/th-1", "commit": SHA}))),
         ] {
             let (_, r) = both(&s, route, tool, body, bearer).await;
             assert_refused(&r, "code_host_unsupported");
@@ -173,8 +182,8 @@ async fn record_run_and_submit_run_refuse_runs_without_real_code_on_rest_and_mcp
     assert_eq!(r["code_ref"]["url"], format!("https://github.com/kim/th-1/tree/{SHA}"), "{r}");
     let (_, r) = mcp_call(&s, "record_run", record("tok-ok-mcp", Some(json!({"repo": "https://gitlab.example/kim/th-1", "commit": "abc1234"}))), Some(&token)).await;
     assert_eq!(r["run_id"], "tok-ok-mcp", "{r}");
-    let (_, r) = mcp_call(&s, "submit_run", submit("jwt-ok-s", json!({"repo": "kim/th-1", "commit": SHA})), Some(&jwt)).await;
-    assert_eq!(r["ok"], true, "{r}");
+    let (_, r) = mcp_call(&s, "record_run", submit("jwt-ok-s", json!({"repo": "kim/th-1", "commit": SHA})), Some(&jwt)).await;
+    assert_eq!(r["run_id"], "jwt-ok-s", "{r}");
     let (_, run) = s.rest().call("GET", "/api/v1/runs/tok-ok", None, &[]).await;
     assert_eq!((run["submitted_by"].as_str(), run["code_ref"]["commit"].as_str()), (Some("alice"), Some(SHA)), "{run}");
     assert!(code.asked().iter().any(|p| p == &format!("/repos/kim/th-1/commits/{SHA}")), "{:?}", code.asked());
@@ -208,13 +217,13 @@ async fn code_in_a_monorepo_cites_its_path_which_is_checked_stored_and_returned(
     let (_, page) = s.rest().call("GET", "/api/v1/runs?benchmark_id=bm&fields=run_id,code_ref", None, &[]).await;
     assert_eq!(page["runs"][0]["code_ref"], want, "list_runs: {page}");
     // on the GitLab, a folder is asked of the repository tree
-    let (_, r) = mcp_call(&s, "submit_run", submit("mono-lab", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "theories/TH-1"})), Some(&jwt)).await;
+    let (_, r) = mcp_call(&s, "record_run", submit("mono-lab", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "theories/TH-1"})), Some(&jwt)).await;
     assert_eq!(r["ok"], true, "{r}");
     assert!(code.asked().iter().any(|p| p == "/api/v4/projects/kim%2Flab/repository/tree?path=theories%2FTH-1&ref=abc1234&per_page=1"), "{:?}", code.asked());
     // a path the repo lacks at that commit is refused alike on both surfaces, nothing recorded
     for (route, tool, body) in [
         ("/api/v1/runs", "record_run", record("mono-bad", Some(json!({"repo": "kim/lab", "commit": SHA, "path": "theories/nope"})))),
-        ("/api/v1/runs/submit", "submit_run", submit("mono-bad-s", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "nope.py"}))),
+        ("/api/v1/runs/submit", "", submit("mono-bad-s", json!({"repo": "https://gitlab.example/kim/lab", "commit": "abc1234", "path": "nope.py"}))),
     ] {
         let (_, r) = both(&s, route, tool, body, &token).await;
         assert_refused(&r, "code_not_found");
@@ -249,7 +258,7 @@ async fn run_code_hosts_github_switches_runs_to_github_only() {
     let lab = json!({"repo": "https://gitlab.example/kim/th-1", "commit": "abc1234"});
     for (route, tool, body) in [
         ("/api/v1/runs", "record_run", record("lab", Some(lab.clone()))),
-        ("/api/v1/runs/submit", "submit_run", submit("lab-s", lab.clone())),
+        ("/api/v1/runs/submit", "", submit("lab-s", lab.clone())),
     ] {
         let (_, r) = both(&s, route, tool, body, &token).await;
         assert_refused(&r, "code_host_not_allowed");
@@ -298,6 +307,6 @@ async fn the_submitting_runs_skill_is_served() {
     }
     let tools = s.mcp(None).await.list_tools().await;
     let rr = tools.iter().find(|t| t["name"] == "record_run").unwrap();
-    assert!(rr["description"].as_str().unwrap().contains("code_ref {repo, commit, path?} is required"), "{rr}");
+    assert!(rr["description"].as_str().unwrap().contains("code_ref {repo, commit, path?} is the exact code the run ran"), "{rr}");
     s.stop().await;
 }

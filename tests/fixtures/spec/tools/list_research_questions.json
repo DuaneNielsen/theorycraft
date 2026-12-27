@@ -1,0 +1,490 @@
+{
+  "tool": "list_research_questions",
+  "cases": [
+    {
+      "id": "list_research_questions-6b0b96a7-1",
+      "scene": "1. Getting in: signing in and who you are::The rest of the server's tools answer from the same ledger",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "sorted_by": "the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING"
+      ],
+      "review": "changed since approval",
+      "world": "1. Getting in: signing in and who you are",
+      "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
+    },
+    {
+      "id": "list_research_questions-f9c087d7-1",
+      "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "query": "typed spec parser"
+      },
+      "result": {
+        "query": "typed spec parser",
+        "sorted_by": "the best match first, then the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "list_research_questions-d5015dea-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "query": "typed spec parser"
+      },
+      "result": {
+        "query": "typed spec parser",
+        "sorted_by": "the best match first, then the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "list_research_questions-4633b52c-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "query": "specs for coding agents"
+      },
+      "result": {
+        "query": "specs for coding agents",
+        "sorted_by": "the best match first, then the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 1,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "list_research_questions-26d24947-1",
+      "scene": "13. Reading a question: an answer, or only a lead::Across questions: the answered ones first, then the one that only has a lead",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "sorted_by": "the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 3,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-SPECWIDE",
+            "title": "Does a better spec help an agent beyond parsers?",
+            "summary": "Two benchmarks: frontier-spec-ab (a parser) and promql (a query engine). The spec theories were tested on the parser first.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPECWIDE",
+            "benchmark_ids": [
+              "frontier-spec-ab",
+              "promql"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-098",
+              "TH-104"
+            ],
+            "answered": false,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Promising lead",
+              "coverage": {
+                "tested": 1,
+                "of": 2,
+                "untested_on": [
+                  "promql"
+                ]
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "more": "Call get_research_question { question_id: \"Q-SPECWIDE\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING"
+      ],
+      "review": "not reviewed",
+      "world": "13. Reading a question: an answer, or only a lead",
+      "fixture": "fixtures/13-reading-a-question-an-answer-or-only-a-lead.json"
+    }
+  ]
+}

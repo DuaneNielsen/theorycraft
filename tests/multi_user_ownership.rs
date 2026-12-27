@@ -76,7 +76,7 @@ async fn a_new_benchmark_needs_a_measurement_class_when_signed_in() {
     let mut b = bench("lit-recall");
     b.as_object_mut().unwrap().remove("measurement_class");
     let e = s.create_benchmark_as(req(b), Some("kim")).await.unwrap_err();
-    assert_eq!(e.message(), "measurement_class is required");
+    assert_eq!(e.message(), "measurement_class is required: binary_battery, continuous or judge_rubric");
     assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
 }
 

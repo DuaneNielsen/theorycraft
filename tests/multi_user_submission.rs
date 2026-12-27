@@ -129,24 +129,28 @@ async fn a_benchmark_naming_a_repo_that_is_not_on_github_is_refused_and_nothing_
 }
 
 #[tokio::test]
-async fn a_new_benchmark_needs_its_code_when_signed_in() {
+async fn a_new_benchmark_may_start_with_no_code_or_name_its_repo_with_no_commit() {
     let (s, gh) = world().await;
-    let mut b = bench("lit-recall", "");
+    // no code at all: the benchmark starts from an idea, and its code is attached later
+    let mut b = bench("lit-idea", "");
     b.as_object_mut().unwrap().remove("github_repo");
     let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
-    assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
-    assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
-    assert_eq!(r["details"]["how_to"]["example"],
-        json!({"code_ref": {"repo": "<owner>/<repo>", "commit": "<full 40-char commit sha>", "path": "benchmarks/lit-recall"}}), "{r}");
-    assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
-    // a code_ref with no commit is not enough (only the older github_repo names a repo alone)
+    assert_eq!(r["owner"], "kim", "{r}");
+    assert!(r["code_ref"].is_null(), "{r}");
+    assert!(s.db.get_benchmark("lit-idea").unwrap().is_some());
+    // a code_ref that names no repo says nothing
     let mut b = bench("lit-recall", "");
     b.as_object_mut().unwrap().remove("github_repo");
-    b["code_ref"] = json!({"repo": "kim/bench-lit-recall", "path": "benchmarks/lit-recall"});
-    let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
+    b["code_ref"] = json!({"commit": "c0ffee"});
+    let r = s.create_benchmark_as(req(b.clone()), Some("kim")).await.unwrap();
     assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
     assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0);
+    // the repo alone is enough, and it is checked
+    b["code_ref"] = json!({"repo": "kim/bench-lit-recall"});
+    let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
+    assert_eq!((r["ok"].as_bool(), r["github_repo"].as_str()), (Some(true), Some("kim/bench-lit-recall")), "{r}");
+    assert_eq!(gh.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -158,6 +162,14 @@ async fn a_repo_on_a_host_that_is_not_configured_is_refused() {
     assert_eq!(sans_how_to(&r), json!({"repo": "http://forge:8929/acme/monorepo", "commit": null, "host": "forge:8929", "supported": ["GitHub"]}));
     assert!(s.db.get_benchmark("lit-recall").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0, "nothing is asked of an unknown host");
+    // whoever only guessed the host is told how to name the repo on GitHub, which is still not asked
+    let mut b = bench("lit-recall", "");
+    b.as_object_mut().unwrap().remove("github_repo");
+    b["code_ref"] = json!({"repo": "kim/bench-lit-recall", "host": "forge"});
+    let r = s.create_benchmark_as(req(b), Some("kim")).await.unwrap();
+    assert_eq!(code(&r), "code_host_unsupported", "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("If you mean kim/bench-lit-recall on GitHub, send the same code_ref without host"), "{r}");
+    assert_eq!(gh.calls.load(Ordering::SeqCst), 0);
 }
 
 // ---- register_scorer: direction, unit and plugin code ----
@@ -192,7 +204,7 @@ async fn a_scorer_needs_its_unit_and_code_ref_when_signed_in() {
         b["code_ref"] = bad;
         let r = s.register_scorer_as("frontier-spec-ab", req(b), Some("duane")).await.unwrap();
         assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
-        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
+        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit, path?} is required"), "{r}");
     }
     assert!(s.db.get_scorer("frontier-spec-ab", "hidden_s_test").unwrap().is_none());
     // the path is optional: a plugin that is its whole repo cites the repo and commit alone
@@ -233,7 +245,12 @@ async fn anyone_submits_a_control_run_on_a_benchmark_and_it_starts_uncertified()
 #[tokio::test]
 async fn once_the_benchmark_owner_certifies_a_control_it_is_certified_with_the_note() {
     let (s, _) = world().await;
-    let r = s.certify_run("kim-ctrl-0", req(json!({"note": "read the harness config"})), Some("duane")).unwrap();
+    let mut r = s.certify_run("kim-ctrl-0", req(json!({"note": "read the harness config"})), Some("duane")).unwrap();
+    // the answer names every question whose certified view the run now counts in
+    let counts_in = r.as_object_mut().unwrap().remove("counts_in").unwrap();
+    let mut questions: Vec<&str> = counts_in.as_array().unwrap().iter().filter_map(|q| q["question_id"].as_str()).collect();
+    questions.sort();
+    assert_eq!(questions, ["Q-REASON", "Q-SPEC"], "{counts_in}");
     assert_eq!(r, json!({"ok": true, "applied": true, "run_id": "kim-ctrl-0", "certification": "certified",
                          "certified_by": "duane", "note": "read the harness config"}));
     let p = prov(&s, "kim-ctrl-0");
@@ -282,7 +299,7 @@ async fn a_run_needs_its_code_ref_when_signed_in() {
         b["code_ref"] = bad;
         let r = s.submit_run_as(req(b), Some("kim")).await.unwrap();
         assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
-        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required"), "{r}");
+        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit, path?} is required"), "{r}");
     }
     assert!(s.db.get_run("kim-r1").unwrap().is_none());
     assert_eq!(gh.calls.load(Ordering::SeqCst), 0);

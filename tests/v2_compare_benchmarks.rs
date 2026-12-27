@@ -128,10 +128,10 @@ async fn compare_benchmarks_ranks_hardest_and_most_sensitive_with_not_rankable_r
     assert_eq!(m1["hardest_benchmark"], "bm-gap-a");
     let shares: Vec<f64> = h["bounded"].as_array().unwrap().iter().map(|r| r["control_share_of_saturation"].as_f64().unwrap()).collect();
     assert!(shares.windows(2).all(|w| w[0] <= w[1]), "{shares:?}");
-    // the share is get_controls_summary's progress.control_median, figure for figure
+    // the share is GET /benchmarks/{id}/controls' progress.control_median, figure for figure
     for row in h["bounded"].as_array().unwrap() {
         let bid = row["benchmark_id"].as_str().unwrap();
-        let c = tool(&s, "get_controls_summary", json!({"benchmark_id": bid, "model": "m-1"})).await;
+        let (_, c) = s.rest().get(&format!("/api/v1/benchmarks/{bid}/controls?model=m-1"), None).await;
         assert_eq!(row["control_share_of_saturation"], c["models"][0]["progress"]["control_median"], "{bid}: {c}");
     }
     let pass = h["bounded"].as_array().unwrap().iter().find(|r| r["benchmark_id"] == "bm-pass").unwrap();
@@ -162,7 +162,7 @@ async fn compare_benchmarks_ranks_hardest_and_most_sensitive_with_not_rankable_r
     assert!((a["sensitivity"].as_f64().unwrap() - ratio).abs() < 1e-12, "{a}");
     assert!(ms["ranked"][1]["sensitivity"].as_f64().unwrap() < a["sensitivity"].as_f64().unwrap());
     // the lift is question_pooled_lift's: with one benchmark and one model a theory's lift is its single study's delta
-    let view = tool(&s, "question_pooled_lift", json!({"question_id": "QC"})).await;
+    let (_, view) = s.rest().get("/api/v1/questions/QC/pooled-lift", None).await;
     let up = view["theories"].as_array().unwrap().iter().find(|t| t["theory_id"] == "TH-UP").unwrap();
     let study = up["studies"].as_array().unwrap().iter().find(|x| x["benchmark_id"] == "bm-gap-a" && x["model"] == "m-1").unwrap();
     let up_a = a["theory_lifts"].as_array().unwrap().iter().find(|t| t["theory_id"] == "TH-UP").unwrap();
@@ -184,7 +184,7 @@ async fn compare_benchmarks_ranks_hardest_and_most_sensitive_with_not_rankable_r
 async fn question_answer_ranks_its_benchmarks_with_compare_benchmarks() {
     let s = start().await;
     seed(&s).await;
-    let r = tool(&s, "question_answer", json!({"question_id": "QC"})).await;
+    let (_, r) = s.rest().get("/api/v1/questions/answer?question_id=QC", None).await;
     let a = &r["answers"][0];
     let bc = &a["benchmark_comparison"];
     assert_eq!(bc["most_sensitive_benchmark"], "bm-gap-a", "{bc}");

@@ -73,7 +73,7 @@ fn certify(s: &LedgerService, who: &str, run_id: &str, note: &str) {
 
 /// The sim's multi-user seed on frontier-spec-ab: duane owns the benchmark and Q-SPEC, with three certified controls
 /// and three certified theories (TH-093 gain, TH-104 gain, TH-094 harm); ana owns Q-REASON (which includes duane's
-/// benchmark) and submitted TH-300 with two uncertified runs; kim has an uncertified control, kim-ctrl-0.
+/// benchmark) and submitted TH-300 with two uncertified runs, which Q-SPEC links as well; kim has an uncertified control, kim-ctrl-0.
 async fn world() -> LedgerService {
     let gh = Arc::new(StubGitHub(HashMap::from([
         ("acme/bench-frontier-spec-ab", vec!["seed"]),
@@ -131,6 +131,8 @@ async fn world() -> LedgerService {
     for id in ["ana-1", "ana-2"] {
         theory_run(&s, "ana", id, "TH-300", "ana/th-300", "b4d1e5f", &[]).await;
     }
+    // Q-SPEC links ana's theory too, as in the sim's seed
+    s.set_question_links("Q-SPEC", req(json!({"theory_ids": ["TH-300"]}))).unwrap();
     control(&s, "kim", "kim-ctrl-0", HYDROGEN, "kim/ctrl", "c0ffee", &["hid_03_r_before_h", "hid_18_fr202_cycle"]).await;
     s
 }
@@ -180,8 +182,8 @@ async fn every_run_ranks_by_default_and_the_row_says_how_many_are_certified() {
     let th300 = row(&lb, "TH-300").expect("TH-300 ranks on its uncertified runs");
     assert_eq!((th300["n_treatment"].as_u64(), th300["certified_runs"].as_u64()), (Some(2), Some(0)), "{th300}");
     assert_eq!(th300["reproduced_by"], json!([]));
-    let th093 = row(&lb, "TH-093").expect("duane's theory ranks in ana's question: the benchmark is linked");
-    assert_eq!((th093["n_treatment"].as_u64(), th093["certified_runs"].as_u64()), (Some(3), Some(3)));
+    assert!(row(&lb, "TH-093").is_none(), "duane's theory is Q-SPEC's: sharing the benchmark does not rank it in ana's question");
+    assert_eq!((lb["rankings"].as_array().unwrap().len(), th300["rank"].as_u64()), (1, Some(1)), "{lb}");
     assert_eq!((lb["owner"].as_str(), lb["benchmark_owner"].as_str()), (Some("ana"), Some("duane")));
 }
 
@@ -191,7 +193,8 @@ async fn certified_only_drops_a_theory_with_no_certified_run() {
     let lb = leaderboard(&s, "Q-REASON", true).await;
     assert!(lb["certified_only"].as_bool().unwrap());
     assert!(row(&lb, "TH-300").is_none(), "{lb}");
-    assert_eq!(lb["rankings"].as_array().unwrap().len(), 3);
+    assert_eq!(lb["rankings"], json!([]), "ana's question has no other theory");
+    assert_eq!(leaderboard(&s, "Q-SPEC", true).await["rankings"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

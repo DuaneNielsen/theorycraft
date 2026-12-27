@@ -78,7 +78,7 @@ fn run(id: &str) -> RunRecord {
 
 fn outcome(item: String) -> OutcomeRecord {
     OutcomeRecord { item_id: item, split: "eval".into(), category: String::new(), status: "passed".into(),
-        numeric_value: None, weight: None, duration_ms: None, error: None }
+        numeric_value: None, weight: None, duration_ms: None, error: None, output: None }
 }
 
 fn seed_benchmark(db: &LedgerDb) {

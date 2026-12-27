@@ -54,6 +54,12 @@
             "parent_version": "v1",
             "reason": "Fixed last_over_time __name__ preservation in spec.md."
           }
+        ],
+        "rerun_candidates": [
+          {
+            "theory_id": "TH-098",
+            "old_verdict": "NOISE"
+          }
         ]
       },
       "changes": [
@@ -93,18 +99,19 @@
       ],
       "requirements": [
         "BENCH-VERSIONING",
+        "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "approved",
+      "review": "changed since approval",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     },
     {
-      "id": "create_benchmark_version-f3002a29-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
+      "id": "create_benchmark_version-3d9408b7-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:43:00.000Z",
+      "now": "2026-11-25T09:34:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -140,8 +147,8 @@
             "model": "claude-sonnet-5",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 61200,
+            "agent_time_s": 94,
             "paired_control_run_id": null,
             "outcomes": [
               {
@@ -152,7 +159,7 @@
               {
                 "item_id": "vis_02",
                 "split": "visible",
-                "status": "failed"
+                "status": "passed"
               },
               {
                 "item_id": "hid_01",
@@ -167,7 +174,7 @@
               {
                 "item_id": "hid_03",
                 "split": "hidden",
-                "status": "passed"
+                "status": "failed"
               },
               {
                 "item_id": "hid_04",
@@ -182,7 +189,7 @@
             "submitted_by": "rae",
             "code_ref": {
               "repo": "rae/promql-fix",
-              "commit": "a1b2c3d"
+              "commit": "6a9a0e2"
             },
             "certification": "uncertified",
             "stage": "scored",
@@ -284,7 +291,81 @@
             "reason": "Tightened two task prompts"
           }
         ],
-        "build": "This benchmark has a build. Evidence and reviews recorded on v1 do not count for v2. Call read_benchmark_build { benchmark_id: \"promql-fix\" } now for what has to be done again, and tell the owner."
+        "rerun_candidates": [],
+        "build": {
+          "note": "This benchmark has a build. Evidence and reviews recorded on v1 do not count for v2: the checks listed in to_redo have to be met again. Tell the owner.",
+          "to_redo": [
+            {
+              "criterion_id": "REFERENCE-SOLUTIONS",
+              "title": "Every item has a sealed reference solution that passes its grader",
+              "status": "stale"
+            },
+            {
+              "criterion_id": "ISOLATION",
+              "title": "Ground truth and tests are unreachable from the agent sandbox, and grading reads nothing the agent could forge",
+              "status": "stale"
+            },
+            {
+              "criterion_id": "ITEM-REVIEW",
+              "title": "Every item was reviewed for underspecification and for tests that reject valid solutions",
+              "status": "unmet"
+            },
+            {
+              "criterion_id": "GRADER-CONTROLS",
+              "title": "Grader controls: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails",
+              "status": "stale"
+            },
+            {
+              "criterion_id": "CONTROL-N",
+              "title": "Enough baseline CONTROL runs to estimate run-to-run noise",
+              "status": "unmet"
+            },
+            {
+              "criterion_id": "HEADROOM",
+              "title": "CONTROL sits inside the operating band, with room to measure a gain and a harm",
+              "status": "unmet"
+            },
+            {
+              "criterion_id": "PILOT-AUDIT",
+              "title": "Check the grader: every outcome of one full baseline run was read and judged right, a grader error or an infrastructure error",
+              "status": "unmet"
+            },
+            {
+              "criterion_id": "DEAD-ITEMS",
+              "title": "Never-passed items: an item no CONTROL run passes is treated as broken until someone says otherwise",
+              "status": "unmet"
+            },
+            {
+              "criterion_id": "ITEM-SPREAD",
+              "title": "Enough items can move: the baseline passes them sometimes but not always",
+              "status": "unmet"
+            }
+          ],
+          "now_at": "Step 3 of 7: Tasks, task 2 of 6",
+          "turn": "agent",
+          "next": "Your next task is in next_task.",
+          "next_task": {
+            "step": "Step 3 of 7: Tasks, task 2 of 6",
+            "title": "Write a reference solution for every item",
+            "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+            "so_far": "evidence is for v1, the benchmark is at v2",
+            "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+            "calls_to_make": [
+              {
+                "tool": "record_build_evidence",
+                "args": {
+                  "benchmark_id": "promql-fix",
+                  "criterion_id": "REFERENCE-SOLUTIONS",
+                  "evidence": {
+                    "solutions_written": "<number>",
+                    "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                  }
+                }
+              }
+            ],
+            "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+          }
+        }
       },
       "changes": [
         {
@@ -317,9 +398,10 @@
       ],
       "requirements": [
         "BENCH-VERSIONING",
+        "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "needs change",
+      "review": "not reviewed",
       "world": "9. Building a benchmark: from pilot to version 1",
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     }

@@ -59,6 +59,7 @@ impl Issuer {
 /// Every mutating REST route (method, path, handler): each is `REQUIRES_AUTH`.
 const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks", "create_benchmark"),
+    ("PATCH", "/api/v1/benchmarks/bm", "update_benchmark"),
     ("PATCH", "/api/v1/benchmarks/bm/status", "set_benchmark_status"),
     ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
@@ -67,6 +68,16 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
     ("PATCH", "/api/v1/benchmarks/bm/inference-engine", "set_inference_engine"),
     ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
+    ("POST", "/api/v1/benchmarks/bm/build", "create_benchmark_build"),
+    ("PATCH", "/api/v1/benchmarks/bm/build", "configure_benchmark_build"),
+    ("PUT", "/api/v1/benchmarks/bm/build/activity", "set_build_activity"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup", "submit_writeup"),
+    ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/evidence", "record_build_evidence"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup/change-request", "request_writeup_change"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup/accept", "accept_writeup"),
+    ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/waive", "waive_build_criterion"),
+    ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review", "submit_review"),
+    ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review/hand-to-agent", "hand_review_to_agent"),
     ("POST", "/api/v1/gates", "record_gate"),
     ("POST", "/api/v1/runs", "record_run"),
     ("POST", "/api/v1/runs/submit", "submit_run"),
@@ -74,14 +85,15 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
     ("POST", "/api/v1/runs/r1/rescore", "rescore_run"),
     ("POST", "/api/v1/runs/r1/outcomes", "append_run_outcomes"),
+    ("POST", "/api/v1/runs/r1/progress", "report_run_progress"),
     ("PATCH", "/api/v1/runs/r1/complete", "complete_run"),
     ("PATCH", "/api/v1/runs/r1/status", "update_run_status"),
     ("PATCH", "/api/v1/runs/r1/evidence", "set_run_evidence"),
     ("PATCH", "/api/v1/runs/r1", "patch_run"),
     ("POST", "/api/v1/runs/attribute-theory", "set_run_theory"),
-    ("POST", "/api/v1/questions", "create_question"),
-    ("PATCH", "/api/v1/questions/Q1", "update_question"),
-    ("DELETE", "/api/v1/questions/Q1", "delete_question"),
+    ("POST", "/api/v1/questions", "create_research_question"),
+    ("PATCH", "/api/v1/questions/Q1", "update_research_question"),
+    ("DELETE", "/api/v1/questions/Q1", "delete_research_question"),
     ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
     ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
     ("POST", "/api/v1/questions/Q1/reanalyses", "record_reanalysis"),
@@ -96,7 +108,7 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/theories/submit", "submit_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
     ("POST", "/api/v1/theories/TH-1/logs", "attach_theory_log"),
-    ("POST", "/api/v1/forgejo/push-token", "forgejo_push_token"),
+    ("POST", "/api/v1/forgejo/push-token", "get_repo_push_token"),
     ("GET", "/api/v1/profile/pull-requests", "list_repo_pull_requests"),
     ("GET", "/api/v1/forgejo/pulls/theorycraft/Q1/1", "get_pull_request"),
     ("POST", "/api/v1/forgejo/pulls/theorycraft/Q1/1/merge", "merge_pull_request"),
@@ -105,13 +117,15 @@ const WRITES: &[(&str, &str, &str)] = &[
 
 /// The MCP tools among the writes (the rest are REST-only).
 const WRITE_TOOLS: &[&str] = &[
-    "create_benchmark", "set_benchmark_status", "create_benchmark_version", "register_scorer", "set_official_scorer",
-    "set_delta_min", "set_inference_engine", "record_gate", "record_run", "submit_run", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run", "set_run_theory",
-    "create_question", "update_question", "delete_question", "set_question_links", "configure_question", "record_reanalysis",
+    "create_benchmark", "update_benchmark", "create_benchmark_version", "register_scorer", "record_gate", "record_run", "report_run_progress", "certify_run", "invalidate_runs", "rescore_run", "append_run_outcomes", "complete_run", "set_run_theory",
+    "create_research_question", "update_research_question", "delete_research_question", "record_reanalysis",
     "create_experiment_plan", "update_experiment_step", "complete_experiment_step", "amend_experiment_plan", "raise_plan_decision", "answer_plan_decision",
     "add_papers_to_dump",
     "submit_theory", "attach_theory_log",
-    "forgejo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request", "report_issue",
+    "get_repo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request", "report_issue",
+    "create_benchmark_build", "configure_benchmark_build", "set_build_activity", "submit_writeup",
+    "record_build_evidence", "request_writeup_change", "accept_writeup", "waive_build_criterion",
+    "submit_review", "hand_review_to_agent",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).
@@ -209,9 +223,9 @@ async fn script(s: &TestServer, headers: &[(&str, &str)]) -> Vec<(String, u16, S
     out.push(("tools/list".into(), 200, Value::Array(m.list_tools().await).to_string()));
     for (tool, args) in [
         ("whoami", json!({})),
-        ("create_question", json!({"question_id": "Q2", "title": "Over MCP"})),
-        ("set_benchmark_status", json!({"benchmark_id": "nope", "status": "quarantined", "reason": ""})),
-        ("question_leaderboard", json!({"question_id": "Q1", "benchmark_id": "bm"})),
+        ("create_research_question", json!({"question_id": "Q2", "title": "Over MCP"})),
+        ("update_benchmark", json!({"benchmark_id": "bm", "status": "quarantined", "reason": ""})),
+        ("list_theories_without_evidence", json!({})),
     ] {
         let mut r = m.call(tool, args, Default::default()).await;
         normalize(&mut r);
@@ -268,7 +282,7 @@ async fn auth_off_answers_are_identical_with_or_without_the_auth_block() {
     assert_eq!(find(&format!("GET {META}")).1, 404);
     // whoami answers as the local user, who owns what it created.
     let who: Value = serde_json::from_str(&want.iter().rev().find(|(l, _, _)| l == "GET /api/v1/whoami").unwrap().2).unwrap();
-    assert_eq!(who, json!({"identity": "local", "issuer": "", "authenticated": false, "multi_user": false, "session": null,
+    assert_eq!(who, json!({"identity": "local", "issuer": null, "authenticated": false, "multi_user": false, "session": null,
         "owns": {"questions": ["Q1"], "benchmarks": ["bm"]}}));
     assert_eq!(find("POST /api/v1/runs/t1/certify").1, 200);
 }
@@ -333,7 +347,7 @@ async fn writes_need_a_token_on_rest_and_mcp_and_reads_stay_open() {
     assert_eq!(sse.status(), 200);
     drop(sse);
     let tools = s.mcp(None).await.list_tools().await;
-    assert!(tools.iter().any(|t| t["name"] == "whoami") && tools.iter().any(|t| t["name"] == "create_question"));
+    assert!(tools.iter().any(|t| t["name"] == "whoami") && tools.iter().any(|t| t["name"] == "create_research_question"));
     let (st, anon) = s.rest().get("/api/v1/whoami", None).await;
     assert_eq!(st, 200);
     assert_eq!((anon["identity"].clone(), anon["multi_user"].clone(), anon["authenticated"].clone()), (Value::Null, json!(true), json!(false)), "{anon}");
@@ -372,7 +386,7 @@ async fn the_tokens_subject_is_the_caller_and_owner() {
     assert_eq!(who["owns"], json!({"questions": ["Q-A"], "benchmarks": []}));
 
     // The same over MCP: the write applies with the token and whoami names alice.
-    let r = rpc_result(mcp_call(&s, "create_question", json!({"question_id": "Q-A2", "title": "Over MCP"}), Some(&alice)).await).await;
+    let r = rpc_result(mcp_call(&s, "create_research_question", json!({"question_id": "Q-A2", "title": "Over MCP"}), Some(&alice)).await).await;
     assert_eq!(r["structuredContent"]["owner"], "alice", "{r}");
     let r = rpc_result(mcp_call(&s, "whoami", json!({}), Some(&alice)).await).await;
     assert_eq!(r["structuredContent"]["owns"]["questions"], json!(["Q-A", "Q-A2"]), "{r}");

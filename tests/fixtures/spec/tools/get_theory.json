@@ -1,0 +1,521 @@
+{
+  "tool": "get_theory",
+  "cases": [
+    {
+      "id": "get_theory-adda3f17-1",
+      "scene": "6. Research lead: progress across the field::Where TH-097 still needs runs",
+      "session": "s2",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-097"
+      },
+      "result": {
+        "theory_id": "TH-097",
+        "name": "Clean-Slate Distilled Restart w/ Public argmin",
+        "status": "testing",
+        "submitted_by": "rae",
+        "owner": "rae",
+        "logs": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "results": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 1.4338,
+            "treatment_mean": 1.3356,
+            "delta_signed": 0.0982,
+            "ci90": [
+              0.0887,
+              0.1077
+            ],
+            "df": 2,
+            "method": "paired_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.899,
+            "mean_agent_time_s": 980
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          }
+        ],
+        "settled_on": [
+          {
+            "benchmark_id": "lossy-dna",
+            "verdict": "SIGNIFICANT_GAIN",
+            "delta_signed": 0.0982,
+            "ci90": [
+              0.0887,
+              0.1077
+            ]
+          }
+        ],
+        "needs_runs_on": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-097 on frontier-spec-ab (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"frontier-spec-ab\", arm: \"TH-097\", theory_id: \"TH-097\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-097 on promql (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql\", arm: \"TH-097\", theory_id: \"TH-097\", model: \"gemini-4-hydrogen-medium\", ... }."
+          }
+        ],
+        "implied_status": "testing",
+        "advice_only": true,
+        "questions": [],
+        "runs_total": 3,
+        "runs_offset": 0,
+        "runs_next": null,
+        "runs": [
+          {
+            "run_id": "dna-th097-s1",
+            "benchmark_id": "lossy-dna",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": true,
+            "more": "Call get_run { run_id: \"dna-th097-s1\" } for its outcomes item by item."
+          },
+          {
+            "run_id": "dna-th097-s2",
+            "benchmark_id": "lossy-dna",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": true,
+            "more": "Call get_run { run_id: \"dna-th097-s2\" } for its outcomes item by item."
+          },
+          {
+            "run_id": "dna-th097-s3",
+            "benchmark_id": "lossy-dna",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "certified": true,
+            "more": "Call get_run { run_id: \"dna-th097-s3\" } for its outcomes item by item."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "CATALOG-TOP-CI90"
+      ],
+      "review": "changed since approval",
+      "world": "6. Research lead: progress across the field",
+      "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
+    },
+    {
+      "id": "get_theory-9991fdd8-1",
+      "scene": "8. Building a benchmark: starting the build::From a theory on a question to the benchmark that tests it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "theory_id": "TH-410"
+      },
+      "result": {
+        "theory_id": "TH-410",
+        "name": "Read the query plan before rewriting",
+        "status": "testing",
+        "owner": "kim",
+        "submitted_by": "kim",
+        "question_id": "Q-SLOWSQL",
+        "logs": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "results": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "promql-fix",
+            "version": "v1",
+            "official_scorer": "jeffreys_net_bits",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lit-review",
+            "version": "v1",
+            "official_scorer": "lit_discovery_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          }
+        ],
+        "settled_on": [],
+        "needs_runs_on": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on frontier-spec-ab (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"frontier-spec-ab\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on lossy-dna (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"lossy-dna\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on promql (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql-fix",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on promql-fix (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql-fix\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "lit-review",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on lit-review (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"lit-review\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          }
+        ],
+        "implied_status": "testing",
+        "advice_only": true,
+        "questions": [],
+        "runs_total": 0,
+        "runs_offset": 0,
+        "runs_next": null,
+        "runs": []
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "CATALOG-TOP-CI90"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "get_theory-9e5a6c32-1",
+      "scene": "8. Building a benchmark: starting the build::New benchmark from the app: nobody is on it until an agent is told",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/sql-tune",
+          "value": {
+            "benchmark_id": "sql-tune",
+            "type": "speedup",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "continuous",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "speedup_eval",
+            "scorers": [
+              {
+                "scorer_id": "speedup_eval",
+                "direction": "higher",
+                "unit": "x",
+                "description": "speedup_eval",
+                "floor_kind": "none",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": null,
+            "code_ref": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/sql-tune",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {},
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": "Whether an agent can speed up a slow SQL query without changing its result",
+            "pilot_model": null,
+            "purpose": {
+              "question_id": "Q-SLOWSQL",
+              "theory_id": "TH-410",
+              "linked": true
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questions/Q-SLOWSQL/benchmark_ids/0",
+          "value": "sql-tune"
+        }
+      ],
+      "args": {
+        "theory_id": "TH-410"
+      },
+      "result": {
+        "theory_id": "TH-410",
+        "name": "Read the query plan before rewriting",
+        "status": "testing",
+        "owner": "kim",
+        "submitted_by": "kim",
+        "question_id": "Q-SLOWSQL",
+        "logs": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "results": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "version": "v1",
+            "official_scorer": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 4,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "version": "v1",
+            "official_scorer": "bpb_weighted_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "promql",
+            "version": "v1",
+            "official_scorer": "oracle_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 3,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "promql-fix",
+            "version": "v1",
+            "official_scorer": "jeffreys_net_bits",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "lit-review",
+            "version": "v1",
+            "official_scorer": "lit_discovery_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          },
+          {
+            "benchmark_id": "sql-tune",
+            "version": "v1",
+            "official_scorer": "speedup_eval",
+            "model": "gemini-4-hydrogen-medium",
+            "gated": false,
+            "n_control": 0,
+            "n_treatment": 0,
+            "verdict": "NEEDS_RUNS",
+            "has_confidence": false,
+            "delta_signed": null,
+            "ci90": null,
+            "token_ratio": null
+          }
+        ],
+        "settled_on": [],
+        "needs_runs_on": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on frontier-spec-ab (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"frontier-spec-ab\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on lossy-dna (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"lossy-dna\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on promql (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "promql-fix",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on promql-fix (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"promql-fix\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "lit-review",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on lit-review (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"lit-review\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          },
+          {
+            "benchmark_id": "sql-tune",
+            "verdict": "NEEDS_RUNS",
+            "n_treatment": 0,
+            "next_step": "Record more runs of TH-410 on sql-tune (it has 0; an interval needs at least 3 against at least 3 controls): record_run { benchmark_id: \"sql-tune\", arm: \"TH-410\", theory_id: \"TH-410\", model: \"gemini-4-hydrogen-medium\", ... }."
+          }
+        ],
+        "implied_status": "testing",
+        "advice_only": true,
+        "questions": [],
+        "runs_total": 0,
+        "runs_offset": 0,
+        "runs_next": null,
+        "runs": []
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "CATALOG-TOP-CI90"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}

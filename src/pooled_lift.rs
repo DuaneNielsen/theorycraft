@@ -1,5 +1,5 @@
 //! The pooled logit lift of a research question: one service function behind both the Questions view
-//! of the viewer and the MCP tool `question_answer`, so the two can never disagree on the numbers or on which theory
+//! of the viewer and `GET /api/v1/questions/answer`, so the two can never disagree on the numbers or on which theory
 //! leads.
 //!
 //! This is a port of the viewer's own pooling (`metaPoolLogitLift` and the study and ordering code of
@@ -523,7 +523,7 @@ impl LedgerService {
         if !self.db.list_questions(None)?.iter().any(|q| q.question_id == qid) {
             return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
         }
-        let theory_ids = self.db.theories_of_question(&qid)?;
+        let theory_ids = self.db.ranked_theories(&qid)?;
         let q_benchmarks = self.db.list_question_benchmarks(&qid)?;
         let baseline_model = self.db.question_config(&qid)?.0.map(|b| b.model);
         let mut benches = Vec::new();

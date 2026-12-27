@@ -9,10 +9,15 @@ Error contract: [errors.md](errors.md). Storage and PostgreSQL: [postgres.md](po
   itself (`service`, `db`, `stats`, `advice`, `scorers`) is plain library code the handlers call.
 - **Handlers** (`handlers.rs`): one definition per operation, served on its `/api/v1` REST path and verb
   (`tool_with_rest(H, PATCH, "/api/v1/runs/{run_id}/complete")`, path parameters merged into the input) and as an MCP tool.
-  Every read is a tool; the writes `create_theory`, `update_run_status`, `set_run_evidence`, `try_scorer`,
-  `set_measurement_class`, `set_control_type`, `set_inference_engine` and the SSE `events`
-  stream are REST-only, reasons in `register`. `get_skill` and the skills (`integrate-runner`, `build-scorer`,
-  `configure-benchmark`) are MCP-only.
+  The MCP tools are exactly the 66 of the rehearsal sim (`emcp-results.sim.js`), with its descriptions and parameters;
+  `tests/sim_tool_list.rs` holds a running server's tools/list against it. Every other operation is REST only, for the web app
+  and for scripts: the one-field benchmark routes (`PATCH /api/v1/benchmarks/{benchmark_id}/status`, `/official-scorer`,
+  `/delta-min`, `/inference-engine`, `/class`, `/control-type`; the tool is `update_benchmark`), the leaderboards, the controls
+  and scorer previews (the tools are `get_benchmark` and `get_research_question`), a run's status and evidence, and the SSE
+  `events` stream. With `auth.api_tokens` on, the framework adds its three runner-token operations as tools of its own;
+  it has no setting to keep them on REST only. `get_skill` and the skills are MCP only.
+- **Lists**: a tool answers ten rows at a time (`offset`, `limit`); the same list over REST is whole unless the request has an
+  `offset` or a `limit`.
 - **Create routes**: the create handlers set `Handler::rest_status`: 201 for an applied create, 200 for a refusal.
 - **Storage**: the framework's portable database, SQLite or PostgreSQL by `storage.backend` (see [postgres.md](postgres.md)).
   `AppLifecycle::start` opens it with `StartContext::open_db("ledger", db_file)`, which applies the ledger's numbered

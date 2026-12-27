@@ -118,7 +118,7 @@ const run = (code) => vm.runInContext(code, ctx);
 
 (async () => {
   // 1. Service worker and index.html cache versions bumped to v52; Runs toolbar has new controls.
-  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v52';/);
+  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v53';/);
   assert.match(html, /\/styles\.css\?v=52/);
   assert.match(html, /\/app\.js\?v=52/);
   assert.ok(html.includes('id="runs-question"'), 'Runs toolbar has question filter');
@@ -203,6 +203,34 @@ const run = (code) => vm.runInContext(code, ctx);
   assert.ok(!el('runs-planned-queue').classList.contains('hidden'), 'planned queue visible in planned scope');
   assert.ok(el('runs-table-wrap').innerHTML.includes('run-running-newer'), 'running run shown in planned scope');
   assert.ok(!el('runs-table-wrap').innerHTML.includes('run-ok-newest'), 'completed run hidden in planned scope');
+
+  // 5b. Answering a decision: a refusal comes back with HTTP 200 and ok: false, and is shown beside the buttons.
+  const answerWith = async (status, body) => {
+    const msg = { textContent: '' };
+    const btn = {
+      dataset: { planAnswerQ: 'Q5', planAnswerId: 'Q5W1-APPROVE', planAnswerKey: 'approve' },
+      disabled: false,
+      closest: () => ({ querySelector: () => msg }),
+    };
+    const { fetch } = ctx;
+    let posted = null;
+    ctx.fetch = async (url, init) => {
+      if (init?.method !== 'POST') return fetch(url, init);
+      posted = { url, body: JSON.parse(init.body) };
+      return { ok: status < 400, status, json: async () => body };
+    };
+    await ctx.answerPlanDecision(btn);
+    ctx.fetch = fetch;
+    assert.equal(posted.url, '/api/v1/questions/Q5/plan/decisions/Q5W1-APPROVE/answer');
+    assert.equal(posted.body.answer_key, 'approve');
+    return { shown: msg.textContent, disabled: btn.disabled };
+  };
+  const refusal = { ok: false, applied: false, code: 'not_owner', reason: 'Q5 is owned by rae; only the owner answers its plan decisions' };
+  assert.deepEqual(await answerWith(200, refusal), { shown: `not_owner: ${refusal.reason}`, disabled: false }, 'a refusal is shown and the button works again');
+  assert.deepEqual(await answerWith(401, { error: { message: 'sign in first' } }), { shown: 'sign in first', disabled: false });
+  assert.deepEqual(await answerWith(200, { ok: true, applied: true }), { shown: '', disabled: true }, 'an answer that was taken shows no message');
+  // Every write of the app goes through apiPost, which reads ok: false as a failure.
+  assert.equal(appJs.match(/method: '(POST|PUT|PATCH|DELETE)'/g).length, 1, 'only apiPost sends a write');
 
   // 6. CSS defines queue & link classes and app.js listens to plan.* SSE events.
   assert.ok(css.includes('.q-plan-runs-link') && css.includes('.runs-plan-queue') && css.includes('.plan-decision-btn'));

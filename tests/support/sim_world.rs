@@ -2,7 +2,7 @@
 //!
 //! "rehearsal spec" turns emcp-results.sim.js into a spec folder: a fixture per world (the sim's state as JSON) and unit
 //! cases per tool whose "setup" and "changes" are JSON Patches against that state. This module moves facts between the
-//! two shapes for the parts world 2 ("Creating a benchmark and its controls") needs:
+//! two shapes:
 //!
 //! - [`load`] builds a ledger on a fresh in-memory database that holds what a fixture says: identities, benchmarks
 //!   (owner, versions, status, class, control type, scorers, official scorer, code), questions (owner, links, baseline,
@@ -26,10 +26,13 @@
 //!
 //! What the snapshot cannot give back (see tests/sim_world_adapter.rs for the allow-list that pins each one):
 //!
-//! - whole top-level parts with no adapter yet: builds, judgeSamples, pluginMeta (not on the server), logSeq, multiUser
-//!   and now (sim bookkeeping);
+//! - whole top-level parts with no adapter yet: pluginMeta (not on the server), logSeq, multiUser and now (sim
+//!   bookkeeping);
+//! - benchmark builds and a run's progress are in sim_builds.rs; [`snapshot`] gives their times as instants and
+//!   [`SimWorld::snapshot`] in the sim's minutes;
 //! - the paper dump and the experiment plan are in sim_plans.rs, written directly, with what cannot be given back;
-//! - `/questions/*/summary`, `keywords`, `repo_url`: the server's question record has no such fields;
+//! - `/questions/*/keywords`, `repo_url`: the server's question record has no such fields. Its one statement is read back
+//!   both as `question` and as `summary`;
 //! - `/runs/*/certified_commit`: the server records who certified, when and a note, not a commit;
 //! - `/runs/*/outcomes/*/global_err`, `window_err`: an outcome has no such columns, they are dropped on write;
 //! - `/theoryLogs/*/log_id`: the server allocates log ids;
@@ -50,7 +53,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
 use emcp_ledger::clock;
@@ -63,26 +66,96 @@ use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+#[path = "sim_builds.rs"]
+pub mod sim_builds;
 #[path = "sim_plans.rs"]
 pub mod sim_plans;
 
 /// The top-level sim state keys [`SimWorld::snapshot`] gives back.
-pub const COVERED: &[&str] = &["benchmarks", "certifications", "experimentPlans", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
+pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
 
 /// The top-level sim state keys this adapter neither loads nor snapshots, each with why.
 pub const UNCOVERED: &[(&str, &str)] = &[
-    ("builds", "benchmark builds are in the sim only, not on the server yet"),
-    ("judgeSamples", "part of benchmark builds, in the sim only"),
-    ("pluginMeta", "part of benchmark builds, in the sim only"),
+    ("pluginMeta", "the sim's stand-in for what a scorer plugin in the owner's repo declares; the code host answers with a file that says so"),
     ("logSeq", "the sim's counter for theory log ids; the server allocates its own ids"),
     ("multiUser", "the sim's mode switch; the adapter always seeds as signed-in callers and refuses a fixture without it"),
     ("now", "the sim's build clock in minutes since midnight; a case sets the server clock from its own 'now' (clock::fixed)"),
 ];
 
+fn fixture_files() -> Vec<PathBuf> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spec");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    files
+}
+
+/// The starting state of every world of the spec (tests/fixtures/spec), by the number in front of its name, in order.
+pub fn fixtures() -> Vec<(String, Value)> {
+    let mut out: Vec<(String, Value)> = fixture_files()
+        .into_iter()
+        .map(|p| {
+            let name = p.file_stem().unwrap().to_str().unwrap().split('-').next().unwrap().to_string();
+            (name, serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap())
+        })
+        .collect();
+    out.sort_by_key(|(name, _)| name.parse::<u32>().expect("a fixture is named <world number>-<title>.json"));
+    out
+}
+
+/// The benchmarks, and the questions, in the order the fixture files name them, which is the order the sim created them in.
+/// A parsed fixture has lost it: a `Value` keeps an object's keys sorted.
+static AS_WRITTEN: LazyLock<[Vec<String>; 2]> = LazyLock::new(|| {
+    struct Keys(Vec<String>);
+    impl<'de> serde::Deserialize<'de> for Keys {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Read;
+            impl<'de> serde::de::Visitor<'de> for Read {
+                type Value = Keys;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("an object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Keys, A::Error> {
+                    let mut keys = Vec::new();
+                    while let Some((key, serde::de::IgnoredAny)) = map.next_entry()? {
+                        keys.push(key);
+                    }
+                    Ok(Keys(keys))
+                }
+            }
+            d.deserialize_map(Read)
+        }
+    }
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        benchmarks: Keys,
+        questions: Keys,
+    }
+    let mut out = [Vec::new(), Vec::new()];
+    for path in fixture_files() {
+        let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (ids, out) in [fixture.benchmarks.0, fixture.questions.0].into_iter().zip(&mut out) {
+            for id in ids {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    out
+});
+
 /// The instant the first seeded row is written at. Each seeded run is written one second after the one before, so the
 /// server's own run order (created_at, then run_id) is the fixture's.
 pub fn seed_epoch() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+}
+
+/// The repos an agent commits to during a scene (the sim's own list): any commit id in one of them exists.
+const WORKING_REPOS: &[&str] = &["rae/promql-fix", "rae/lit-review", "rae/q-spec-runs", "ana/q-spec-runs"];
+
+/// A commit an agent pushed to a repo it works in.
+fn pushed(repo: &str, commit: &str) -> bool {
+    WORKING_REPOS.contains(&repo) && (7..=40).contains(&commit.len()) && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The code host the ledger's code check asks, answering from a fixture's "github" map (repo -> the commits it has).
@@ -91,6 +164,8 @@ pub struct FixtureCodeHost {
     repos: BTreeMap<String, Vec<String>>,
     /// The commits of the questions' own repos, which the sim takes as run code; for the seed only.
     questions: BTreeMap<String, Vec<String>>,
+    /// The scorer plugins in the owners' repos: "repo@commit" -> scorer id -> the bounds its file declares.
+    plugins: Value,
     asked: Mutex<Vec<(String, Option<String>)>>,
 }
 
@@ -102,12 +177,19 @@ impl FixtureCodeHost {
             .iter()
             .map(|(repo, commits)| (repo.clone(), from(commits, &format!("/github/{repo}"))))
             .collect();
-        Arc::new(Self { repos, questions: BTreeMap::new(), asked: Mutex::new(Vec::new()) })
+        Arc::new(Self { repos, questions: BTreeMap::new(), plugins: Value::Null, asked: Mutex::new(Vec::new()) })
+    }
+
+    /// The code host as the ledger finds it: the /github map, and the scorer plugins of /pluginMeta.
+    pub fn with_plugins(fixture: &Value) -> Arc<Self> {
+        let mut host = Arc::into_inner(Self::new(&fixture["github"])).unwrap();
+        host.plugins = fixture["pluginMeta"].clone();
+        Arc::new(host)
     }
 
     /// The code host of a whole fixture while it is loaded: its /github map, and the repos of /questionRepos.
     fn of(fixture: &Value) -> Arc<Self> {
-        let mut host = Arc::into_inner(Self::new(&fixture["github"])).unwrap();
+        let mut host = Arc::into_inner(Self::with_plugins(fixture)).unwrap();
         for (q, r) in fixture.get("questionRepos").and_then(Value::as_object).into_iter().flatten() {
             host.questions.insert(format!("questions/{q}"), from(&r["commits"], &format!("/questionRepos/{q}/commits")));
         }
@@ -115,7 +197,19 @@ impl FixtureCodeHost {
     }
 
     pub fn has(&self, repo: &str, commit: Option<&str>) -> bool {
-        self.repos.get(repo).or_else(|| self.questions.get(repo)).is_some_and(|c| commit.is_none_or(|x| c.iter().any(|have| have == x)))
+        self.repos.get(repo).or_else(|| self.questions.get(repo)).is_some_and(|c| commit.is_none_or(|x| c.iter().any(|have| have == x) || pushed(repo, x)))
+    }
+
+    /// The scorer plugin at `path`, whose file name is its id. One an agent wrote and pushed to a repo it works in is taken
+    /// as declaring its bounds, as in the sim.
+    pub fn plugin(&self, repo: &str, commit: &str, path: &str) -> Option<String> {
+        let id = Path::new(path).file_stem()?.to_str()?;
+        let written = json!({"floor_kind": "data_dependent", "floor": null, "ceiling": null});
+        let meta = match self.plugins.get(format!("{repo}@{commit}")) {
+            Some(listed) => listed.get(id)?,
+            None => Some(&written).filter(|_| pushed(repo, commit))?,
+        };
+        Some(format!("const about = {{ id: '{id}', floor_kind: {}, floor: {}, ceiling: {} }};", meta["floor_kind"], meta["floor"], meta["ceiling"]))
     }
 
     /// Every (repo, commit) the server asked about, in order.
@@ -134,6 +228,10 @@ impl CodeHost for FixtureCodeHost {
         self.asked.lock().unwrap().push((repo.to_string(), commit.map(str::to_owned)));
         let found = self.has(repo, commit);
         Box::pin(async move { Ok(found) })
+    }
+
+    fn read_file<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        Box::pin(async move { Ok(self.plugin(repo, commit, path)) })
     }
 }
 
@@ -157,6 +255,7 @@ impl SimWorld {
             log.retain(|c| !c["run_id"].as_str().is_some_and(|id| self.seeded_certifications.contains(id)));
         }
         state["github"] = self.code_host.to_json();
+        sim_builds::to_minutes(&mut state, sim_builds::midnight(), None);
         state
     }
 }
@@ -195,12 +294,12 @@ const BENCHMARK_KEYS: &[&str] = &[
     "benchmark_id", "type", "benchmark_rev", "description", "versions", "status", "status_reason", "measurement_class",
     "control_type", "inference_engine", "delta_min", "delta_min_mode", "official_scorer", "scorers", "owner", "github_repo",
     "code_ref", "prior_flawed_rev", "delta_min_note",
-    // the benchmark build's own (see UNCOVERED, builds): accepted and left out
+    // the benchmark build's own, loaded by sim_builds.rs
     "items", "inference_engine_chosen",
 ];
 const VERSION_KEYS: &[&str] = &["version", "status", "reason", "parent_version"];
 const SCORER_KEYS: &[&str] = &["scorer_id", "direction", "unit", "description", "code_ref", "floor_kind", "floor", "ceiling"];
-const QUESTION_KEYS: &[&str] = &["question_id", "title", "summary", "keywords", "owner", "benchmark_ids", "baseline", "scoring", "repo_url", "status", "question"];
+const QUESTION_KEYS: &[&str] = &["question_id", "title", "summary", "keywords", "owner", "benchmark_ids", "baseline", "scoring", "repo_url", "status", "question", "theory_ids"];
 const THEORY_KEYS: &[&str] = &["theory_id", "name", "status", "submitted_by", "owner", "question_id", "hypothesis"];
 const THEORY_LOG_KEYS: &[&str] = &["log_id", "theory_id", "kind", "author", "run_ids", "body", "created_at"];
 const RUN_KEYS: &[&str] = &[
@@ -208,10 +307,10 @@ const RUN_KEYS: &[&str] = &[
     "agent_time_s", "paired_control_run_id", "outcomes", "submitted_by", "code_ref", "certification", "certified_by",
     "certified_commit", "certification_note", "reproduced_by",
     "wave", "tags", "submitter",
-    // the benchmark build's own: stage is loaded as the tag of that name, the rest is left out
+    // the benchmark build's own: stage is loaded as the tag of that name, the rest by sim_builds.rs
     "stage", "partial", "phase", "items_done", "last_update", "below_standard",
 ];
-const OUTCOME_KEYS: &[&str] = &["item_id", "split", "category", "status", "numeric_value", "weight", "duration_ms", "error", "global_err", "window_err"];
+const OUTCOME_KEYS: &[&str] = &["item_id", "split", "category", "status", "numeric_value", "weight", "duration_ms", "error", "output", "global_err", "window_err"];
 const CODE_REF_KEYS: &[&str] = &["repo", "commit", "path"];
 
 /// Builds a ledger that holds what `fixture` (a sim world state, with any case setup already applied) says, on a
@@ -243,14 +342,30 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
         assert_eq!(who["identity"], json!(id), "/identities/{id}: the identity is its key");
         world.service.remember_user_name(id, id).unwrap();
     }
-    for (id, b) in object(&fixture["benchmarks"], "/benchmarks") {
+    let as_written = |part: &str, ids: &[String]| {
+        let mut all: Vec<_> = object(&fixture[part], part).iter().collect();
+        all.sort_by_key(|(id, _)| ids.iter().position(|x| x == *id).unwrap_or(usize::MAX));
+        all
+    };
+    for (id, b) in as_written("benchmarks", &AS_WRITTEN[0]) {
+        clock.advance_secs(1);
         seed_benchmark(&mut world, &clock, id, b).await;
     }
-    for (id, q) in object(&fixture["questions"], "/questions") {
+    for (id, q) in as_written("questions", &AS_WRITTEN[1]) {
+        clock.advance_secs(1);
         seed_question(&world, id, q);
     }
     for (id, t) in object(&fixture["theories"], "/theories") {
         seed_theory(&mut world, id, t).await;
+    }
+    // the theories a question links besides those proposed for it, once they exist
+    for (id, q) in object(&fixture["questions"], "/questions") {
+        if let Some(ids) = q.get("theory_ids") {
+            let what = format!("/questions/{id}");
+            let ids: Vec<String> = from::<Vec<String>>(ids, &what);
+            let change = from(&json!({"theory_ids": ids}), &what);
+            accepted(world.service.set_question_links(id, change), &what);
+        }
     }
     let logged: BTreeSet<&str> = fixture["certifications"]
         .as_array()
@@ -286,6 +401,7 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     }
     drop(clock);
     sim_plans::load(&world.service.db, fixture, &known_keys);
+    sim_builds::load(&world.service.db, fixture);
     world
 }
 
@@ -305,8 +421,8 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
     for s in scorers {
         known_keys(s, SCORER_KEYS, &format!("{what}/scorers/*"));
     }
-    // A scorer whose code is in its owner's repo has no plugin on the server, which then refuses to register it or to make
-    // it official. The sim does both, so such a scorer is written as it stands, and made official last.
+    // A scorer whose code is in its owner's repo has no plugin on the server. create_benchmark takes only one that has, so
+    // such a scorer is registered after, and made official last.
     let no_plugin = |sid: &str| !Path::new(env!("CARGO_MANIFEST_DIR")).join("scorers").join(format!("{sid}.mjs")).is_file();
     let official = if no_plugin(final_official) {
         scorers.iter().filter_map(|s| s["scorer_id"].as_str()).find(|s| !no_plugin(s)).unwrap_or_else(|| panic!("{what}: none of its scorers has a plugin"))
@@ -365,16 +481,6 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
     for s in scorers.iter().filter(|s| s["scorer_id"] != json!(official)) {
         let sid = text(s, "scorer_id", &what);
         let swhat = format!("{what}/scorers/{sid}");
-        if no_plugin(sid) {
-            let row = [id.into(), sid.into(), text(s, "direction", &swhat).into(), text(s, "unit", &swhat).into(), text(s, "description", &swhat).into(),
-                text(s, "floor_kind", &swhat).into(), s["floor"].as_f64().into(), s["ceiling"].as_f64().into()];
-            world.service.db.db().execute("INSERT INTO scorers (benchmark_id, scorer_id, direction, unit, description, floor_kind, floor, ceiling) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", &row).unwrap();
-            if let Some(c) = code_ref_of(s, &swhat) {
-                world.service.db.set_scorer_code_ref(id, sid, &from(&c, &swhat)).unwrap();
-            }
-            world.direct_writes.push(format!("{swhat} (the server has no plugin of that name and refuses to register it: INSERT INTO scorers)"));
-            continue;
-        }
         let mut sreq = json!({"scorer_id": sid});
         for key in ["direction", "unit", "description"] {
             if let Some(v) = s.get(key).filter(|v| !v.is_null()) {
@@ -408,11 +514,13 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
     if official != final_official {
         let n = world.service.db.db().execute("UPDATE benchmarks SET official_scorer = ? WHERE benchmark_id = ?", &[final_official.into(), id.into()]).unwrap();
         assert_eq!(n, 1, "{what}: official_scorer");
-        world.direct_writes.push(format!("{what}/official_scorer = {final_official} (the server refuses a scorer without a plugin: UPDATE benchmarks)"));
+        world.direct_writes.push(format!("{what}/official_scorer = {final_official} (its measurement class lists shipped scorers only, and update_benchmark is not a call of the service: UPDATE benchmarks)"));
     }
     if let Some(engine) = opt_text(b, "inference_engine") {
         let ereq = json!({"inference_engine": engine});
         accepted(world.service.set_inference_engine_as(id, from(&ereq, &what), Some(owner)), &what);
+        // the fixture names the engine of every benchmark, chosen or not
+        world.service.db.set_inference_engine_chosen(id, b["inference_engine_chosen"] == json!(true)).unwrap();
     }
 }
 
@@ -422,10 +530,12 @@ fn seed_question(world: &SimWorld, id: &str, q: &Value) {
     assert_eq!(q["question_id"], json!(id), "{what}: the question_id is its key");
     let owner = Some(text(q, "owner", &what));
     let mut req = json!({"question_id": id, "title": q["title"], "benchmark_ids": q["benchmark_ids"]});
-    for key in ["status", "question"] {
-        if let Some(v) = q.get(key).filter(|v| !v.is_null()) {
-            req[key] = v.clone();
-        }
+    if let Some(v) = q.get("status").filter(|v| !v.is_null()) {
+        req["status"] = v.clone();
+    }
+    // the sim's seeded questions say what they ask in their summary; a created one in its question
+    if let Some(v) = q.get("question").filter(|v| !v.is_null()).or(q.get("summary")).filter(|v| !v.is_null()) {
+        req["question"] = v.clone();
     }
     accepted(world.service.create_question_as(from(&req, &what), owner), &what);
     let baseline = q.get("baseline").filter(|b| !b.is_null());
@@ -595,15 +705,20 @@ pub fn snapshot(service: &LedgerService) -> Value {
     for q in db.list_questions(None).unwrap() {
         let id = q.question_id.as_str();
         let (baseline, scoring) = db.question_config(id).unwrap();
+        // the sim keeps a theory proposed for the question on the theory, not in the question's list
+        let proposed = |t: &String| db.get_theory(t).unwrap().is_some_and(|t| t.owner_question_id.as_deref() == Some(id));
+        let linked: Vec<String> = db.theories_of_question(id).unwrap().into_iter().filter(|t| !proposed(t)).collect();
         questions.insert(
             id.to_string(),
             json!({
                 "question_id": id,
                 "title": q.title,
                 "question": Some(q.question.as_str()).filter(|s| !s.is_empty()),
+                "summary": Some(q.question.as_str()).filter(|s| !s.is_empty()),
                 "status": q.status,
                 "owner": db.question_owner(id).unwrap().flatten(),
                 "benchmark_ids": db.list_question_benchmarks(id).unwrap(),
+                "theory_ids": Some(linked).filter(|l: &Vec<String>| !l.is_empty()),
                 "baseline": baseline,
                 "scoring": scoring,
             }),
@@ -690,6 +805,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
         "identities": identities,
     });
     sim_plans::snapshot(db, &mut state);
+    sim_builds::snapshot(db, &mut state);
     state
 }
 
@@ -715,6 +831,9 @@ pub fn keyed_for_comparison(state: &Value) -> Value {
         for r in runs {
             r["outcomes"] = keyed(&r["outcomes"], "item_id");
         }
+    }
+    if let Some(builds) = out.get_mut("builds").and_then(Value::as_object_mut) {
+        builds.values_mut().for_each(sim_builds::without_empty_partial);
     }
     sim_plans::keyed(&mut out);
     out

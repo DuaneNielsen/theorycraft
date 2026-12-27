@@ -3,6 +3,7 @@
 //! `plugins/theorycraft/skills/<name>/SKILL.md` so the EMCP marketplace plugin,
 //! SEP-2640 skills-over-MCP discovery, and the legacy `get_skill` tool stay in lockstep.
 
+const BUILD_BENCHMARK_MD: &str = include_str!("../plugins/theorycraft/skills/build-benchmark/SKILL.md");
 const INTEGRATE_RUNNER_MD: &str = include_str!("../plugins/theorycraft/skills/integrate-runner/SKILL.md");
 const BUILD_SCORER_MD: &str = include_str!("../plugins/theorycraft/skills/build-scorer/SKILL.md");
 const CONFIGURE_BENCHMARK_MD: &str = include_str!("../plugins/theorycraft/skills/configure-benchmark/SKILL.md");
@@ -24,10 +25,11 @@ fn parse_skill_md(raw: &'static str) -> (&'static str, &'static str) {
     (description, body.trim_end_matches('\n'))
 }
 
-/// Every shipped skill by name (the get_skill enum and the framework's skill resources).
-pub const SKILL_NAMES: [&str; 8] = [
+/// Every shipped skill by name (what get_skill answers and the framework's skill resources).
+pub const SKILL_NAMES: [&str; 9] = [
     "integrate-runner",
     "build-scorer",
+    "build-benchmark",
     "configure-benchmark",
     "submitting-runs",
     "question",
@@ -74,6 +76,7 @@ pub fn skill_routes(body: &str) -> Vec<(Option<String>, String)> {
 
 pub fn get_skill_body(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
+        "build-benchmark" => Some(parse_skill_md(BUILD_BENCHMARK_MD)),
         "integrate-runner" => Some(parse_skill_md(INTEGRATE_RUNNER_MD)),
         "build-scorer" => Some(parse_skill_md(BUILD_SCORER_MD)),
         "configure-benchmark" => Some(parse_skill_md(CONFIGURE_BENCHMARK_MD)),
@@ -145,12 +148,12 @@ mod tests {
             "a token cannot certify",
             "The runner token is per person, not per agent session",
             "--header \"Authorization: Bearer $(cat ~/.config/theorycraft/token)\"",
-            "Use submit_run (POST /api/v1/runs/submit) only for",
+            "report_run_progress (POST /api/v1/runs/{run_id}/progress",
             "Who records the gate: the runner's token records it when the gate's benchmark is the minter's own",
         ] {
             assert!(s.contains(needle), "integrate-runner skill lacks: {needle}");
         }
-        // record_run needs code like submit_run, and the runner skill points at the standard
+        // record_run needs code, and the runner skill points at the standard
         for needle in ["record_run requires code_ref {repo, commit, path?}", "get_skill(\"submitting-runs\")", "docs/submitting-runs.md"] {
             assert!(s.contains(needle), "integrate-runner skill lacks: {needle}");
         }
@@ -163,7 +166,7 @@ mod tests {
     #[test]
     fn submitting_runs_states_the_standard_and_every_code_refusal() {
         let (_, s) = get_skill_body("submitting-runs").expect("shipped");
-        for needle in ["record_run (POST /api/v1/runs", "submit_run (POST /api/v1/runs/submit)", "a runner token included",
+        for needle in ["record_run (POST /api/v1/runs", "a runner token included",
             "Your code can be anywhere", "<owner>/theorycraft-experiments", "theories/<id>", "a repo of its own", "plus path if",
             "https://git.theorycraft.gigamind.io/<owner>/<repo>", "theory-yield-q4",
             "Push first, then cite", "full 40-character sha",
@@ -202,20 +205,14 @@ mod tests {
 
     #[test]
     fn golden_path_docs_match_measurement_class_validator() {
-        let instructions = include_str!("v2/instructions.md");
-        assert!(
-            !instructions.contains("overall_pass_rate"),
-            "src/v2/instructions.md must not recommend overall_pass_rate as an official_scorer"
-        );
         let (_, cfg_skill) = get_skill_body("configure-benchmark").expect("shipped skill");
         let errors_doc = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/errors.md"),
         )
         .expect("docs/errors.md");
 
-        // Every (measurement_class, official_scorer) allowed by the validator is documented in all three places.
+        // Every (measurement_class, official_scorer) allowed by the validator is documented in both places.
         for (class, allowed) in crate::service::MEASUREMENT_CLASSES {
-            assert!(instructions.contains(class), "instructions.md missing measurement_class {class}");
             assert!(cfg_skill.contains(class), "configure-benchmark SKILL.md missing measurement_class {class}");
             assert!(errors_doc.contains(class), "docs/errors.md missing measurement_class {class}");
             for scorer in *allowed {
@@ -223,26 +220,14 @@ mod tests {
                     crate::service::check_class_fit(class, scorer).is_ok(),
                     "validator rejected ({class}, {scorer})"
                 );
-                assert!(instructions.contains(scorer), "instructions.md missing allowed scorer {scorer} for {class}");
                 assert!(cfg_skill.contains(scorer), "configure-benchmark SKILL.md missing allowed scorer {scorer} for {class}");
                 assert!(errors_doc.contains(scorer), "docs/errors.md missing allowed scorer {scorer} for {class}");
             }
         }
-
-        // Parse the create_benchmark(...) example in instructions.md and verify its (measurement_class, official_scorer) pair is valid.
-        let extract = |haystack: &str, key: &str| -> String {
-            let pat = format!("{key}=\"");
-            let rest = haystack.split_once(&pat).unwrap_or_else(|| panic!("missing {pat} in instructions.md")).1;
-            rest.split_once('"').unwrap().0.to_string()
-        };
-        let example_class = extract(instructions, "measurement_class");
-        let example_scorer = extract(instructions, "official_scorer");
-        crate::service::check_class_fit(&example_class, &example_scorer)
-            .unwrap_or_else(|e| panic!("instructions.md example ({example_class}, {example_scorer}) failed validator: {e}"));
     }
 
     #[test]
-    fn native_harness_control_rule_is_codified_across_skills_and_instructions() {
+    fn native_harness_control_rule_is_codified_across_skills() {
         for name in ["configure-benchmark", "benchmark-calibration", "question"] {
             let (_, body) = get_skill_body(name).expect("shipped skill");
             for needle in [
@@ -263,19 +248,5 @@ mod tests {
             calib_body.contains("strip or restrict the agent's native tools to manufacture headroom"),
             "benchmark-calibration must forbid stripping native tools to manufacture headroom"
         );
-
-        let instructions = include_str!("v2/instructions.md");
-        for needle in [
-            "out of the box in its native harness",
-            "default toolset",
-            "naive prompt",
-            "control tool",
-            "ablation",
-        ] {
-            assert!(
-                instructions.contains(needle),
-                "src/v2/instructions.md must codify native-harness CONTROL rule (missing: {needle})"
-            );
-        }
     }
 }

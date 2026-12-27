@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use crate::models::{
 macro_rules! args {
     ($($e:expr),* $(,)?) => { &[$(Value::from($e)),*] };
 }
+pub(crate) use args;
 
 pub fn now_iso8601() -> String {
     let secs = crate::clock::unix_secs();
@@ -47,7 +48,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 22] = [
+pub static MIGRATIONS: [Migration; 28] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -70,7 +71,135 @@ pub static MIGRATIONS: [Migration; 22] = [
     Migration::new(20, "web_session_picture_url", web_session_picture_url),
     Migration::new(21, "planner_node_completed_via_runner", planner_node_completed_via_runner),
     Migration::new(22, "deleted_questions", deleted_questions_table),
+    Migration::new(23, "benchmark_builds", crate::builds::benchmark_builds),
+    Migration::new(24, "run_progress", crate::run_progress::run_progress),
+    Migration::new(25, "plan_runner_repo", plan_runner_repo),
+    Migration::new(29, "plan_positions", crate::planner::plan_positions),
+    Migration::new(39, "plan_ids_per_question", plan_ids_per_question),
+    Migration::new(40, "outcome_output", crate::builds::outcome_output),
 ];
+
+/// Migration 39: a plan's step, target and decision ids belong to its question, so `plan_nodes`, `plan_run_targets` and
+/// `plan_decisions` are keyed by question and id. SQLite cannot change a key in place, so each table is made again with
+/// its rows copied. A target gets the question of its step; one whose step is gone was left by a deleted question, belongs
+/// to no plan and is dropped.
+fn plan_ids_per_question(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    if has_column(tx, "plan_run_targets", "question_id")? {
+        return Ok(());
+    }
+    // the targets first: their question is read from the steps while a step id still names one step
+    tx.execute(
+        "CREATE TABLE plan_run_targets_keyed (
+            target_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            benchmark_id TEXT NOT NULL,
+            benchmark_rev TEXT,
+            model TEXT NOT NULL,
+            arm TEXT NOT NULL,
+            theory_id TEXT,
+            stage TEXT NOT NULL,
+            instrument TEXT,
+            task_subset TEXT,
+            target_n INTEGER NOT NULL,
+            requires_smoke_gate INTEGER NOT NULL DEFAULT 1,
+            requires_canary_gate INTEGER NOT NULL DEFAULT 0,
+            position INTEGER,
+            PRIMARY KEY (question_id, target_id)
+        )",
+        &[],
+    )?;
+    let kept = tx.execute(
+        "INSERT INTO plan_run_targets_keyed (target_id, question_id, node_id, benchmark_id, benchmark_rev, model, arm, theory_id, stage,
+            instrument, task_subset, target_n, requires_smoke_gate, requires_canary_gate, position)
+         SELECT t.target_id, n.question_id, t.node_id, t.benchmark_id, t.benchmark_rev, t.model, t.arm, t.theory_id, t.stage,
+            t.instrument, t.task_subset, t.target_n, t.requires_smoke_gate, t.requires_canary_gate, t.position
+         FROM plan_run_targets t JOIN plan_nodes n ON n.node_id = t.node_id",
+        &[],
+    )?;
+    let had: i64 = tx.query("SELECT COUNT(*) FROM plan_run_targets", &[])?[0].get(0)?;
+    if had != kept as i64 {
+        tracing::warn!(dropped = had - kept as i64, "dropped run targets whose step was deleted with its question");
+    }
+    tx.dialect_sql("DROP TABLE plan_run_targets", "DROP TABLE plan_run_targets")?;
+    tx.dialect_sql(
+        "ALTER TABLE plan_run_targets_keyed RENAME TO plan_run_targets",
+        "ALTER TABLE plan_run_targets_keyed RENAME TO plan_run_targets",
+    )?;
+    tx.execute("CREATE INDEX IF NOT EXISTS idx_plan_run_targets_node ON plan_run_targets(question_id, node_id)", &[])?;
+
+    tx.execute(
+        "CREATE TABLE plan_nodes_keyed (
+            node_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            wave TEXT,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            instructions TEXT,
+            status TEXT NOT NULL,
+            spec_json TEXT NOT NULL,
+            outcome_note TEXT,
+            completed_by TEXT,
+            completed_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            contributor TEXT,
+            last_activity_at TEXT,
+            outcome TEXT,
+            evidence_json TEXT,
+            completed_via_runner INTEGER,
+            position INTEGER,
+            PRIMARY KEY (question_id, node_id)
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "INSERT INTO plan_nodes_keyed (node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by,
+            completed_at, created_at, updated_at, contributor, last_activity_at, outcome, evidence_json, completed_via_runner, position)
+         SELECT node_id, question_id, wave, kind, title, instructions, status, spec_json, outcome_note, completed_by,
+            completed_at, created_at, updated_at, contributor, last_activity_at, outcome, evidence_json, completed_via_runner, position
+         FROM plan_nodes",
+        &[],
+    )?;
+    tx.dialect_sql("DROP TABLE plan_nodes", "DROP TABLE plan_nodes")?;
+    tx.dialect_sql("ALTER TABLE plan_nodes_keyed RENAME TO plan_nodes", "ALTER TABLE plan_nodes_keyed RENAME TO plan_nodes")?;
+
+    tx.execute(
+        "CREATE TABLE plan_decisions_keyed (
+            decision_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            question_text TEXT NOT NULL,
+            options_json TEXT NOT NULL,
+            recommended TEXT,
+            status TEXT NOT NULL,
+            answer_key TEXT,
+            answer_note TEXT,
+            answered_by TEXT,
+            answered_at TEXT,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (question_id, decision_id)
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "INSERT INTO plan_decisions_keyed (decision_id, question_id, node_id, question_text, options_json, recommended, status, answer_key,
+            answer_note, answered_by, answered_at, created_at)
+         SELECT decision_id, question_id, node_id, question_text, options_json, recommended, status, answer_key,
+            answer_note, answered_by, answered_at, created_at
+         FROM plan_decisions",
+        &[],
+    )?;
+    tx.dialect_sql("DROP TABLE plan_decisions", "DROP TABLE plan_decisions")?;
+    tx.dialect_sql("ALTER TABLE plan_decisions_keyed RENAME TO plan_decisions", "ALTER TABLE plan_decisions_keyed RENAME TO plan_decisions")?;
+    Ok(())
+}
+
+/// Migration 25: the repo a plan's runners and results are in. Portable SQLite + PostgreSQL DDL.
+fn plan_runner_repo(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("experiment_plans", "runner_repo", "TEXT")?;
+    Ok(())
+}
 
 /// Migration 22: tombstone table for deleted questions (`deleted_questions`).
 /// Prevents ID reuse after deletion so historical detached runs (`tags.former_question`) and
@@ -857,7 +986,7 @@ fn flag(r: &Row, column: &str) -> DbResult<bool> {
 /// A transaction closure's failure: the database's (the framework retries a Retryable one, found through `source`) or
 /// the ledger's own refusal, which rolls the transaction back and is returned as is.
 #[derive(Debug)]
-enum TxError {
+pub(crate) enum TxError {
     Db(DbError),
     Ledger(LedgerError),
 }
@@ -916,7 +1045,7 @@ impl From<TxError> for LedgerError {
     }
 }
 
-type TxResult<T> = Result<T, TxError>;
+pub(crate) type TxResult<T> = Result<T, TxError>;
 
 fn opt<T>(tx: &DbTx, sql: &str, args: &[Value], f: impl FnOnce(&Row) -> DbResult<T>) -> DbResult<Option<T>> {
     tx.query_optional(sql, args)?.map(|r| f(&r)).transpose()
@@ -966,6 +1095,44 @@ fn theory_row(r: &Row) -> DbResult<TheoryRecord> {
     })
 }
 
+/// Replaces a question's benchmarks; one that stays keeps the question's metric for it.
+fn write_question_benchmarks(tx: &mut DbTx<'_>, question_id: &str, ids: &[String]) -> DbResult<()> {
+    let kept: HashMap<String, Option<String>> = tx
+        .query("SELECT benchmark_id, scorer_id FROM question_benchmarks WHERE question_id = ?", args![question_id])?
+        .iter()
+        .map(|r| Ok((r.get(0)?, r.get(1)?)))
+        .collect::<DbResult<_>>()?;
+    tx.execute("DELETE FROM question_benchmarks WHERE question_id = ?", args![question_id])?;
+    for id in ids {
+        let t = id.trim();
+        if !t.is_empty() {
+            tx.insert_ignore(
+                "question_benchmarks",
+                &["question_id", "benchmark_id", "scorer_id"],
+                args![question_id, t, kept.get(t).cloned().flatten()],
+                &["question_id", "benchmark_id"],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn write_question_theories(tx: &mut DbTx<'_>, question_id: &str, ids: &[String]) -> DbResult<()> {
+    tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
+    for id in ids {
+        let t = id.trim();
+        if !t.is_empty() {
+            tx.insert_ignore(
+                "question_theories",
+                &["question_id", "theory_id"],
+                args![question_id, t],
+                &["question_id", "theory_id"],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn question_row(r: &Row) -> DbResult<crate::models::QuestionRecord> {
     Ok(crate::models::QuestionRecord {
         question_id: r.get(0)?,
@@ -976,6 +1143,7 @@ fn question_row(r: &Row) -> DbResult<crate::models::QuestionRecord> {
     })
 }
 
+/// An outcome without its output, which can be long: only query_outcomes reads that.
 fn outcome_row(r: &Row) -> DbResult<OutcomeRecord> {
     Ok(OutcomeRecord {
         item_id: r.get(0)?,
@@ -986,6 +1154,7 @@ fn outcome_row(r: &Row) -> DbResult<OutcomeRecord> {
         weight: r.get(5)?,
         duration_ms: r.get(6)?,
         error: r.get(7)?,
+        output: None,
     })
 }
 
@@ -993,8 +1162,8 @@ fn outcome_row(r: &Row) -> DbResult<OutcomeRecord> {
 fn write_outcome(tx: &DbTx, run_id: &str, o: &OutcomeRecord) -> DbResult<u64> {
     tx.execute(
         "INSERT INTO outcomes
-            (run_id, item_id, split, category, status, numeric_value, weight, duration_ms, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (run_id, item_id, split, category, status, numeric_value, weight, duration_ms, error, output)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_id, item_id) DO UPDATE SET
             split = excluded.split,
             category = excluded.category,
@@ -1002,8 +1171,9 @@ fn write_outcome(tx: &DbTx, run_id: &str, o: &OutcomeRecord) -> DbResult<u64> {
             numeric_value = excluded.numeric_value,
             weight = excluded.weight,
             duration_ms = excluded.duration_ms,
-            error = excluded.error",
-        args![run_id, &o.item_id, &o.split, &o.category, &o.status, o.numeric_value, o.weight, o.duration_ms, o.error.as_deref()],
+            error = excluded.error,
+            output = excluded.output",
+        args![run_id, &o.item_id, &o.split, &o.category, &o.status, o.numeric_value, o.weight, o.duration_ms, o.error.as_deref(), o.output.as_deref()],
     )
 }
 
@@ -1270,8 +1440,7 @@ impl LedgerDb {
     /// (`backfill-run-code`) that must not change a ledger they only read in a dry run. Refuses a ledger whose migration
     /// journal is behind `MIGRATIONS` (start the current server on it once, which migrates it, then run the tool).
     pub fn open_existing(db: Db) -> LedgerResult<Self> {
-        // MIGRATIONS is numbered 1..=len with no gaps
-        let latest = MIGRATIONS.len() as i64;
+        let latest = MIGRATIONS.last().map_or(0, |m| m.identity().0);
         let at: Option<i64> = db
             .query_optional("SELECT MAX(version) FROM emcp_migrations", &[])
             .ok()
@@ -1308,7 +1477,7 @@ impl LedgerDb {
         &self.db
     }
 
-    fn tx<T>(&self, f: impl FnMut(&mut DbTx<'_>) -> TxResult<T>) -> LedgerResult<T> {
+    pub(crate) fn tx<T>(&self, f: impl FnMut(&mut DbTx<'_>) -> TxResult<T>) -> LedgerResult<T> {
         Ok(self.db.transaction_with(f)?)
     }
 
@@ -1366,6 +1535,67 @@ impl LedgerDb {
             tx.execute("UPDATE runs SET submitted_by = ? WHERE run_id = ? AND submitted_by IS NULL", args![who, run_id])?;
             Ok(())
         })
+    }
+
+    /// What recording a run says about people: whose reproduction it is (None: its own theory's owner, or a control), and
+    /// that nobody has certified it, which a run recorded again must earn afresh.
+    pub fn set_run_recorded(&self, run_id: &str, reproduced_by: Option<&str>) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute(
+                "UPDATE runs SET reproduced_by = ?, certified_by = NULL, certified_at = NULL, certification_note = NULL WHERE run_id = ?",
+                args![reproduced_by, run_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The questions a benchmark is in, (question_id, title), in the ledger's order.
+    pub fn questions_of_benchmark(&self, benchmark_id: &str) -> LedgerResult<Vec<(String, String)>> {
+        self.all(
+            "SELECT q.question_id, q.title FROM questions q JOIN question_benchmarks qb ON qb.question_id = q.question_id
+             WHERE qb.benchmark_id = ? ORDER BY q.created_at, q.question_id",
+            args![benchmark_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
+    /// How many benchmarks and runs the ledger holds.
+    pub fn ledger_counts(&self) -> LedgerResult<(i64, i64)> {
+        let count = |table: &str| -> LedgerResult<i64> {
+            Ok(self.all(&format!("SELECT COUNT(*) FROM {table}"), &[], |r| r.get(0))?.into_iter().next().unwrap_or(0))
+        };
+        Ok((count("benchmarks")?, count("runs")?))
+    }
+
+    /// Whether a question has an experiment plan.
+    pub fn has_plan(&self, question_id: &str) -> LedgerResult<bool> {
+        Ok(!self.all("SELECT question_id FROM experiment_plans WHERE question_id = ?", args![question_id], |r| r.get::<String>(0))?.is_empty())
+    }
+
+    /// The Forgejo repo on record for a question; None when it has none yet.
+    pub fn question_repo_url(&self, question_id: &str) -> LedgerResult<Option<String>> {
+        Ok(self.all("SELECT repo_url FROM question_repos WHERE question_id = ?", args![question_id], |r| r.get(0))?.into_iter().next())
+    }
+
+    /// Whether the ledger recorded this commit in the question's Forgejo repo.
+    pub fn question_repo_has_commit(&self, question_id: &str, commit: &str) -> LedgerResult<bool> {
+        let hits: Vec<String> = self.all(
+            "SELECT question_id FROM question_repos WHERE question_id = ? AND last_commit = ?
+             UNION SELECT question_id FROM question_papers WHERE question_id = ? AND commit_sha = ?",
+            args![question_id, commit, question_id, commit],
+            |r| r.get(0),
+        )?;
+        Ok(!hits.is_empty())
+    }
+
+    /// How many outcomes each of these runs has.
+    pub fn outcome_counts(&self, run_ids: &[&str]) -> LedgerResult<HashMap<String, i64>> {
+        let mut counts = HashMap::new();
+        for id in run_ids {
+            let row = self.all("SELECT COUNT(*) FROM outcomes WHERE run_id = ?", args![*id], |r| r.get(0))?;
+            counts.insert(id.to_string(), row.into_iter().next().unwrap_or(0));
+        }
+        Ok(counts)
     }
 
     /// Records the code a run ran (a record_run that cites code_ref), replacing what it recorded before.
@@ -2076,7 +2306,7 @@ impl LedgerDb {
              FROM benchmarks
              WHERE (CAST(? AS TEXT) IS NULL OR status = ?)
                AND (CAST(? AS TEXT) IS NULL OR type = ?)
-             ORDER BY benchmark_id ASC",
+             ORDER BY created_at ASC, benchmark_id ASC",
             args![status, status, bench_type, bench_type],
             benchmark_row,
         )
@@ -2432,6 +2662,26 @@ impl LedgerDb {
         )
     }
 
+    /// The theories run on a benchmark: name, owner, and whether those runs count, which they do when the theory competes
+    /// on no question or on one that links the benchmark. One read for a whole ranking.
+    pub fn theories_run_on(&self, benchmark_id: &str) -> LedgerResult<HashMap<String, (String, Option<String>, bool)>> {
+        let rows = self.all(
+            "SELECT t.theory_id, t.name, COALESCE(t.owner, t.submitted_by),
+                    CASE WHEN NOT EXISTS
+                           (SELECT 1 FROM questions q WHERE q.question_id = t.owner_question_id OR EXISTS
+                              (SELECT 1 FROM question_theories qt WHERE qt.question_id = q.question_id AND qt.theory_id = t.theory_id))
+                         OR EXISTS
+                           (SELECT 1 FROM questions q JOIN question_benchmarks qb ON qb.question_id = q.question_id
+                            WHERE qb.benchmark_id = ? AND (q.question_id = t.owner_question_id OR EXISTS
+                              (SELECT 1 FROM question_theories qt WHERE qt.question_id = q.question_id AND qt.theory_id = t.theory_id)))
+                         THEN 1 ELSE 0 END
+             FROM theories t WHERE t.theory_id IN (SELECT theory_id FROM runs WHERE benchmark_id = ?)",
+            args![benchmark_id, benchmark_id],
+            |r| Ok((r.get::<String>(0)?, (r.get(1)?, r.get(2)?, r.get::<i64>(3)? == 1))),
+        )?;
+        Ok(rows.into_iter().collect())
+    }
+
     /// The questions on record a theory competes on: its owner question and every question listing it in theory_ids.
     pub fn questions_of_theory(&self, theory_id: &str, owner_question_id: Option<&str>) -> LedgerResult<Vec<String>> {
         self.all(
@@ -2452,6 +2702,27 @@ impl LedgerDb {
             args![question_id, question_id],
             |r| r.get(0),
         )
+    }
+
+    /// The theories a question ranks, counts and is answered by: those linked to it, those proposed for it (its
+    /// theories_of_question) and those with an ok run recorded for it (tags.question). Another question's theory on a shared
+    /// benchmark is not one of them.
+    pub fn ranked_theories(&self, question_id: &str) -> LedgerResult<Vec<String>> {
+        let mut ids: BTreeSet<String> = self.theories_of_question(question_id)?.into_iter().collect();
+        // the tag is read here, not in SQL: SQLite and PostgreSQL share no JSON operator
+        let tagged = self.all(
+            "SELECT DISTINCT r.theory_id, r.tags_json FROM runs r JOIN theories t ON t.theory_id = r.theory_id
+             WHERE r.status = 'ok' AND LOWER(r.tags_json) LIKE ?",
+            args![format!("%{}%", question_id.to_lowercase())],
+            |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+        )?;
+        for (theory_id, tags) in tagged {
+            let tags: Json = serde_json::from_str(&tags).unwrap_or_default();
+            if tags["question"].as_str().is_some_and(|q| q.eq_ignore_ascii_case(question_id)) {
+                ids.insert(theory_id);
+            }
+        }
+        Ok(ids.into_iter().collect())
     }
 
     // --- Research Questions ---
@@ -2703,38 +2974,34 @@ impl LedgerDb {
         })
     }
 
-    /// Updates a question's `title`, `question` statement, and/or `status`. Returns the updated
-    /// `QuestionRecord`, or `None` if `question_id` does not exist.
-    pub fn update_question(
-        &self,
-        question_id: &str,
-        title: Option<&str>,
-        question: Option<&str>,
-        status: Option<&str>,
-    ) -> LedgerResult<Option<crate::models::QuestionRecord>> {
+    /// Changes what `c` gives and leaves the rest, in one transaction. The caller has checked the ids.
+    pub fn change_question(&self, question_id: &str, c: &crate::models::QuestionChange) -> LedgerResult<()> {
         self.tx(|tx| {
-            let Some(mut rec) = opt(
-                tx,
-                "SELECT question_id, title, question, status, created_at FROM questions WHERE question_id = ?",
-                args![question_id],
-                question_row,
-            )? else {
-                return Ok(None);
-            };
-            if let Some(t) = title {
-                rec.title = t.to_string();
+            let baseline = c.baseline.as_ref();
+            for (column, value) in [
+                ("title", c.title.as_deref()),
+                ("question", c.question.as_deref()),
+                ("status", c.status.as_deref()),
+                ("baseline_arm", baseline.map(|b| b.arm.as_str())),
+                ("baseline_model", baseline.map(|b| b.model.as_str())),
+            ] {
+                if value.is_some() {
+                    tx.execute(&format!("UPDATE questions SET {column} = ? WHERE question_id = ?"), args![value, question_id])?;
+                }
             }
-            if let Some(q) = question {
-                rec.question = q.to_string();
+            if let Some(ids) = &c.benchmark_ids {
+                write_question_benchmarks(tx, question_id, ids)?;
             }
-            if let Some(s) = status {
-                rec.status = s.to_string();
+            if let Some(ids) = &c.theory_ids {
+                write_question_theories(tx, question_id, ids)?;
             }
-            tx.execute(
-                "UPDATE questions SET title = ?, question = ?, status = ? WHERE question_id = ?",
-                args![&rec.title, &rec.question, &rec.status, question_id],
-            )?;
-            Ok(Some(rec))
+            for (benchmark_id, scorer_id) in &c.scoring {
+                tx.execute(
+                    "UPDATE question_benchmarks SET scorer_id = ? WHERE question_id = ? AND benchmark_id = ?",
+                    args![scorer_id, question_id, benchmark_id],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -2856,6 +3123,7 @@ impl LedgerDb {
             // Delete only question, plan, papers, and DB link rows (never remote repos, runs, theories, benchmarks, or reanalyses).
             tx.execute("DELETE FROM plan_decisions WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM plan_edges WHERE question_id = ?", args![question_id])?;
+            tx.execute("DELETE FROM plan_run_targets WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM plan_nodes WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM experiment_plans WHERE question_id = ?", args![question_id])?;
             tx.execute("DELETE FROM question_papers WHERE question_id = ?", args![question_id])?;
@@ -2951,7 +3219,7 @@ impl LedgerDb {
             "SELECT question_id, title, question, status, created_at
              FROM questions
              WHERE (CAST(? AS TEXT) IS NULL OR status = ?)
-             ORDER BY question_id ASC",
+             ORDER BY created_at ASC, question_id ASC",
             args![status, status],
             question_row,
         )
@@ -2960,26 +3228,7 @@ impl LedgerDb {
     /// Replaces a question's benchmarks. A benchmark that stays linked keeps the question's metric for it; one that
     /// is dropped loses it.
     pub fn set_question_benchmarks(&self, question_id: &str, ids: &[String]) -> LedgerResult<()> {
-        self.tx(|tx| {
-            let kept: HashMap<String, Option<String>> = tx
-                .query("SELECT benchmark_id, scorer_id FROM question_benchmarks WHERE question_id = ?", args![question_id])?
-                .iter()
-                .map(|r| Ok((r.get(0)?, r.get(1)?)))
-                .collect::<DbResult<_>>()?;
-            tx.execute("DELETE FROM question_benchmarks WHERE question_id = ?", args![question_id])?;
-            for id in ids {
-                let t = id.trim();
-                if !t.is_empty() {
-                    tx.insert_ignore(
-                        "question_benchmarks",
-                        &["question_id", "benchmark_id", "scorer_id"],
-                        args![question_id, t, kept.get(t).cloned().flatten()],
-                        &["question_id", "benchmark_id"],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+        self.tx(|tx| Ok(write_question_benchmarks(tx, question_id, ids)?))
     }
 
     pub fn add_question_theory(&self, question_id: &str, theory_id: &str) -> LedgerResult<()> {
@@ -3000,21 +3249,7 @@ impl LedgerDb {
     }
 
     pub fn set_question_theories(&self, question_id: &str, ids: &[String]) -> LedgerResult<()> {
-        self.tx(|tx| {
-            tx.execute("DELETE FROM question_theories WHERE question_id = ?", args![question_id])?;
-            for id in ids {
-                let t = id.trim();
-                if !t.is_empty() {
-                    tx.insert_ignore(
-                        "question_theories",
-                        &["question_id", "theory_id"],
-                        args![question_id, t],
-                        &["question_id", "theory_id"],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+        self.tx(|tx| Ok(write_question_theories(tx, question_id, ids)?))
     }
 
     pub fn list_question_benchmarks(&self, question_id: &str) -> LedgerResult<Vec<String>> {
@@ -3824,7 +4059,7 @@ impl LedgerDb {
         category: Option<&str>,
     ) -> LedgerResult<Vec<OutcomeRecord>> {
         self.all(
-            "SELECT item_id, split, category, status, numeric_value, weight, duration_ms, error
+            "SELECT item_id, split, category, status, numeric_value, weight, duration_ms, error, output
              FROM outcomes
              WHERE run_id = ?
                AND (CAST(? AS TEXT) IS NULL OR status = ?)
@@ -3832,7 +4067,7 @@ impl LedgerDb {
                AND (CAST(? AS TEXT) IS NULL OR category = ?)
              ORDER BY item_id ASC",
             args![run_id, status, status, split, split, category, category],
-            outcome_row,
+            |r| Ok(OutcomeRecord { output: r.get(8)?, ..outcome_row(r)? }),
         )
     }
 
@@ -3843,15 +4078,11 @@ impl LedgerDb {
         model: &str,
         status: &str,
     ) -> LedgerResult<Vec<RunWithOutcomes>> {
-        let runs = self.list_runs(
-            Some(benchmark_id),
-            Some(benchmark_rev),
-            Some(model),
-            None,
-            None,
-            Some(status),
-            None,
-        )?;
+        self.with_outcomes(self.list_runs(Some(benchmark_id), Some(benchmark_rev), Some(model), None, None, Some(status), None)?)
+    }
+
+    /// Each of these runs with its outcomes.
+    pub fn with_outcomes(&self, runs: Vec<RunRecord>) -> LedgerResult<Vec<RunWithOutcomes>> {
         let mut result = Vec::with_capacity(runs.len());
         for run in runs {
             let outcomes = self.all(
@@ -3874,12 +4105,15 @@ impl LedgerDb {
         run_ids: &[String],
     ) -> LedgerResult<HashMap<String, CachedScore>> {
         let mut out = HashMap::new();
-        for rid in run_ids {
-            let score = self.one(
-                "SELECT run_id, scorer_id, plugin_sha256, value, details_json, computed_at
-                 FROM run_scores
-                 WHERE run_id = ? AND scorer_id = ? AND plugin_sha256 = ?",
-                args![rid, scorer_id, plugin_sha256],
+        for ids in run_ids.chunks(500) {
+            let mut args: Vec<Value> = args![scorer_id, plugin_sha256].to_vec();
+            args.extend(ids.iter().map(|id| Value::from(id.as_str())));
+            let scores = self.all(
+                &"SELECT run_id, scorer_id, plugin_sha256, value, details_json, computed_at
+                  FROM run_scores
+                  WHERE scorer_id = ? AND plugin_sha256 = ? AND run_id IN (?)"
+                    .replace("(?)", &format!("({})", vec!["?"; ids.len()].join(", "))),
+                &args,
                 |r| {
                     let details_str: String = r.get(4)?;
                     let details: Json =
@@ -3894,9 +4128,7 @@ impl LedgerDb {
                     })
                 },
             )?;
-            if let Some(score) = score {
-                out.insert(rid.clone(), score);
-            }
+            out.extend(scores.into_iter().map(|s| (s.run_id.clone(), s)));
         }
         Ok(out)
     }
@@ -4134,8 +4366,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             journal,
-            [(1, "ledger_schema"), (2, "legacy_run_stage"), (3, "theory_owners"), (4, "benchmark_measurement_class"), (5, "theory_benchmarks_retired"), (6, "users"), (7, "code_paths"), (8, "run_rescores"), (9, "backfill_log_gap_score"), (10, "backfill_log_gap_score_all"), (11, "backfill_question_baseline_model"), (12, "backfill_owner_question_links"), (13, "experiment_planner_tables"), (14, "collaboration_tables"), (15, "user_identity_links"), (16, "web_auth_tables"), (17, "onboarding_funnel_columns"), (18, "question_reanalyses"), (19, "planner_node_evidence_and_outcome"), (20, "web_session_picture_url"), (21, "planner_node_completed_via_runner"), (22, "deleted_questions")]
-                .map(|(v, n)| (v, n.to_string()))
+            MIGRATIONS.iter().map(|m| (m.identity().0, m.identity().1.to_string())).collect::<Vec<_>>()
         );
         let keys: Vec<String> = db.all("SELECT name FROM ledger_migrations ORDER BY name", &[], |r| r.get(0)).unwrap();
         assert_eq!(keys, ["benchmark_measurement_class", "legacy_run_stage", "theory_owners"]);

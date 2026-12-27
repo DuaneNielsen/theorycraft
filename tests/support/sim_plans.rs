@@ -1,26 +1,19 @@
 //! The sim state adapter (sim_world.rs) for a question's paper dump and experiment plan, and the gates a plan reads:
-//! /questionRepos, /plans, /experimentPlans and /gates.
+//! /questionRepos, /plans and /gates.
 //!
 //! The rows are written directly: the service has no call that states a plan as it stands half way (steps done by
 //! someone at some time, a decision already answered), nor one that names a dump's repo.
-//!
-//! The sim has two shapes of plan. /plans is the server's own (steps, edges, run targets, decisions). /experimentPlans
-//! is an older, shorter one (a list of steps with an owner and counts); it is loaded as a plan of the playbook [`SHORT`]
-//! with neither edges nor targets, and read back in the short shape.
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use emcp::db::{Db, Value as DbValue};
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::planner;
 use serde_json::{Map, Value, json};
 
-/// The playbook name that marks a plan loaded from /experimentPlans.
-const SHORT: &str = "sim-experiment-plan";
-
 /// The instant the sim calls now in these parts (its SIM_NOW_ISO).
 pub const SIM_NOW: &str = "2026-12-16T19:00:00Z";
 
 /// The parts of a state whose times are the sim's.
-pub const TIMED: &[&str] = &["questionRepos", "plans", "experimentPlans"];
+pub const TIMED: &[&str] = &["questionRepos", "plans"];
 
 pub fn sim_now() -> DateTime<Utc> {
     SIM_NOW.parse().unwrap()
@@ -101,7 +94,7 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
     }
     for (q, p) in entries(fixture, "plans") {
         let what = format!("/plans/{q}");
-        known(p, &["question_id", "playbook", "status", "revision", "created_by", "created_at", "updated_at", "nodes", "edges", "targets", "decisions"], &what);
+        known(p, &["question_id", "playbook", "status", "revision", "created_by", "created_at", "updated_at", "runner_repo", "nodes", "edges", "targets", "decisions"], &what);
         insert(db, "experiment_plans", &[
             ("question_id", s(&p["question_id"])),
             ("playbook", s(&p["playbook"])),
@@ -110,8 +103,9 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
             ("created_by", s(&p["created_by"])),
             ("created_at", s(&p["created_at"])),
             ("updated_at", s(&p["updated_at"])),
+            ("runner_repo", s(p.get("runner_repo").unwrap_or(&Value::Null))),
         ]);
-        for n in list(p, "nodes") {
+        for (i, n) in list(p, "nodes").iter().enumerate() {
             known(n, &["node_id", "wave", "kind", "title", "instructions", "status", "spec", "outcome", "outcome_note", "evidence", "completed_by", "contributor", "last_activity_at"], &format!("{what}/nodes/*"));
             insert(db, "plan_nodes", &[
                 ("node_id", s(&n["node_id"])),
@@ -130,6 +124,7 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
                 ("last_activity_at", s(&n["last_activity_at"])),
                 ("created_at", s(&p["created_at"])),
                 ("updated_at", s(&n["last_activity_at"])),
+                ("position", (i as i64).into()),
             ]);
         }
         for e in list(p, "edges") {
@@ -141,10 +136,11 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
                 ("edge_kind", s(&e["edge_kind"])),
             ]);
         }
-        for t in list(p, "targets") {
+        for (i, t) in list(p, "targets").iter().enumerate() {
             known(t, &["target_id", "node_id", "benchmark_id", "model", "arm", "theory_id", "stage", "task_subset", "target_n", "requires_smoke_gate", "requires_canary_gate"], &format!("{what}/targets/*"));
             insert(db, "plan_run_targets", &[
                 ("target_id", s(&t["target_id"])),
+                ("question_id", s(&p["question_id"])),
                 ("node_id", s(&t["node_id"])),
                 ("benchmark_id", s(&t["benchmark_id"])),
                 ("model", s(&t["model"])),
@@ -155,6 +151,7 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
                 ("target_n", t["target_n"].as_i64().unwrap().into()),
                 ("requires_smoke_gate", i64::from(t["requires_smoke_gate"] == json!(true)).into()),
                 ("requires_canary_gate", i64::from(t["requires_canary_gate"] == json!(true)).into()),
+                ("position", (i as i64).into()),
             ]);
         }
         for d in list(p, "decisions") {
@@ -172,35 +169,6 @@ pub fn load(ledger: &LedgerDb, fixture: &Value, known: &dyn Fn(&Value, &[&str], 
                 ("answered_by", s(&d["answered_by"])),
                 ("answered_at", s(&d["answered_at"])),
                 ("created_at", s(&d["created_at"])),
-            ]);
-        }
-    }
-    for (q, p) in entries(fixture, "experimentPlans") {
-        let what = format!("/experimentPlans/{q}");
-        known(p, &["question_id", "revision", "nodes"], &what);
-        insert(db, "experiment_plans", &[
-            ("question_id", s(&p["question_id"])),
-            ("playbook", SHORT.to_string().into()),
-            ("status", "active".to_string().into()),
-            ("revision", p["revision"].as_i64().unwrap().into()),
-            ("created_at", SIM_NOW.to_string().into()),
-            ("updated_at", SIM_NOW.to_string().into()),
-        ]);
-        for n in list(p, "nodes") {
-            known(n, &["node_id", "title", "contributor", "status", "last_activity_at", "ok", "running", "remaining"], &format!("{what}/nodes/*"));
-            // the server's name for a step not started
-            let status = if n["status"] == json!("planned") { json!("pending") } else { n["status"].clone() };
-            insert(db, "plan_nodes", &[
-                ("node_id", s(&n["node_id"])),
-                ("question_id", s(&p["question_id"])),
-                ("kind", "custom".to_string().into()),
-                ("title", s(&n["title"])),
-                ("status", s(&status)),
-                ("spec_json", json!({"remaining": n["remaining"]}).to_string().into()),
-                ("contributor", s(&n["contributor"])),
-                ("last_activity_at", s(&n["last_activity_at"])),
-                ("created_at", SIM_NOW.to_string().into()),
-                ("updated_at", s(&n["last_activity_at"])),
             ]);
         }
     }
@@ -232,22 +200,11 @@ pub fn snapshot(ledger: &LedgerDb, state: &mut Value) {
             "indexed_at": text(&r, "indexed_at"), "branches": [text(&r, "default_branch")], "commits": [text(&r, "last_commit")], "papers": papers}));
     }
 
-    let (mut plans, mut short) = (Map::new(), Map::new());
+    let mut plans = Map::new();
     for r in db.query("SELECT * FROM experiment_plans ORDER BY question_id", &[]).unwrap() {
         let q: String = r.get("question_id").unwrap();
-        let nodes = db.query("SELECT * FROM plan_nodes WHERE question_id = ? ORDER BY created_at, node_id", &[q.clone().into()]).unwrap();
+        let nodes = db.query("SELECT * FROM plan_nodes WHERE question_id = ? ORDER BY position", &[q.clone().into()]).unwrap();
         let revision: i64 = r.get("revision").unwrap();
-        if text(&r, "playbook") == json!(SHORT) {
-            let nodes: Vec<Value> = nodes
-                .iter()
-                .map(|n| {
-                    json!({"node_id": text(n, "node_id"), "title": text(n, "title"), "contributor": text(n, "contributor"), "status": text(n, "status"),
-                        "last_activity_at": text(n, "last_activity_at"), "remaining": parsed(n, "spec_json")["remaining"]})
-                })
-                .collect();
-            short.insert(q.clone(), json!({"question_id": q, "revision": revision, "nodes": nodes}));
-            continue;
-        }
         let view = serde_json::to_value(planner::read_plan(ledger, &q, None).unwrap()).unwrap();
         let nodes: Vec<Value> = nodes
             .iter()
@@ -259,7 +216,7 @@ pub fn snapshot(ledger: &LedgerDb, state: &mut Value) {
             })
             .collect();
         let targets: Vec<Value> = db
-            .query("SELECT t.* FROM plan_run_targets t JOIN plan_nodes n ON n.node_id = t.node_id WHERE n.question_id = ? ORDER BY t.target_id", &[q.clone().into()])
+            .query("SELECT t.* FROM plan_run_targets t JOIN plan_nodes n ON n.question_id = t.question_id AND n.node_id = t.node_id WHERE n.question_id = ? ORDER BY n.position, t.position", &[q.clone().into()])
             .unwrap()
             .iter()
             .map(|t| {
@@ -270,16 +227,15 @@ pub fn snapshot(ledger: &LedgerDb, state: &mut Value) {
             })
             .collect();
         plans.insert(q.clone(), json!({"question_id": q, "playbook": text(&r, "playbook"), "status": text(&r, "status"), "revision": revision,
-            "created_by": text(&r, "created_by"), "created_at": text(&r, "created_at"), "updated_at": text(&r, "updated_at"), "nodes": nodes,
+            "created_by": text(&r, "created_by"), "created_at": text(&r, "created_at"), "updated_at": text(&r, "updated_at"), "runner_repo": text(&r, "runner_repo"), "nodes": nodes,
             "edges": view["edges"], "targets": targets, "decisions": view["decisions"]}));
     }
     state["questionRepos"] = Value::Object(repos);
     state["plans"] = Value::Object(plans);
-    state["experimentPlans"] = Value::Object(short);
     state["gates"] = serde_json::to_value(ledger.list_gates().unwrap()).unwrap();
 }
 
-/// The lists of a dump and a plan as maps by id: the server keeps the steps of a plan in the order of their ids.
+/// The lists of a dump and a plan as maps by id, so a difference names the item and not its place.
 pub fn keyed(state: &mut Value) {
     let by = |v: &mut Value, id: &dyn Fn(&Value) -> String| {
         if let Some(items) = v.as_array() {
@@ -290,15 +246,11 @@ pub fn keyed(state: &mut Value) {
     for r in state["questionRepos"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
         by(&mut r["papers"], &field("paper_id"));
     }
-    for part in ["plans", "experimentPlans"] {
-        for p in state[part].as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
-            by(&mut p["nodes"], &field("node_id"));
-            if part == "plans" {
-                by(&mut p["edges"], &|e| format!("{} -> {}", e["from_node_id"].as_str().unwrap(), e["to_node_id"].as_str().unwrap()));
-                by(&mut p["targets"], &field("target_id"));
-                by(&mut p["decisions"], &field("decision_id"));
-            }
-        }
+    for p in state["plans"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+        by(&mut p["nodes"], &field("node_id"));
+        by(&mut p["edges"], &|e| format!("{} -> {}", e["from_node_id"].as_str().unwrap(), e["to_node_id"].as_str().unwrap()));
+        by(&mut p["targets"], &field("target_id"));
+        by(&mut p["decisions"], &field("decision_id"));
     }
     by(&mut state["gates"], &field("gate_id"));
 }

@@ -1,0 +1,295 @@
+//! The review queues of a benchmark build: reading one, sending verdicts, handing one to the agent. What is in a queue and
+//! how it counts towards the build are in src/build_standard.rs, the storage in src/builds.rs.
+//!
+//! The judge's verdicts leave the server only once enough outputs are labelled: the page and an agent read the same answer.
+use emcp::http::StatusCode;
+use emcp::{AppError, AppResult, Handler, JsonSchema, Method, RequestContext, SessionUse, Value, json};
+use serde::Deserialize;
+use serde_json::Map;
+
+use super::Shared;
+use super::build::{Asker, Refused, build_caller, build_handler, state_of, write, write_with};
+use super::handlers::{Reg, remember_caller, signed_in_name};
+use super::refusal::lift;
+use crate::build_standard::{BuildCaller, BuildState, Criterion, JudgeSample, criterion};
+use crate::builds::Review;
+use crate::db::now_iso8601;
+use crate::models::{LedgerResult, refused};
+use crate::service::LedgerService;
+
+const OK: StatusCode = StatusCode::OK;
+
+/// A review queue: the criterion its verdicts meet, the verdicts it takes, and those that need a note.
+struct Queue {
+    name: &'static str,
+    criterion: &'static str,
+    verdicts: &'static [&'static str],
+    needs_note: &'static [&'static str],
+}
+
+const QUEUES: &[Queue] = &[
+    Queue { name: "item_review", criterion: "ITEM-REVIEW", verdicts: &["fair", "unfair"], needs_note: &["unfair"] },
+    Queue {
+        name: "pilot_audit",
+        criterion: "PILOT-AUDIT",
+        verdicts: &["outcome_right", "grader_error", "infra_error"],
+        needs_note: &["grader_error", "infra_error"],
+    },
+    Queue {
+        name: "dead_items",
+        criterion: "DEAD-ITEMS",
+        verdicts: &["hard_but_valid", "broken"],
+        needs_note: &["hard_but_valid", "broken"],
+    },
+    Queue { name: JUDGE, criterion: "JUDGE-LABELS", verdicts: &["pass", "fail", "cant_tell"], needs_note: &[] },
+];
+/// The queue only a person works.
+const JUDGE: &str = "judge_labels";
+
+impl Queue {
+    fn named(name: &str) -> Result<&'static Queue, Refused> {
+        QUEUES.iter().find(|q| q.name == name).ok_or_else(|| {
+            let names: Vec<&str> = QUEUES.iter().map(|q| q.name).collect();
+            refused("unknown_queue", format!("queues: {}", names.join(", ")), json!({}))
+        })
+    }
+
+    fn criterion(&self) -> &'static Criterion {
+        criterion(self.criterion).expect("a criterion of the standard")
+    }
+}
+
+/// What there is to say of each entry before its review, in the order of the queue's entries. `transcripts` says where the
+/// record of an outcome is, for the run the grader check reads.
+fn about(b: &BuildState, queue: &str, transcripts: Option<(String, String)>) -> Vec<Value> {
+    match queue {
+        "item_review" => b.bench.items.iter().map(|i| json!({"split": i.split})).collect(),
+        "pilot_audit" => {
+            let Some(run) = b.controls.first() else { return Vec::new() };
+            let of = |(item, status): &(String, String)| {
+                let mut out = json!({"run_id": run.run_id, "item_id": item, "outcome": status});
+                if let Some((repo, commit)) = &transcripts {
+                    out["transcript"] = json!(format!("logs/pilot/{}/{item}.md, a file in your checkout of {repo} (commit {commit})", run.run_id));
+                }
+                out
+            };
+            run.outcomes.iter().map(of).collect()
+        }
+        JUDGE => {
+            let of = |s: &JudgeSample| {
+                let mut out = json!({"output": s.output});
+                for (key, text) in [("task", &s.task), ("rubric", &s.rubric)] {
+                    if let Some(text) = text {
+                        out[key] = json!(text);
+                    }
+                }
+                out
+            };
+            b.judge_sample().into_iter().map(of).collect()
+        }
+        _ => b.queue(queue).entries.iter().map(|_| json!({})).collect(),
+    }
+}
+
+fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
+    let id = i.benchmark_id.as_str();
+    state_of(s, c, id)?;
+    s.touch_build(id, c)?;
+    let q = match Queue::named(&i.queue) {
+        Ok(q) => q,
+        Err(refusal) => return Ok(refusal),
+    };
+    let b = state_of(s, c, id)?;
+    let mut queues = Vec::new();
+    if q.criterion().applies(&b.bench) {
+        let audited = b.controls.first().filter(|_| q.name == "pilot_audit");
+        let run = audited.map(|r| s.db.run_provenance(&r.run_id)).transpose()?.flatten();
+        let state = b.queue(q.name);
+        let revealed = if q.name == JUDGE && b.judge_revealed() { b.judge_sample() } else { Vec::new() };
+        let entries: Vec<Value> = state
+            .entries
+            .iter()
+            .zip(about(&b, q.name, run.and_then(|r| r.code_repo.zip(r.code_commit))))
+            .enumerate()
+            .map(|(n, (entry, mut out))| {
+                let given = state.reviews.get(entry.as_str());
+                out["entry_id"] = json!(entry);
+                out["reviewed"] = json!(given.is_some());
+                if let Some(r) = given {
+                    out["verdict"] = json!(r.verdict);
+                    out["by"] = json!(r.by);
+                    out["by_kind"] = json!(r.by_kind);
+                    if let Some(s) = revealed.get(n) {
+                        out["judge_verdict"] = json!(s.judge_verdict);
+                    }
+                }
+                out
+            })
+            .collect();
+        let mut how = q.criterion().how_to();
+        how["then"] = json!(format!(
+            "Send verdicts with submit_review {{ benchmark_id, queue: \"{}\", reviews: [{{ entry_id, verdict, note }}] }}, as you go or in batches.",
+            q.name
+        ));
+        let mut out = json!({
+            "queue": q.name,
+            "criterion_id": q.criterion,
+            "how_to_review": how,
+            "verdicts": q.verdicts,
+            "pending": state.open().len(),
+            "handed_to_agent": b.build.handed.get(q.name) == Some(&true),
+            "entries": entries,
+        });
+        out.as_object_mut().unwrap().extend(state.observed());
+        queues.push(out);
+    }
+    Ok(json!({"benchmark_id": id, "benchmark_rev": b.bench.rev, "queues": queues}))
+}
+
+/// Why these verdicts cannot be taken; None when they can.
+fn problem(b: &BuildState, q: &Queue, reviews: &[ReviewIn]) -> Option<Refused> {
+    if reviews.is_empty() {
+        return Some(refused("no_reviews", "reviews is empty", json!({})));
+    }
+    let entries = b.queue(q.name).entries;
+    reviews.iter().find_map(|r| {
+        let (verdict, at) = (r.verdict.as_str(), json!({"entry_id": r.entry_id}));
+        if !entries.contains(&r.entry_id) {
+            return Some(refused("unknown_entry", format!("{} is not in the {} queue for {}", r.entry_id, q.name, b.bench.rev), at));
+        }
+        if !q.verdicts.contains(&verdict) {
+            return Some(refused("unknown_verdict", format!("{} takes: {}", q.name, q.verdicts.join(", ")), at));
+        }
+        let blank = r.note.as_deref().is_none_or(|n| n.trim().is_empty());
+        (blank && q.needs_note.contains(&verdict)).then(|| refused("note_required", format!("a {verdict} verdict needs a note"), at))
+    })
+}
+
+fn submit(s: &LedgerService, c: &BuildCaller, i: SubmitIn) -> LedgerResult<Value> {
+    let id = i.benchmark_id.as_str();
+    let kind = if c.person { "human" } else { "agent" };
+    let change = |b: &mut BuildState| {
+        c.touch(&mut b.build);
+        let q = Queue::named(&i.queue)?;
+        if !q.criterion().applies(&b.bench) {
+            let class = b.bench.class.as_deref().unwrap_or("null");
+            return Err(refused("not_applicable", format!("{} does not apply to a {class} benchmark", q.name), json!({})));
+        }
+        if q.name == JUDGE && !c.person {
+            let reason = "the judge check compares the judge with a person, so only a person labels it, in the app. Tell the owner it is waiting on them; when 30 are labelled, read the disagreements with read_review_queue";
+            return Err(refused("person_only", reason, json!({"queue": q.name})));
+        }
+        if let Some(refusal) = problem(b, q, &i.reviews) {
+            return Err(refusal);
+        }
+        let given = b.build.reviews.entry(q.name.to_string()).or_default();
+        for r in &i.reviews {
+            let review = Review {
+                verdict: r.verdict.clone(),
+                note: r.note.clone().filter(|n| !n.is_empty()),
+                by: c.who.clone(),
+                by_kind: kind.into(),
+                benchmark_rev: b.bench.rev.clone(),
+                at: now_iso8601(),
+            };
+            given.insert(r.entry_id.clone(), review);
+        }
+        Ok(json!({"queue": q.name, "recorded": i.reviews.len(), "by_kind": kind}))
+    };
+    write_with(s, c, id, change, |b| receipt(b, &i.queue))
+}
+
+/// A review that is not finished sends the reviewer back to its queue, not on to another task.
+fn receipt(b: &BuildState, queue: &str) -> Map<String, Value> {
+    let mut out = b.receipt();
+    let left = Queue::named(queue).ok().map(|q| b.row(q.criterion())).filter(|r| r.blocks());
+    if let Some(row) = left {
+        out.remove("next_task");
+        out.insert(
+            "next".into(),
+            json!(format!(
+                "This review is not finished: {}. Call read_review_queue {{ benchmark_id: \"{}\", queue: \"{queue}\" }} for what is left.",
+                row.why.unwrap_or_default(),
+                b.bench.id
+            )),
+        );
+    }
+    out
+}
+
+fn hand(s: &LedgerService, c: &BuildCaller, i: HandIn) -> LedgerResult<Value> {
+    write(s, c, &i.benchmark_id, |b| {
+        if let Some(r) = c.not_owner(&b.bench, "hands a review on") {
+            return Err(r);
+        }
+        let q = Queue::named(&i.queue)?;
+        if q.name == JUDGE {
+            let reason = "the judge check compares the judge with a person, so only a person labels it, in the app: it cannot be handed to an agent";
+            return Err(refused("person_only", reason, json!({"queue": q.name})));
+        }
+        c.touch(&mut b.build);
+        b.build.handed.insert(q.name.to_string(), true);
+        Ok(json!({"queue": q.name}))
+    })
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReadIn {
+    /// The benchmark.
+    benchmark_id: String,
+    /// Which review.
+    #[schemars(extend("enum" = ["item_review", "pilot_audit", "dead_items", "judge_labels"]))]
+    queue: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReviewIn {
+    /// The entry, as read_review_queue names it.
+    entry_id: String,
+    /// item_review: fair, unfair. pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell.
+    verdict: String,
+    /// Why. Required for unfair, grader_error, infra_error, hard_but_valid and broken.
+    note: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SubmitIn {
+    /// The benchmark.
+    benchmark_id: String,
+    /// Which review.
+    #[schemars(extend("enum" = ["item_review", "pilot_audit", "dead_items", "judge_labels"]))]
+    queue: String,
+    /// One per entry reviewed.
+    reviews: Vec<ReviewIn>,
+    /// Who is reviewing. Default agent; the app sends human.
+    #[serde(rename = "as")]
+    asker: Option<Asker>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct HandIn {
+    /// The benchmark.
+    benchmark_id: String,
+    /// The review to hand over.
+    #[schemars(extend("enum" = ["item_review", "pilot_audit", "dead_items", "judge_labels"]))]
+    queue: String,
+    // Who is handing it over. Default agent; the app sends human. The sim takes it but does not list it as a parameter.
+    #[serde(rename = "as")]
+    #[schemars(skip)]
+    asker: Option<Asker>,
+}
+
+build_handler!(false, ReadQueue, "read_review_queue", "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, ReadIn,
+    |s, c, i| read(s, c, i));
+build_handler!(true, SubmitReview, "submit_review", "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, SubmitIn,
+    |s, c, i| submit(s, &c.acting_as(i.asker.as_ref()), i));
+build_handler!(true, HandReview, "hand_review_to_agent", "Owner only: hand one review queue to an agent (\"Hand to an agent\" in the app). That review is then the agent's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)", OK, HandIn,
+    |s, c, i| hand(s, &c.acting_as(i.asker.as_ref()), i));
+
+/// Adds this module's handlers, each with `Reg::both`, `Reg::rest` or `Reg::mcp`.
+pub(super) fn register(reg: Reg, sh: &Shared) -> Reg {
+    const QUEUE: &str = "/api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}";
+    reg.both(ReadQueue(sh.clone()), Method::GET, QUEUE)
+        .both(SubmitReview(sh.clone()), Method::POST, QUEUE)
+        .both(HandReview(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent")
+}

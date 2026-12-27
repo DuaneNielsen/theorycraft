@@ -1,4 +1,4 @@
-//! End-to-end REST & MCP integration tests for `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
+//! End-to-end REST & MCP integration tests for `get_repo_push_token` / `POST /api/v1/forgejo/push-token`.
 //! Uses `emcp-testkit` (one process per test): run with `cargo nextest run --test v2_forgejo_push_token`.
 use std::path::PathBuf;
 
@@ -59,7 +59,7 @@ async fn unauthenticated_callers_are_rejected_with_401_even_when_auth_off() {
     let s = start_ledger(Some(&iss)).await;
     let (st, _) = s.rest().call("POST", "/api/v1/forgejo/push-token", Some(&json!({})), &[]).await;
     assert_eq!(st, 401, "REST must reject anonymous with 401");
-    let (mcp_st, _) = mcp_call(&s, "forgejo_push_token", json!({}), None).await;
+    let (mcp_st, _) = mcp_call(&s, "get_repo_push_token", json!({}), None).await;
     assert_eq!(mcp_st, 401, "MCP must reject anonymous with 401");
     s.stop().await;
 
@@ -144,7 +144,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
 
     let (pat_mcp_st, pat_mcp_body) = mcp_call(
         &s,
-        "forgejo_push_token",
+        "get_repo_push_token",
         json!({"ttl_hours": 2}),
         Some(&pat),
     )
@@ -178,7 +178,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     // 2b. Signed-in OAuth JWT via MCP forks explicit question repo (theorycraft/Q4 -> alice-jones/Q4) and rotates token
     let (q4_st, q4_body) = mcp_call(
         &s,
-        "forgejo_push_token",
+        "get_repo_push_token",
         json!({"ttl_hours": 2, "upstream_repo": "theorycraft/Q4"}),
         Some(&alice_jwt),
     )

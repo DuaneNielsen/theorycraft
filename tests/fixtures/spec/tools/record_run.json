@@ -2,11 +2,3873 @@
   "tool": "record_run",
   "cases": [
     {
-      "id": "record_run-56569f2a-1",
-      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The agent drafts the write-up and it becomes the owner's turn > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "id": "record_run-b0e705aa-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone submits a control run on a benchmark; it starts uncertified",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "kim-ctrl-1",
+        "benchmark_id": "frontier-spec-ab",
+        "code_ref": {
+          "repo": "kim/ctrl",
+          "commit": "7d3a91e"
+        },
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "ParseError: unexpected token \"->\" at line 4, column 9"
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "AssertionError: expected 5 edges, got 4 (missing b -> d)"
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "AssertionError: output differs from the canonical form at line 12"
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "certification": "uncertified",
+        "run_id": "kim-ctrl-1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "control": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-ctrl-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "ParseError: unexpected token \"->\" at line 4, column 9"
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: expected 5 edges, got 4 (missing b -> d)"
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "failed",
+                "duration_ms": 1.5,
+                "error": "AssertionError: output differs from the canonical form at line 12"
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/ctrl",
+              "commit": "7d3a91e"
+            },
+            "certification": "uncertified"
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "record_run-2dc84644-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone submits a theory and as many runs as they like",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-201",
+          "value": {
+            "theory_id": "TH-201",
+            "name": "Schema-first prompting",
+            "status": "testing",
+            "owner": "kim",
+            "submitted_by": "kim",
+            "question_id": "Q-SPEC"
+          }
+        }
+      ],
+      "args": {
+        "run_id": "kim-1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-201",
+        "code_ref": {
+          "repo": "kim/th-201",
+          "commit": "a1b2c3d"
+        },
+        "tokens": 90000,
+        "agent_time_s": 140,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "certification": "uncertified",
+        "run_id": "kim-1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 90000,
+            "agent_time_s": 140,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-2dc84644-2",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone submits a theory and as many runs as they like",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:08:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-201",
+          "value": {
+            "theory_id": "TH-201",
+            "name": "Schema-first prompting",
+            "status": "testing",
+            "owner": "kim",
+            "submitted_by": "kim",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 90000,
+            "agent_time_s": 140,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "args": {
+        "run_id": "kim-2",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-201",
+        "code_ref": {
+          "repo": "kim/th-201",
+          "commit": "a1b2c3d"
+        },
+        "tokens": 92000,
+        "agent_time_s": 141,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "certification": "uncertified",
+        "run_id": "kim-2",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-201",
+          "theory_owner": "kim",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "kim/th-201",
+            "commit": "a1b2c3d"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "kim-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 92000,
+            "agent_time_s": 141,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-2dc84644-3",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone submits a theory and as many runs as they like",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:09:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-201",
+          "value": {
+            "theory_id": "TH-201",
+            "name": "Schema-first prompting",
+            "status": "testing",
+            "owner": "kim",
+            "submitted_by": "kim",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 90000,
+            "agent_time_s": 140,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "kim-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 92000,
+            "agent_time_s": 141,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "args": {
+        "run_id": "kim-3",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-201",
+        "code_ref": {
+          "repo": "kim/th-201",
+          "commit": "a1b2c3d"
+        },
+        "tokens": 91000,
+        "agent_time_s": 139,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "certification": "uncertified",
+        "run_id": "kim-3",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-201",
+          "theory_owner": "kim",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "kim/th-201",
+            "commit": "a1b2c3d"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "kim-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 91000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-49e2ae4b-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone submits a theory and as many runs as they like > A run whose commit is not on GitHub is refused",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-201",
+          "value": {
+            "theory_id": "TH-201",
+            "name": "Schema-first prompting",
+            "status": "testing",
+            "owner": "kim",
+            "submitted_by": "kim",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 90000,
+            "agent_time_s": 140,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "kim-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 92000,
+            "agent_time_s": 141,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "kim-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-201",
+            "theory_id": "TH-201",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 91000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "kim/th-201",
+              "commit": "a1b2c3d"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "args": {
+        "run_id": "kim-4",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-201",
+        "code_ref": {
+          "repo": "kim/th-201",
+          "commit": "deadbee"
+        },
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "code_not_found",
+        "reason": "the run names kim/th-201@deadbee, which is not on GitHub",
+        "details": {
+          "repo": "kim/th-201",
+          "commit": "deadbee"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-1347e443-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Anyone can rerun someone else's theory; the run is labelled as a reproduction",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "kim-r1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-300",
+        "code_ref": {
+          "repo": "ana/th-300",
+          "commit": "b4d1e5f"
+        },
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "certification": "uncertified",
+        "run_id": "kim-r1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "reproduced_by": "kim",
+        "theory_submitted_by": "ana",
+        "theory_owner": "ana",
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-300",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "ana/th-300",
+            "commit": "b4d1e5f"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "kim-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "kim",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "kim"
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-d5015dea-1",
+      "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T10:21:00.000Z",
+      "now": "2026-11-25T09:11:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "rae-r1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-300",
+        "code_ref": {
+          "repo": "ana/th-300",
+          "commit": "b4d1e5f"
+        },
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "rae-r1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "reproduced_by": "rae",
+        "theory_submitted_by": "ana",
+        "theory_owner": "ana",
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-300",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "ana/th-300",
+            "commit": "b4d1e5f"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "record_run-b70f279a-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:24:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 4,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        }
+      ],
+      "args": {
+        "run_id": "ana-w1-smoke-1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-305",
+        "model": "gemini-4-hydrogen-medium",
+        "wave": "ana-w1",
+        "tags": {
+          "question": "Q-SPEC",
+          "stage": "smoke"
+        },
+        "code_ref": {
+          "repo": "rae/q-spec-runs",
+          "commit": "f7a29e1"
+        },
+        "tokens": 95000,
+        "agent_time_s": 143,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "ana",
+        "certification": "uncertified",
+        "run_id": "ana-w1-smoke-1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "record_run-b70f279a-2",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:29:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 5,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+            "evidence": {
+              "gate_ids": [
+                "g-ana-w1-smoke"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "run_id": "ana-w1-1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-305",
+        "model": "gemini-4-hydrogen-medium",
+        "wave": "ana-w1",
+        "tags": {
+          "question": "Q-SPEC",
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/q-spec-runs",
+          "commit": "f7a29e1"
+        },
+        "tokens": 95000,
+        "agent_time_s": 143,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "ana",
+        "certification": "uncertified",
+        "run_id": "ana-w1-1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-305",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "rae/q-spec-runs",
+            "commit": "f7a29e1"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-w1-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "record_run-b70f279a-3",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:30:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-w1-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 5,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+            "evidence": {
+              "gate_ids": [
+                "g-ana-w1-smoke"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "run_id": "ana-w1-2",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-305",
+        "model": "gemini-4-hydrogen-medium",
+        "wave": "ana-w1",
+        "tags": {
+          "question": "Q-SPEC",
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/q-spec-runs",
+          "commit": "f7a29e1"
+        },
+        "tokens": 95000,
+        "agent_time_s": 143,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "ana",
+        "certification": "uncertified",
+        "run_id": "ana-w1-2",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-305",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "rae/q-spec-runs",
+            "commit": "f7a29e1"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "ana-w1-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "record_run-b70f279a-4",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.1 Discovery & existing evidence: Ana checks what is already known before investing > 7.2 Collaborator invests, extends Forgejo paper dump, checks shared plan & posts a Notable Result",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:31:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/theories/TH-305",
+          "value": {
+            "theory_id": "TH-305",
+            "name": "Grammar-Fuzzed Invariant Counterexamples",
+            "status": "testing",
+            "owner": "ana",
+            "submitted_by": "ana",
+            "question_id": "Q-SPEC"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "ana-w1-smoke-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "smoke"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/34",
+          "value": {
+            "run_id": "ana-w1-1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/35",
+          "value": {
+            "run_id": "ana-w1-2",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/revision",
+          "value": 5,
+          "was": 2
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/2",
+          "value": {
+            "node_id": "ANA-W1-PREP",
+            "wave": "ana-w1",
+            "kind": "prep",
+            "title": "ana-w1: Write the theory as an arm of the runner",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Arm TH-305 committed at f7a29e1: the agent also gets fuzzer counterexamples next to the spec. Nothing else differs from CONTROL.",
+            "evidence": {
+              "paths": [
+                "rae/q-spec-runs@f7a29e1: arms/TH-305/"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/3",
+          "value": {
+            "node_id": "ANA-W1-SMOKE",
+            "wave": "ana-w1",
+            "kind": "smoke",
+            "title": "ana-w1: Smoke run",
+            "instructions": null,
+            "status": "done",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": "passed",
+            "outcome_note": "Smoke clean; gate g-ana-w1-smoke passed.",
+            "evidence": {
+              "gate_ids": [
+                "g-ana-w1-smoke"
+              ]
+            },
+            "completed_by": "ana",
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/4",
+          "value": {
+            "node_id": "ANA-W1-BATCH",
+            "wave": "ana-w1",
+            "kind": "scored_wave",
+            "title": "ana-w1: Scored runs (N=3)",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/nodes/5",
+          "value": {
+            "node_id": "ANA-W1-ANALYSE",
+            "wave": "ana-w1",
+            "kind": "analysis",
+            "title": "ana-w1: Read the result",
+            "instructions": null,
+            "status": "pending",
+            "spec": {
+              "theory_wave": true,
+              "theory_id": "TH-305",
+              "n": 3,
+              "benchmark_id": "frontier-spec-ab",
+              "model": "gemini-4-hydrogen-medium"
+            },
+            "outcome": null,
+            "outcome_note": null,
+            "evidence": null,
+            "completed_by": null,
+            "contributor": "ana",
+            "last_activity_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/0",
+          "value": {
+            "from_node_id": "ANA-W1-PREP",
+            "to_node_id": "ANA-W1-SMOKE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/1",
+          "value": {
+            "from_node_id": "ANA-W1-SMOKE",
+            "to_node_id": "ANA-W1-BATCH",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/edges/2",
+          "value": {
+            "from_node_id": "ANA-W1-BATCH",
+            "to_node_id": "ANA-W1-ANALYSE",
+            "edge_kind": "blocks"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/0",
+          "value": {
+            "target_id": "ANA-W1-SMOKE-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-SMOKE",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "smoke",
+            "task_subset": "all",
+            "target_n": 1,
+            "requires_smoke_gate": false,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/targets/1",
+          "value": {
+            "target_id": "ANA-W1-BATCH-frontier-spec-ab-TH-305-gemini-4-hydrogen-medium",
+            "node_id": "ANA-W1-BATCH",
+            "benchmark_id": "frontier-spec-ab",
+            "model": "gemini-4-hydrogen-medium",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "stage": "scored",
+            "task_subset": "all",
+            "target_n": 3,
+            "requires_smoke_gate": true,
+            "requires_canary_gate": false
+          }
+        },
+        {
+          "op": "add",
+          "path": "/gates",
+          "value": [
+            {
+              "gate_id": "g-ana-w1-smoke",
+              "wave": "ana-w1",
+              "benchmark_id": "frontier-spec-ab",
+              "theory_id": null,
+              "instrument": "unversioned",
+              "task_subset": "all",
+              "benchmark_rev": "v1",
+              "model_family": "gemini",
+              "kind": "smoke",
+              "passed": true,
+              "run_ids": [
+                "ana-w1-smoke-1"
+              ],
+              "evidence_path": "waves/ana-w1/smoke.md",
+              "reason": "The arm ran end to end, the agent received the counterexamples, and every item was graded."
+            }
+          ]
+        }
+      ],
+      "args": {
+        "run_id": "ana-w1-3",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-305",
+        "model": "gemini-4-hydrogen-medium",
+        "wave": "ana-w1",
+        "tags": {
+          "question": "Q-SPEC",
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/q-spec-runs",
+          "commit": "f7a29e1"
+        },
+        "tokens": 95000,
+        "agent_time_s": 143,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "ana",
+        "certification": "uncertified",
+        "run_id": "ana-w1-3",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-305",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "rae/q-spec-runs",
+            "commit": "f7a29e1"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/36",
+          "value": {
+            "run_id": "ana-w1-3",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-305",
+            "theory_id": "TH-305",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 95000,
+            "agent_time_s": 143,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {
+              "question": "Q-SPEC",
+              "stage": "scored"
+            },
+            "wave": "ana-w1",
+            "submitted_by": "ana",
+            "code_ref": {
+              "repo": "rae/q-spec-runs",
+              "commit": "f7a29e1"
+            },
+            "certification": "uncertified",
+            "reproduced_by": null
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "record_run-fa711604-1",
+      "scene": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)::7.3 Benchmark owner notified, reproduces & certifies",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:09:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "rae-300-r1",
+        "benchmark_id": "frontier-spec-ab",
+        "theory_id": "TH-300",
+        "code_ref": {
+          "repo": "ana/th-300",
+          "commit": "b4d1e5f"
+        },
+        "tokens": 93000,
+        "agent_time_s": 139,
+        "outcomes": [
+          {
+            "item_id": "vis_01_parse",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "vis_02_lint",
+            "split": "visible",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_01_dag",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_03_r_before_h",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          },
+          {
+            "item_id": "hid_18_fr202_cycle",
+            "split": "hidden",
+            "category": "spec",
+            "status": "passed",
+            "duration_ms": 1.5,
+            "error": null
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "rae-300-r1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "reproduced_by": "rae",
+        "theory_submitted_by": "ana",
+        "theory_owner": "ana",
+        "notable_result": true,
+        "badge": "Notable Result",
+        "notable_event": {
+          "event": "benchmark.notable_result",
+          "benchmark_id": "frontier-spec-ab",
+          "benchmark_owner": "rae",
+          "theory_id": "TH-300",
+          "theory_owner": "ana",
+          "delta": 0.375,
+          "code_ref": {
+            "repo": "ana/th-300",
+            "commit": "b4d1e5f"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "rae-300-r1",
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_rev": "v1",
+            "arm": "TH-300",
+            "theory_id": "TH-300",
+            "model": "gemini-4-hydrogen-medium",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 93000,
+            "agent_time_s": 139,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01_parse",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "vis_02_lint",
+                "split": "visible",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_01_dag",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_02_fmt",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_03_r_before_h",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              },
+              {
+                "item_id": "hid_18_fr202_cycle",
+                "split": "hidden",
+                "category": "spec",
+                "status": "passed",
+                "duration_ms": 1.5,
+                "error": null
+              }
+            ],
+            "tags": {},
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "ana/th-300",
+              "commit": "b4d1e5f"
+            },
+            "certification": "uncertified",
+            "reproduced_by": "rae"
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "changed since approval",
+      "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
+      "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
+    },
+    {
+      "id": "record_run-63aa2a11-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T10:03:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -156,7 +4018,7 @@
               "by": "rae",
               "since": 642,
               "last_seen": 642,
-              "note": "Drafting the write-up from README.md and tasks/"
+              "note": ""
             },
             "signed_out": null,
             "measures": null,
@@ -182,10 +4044,13 @@
       "result": {
         "ok": true,
         "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
         "run_id": "pilot-1",
         "status": "running",
         "benchmark_rev": "v1",
         "outcome_count": 0,
+        "control": true,
         "build_readiness": "pilot_ready",
         "below_standard": false
       },
@@ -231,16 +4096,16 @@
         "BUILD-FILTER",
         "BUILD-RUN-STATUS"
       ],
-      "review": "needs change",
+      "review": "not reviewed",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
     {
-      "id": "record_run-3241e220-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "id": "record_run-04154ba0-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:37:00.000Z",
+      "now": "2026-11-25T09:24:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -343,8 +4208,245 @@
         },
         "code_ref": {
           "repo": "rae/promql-fix",
-          "commit": "a1b2c3d"
+          "commit": "6a9a0e2"
         },
+        "tokens": 61200,
+        "agent_time_s": 94,
+        "outcomes": [
+          {
+            "item_id": "vis_01",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "vis_02",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_01",
+            "split": "hidden",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_02",
+            "split": "hidden",
+            "status": "failed"
+          },
+          {
+            "item_id": "hid_03",
+            "split": "hidden",
+            "status": "failed"
+          },
+          {
+            "item_id": "hid_04",
+            "split": "hidden",
+            "status": "failed"
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "w1-control-1",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "control": true,
+        "build_readiness": "scored_ready",
+        "below_standard": false
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "w1-control-1",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "record_run-bd1d13b5-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:20:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "run_id": "made-up-1",
+        "benchmark_id": "promql-fix",
+        "arm": "CONTROL",
+        "model": "claude-sonnet-5",
+        "tags": {
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "6a9a0e2"
+        },
+        "tokens": 61200,
+        "agent_time_s": 94,
         "outcomes": [
           {
             "item_id": "vis_01",
@@ -381,10 +4483,13 @@
       "result": {
         "ok": true,
         "applied": true,
-        "run_id": "w1-control-1",
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "made-up-1",
         "status": "ok",
         "benchmark_rev": "v1",
         "outcome_count": 6,
+        "control": true,
         "build_readiness": "scored_ready",
         "below_standard": false
       },
@@ -393,7 +4498,7 @@
           "op": "add",
           "path": "/runs/53",
           "value": {
-            "run_id": "w1-control-1",
+            "run_id": "made-up-1",
             "benchmark_id": "promql-fix",
             "benchmark_rev": "v1",
             "arm": "CONTROL",
@@ -401,8 +4506,8 @@
             "model": "claude-sonnet-5",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 61200,
+            "agent_time_s": 94,
             "paired_control_run_id": null,
             "outcomes": [
               {
@@ -429,6 +4534,671 @@
                 "item_id": "hid_03",
                 "split": "hidden",
                 "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "record_run-bd1d13b5-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:22:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        },
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "made-up-1",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "run_id": "made-up-2",
+        "benchmark_id": "promql-fix",
+        "arm": "CONTROL",
+        "model": "claude-sonnet-5",
+        "tags": {
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "6a9a0e2"
+        },
+        "tokens": 61200,
+        "agent_time_s": 94,
+        "outcomes": [
+          {
+            "item_id": "vis_01",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "vis_02",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_01",
+            "split": "hidden",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_02",
+            "split": "hidden",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_03",
+            "split": "hidden",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_04",
+            "split": "hidden",
+            "status": "passed"
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "made-up-2",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "control": true,
+        "build_readiness": "scored_ready",
+        "below_standard": false
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/54",
+          "value": {
+            "run_id": "made-up-2",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "passed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        }
+      ],
+      "requirements": [
+        "HIGH-RES-OUTCOMES",
+        "REST-API",
+        "BUILD-FILTER",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "record_run-bd1d13b5-3",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:24:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        },
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "made-up-1",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/54",
+          "value": {
+            "run_id": "made-up-2",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden",
+                "status": "passed"
+              }
+            ],
+            "tags": {
+              "stage": "scored"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "6a9a0e2"
+            },
+            "certification": "uncertified",
+            "stage": "scored",
+            "below_standard": false,
+            "partial": [],
+            "phase": "done",
+            "items_done": 0,
+            "last_update": 780
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "run_id": "made-up-3",
+        "benchmark_id": "promql-fix",
+        "arm": "CONTROL",
+        "model": "claude-sonnet-5",
+        "tags": {
+          "stage": "scored"
+        },
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d"
+        },
+        "tokens": 61200,
+        "agent_time_s": 94,
+        "outcomes": [
+          {
+            "item_id": "vis_01",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "vis_02",
+            "split": "visible",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_01",
+            "split": "hidden",
+            "status": "passed"
+          },
+          {
+            "item_id": "hid_02",
+            "split": "hidden",
+            "status": "failed"
+          },
+          {
+            "item_id": "hid_03",
+            "split": "hidden",
+            "status": "failed"
+          },
+          {
+            "item_id": "hid_04",
+            "split": "hidden",
+            "status": "failed"
+          }
+        ]
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
+        "run_id": "made-up-3",
+        "status": "ok",
+        "benchmark_rev": "v1",
+        "outcome_count": 6,
+        "control": true,
+        "build_readiness": "scored_ready",
+        "below_standard": false
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/runs/55",
+          "value": {
+            "run_id": "made-up-3",
+            "benchmark_id": "promql-fix",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 61200,
+            "agent_time_s": 94,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "vis_01",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden",
+                "status": "failed"
               },
               {
                 "item_id": "hid_04",
@@ -466,8 +5236,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "record_run-e03e4880-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the ledger has measured the baseline and the review is the owner's turn > A scored run on a below-standard benchmark is accepted and labelled",
+      "id": "record_run-351ae312-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A scored run on a below-standard benchmark is accepted and labelled",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:13:00.000Z",
@@ -482,8 +5252,10 @@
         },
         "code_ref": {
           "repo": "rae/promql-fix",
-          "commit": "a1b2c3d"
+          "commit": "6a9a0e2"
         },
+        "tokens": 61200,
+        "agent_time_s": 94,
         "outcomes": [
           {
             "item_id": "vis_01",
@@ -493,7 +5265,7 @@
           {
             "item_id": "vis_02",
             "split": "visible",
-            "status": "failed"
+            "status": "passed"
           },
           {
             "item_id": "hid_01",
@@ -508,7 +5280,7 @@
           {
             "item_id": "hid_03",
             "split": "hidden",
-            "status": "passed"
+            "status": "failed"
           },
           {
             "item_id": "hid_04",
@@ -520,10 +5292,13 @@
       "result": {
         "ok": true,
         "applied": true,
+        "as": "rae",
+        "certification": "uncertified",
         "run_id": "w1-control-1",
         "status": "ok",
         "benchmark_rev": "v1",
         "outcome_count": 6,
+        "control": true,
         "build_readiness": "pilot_ready",
         "below_standard": true
       },
@@ -540,8 +5315,8 @@
             "model": "claude-sonnet-5",
             "status": "ok",
             "failure_reason": null,
-            "tokens": 0,
-            "agent_time_s": 0,
+            "tokens": 61200,
+            "agent_time_s": 94,
             "paired_control_run_id": null,
             "outcomes": [
               {
@@ -552,7 +5327,7 @@
               {
                 "item_id": "vis_02",
                 "split": "visible",
-                "status": "failed"
+                "status": "passed"
               },
               {
                 "item_id": "hid_01",
@@ -567,7 +5342,7 @@
               {
                 "item_id": "hid_03",
                 "split": "hidden",
-                "status": "passed"
+                "status": "failed"
               },
               {
                 "item_id": "hid_04",
@@ -582,7 +5357,7 @@
             "submitted_by": "rae",
             "code_ref": {
               "repo": "rae/promql-fix",
-              "commit": "a1b2c3d"
+              "commit": "6a9a0e2"
             },
             "certification": "uncertified",
             "stage": "scored",

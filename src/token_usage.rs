@@ -311,6 +311,9 @@ impl LedgerService {
                     .copied()
                     .unwrap_or((tid.as_str(), "unknown", None));
                 json!({
+                    "key": tid,
+                    "runs": acc.total_runs,
+                    "tokens": acc.total_tokens,
                     "theory_id": tid,
                     "name": name,
                     "status": status,
@@ -336,6 +339,9 @@ impl LedgerService {
                     .cloned()
                     .unwrap_or((None, None, None, None));
                 json!({
+                    "key": bid,
+                    "runs": acc.total_runs,
+                    "tokens": acc.total_tokens,
                     "benchmark_id": bid,
                     "status": status,
                     "official_scorer": scorer,
@@ -381,6 +387,9 @@ impl LedgerService {
             .into_iter()
             .map(|(model, acc)| {
                 json!({
+                    "key": model,
+                    "runs": acc.total_runs,
+                    "tokens": acc.total_tokens,
                     "model": model,
                     "pool": model_pool(&model),
                     "total_tokens": acc.total_tokens,
@@ -451,6 +460,8 @@ impl LedgerService {
                 "models": avail_models.into_iter().collect::<Vec<_>>(),
                 "pools": avail_pools.into_iter().collect::<Vec<_>>(),
             },
+            "total_tokens": summary.total_tokens,
+            "runs": summary.total_runs,
             "summary": {
                 "total_tokens": summary.total_tokens,
                 "total_runs": summary.total_runs,

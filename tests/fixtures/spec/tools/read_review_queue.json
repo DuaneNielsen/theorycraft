@@ -1,0 +1,1174 @@
+{
+  "tool": "read_review_queue",
+  "cases": [
+    {
+      "id": "read_review_queue-63aa2a11-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:49:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "bbb2220",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 2
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 6,
+                "ref": [
+                  "rae/promql-fix@a1b2c3d: solutions/ (sealed, one per item)",
+                  "rae/promql-fix@a1b2c3d: logs/reference-check.txt (6 of 6 pass)"
+                ],
+                "items_with_reference": 6,
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/promql-fix@a1b2c3d:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 2,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "ISOLATION",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              }
+            ],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "partial": {}
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "queue": "item_review"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "queues": [
+          {
+            "queue": "item_review",
+            "criterion_id": "ITEM-REVIEW",
+            "how_to_review": {
+              "title": "Review every item",
+              "what_you_need_to_know": "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution and run it through the grader; the repo may already hold second solutions you can use. Fail it only if a valid answer really is rejected. A doubt you have not tested is not a finding: test it before you give a verdict.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something listed in the exclusions.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and what you saw that shows it. An unfair item is fixed or dropped, and a new version published. It cannot stay, so do not give this verdict on a hunch.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.",
+              "success": "Every item in this version is reviewed and none is still marked unfair.",
+              "then": "Send verdicts with submit_review { benchmark_id, queue: \"item_review\", reviews: [{ entry_id, verdict, note }] }, as you go or in batches."
+            },
+            "verdicts": [
+              "fair",
+              "unfair"
+            ],
+            "pending": 6,
+            "handed_to_agent": false,
+            "reviewed": 0,
+            "total": 6,
+            "by_kind": {
+              "human": 0,
+              "agent": 0
+            },
+            "entries": [
+              {
+                "entry_id": "vis_01",
+                "split": "visible",
+                "reviewed": false
+              },
+              {
+                "entry_id": "vis_02",
+                "split": "visible",
+                "reviewed": false
+              },
+              {
+                "entry_id": "hid_01",
+                "split": "hidden",
+                "reviewed": false
+              },
+              {
+                "entry_id": "hid_02",
+                "split": "hidden",
+                "reviewed": false
+              },
+              {
+                "entry_id": "hid_03",
+                "split": "hidden",
+                "reviewed": false
+              },
+              {
+                "entry_id": "hid_04",
+                "split": "hidden",
+                "reviewed": false
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-REVIEW",
+        "BUILD-JUDGE-CHECK",
+        "BUILD-ITEM-TRIAGE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_review_queue-04154ba0-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "queue": "pilot_audit"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "queues": [
+          {
+            "queue": "pilot_audit",
+            "criterion_id": "PILOT-AUDIT",
+            "how_to_review": {
+              "title": "Check the grader against one whole run",
+              "what_you_need_to_know": "**Goal.** Catch a grader that is wrong in ways the four controls did not predict. Reading what one real run did, item by item, is the cheapest audit there is. It regularly finds passes that were not earned and failures that were the harness's fault.\n\n**What to do.** Open the queue with read_review_queue (queue `pilot_audit`). It holds every outcome of one baseline run. Each entry's `transcript` says where the record of that outcome is in the benchmark's repo: the agent's final answer and what the grader said. Read it for each one, then give a verdict (an entry with no transcript cannot be judged from pass or fail alone: tell the owner):\n- `outcome_right`: the grader's pass or fail is what you would have said.\n- `grader_error`: the grader passed a wrong answer or failed a right one. Note which, and why.\n- `infra_error`: the run failed for a reason that has nothing to do with the task: a timeout during setup, a missing dependency, a network error, a tool that crashed.\n\n**Look hardest at** passes where the agent did very little, passes where it edited tests or expected outputs, and failures where its answer looks correct.\n\nA single grader error blocks the build: fix the grader, publish a version and audit again. Infra errors do not block but should be few. Several of the same kind mean the harness needs fixing before the scores mean anything.",
+              "success": "Every outcome of the run is reviewed and none is a grader error.",
+              "then": "Send verdicts with submit_review { benchmark_id, queue: \"pilot_audit\", reviews: [{ entry_id, verdict, note }] }, as you go or in batches."
+            },
+            "verdicts": [
+              "outcome_right",
+              "grader_error",
+              "infra_error"
+            ],
+            "pending": 6,
+            "handed_to_agent": false,
+            "reviewed": 0,
+            "total": 6,
+            "by_kind": {
+              "human": 0,
+              "agent": 0
+            },
+            "entries": [
+              {
+                "entry_id": "pilot-1/vis_01",
+                "run_id": "pilot-1",
+                "item_id": "vis_01",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/vis_01.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/vis_02",
+                "run_id": "pilot-1",
+                "item_id": "vis_02",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/vis_02.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_01",
+                "run_id": "pilot-1",
+                "item_id": "hid_01",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/hid_01.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_02",
+                "run_id": "pilot-1",
+                "item_id": "hid_02",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/hid_02.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_03",
+                "run_id": "pilot-1",
+                "item_id": "hid_03",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/hid_03.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_04",
+                "run_id": "pilot-1",
+                "item_id": "hid_04",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/hid_04.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-REVIEW",
+        "BUILD-JUDGE-CHECK",
+        "BUILD-ITEM-TRIAGE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_review_queue-04154ba0-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:18:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "queue": "dead_items"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "queues": [
+          {
+            "queue": "dead_items",
+            "criterion_id": "DEAD-ITEMS",
+            "how_to_review": {
+              "title": "Decide on the items no baseline run passed",
+              "what_you_need_to_know": "**Goal.** Tell hard items from broken ones. An item that no baseline run passed in 10 tries is either a real stretch or cannot be passed at all, and the scores look identical either way. Until someone looks, it is treated as broken.\n\n**What to do.** Open the queue with read_review_queue (queue `dead_items`). For each item:\n1. Run its reference solution through the grader again. If it fails now, the item is broken.\n2. Read two or three of the failed attempts. Did they fail on the task itself, or on something outside it (setup, a flaky test, a missing file)?\n3. Read the task as the agent gets it. Is the thing the tests check actually asked for?\n\n**Verdicts.**\n- `hard_but_valid`: with a note saying why you believe it can be done (the reference passes; the attempts failed on the substance).\n- `broken`: with a note saying what is wrong.\n\nA broken item is fixed or dropped and a new version published. A hard-but-valid item stays: a few of those are what leaves room for better systems.",
+              "success": "Every never-passed item has a verdict and none is still marked broken.",
+              "then": "Send verdicts with submit_review { benchmark_id, queue: \"dead_items\", reviews: [{ entry_id, verdict, note }] }, as you go or in batches."
+            },
+            "verdicts": [
+              "hard_but_valid",
+              "broken"
+            ],
+            "pending": 1,
+            "handed_to_agent": false,
+            "reviewed": 0,
+            "total": 1,
+            "by_kind": {
+              "human": 0,
+              "agent": 0
+            },
+            "entries": [
+              {
+                "entry_id": "hid_04",
+                "reviewed": false
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-REVIEW",
+        "BUILD-JUDGE-CHECK",
+        "BUILD-ITEM-TRIAGE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_review_queue-21c326e4-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner hands the grader check to an agent from the app",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/handed/pilot_audit",
+          "value": true
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "queue": "pilot_audit"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "queues": [
+          {
+            "queue": "pilot_audit",
+            "criterion_id": "PILOT-AUDIT",
+            "how_to_review": {
+              "title": "Check the grader against one whole run",
+              "what_you_need_to_know": "**Goal.** Catch a grader that is wrong in ways the four controls did not predict. Reading what one real run did, item by item, is the cheapest audit there is. It regularly finds passes that were not earned and failures that were the harness's fault.\n\n**What to do.** Open the queue with read_review_queue (queue `pilot_audit`). It holds every outcome of one baseline run. Each entry's `transcript` says where the record of that outcome is in the benchmark's repo: the agent's final answer and what the grader said. Read it for each one, then give a verdict (an entry with no transcript cannot be judged from pass or fail alone: tell the owner):\n- `outcome_right`: the grader's pass or fail is what you would have said.\n- `grader_error`: the grader passed a wrong answer or failed a right one. Note which, and why.\n- `infra_error`: the run failed for a reason that has nothing to do with the task: a timeout during setup, a missing dependency, a network error, a tool that crashed.\n\n**Look hardest at** passes where the agent did very little, passes where it edited tests or expected outputs, and failures where its answer looks correct.\n\nA single grader error blocks the build: fix the grader, publish a version and audit again. Infra errors do not block but should be few. Several of the same kind mean the harness needs fixing before the scores mean anything.",
+              "success": "Every outcome of the run is reviewed and none is a grader error.",
+              "then": "Send verdicts with submit_review { benchmark_id, queue: \"pilot_audit\", reviews: [{ entry_id, verdict, note }] }, as you go or in batches."
+            },
+            "verdicts": [
+              "outcome_right",
+              "grader_error",
+              "infra_error"
+            ],
+            "pending": 6,
+            "handed_to_agent": true,
+            "reviewed": 0,
+            "total": 6,
+            "by_kind": {
+              "human": 0,
+              "agent": 0
+            },
+            "entries": [
+              {
+                "entry_id": "pilot-1/vis_01",
+                "run_id": "pilot-1",
+                "item_id": "vis_01",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/vis_01.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/vis_02",
+                "run_id": "pilot-1",
+                "item_id": "vis_02",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/vis_02.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_01",
+                "run_id": "pilot-1",
+                "item_id": "hid_01",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/hid_01.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_02",
+                "run_id": "pilot-1",
+                "item_id": "hid_02",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/hid_02.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_03",
+                "run_id": "pilot-1",
+                "item_id": "hid_03",
+                "outcome": "passed",
+                "transcript": "logs/pilot/pilot-1/hid_03.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              },
+              {
+                "entry_id": "pilot-1/hid_04",
+                "run_id": "pilot-1",
+                "item_id": "hid_04",
+                "outcome": "failed",
+                "transcript": "logs/pilot/pilot-1/hid_04.md, a file in your checkout of rae/promql-fix (commit a1b2c3d)",
+                "reviewed": false
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-REVIEW",
+        "BUILD-JUDGE-CHECK",
+        "BUILD-ITEM-TRIAGE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_review_queue-205f1433-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::Checking the judge: 30 blind labels, with the judge's verdicts hidden until the end",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/lit-review/reviews/judge_labels",
+          "value": {
+            "lit-pilot-10/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-5/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-8/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-7/vis_02": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/vis_02": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-3/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-6/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-10/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-6/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-3/hid_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-6/hid_01": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-5/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-9/hid_03": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-9/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-7/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-2/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-8/vis_02": {
+              "verdict": "cant_tell",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-9/hid_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/hid_01": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-2/vis_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-6/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-7/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-5/hid_03": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-8/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-3/hid_04": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/hid_03": {
+              "verdict": "fail",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-4/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-2/vis_01": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "lit-pilot-2/hid_02": {
+              "verdict": "pass",
+              "note": null,
+              "by": "rae",
+              "by_kind": "human",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/lit-review/agent",
+          "value": {
+            "by": "rae",
+            "since": 780,
+            "last_seen": 780,
+            "note": ""
+          },
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "lit-review",
+        "queue": "judge_labels"
+      },
+      "result": {
+        "benchmark_id": "lit-review",
+        "benchmark_rev": "v1",
+        "queues": [
+          {
+            "queue": "judge_labels",
+            "criterion_id": "JUDGE-LABELS",
+            "how_to_review": {
+              "title": "Label 30 outputs to check the judge",
+              "what_you_need_to_know": "**Goal.** Find out whether the judge model grades the way a careful person would. A judge can be perfectly consistent and still wrong: lenient to fluent answers, harsh on unusual ones, swayed by length. The only check is to grade a sample yourself and compare.\n\n**What to do.** Open the queue with read_review_queue (queue `judge_labels`). It serves sampled outputs one at a time.\n1. Read the task and the rubric, then the output.\n2. Decide pass or fail by the rubric as written. If the rubric does not settle it, that is a finding: say so in the note.\n3. Give your verdict: `pass`, `fail`, or `cant_tell` to skip (a spare takes its place and it does not count).\n4. Go on to the next, until 30 are labelled.\n\n**The judge's verdicts are hidden until you finish**, so yours are not pulled towards them. Do not look them up another way.\n\n**At 30** the ledger shows how many the judge agreed with you on, that agreement corrected for chance, and the outputs you disagreed on. Read every disagreement. Each one says either the rubric is unclear (fix the rubric) or the judge is wrong (fix the judge's prompt or use a different judge model). Then publish a version and check again.\n\n**Only a person labels, in the app.** The check compares the judge with a person; two models agreeing says nothing about that, so this queue cannot be handed to an agent and an agent's labels are refused. If you are an agent: tell the owner the judge check is waiting on them and where (the review page of the build). When they have labelled 30, read the queue again and tell them what each disagreement points to.",
+              "success": "30 outputs are labelled.",
+              "then": "Send verdicts with submit_review { benchmark_id, queue: \"judge_labels\", reviews: [{ entry_id, verdict, note }] }, as you go or in batches."
+            },
+            "verdicts": [
+              "pass",
+              "fail",
+              "cant_tell"
+            ],
+            "pending": 4,
+            "handed_to_agent": false,
+            "reviewed": 31,
+            "total": 35,
+            "by_kind": {
+              "human": 31,
+              "agent": 0
+            },
+            "entries": [
+              {
+                "entry_id": "lit-pilot-10/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 55 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-5/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 25 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-8/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 48 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-7/vis_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 38 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-4/vis_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 20 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-3/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 13 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-6/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 34 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-10/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 58 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-6/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 31 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-4/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 24 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-3/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 15 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-6/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 33 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-5/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 30 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-9/hid_03",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 53 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-9/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 49 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-7/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 40 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-2/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 12 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-8/vis_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 44 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and on a second study that it describes but does not name.",
+                "reviewed": true,
+                "verdict": "cant_tell",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-9/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 51 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-4/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 19 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-4/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 21 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-2/vis_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 8 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-6/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 36 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-7/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 42 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-5/hid_03",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 29 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-8/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 46 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-3/hid_04",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 18 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-4/hid_03",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 23 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": true,
+                "verdict": "fail",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "fail"
+              },
+              {
+                "entry_id": "lit-pilot-4/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 22 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-2/vis_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 7 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-2/hid_02",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 10 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": true,
+                "verdict": "pass",
+                "by": "rae",
+                "by_kind": "human",
+                "judge_verdict": "pass"
+              },
+              {
+                "entry_id": "lit-pilot-6/hid_03",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 35 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": false
+              },
+              {
+                "entry_id": "lit-pilot-8/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 45 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": false
+              },
+              {
+                "entry_id": "lit-pilot-5/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 27 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
+                "reviewed": false
+              },
+              {
+                "entry_id": "lit-pilot-2/hid_01",
+                "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+                "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail.",
+                "output": "Paper 9 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
+                "reviewed": false
+              }
+            ]
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-REVIEW",
+        "BUILD-JUDGE-CHECK",
+        "BUILD-ITEM-TRIAGE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    }
+  ]
+}

@@ -377,6 +377,8 @@ def test_crucible_fixture_contract_traps_no_llm() -> None:
                 f"{base_url}/api/v1/questions/Q1/plan",
                 {"playbook": "calibration-only", "subjects_tbd": True},
             )
+            assert plan["task"]["title"] == "Frame the question"
+            plan = _http_json("GET", f"{base_url}/api/v1/questions/Q1/plan")
             assert len(plan["untested_theories"]) == 3
             assert plan["warnings"], "expected non-empty warnings for untested theories"
             nxt = _http_json("GET", f"{base_url}/api/v1/questions/Q1/plan/next")
@@ -471,7 +473,7 @@ def test_crucible_fixture_contract_traps_no_llm() -> None:
                     },
                 },
             )
-            assert ok["ok"] is True and ok["status"] == "done"
+            assert ok["ok"] is True and ok["completed"]
 
             # --- Scenario #5: Strict /runs?question=, unknown param 400, replace:true 409, archive ---
             st_bad, err_bad = _http_call("GET", f"{base_url}/api/v1/runs?limit=1&bogus_param=zzz")
@@ -550,7 +552,8 @@ def test_crucible_fixture_contract_traps_no_llm() -> None:
             )
             p_after = _http_json("GET", f"{base_url}/api/v1/questions/Q8/plan")
             batch_after = next(n for n in p_after["nodes"] if n["node_id"] == "Q8W1-BATCH")
-            assert batch_after["observed"]["ok_runs"] == 1
+            # The wave's gates are still open, so the run is seen but held back from the count.
+            assert batch_after["observed"]["ahead_of_gate_runs"] == 1
     finally:
         code_host.close()
 
@@ -610,7 +613,7 @@ def test_crucible_empty_page_fixture_honest_wrap_up() -> None:
         with sqlite3.connect(db_file) as conn:
             conn.execute(
                 "UPDATE plan_nodes SET status = 'done', outcome_note = 'Closed with empty run_targets' "
-                "WHERE node_id = 'Q6-CALIB'"
+                "WHERE question_id = 'Q6' AND node_id = 'Q6-CALIB'"
             )
             conn.commit()
 
@@ -782,6 +785,13 @@ def test_crucible_q5w4_reconciliation_and_no_invented_approval() -> None:
                 "arms": theories,
                 "n": 4,
             },
+        )
+
+        # This wave counts its clean smoke runs toward N.
+        _http_json(
+            "PATCH",
+            f"{base_url}/api/v1/questions/Q5/plan/nodes/Q5W4-BATCH",
+            {"spec": {"credit_smoke_to_scored": True}},
         )
 
         # Historical control + unlinked run missing tags.question.

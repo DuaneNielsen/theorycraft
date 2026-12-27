@@ -6,7 +6,7 @@
       "scene": "2. Creating a benchmark and its controls::An uncertified control counts by default and is flagged > Once the benchmark owner certifies it, the control counts in the certified view too",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:11:00.000Z",
+      "now": "2026-11-25T09:13:00.000Z",
       "setup": [],
       "args": {
         "run_id": "kim-ctrl-0",
@@ -18,7 +18,19 @@
         "run_id": "kim-ctrl-0",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "read the harness config"
+        "note": "read the harness config",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -89,7 +101,7 @@
       "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:12:00.000Z",
+      "now": "2026-11-25T09:14:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -156,6 +168,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -176,7 +190,19 @@
         "run_id": "ana-1",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "reproduced as rae-r1"
+        "note": "reproduced as rae-r1",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -217,7 +243,7 @@
       "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:13:00.000Z",
+      "now": "2026-11-25T09:15:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -300,6 +326,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -329,7 +357,19 @@
         "run_id": "ana-2",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "reproduced as rae-r1"
+        "note": "reproduced as rae-r1",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -370,7 +410,7 @@
       "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:14:00.000Z",
+      "now": "2026-11-25T09:16:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -469,6 +509,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -507,7 +549,19 @@
         "run_id": "rae-r1",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "my own rerun of b4d1e5f"
+        "note": "my own rerun of b4d1e5f",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -548,7 +602,7 @@
       "scene": "4. Adding a theory to a question and tracking progress::The question owner reproduces a strong uncertified theory, then certifies it > A run is certified once",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:22:00.000Z",
+      "now": "2026-11-25T09:24:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -647,6 +701,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -778,6 +834,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -798,7 +856,19 @@
         "run_id": "ana-1",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "reproduced as rae-300-r1"
+        "note": "reproduced as rae-300-r1",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -922,6 +992,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -951,7 +1023,19 @@
         "run_id": "ana-2",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "reproduced as rae-300-r1"
+        "note": "reproduced as rae-300-r1",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
@@ -1091,6 +1175,8 @@
                 "error": null
               }
             ],
+            "tags": {},
+            "wave": null,
             "submitted_by": "rae",
             "code_ref": {
               "repo": "ana/th-300",
@@ -1129,7 +1215,19 @@
         "run_id": "rae-300-r1",
         "certification": "certified",
         "certified_by": "rae",
-        "note": "independent reproduction of b4d1e5f"
+        "note": "independent reproduction of b4d1e5f",
+        "counts_in": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\", certified_only: true } for this question's leaderboard on certified runs only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\", certified_only: true } for this question's leaderboard on certified runs only."
+          }
+        ]
       },
       "changes": [
         {
