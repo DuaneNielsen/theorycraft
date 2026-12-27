@@ -100,8 +100,38 @@ async fn questions_come_ten_at_a_time_and_whole_over_rest() {
     for key in ["question_id", "title", "question", "status", "owner_name", "created_at", "benchmark_ids", "theory_ids"] {
         assert!(q.get(key).is_some(), "{key}: {q}");
     }
-    let found = tool(&s, "list_research_questions", json!({"query": "sourdough"})).await;
+    // the query is REST only: an agent looks things up with search_research
+    let (_, found) = s.rest().get("/api/v1/questions?query=sourdough", None).await;
     assert_eq!(found["total"], 0, "{found}");
+    assert_eq!(tool(&s, "list_research_questions", json!({"query": "sourdough"})).await["total"], 12);
+    s.stop().await;
+}
+
+/// tests/sim_unit_cases.rs holds the search against the sim; here is what the sim's cases do not reach.
+#[tokio::test]
+async fn the_search_is_the_same_over_rest_and_leaves_archived_questions_out() {
+    let s = start().await;
+    for n in 0..12 {
+        question(&s, &format!("Q-{n:02}"), "Which sourdough starter works").await;
+    }
+    theory(&s, "TH-1", "Q-03").await;
+    let found = tool(&s, "search_research", json!({"query": "sourdough starters"})).await;
+    let (_, over_rest) = s.rest().get("/api/v1/search?query=sourdough%20starters", None).await;
+    assert_eq!(over_rest, found);
+    assert_eq!((found["results"].as_array().unwrap().len(), &found["total"], &found["next"]), (10, &json!(12), &json!(10)), "{found}");
+    assert_eq!(found["results"][0]["question_id"], "Q-00", "ties keep the ledger's order");
+    assert_eq!(found["results"][0]["found_in"], json!(["title: sourdough, starters"]), "{found}");
+    assert_eq!(
+        found["more"],
+        "Showing 1 to 10 of 12. Call search_research { query: \"sourdough starters\", offset: 10 } for the next 10."
+    );
+
+    tool(&s, "update_research_question", json!({"question_id": "Q-03", "status": "archived"})).await;
+    let found = tool(&s, "search_research", json!({"query": "sourdough"})).await;
+    assert_eq!(found["total"], 11, "{found}");
+    let found = tool(&s, "search_research", json!({"query": "TH-1"})).await;
+    assert_eq!(ids(&found["results"], "theory_id"), ["TH-1"], "{found}");
+    assert_eq!(found["results"][0]["question_ids"], json!([]), "its question is archived: {found}");
     s.stop().await;
 }
 

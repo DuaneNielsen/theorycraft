@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "9902ea250d79638f87bf0d1544e3d4926d39d29a1983c6f20b7b12ca623bc5d8",
+  "sim_sha256": "c96977a4eed8a0acd1178eafbffbf99932831d24e547aeaac3b1fd7c84615d86",
   "tools": [
     {
       "name": "whoami",
@@ -1634,15 +1634,35 @@
       }
     },
     {
-      "name": "list_research_questions",
-      "doc": "Use this for \"what questions are there?\", \"has anyone researched X?\" (query: the topic, in a few words; look here before starting a question of your own), \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      "name": "search_research",
+      "doc": "Use this for \"has anyone looked into X?\", \"is there a question or a theory about X?\" and \"what is known about X?\", and before starting a question or a theory of your own. Give it the person's own words; words you add yourself match other things. It answers with the research questions and theories that use those words, in one list, best match first, ten at a time. A question is found by its own words and also through its theories and its benchmarks. Each row says which words were found and where, a theory's row says what it claims, and more is the call that opens it. Words nobody uses are listed in not_found: a row that shares only a passing word with the sentence may be about something else. It matches words, not meaning, so when nothing fits, search once more with other words for the same thing, and if that finds nothing either, nobody has a question or a theory on it yet. For one theory (whether it holds up, where it still needs runs), open the theory: its question only covers the question's own benchmarks. For where a question has got to, open the question. Archived questions are left out. (REST: GET /api/v1/search)",
       "inputSchema": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Words to look for, such as a topic. Only questions that match are listed, best match first."
+            "description": "What to look for, in the person's own words: the sentence as they said it, or the part of it that names the topic."
           },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many results. Default 10."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "list_research_questions",
+      "doc": "Use this for \"what questions are there?\", \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. To find the ones on a topic, use search_research. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
           "status": {
             "type": "string",
             "description": "Only questions in this status (`open`, `answered`, `closed`, `archived`)."
@@ -1668,7 +1688,7 @@
     },
     {
       "name": "get_research_question",
-      "doc": "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
+      "doc": "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not, and leaves out every benchmark outside the question: get_theory says where a theory still needs runs across the ledger; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
       "inputSchema": {
         "type": "object",
         "properties": {

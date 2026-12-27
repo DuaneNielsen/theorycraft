@@ -4,7 +4,7 @@
 //!
 //! One row per benchmark. The parts that change together are JSON in that row, and [`LedgerDb::update_build`] reads and
 //! writes the row in one transaction, so two callers working on one build do not lose each other's change.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use emcp::db::{DbResult, DbTx, MigrationTx, Row, Value};
 use serde::de::DeserializeOwned;
@@ -257,6 +257,12 @@ impl LedgerDb {
     pub fn list_builds(&self) -> LedgerResult<BTreeMap<String, Build>> {
         let rows = self.db().query(&format!("SELECT {COLUMNS} FROM benchmark_builds"), &[])?;
         Ok(rows.iter().map(|r| Ok((r.get("benchmark_id")?, build_of(r)?))).collect::<TxResult<_>>()?)
+    }
+
+    /// The ids of the benchmarks that have a build.
+    pub fn benchmarks_with_build(&self) -> LedgerResult<BTreeSet<String>> {
+        let rows = self.db().query("SELECT benchmark_id FROM benchmark_builds", &[])?;
+        Ok(rows.iter().map(|r| r.get("benchmark_id")).collect::<DbResult<_>>()?)
     }
 
     /// Stores a new build. False, and nothing written, when the benchmark already has one.

@@ -185,18 +185,18 @@ For connected MCP sessions that support server-initiated notifications (`notific
 
 ### 4.2 Plugin Monitor Tool (`theorycraft-monitor`)
 
-Because stateless MCP clients and long-running background experiments (hours of `researchq` / `Inspect AI` runs) cannot rely solely on an active MCP request stream, the `theorycraft` EMCP marketplace plugin ships a lightweight monitor helper (`plugins/theorycraft/scripts/theorycraft-monitor.py`, stdlib-only Python 3, zero extra deps):
+Because stateless MCP clients and long-running background experiments (hours of `researchq` / `Inspect AI` runs) cannot rely solely on an active MCP request stream, the `theorycraft` EMCP marketplace plugin ships a lightweight monitor helper (`plugins/theorycraft/scripts/theorycraft-monitor.mjs`, one Node script, zero extra deps):
 
 ```sh
 # Watch one question's active plan (runs as a background daemon / task)
-theorycraft-monitor watch --question Q5 --url https://theorycraft.gigamind.io
+node plugins/theorycraft/scripts/theorycraft-monitor.mjs watch --question Q5 --url https://theorycraft.gigamind.io
 
 # One-shot status check (human or stop-hook friendly)
-theorycraft-monitor status --question Q5 --url https://theorycraft.gigamind.io
+node plugins/theorycraft/scripts/theorycraft-monitor.mjs status --question Q5 --url https://theorycraft.gigamind.io
 ```
 
 What `theorycraft-monitor` does:
-1. **Subscribes to `GET /api/v1/events?question_id=Q5`** with automatic `Last-Event-ID` reconnect and periodic fallback polling of `GET /api/v1/questions/Q5/plan/next`.
+1. **Subscribes to `GET /api/v1/events?question_id=Q5`** and reconnects with `Last-Event-ID`. It does not poll the plan; `status` reads the plan once.
 2. **Reads auth automatically** from `$XDG_CONFIG_HOME/theorycraft/token` (`~/.config/theorycraft/token`) if needed (reads work anonymously on public ledgers).
 3. **Emits structured wake lines** (JSONL or concise text) whenever:
    - a scheduled run finishes (`[Q5W2-BATCH] TH-153 cr-planted-defects 4/6 ok`),
@@ -274,7 +274,7 @@ Add a compact **Experiment Plan** drawer/section inside each Question card on th
 ## 7. Migration: Plugin, Skills, and Frontier
 
 ### What Changes in the `theorycraft` Plugin (`plugins/theorycraft/` → `0.3.0`)
-- **Adds `scripts/theorycraft-monitor.py`:** Portable SSE + plan watcher CLI bundled inside the plugin (travels in Claude Code, Codex, and Antigravity archives via EMCP's marketplace).
+- **Adds `scripts/theorycraft-monitor.mjs`:** Portable SSE + plan watcher CLI bundled inside the plugin (travels in Claude Code, Codex, and Antigravity archives via EMCP's marketplace).
 - **Updates `question` skill (`SKILL.md`):** Switches from prose-only instructions to driving the native planner tools (`create_experiment_plan`, `read_experiment_plan`, `complete_experiment_step`, `amend_experiment_plan`, `raise_plan_decision`) and running `theorycraft-monitor`.
 - **Updates `benchmark-calibration` skill (`SKILL.md`):** Ties directly into `calibration` nodes, `control_profile` band checks, and `amend_experiment_plan` recalibration branches.
 - **Keeps unchanged:** `integrate-runner`, `build-scorer`, `configure-benchmark`, and `submitting-runs` stay as focused reference skills (still served via both marketplace plugin and SEP-2640 / `get_skill`).
@@ -293,7 +293,7 @@ Add a compact **Experiment Plan** drawer/section inside each Question card on th
    - Built-in `standard-research-loop-v1` (plus `calibration-only` and `wave-only`) playbook templates in Rust (`src/planner.rs`).
    - Live join against `runs`, `gates`, and `controls` + 8 MCP/REST handlers + `plan.*` SSE/MCP events + unit & integration tests (`tests/v2_planner.rs`).
 2. **Phase 2 — Plugin Monitor & Skills `0.3.0` (~0.5 day):**
-   - `plugins/theorycraft/scripts/theorycraft-monitor.py` + updated `question` and `benchmark-calibration` `SKILL.md` files, bumped to `theorycraft@0.3.0` in EMCP marketplace.
+   - `plugins/theorycraft/scripts/theorycraft-monitor.mjs` + updated `question` and `benchmark-calibration` `SKILL.md` files, bumped to `theorycraft@0.3.0` in EMCP marketplace.
 3. **Phase 3 — Tracker UI & E2E Proof (~0.5–1 day):**
    - Compact Question Plan tracker + inline decision approval in `ui/app.js` / `ui/styles.css`.
    - End-to-end validation by planning and tracking one live question (e.g. `Q6: Benchmark Calibration` or next `Q4` wave) and notifying `Q4-LIT-DISCOVERY` so its crucible tests cover it.

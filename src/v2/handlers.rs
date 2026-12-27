@@ -1566,7 +1566,7 @@ impl Handler for OpenApi {
     }
 }
 
-/// Registers every handler on the builder. The MCP tools are the sim's 66 and no others (tests/sim_tool_list.rs); each has
+/// Registers every handler on the builder. The MCP tools are the sim's 67 and no others (tests/sim_tool_list.rs); each has
 /// its REST path and verb too, except `get_skill`. What the sim has no tool for is REST only (`Reg::rest`): the web app reads
 /// the leaderboards, the pooled lift, the controls and a theory's results and rule advice there, and the one-field
 /// benchmark writes, a run's status and evidence and the scorer previews serve the viewer and scripts. The create routes
@@ -1646,6 +1646,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
     let b = super::review::register(b, sh);
     let b = super::benchmark::register(b, sh);
     let b = super::question::register(b, sh);
+    let b = super::search::register(b, sh);
     let b = super::plan::register(b, sh);
     let b = super::runs::register(b, sh);
     let mut routes = b.routes;

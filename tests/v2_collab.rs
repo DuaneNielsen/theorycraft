@@ -1,5 +1,5 @@
 //! Multi-user collaboration integration tests (Phase 3):
-//!   - Question discovery (`list_research_questions` with a query, `get_research_question`)
+//!   - Question discovery (`search_research`, `get_research_question`)
 //!   - Forgejo paper dump (`get_question_repo`, `add_papers_to_dump`, `search_question_papers` hybrid + genealogy, `fetch_paper`)
 //!   - Shared experiment plan (`read_experiment_plan` freshness, `amend_experiment_plan` multi-user, `update_experiment_step` `not_step_owner` agency)
 //!   - Notable Results (`benchmark.notable_result` SSE, `list_notable_results`, `get_research_question` badges)
@@ -205,10 +205,9 @@ async fn collab_discovery_and_paper_dump_hybrid_and_genealogy() {
 
     seed_q_spec(&s, &duane).await;
 
-    // 1. Discovery: list_research_questions with a query, then get_research_question
-    let found = mcp_call(&s, "list_research_questions", json!({"query": "best way to write specs for coding agents"}), None).await;
-    assert_eq!(found["questions"][0]["question_id"], "Q-SPEC");
-    assert!(found["questions"][0]["benchmark_ids"].as_array().unwrap().contains(&json!("toy-spec-add")));
+    // 1. Discovery: search_research, then get_research_question
+    let found = mcp_call(&s, "search_research", json!({"query": "best way to write specs for coding agents"}), None).await;
+    assert!(found["results"].as_array().unwrap().iter().any(|r| r["question_id"] == "Q-SPEC"), "{found}");
 
     let ans = mcp_call(&s, "get_research_question", json!({"question_id": "Q-SPEC"}), None).await;
     assert_eq!(ans["question_id"], "Q-SPEC");

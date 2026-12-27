@@ -42,7 +42,7 @@ const samplePlanQ5 = {
   question_id: 'Q5',
   playbook: 'standard-research-loop-v1',
   revision: 2,
-  summary: { total_nodes: 3, done: 1 },
+  summary: { total_nodes: 3, by_status: { done: 1 } },
   nodes: [
     { node_id: 'Q5-FRAME', kind: 'custom', title: 'Frame Q5', status: 'done', ready: false, run_targets: [] },
     {
@@ -138,7 +138,7 @@ const run = (code) => vm.runInContext(code, ctx);
 
   const donePlanLink = ctx.questionPlanLinkHtml('Q5', {
     question_id: 'Q5',
-    summary: { total_nodes: 3, done: 3 },
+    summary: { total_nodes: 3, by_status: { done: 3 } },
     nodes: [{ node_id: 'N1', status: 'done', run_targets: [] }],
     decisions: [],
   });

@@ -93,6 +93,7 @@ async fn tools_list_names_and_schemas() {
     // research questions, and theories read across questions
     want.extend([
         "create_research_question",
+        "search_research",
         "list_research_questions",
         "get_research_question",
         "update_research_question",

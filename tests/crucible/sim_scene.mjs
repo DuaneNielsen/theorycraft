@@ -39,6 +39,11 @@ const sim = loadSim(SIM);
 // rehearsal plays a REST call in a script only when the step itself says who makes it. The sim says so inside the request,
 // or not at all: that is the runner reading back what it sent.
 for (const node of sim.S.nodes(sim.def)) for (const step of node.own) if (step.kind === 'rest') step.actor ??= step.req.actor || 'runner';
+// Rehearsal gives an agent what follows a message. A scene that is only calls and checks has none, and its calls would be
+// taken for the starting state and never made: it gets an empty message before its first call.
+for (const node of sim.S.nodes(sim.def)) {
+  if (!node.chain.some((n) => n.own.some((s) => s.kind === 'user'))) node.own.splice(node.own.findIndex((s) => s.kind === 'call'), 0, { kind: 'user', text: '' });
+}
 const copyOf = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 // JSON says nothing about the order of an object's keys, but some checks read it. The server's keys are put in the order of
 // the sim's own answer to the same call; a key either side lacks still shows.
@@ -356,7 +361,7 @@ function player(node, dir, url, helper) {
     for (const key of sut.neverSent()) failed.push({ status: 'fail', req: 'LIVE-EVENTS', label: `the server's event feed carries ${key}` });
     const missed = report.turns.flatMap((t, i) => t.missing.map((tool) => `message ${i + 1}: ${tool}`));
     return {
-      pass: !missed.length && !refused.length && !failed.length && report.turns.every((t) => t.ran),
+      pass: calls.length + report.checks.length > 0 && !missed.length && !refused.length && !failed.length && report.turns.every((t) => t.ran),
       result: resultOf(report, flow, changesOf(loaded, node)),
       missed, refused: refused.map((c) => `${c.tool}: ${c.error}`), failed,
       wandering: calls.filter((c) => !c.scripted && !c.scriptedInTurn).map((c) => c.tool),

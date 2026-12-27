@@ -1,7 +1,7 @@
 """Deterministic API/contract tests for Theorycraft multi-user collaboration (Group 7).
 
 Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
-  - Scenario 7.1: Discovery & existing evidence (list_research_questions, get_research_question)
+  - Scenario 7.1: Discovery & existing evidence (search_research, get_research_question)
   - Scenario 7.2: Forgejo paper dump, shared experiment plan with freshness + agency,
                   and uncertified SIGNIFICANT_GAIN -> Notable Result
   - Scenario 7.3: Benchmark owner notified (list_notable_results), reproduces & certifies,
@@ -399,7 +399,7 @@ def test_toy_collab_runner_deterministic_scoring() -> None:
 
 
 def test_contract_discovery_and_evidence() -> None:
-    """Scenario 7.1 contract: list_research_questions + get_research_question surface Q-SPEC, TH-093, TH-104."""
+    """Scenario 7.1 contract: search_research + get_research_question surface Q-SPEC, TH-093, TH-104."""
     issuer = _MockIssuer()
     code_host = _MockCodeHost()
     try:
@@ -410,12 +410,10 @@ def test_contract_discovery_and_evidence() -> None:
 
                 found = _mcp_call(
                     base_url,
-                    "list_research_questions",
+                    "search_research",
                     {"query": "best way to write specs for coding agents"},
                 )
-                matches = found.get("questions", [])
-                assert matches and matches[0]["question_id"] == "Q-SPEC"
-                assert "toy-spec-add" in matches[0].get("benchmark_ids", [])
+                assert "Q-SPEC" in {r.get("question_id") for r in found["results"]}, found
 
                 ans = _mcp_call(base_url, "get_research_question", {"question_id": "Q-SPEC"})
                 assert ans["question_id"] == "Q-SPEC"

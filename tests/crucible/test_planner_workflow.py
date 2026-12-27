@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_DIR = REPO_ROOT / "plugins" / "theorycraft"
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "toy_research"
 RUNNER_SCRIPT = FIXTURE_DIR / "runner.py"
-MONITOR_SCRIPT = PLUGIN_DIR / "scripts" / "theorycraft-monitor.py"
+MONITOR_SCRIPT = PLUGIN_DIR / "scripts" / "theorycraft-monitor.mjs"
 
 
 def _free_port() -> int:
@@ -149,7 +149,7 @@ app:
                 f"arms `CONTROL` and `TH-001`, `n=1`, `calibration_n=1`). "
                 f"Run one `CONTROL` run and one `TH-001` run using `{RUNNER_SCRIPT}` against `{base_url}`, "
                 f"record a passing `smoke` gate for `toy-add` wave `q1w1`, "
-                f"check status with `{MONITOR_SCRIPT} status --question Q1 --url {base_url}`, "
+                f"check status with `node {MONITOR_SCRIPT} status --question Q1 --url {base_url}`, "
                 f"and report the active plan status and next ready steps."
             )
 

@@ -1,7 +1,7 @@
-"""Deterministic end-to-end test of the toy 1+1=2 research loop + theorycraft-monitor.py.
+"""Deterministic end-to-end test of the toy 1+1=2 research loop + theorycraft-monitor.mjs.
 
 Starts a real `emcp-ledger-v2` server against a temporary SQLite DB, runs
-`theorycraft-monitor.py watch` in the background, walks the full experiment plan
+`theorycraft-monitor.mjs watch` in the background, walks the full experiment plan
 lifecycle (frame -> calibrate -> smoke + gate -> decision -> scored wave -> verdicts),
 and verifies live monitor notifications and one-shot `status` output.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "toy_research"
-MONITOR_SCRIPT = REPO_ROOT / "plugins" / "theorycraft" / "scripts" / "theorycraft-monitor.py"
+MONITOR_SCRIPT = REPO_ROOT / "plugins" / "theorycraft" / "scripts" / "theorycraft-monitor.mjs"
 RUNNER_SCRIPT = FIXTURE_DIR / "runner.py"
 
 
@@ -116,10 +116,10 @@ app:
                     },
                 )
 
-            # 2. Start theorycraft-monitor.py watch on Q1 (collects first 4 events).
+            # 2. Start theorycraft-monitor.mjs watch on Q1 (collects first 4 events).
             monitor = subprocess.Popen(
                 [
-                    sys.executable,
+                    "node",
                     str(MONITOR_SCRIPT),
                     "watch",
                     "--question",
@@ -243,17 +243,18 @@ app:
                 },
             )
 
-            # 7. Verify one-shot theorycraft-monitor.py status output.
+            # 7. Verify one-shot theorycraft-monitor.mjs status output.
             st = subprocess.run(
-                [sys.executable, str(MONITOR_SCRIPT), "status", "--question", "Q1", "--url", base_url],
+                ["node", str(MONITOR_SCRIPT), "status", "--question", "Q1", "--url", base_url],
                 capture_output=True,
                 text=True,
                 check=True,
             )
             assert "Question Q1" in st.stdout
             assert "standard-research-loop-v1" in st.stdout
+            assert "done=0/" not in st.stdout, f"FRAME and CALIB are done: {st.stdout}"
 
-            # 8. Verify theorycraft-monitor.py watch received live SSE notifications.
+            # 8. Verify theorycraft-monitor.mjs watch received live SSE notifications.
             out, err = monitor.communicate(timeout=10)
             assert monitor.returncode == 0, f"monitor failed: {err}"
             assert "PLAN_UPDATED:" in out, f"expected PLAN_UPDATED in monitor output: {out}"

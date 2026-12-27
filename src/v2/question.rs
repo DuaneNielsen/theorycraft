@@ -16,7 +16,7 @@ use crate::question_standing::{ESTABLISHED, Rankings, answer, standing_order};
 use crate::service::{LedgerService, unknown_benchmarks};
 
 /// How many rows a page has when the call does not say.
-const PAGE: usize = 10;
+pub(super) const PAGE: usize = 10;
 
 /// Adds this module's handlers, each with `Reg::both`, `Reg::rest` or `Reg::mcp`.
 pub(super) fn register(reg: Reg, sh: &Shared) -> Reg {
@@ -33,7 +33,9 @@ pub(super) fn register(reg: Reg, sh: &Shared) -> Reg {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ListQuestionsIn {
-    /// Words to look for, such as a topic. Only questions that match are listed, best match first.
+    // REST only: words to look for, best match first. An agent looks things up with search_research, so the tool's schema
+    // leaves this out and the tool ignores it.
+    #[schemars(skip)]
     query: Option<String>,
     /// Only questions in this status (`open`, `answered`, `closed`, `archived`).
     status: Option<String>,
@@ -99,7 +101,7 @@ pub(super) struct Page {
 }
 
 impl Page {
-    fn of(offset: Option<i64>, limit: Option<i64>) -> Self {
+    pub fn of(offset: Option<i64>, limit: Option<i64>) -> Self {
         let positive = |n: Option<i64>| usize::try_from(n.unwrap_or(0)).ok().filter(|n| *n > 0);
         Self { offset: positive(offset).unwrap_or(0), limit: positive(limit).unwrap_or(PAGE) }
     }
@@ -269,7 +271,7 @@ fn at_work(s: &LedgerService, question_id: &str) -> LedgerResult<Option<Vec<Valu
     };
     let open = plan.nodes.iter().filter(|n| !matches!(n.status.as_str(), "done" | "skipped" | "failed" | "cancelled"));
     Ok(Some(
-        open.map(|n| json!({"contributor": n.contributor, "step": n.title, "freshness": n.freshness, "hours_since_activity": n.age_hours})).collect(),
+        open.map(|n| json!({"contributor": n.contributor, "step": n.title, "freshness": n.freshness, "hours_since_activity": n.hours_since_activity})).collect(),
     ))
 }
 
@@ -326,7 +328,11 @@ async fn get_question(s: &LedgerService, i: GetQuestionIn, page: Page) -> Ledger
     let mut rows = Vec::new();
     for t in page.cut(at.theories) {
         let mut row = serde_json::to_value(&t)?;
-        row["more"] = json!(format!("Call get_theory {{ theory_id: \"{}\" }} for what it claims and every run on it.", t.theory_id));
+        row["more"] = json!(format!(
+            "Call get_theory {{ theory_id: \"{}\" }} for what it claims, every run on it, and the benchmarks outside this question where it still \
+             needs runs.",
+            t.theory_id
+        ));
         rows.push(row);
     }
     out["theories"] = json!(rows);
@@ -411,7 +417,7 @@ fn update_question(s: &LedgerService, caller: Option<&str>, question_id: &str, m
 }
 
 /// Who put the theory forward.
-fn theory_owner(s: &LedgerService, theory_id: &str) -> LedgerResult<(Option<String>, Option<String>)> {
+pub(super) fn theory_owner(s: &LedgerService, theory_id: &str) -> LedgerResult<(Option<String>, Option<String>)> {
     let by = s.db.theory_submitted_by(theory_id)?;
     Ok((s.db.theory_owner(theory_id)?.or_else(|| by.clone()), by))
 }
@@ -640,11 +646,9 @@ macro_rules! list_handler {
 }
 pub(super) use list_handler;
 
-list_handler!(ListQuestions, "list_research_questions", "Use this for \"what questions are there?\", \"has anyone researched X?\" (query: the topic, in a few words; look here before starting a question of your own), \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)", ListQuestionsIn,
-    |s, i, page| list_questions(&s, i, page).await);
 list_handler!(ListTheories, "list_theories", "Use this for \"what theories are there?\" and \"what theories are on question Q?\". Theories ten at a time, newest first: what each claims, who put it forward, its status and the benchmarks it has runs on. Each row's more is the call that opens that theory. (REST: GET /api/v1/theories)", ListTheoriesIn,
     |s, i, page| tokio::task::spawn_blocking(move || list_theories(&s, i, page)).await.map_err(AppError::internal)?);
-list_handler!(GetQuestion, "get_research_question", "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})", GetQuestionIn,
+list_handler!(GetQuestion, "get_research_question", "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not, and leaves out every benchmark outside the question: get_theory says where a theory still needs runs across the ledger; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})", GetQuestionIn,
     |s, i, page| get_question(&s, i, page).await);
 sync_handler!(write UpdateQuestion, "update_research_question", "Question owner only (not_owner): change a question. Send only what changes: title, question (the statement), status (open, answered, closed, archived), benchmark_ids (the benchmarks in the question; the list replaces the old one, and every benchmark must exist: unknown_benchmark), theory_ids, baseline {arm, model} (what every theory is compared against), and scoring, which says which metric a benchmark is ranked by in this question, as {\"<benchmark_id>\": \"<scorer_id>\"}. The benchmark must be in the question (unknown_benchmark) and the metric registered on that benchmark by the benchmark's owner (scorer_not_registered). Nothing is changed unless everything sent is valid. The answer is the question as it now stands. (REST: PATCH /api/v1/questions/{question_id})", OK, QuestionOf<QuestionChange>,
     |s, c, i| update_question(s, c, &i.question_id, i.req));
@@ -652,6 +656,23 @@ list_handler!(GetTheory, "get_theory", "Use this for \"how is theory X doing?\",
     |s, i, page| get_theory(&s, i, page).await);
 async_handler!(TheoriesWithoutEvidence, "list_theories_without_evidence", "List accepted or rejected theories without a backing evidence cell. (REST: GET /api/v1/health/status-guard)", OK, Empty,
     |s, _i| without_evidence(s));
+
+pub struct ListQuestions(Shared);
+impl Handler for ListQuestions {
+    type Input = ListQuestionsIn;
+    type Output = Value;
+    const NAME: &'static str = "list_research_questions";
+    const DESCRIPTION: &'static str = "Use this for \"what questions are there?\", \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. To find the ones on a topic, use search_research. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)";
+    const SESSION: SessionUse = SessionUse::None;
+    async fn call(&self, ctx: &RequestContext, mut i: ListQuestionsIn) -> AppResult<Value> {
+        let s = self.0.svc()?;
+        if ctx.protocol != Protocol::Rest {
+            i.query = None;
+        }
+        let page = Page::or_whole(ctx, i.offset, i.limit);
+        lift(list_questions(&s, i, page).await)
+    }
+}
 
 pub struct CreateQuestion(pub Shared);
 impl Handler for CreateQuestion {

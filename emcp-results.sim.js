@@ -328,13 +328,44 @@ function rerunCandidates(s, a) {
           rerun_candidates: oldRank.rankings.filter((r) => r.verdict === 'NOISE' || r.verdict === 'SIGNIFICANT_HARM').map((r) => ({ theory_id: r.theory_id, old_verdict: r.verdict })),
         };
       }
-// How well a question matches the words someone typed: its id, title, summary, keywords and its benchmarks.
-function questionMatch(s, q, query) {
-  const tokens = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
-  if (!tokens.length) return 1;
-  const bDocs = (q.benchmark_ids || []).map((id) => { const b = s.benchmarks[id]; return b ? b.benchmark_id + ' ' + (b.type || '') + ' ' + (b.description || '') : id; }).join(' ');
-  const hay = (q.question_id + ' ' + (q.title || '') + ' ' + (q.summary || '') + ' ' + (q.keywords || []).join(' ') + ' ' + bDocs).toLowerCase();
-  return tokens.filter((t) => hay.includes(t)).length;
+// ---- Search: a sentence in, the questions and theories that use its words out ------------------------
+// By keyword only. Words that say nothing about the topic (grammar, small talk, and the words every record here shares, such
+// as agent, theory and benchmark) are left out. Endings are dropped, so invoices finds invoice.
+const SEARCH_SKIP = new Set(('a about across after again agent agents all already also always am an and another answer answered answers any anybody anyone anything are aren around as ask asked asking at away be because been before being big bigger benchmark benchmarks better best between both but by came can cannot check checked checking claim come could couldn day did didn different do does doesn doing don done down each effect effects effective either else even ever every everyone everything far figure few find finding for found from get gets getting give given go goes going good got great had has hasn have haven having he heard help helped helps her here him his hold holds how i idea ideas if improve improved improves improving in instead into is isn it its just keep keeps kind know known last let like little ll look looked looking looks lot lots made make makes making many matter may maybe me mean measured might mine more most much must my need needs never new no nobody not nothing now of off on once one ones only or other others our ours out over people person please put question questions quite rather re really research researched researching right run running runs said same say says see seem seems seen she should show since so some somebody someone something somewhere start started still studied study studying such sure swear take tell tested testing than that the their them then there these they thing things think this those though thought through to today together told too tried tries try trying up us use used uses using ve very want wants was wasn way ways we well went were weren what when where whether which while who whole why will with without won wonder wondering work worked working works worth would wouldn yes yet you your theorycraft theories theory').split(' '));
+const stemOf = (w) => { const x = w.replace(/ies$/, 'y').replace(/(?:ing|ed|es|(?<!s)s)$/, (e, at) => (at >= 3 ? '' : e)); return x.length > 3 ? x.replace(/([^aeiouls])\1$/, '$1').replace(/e$/, '') : x; };
+const searchWords = (text) => [...new Set((String(text || '').toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => (w.length >= 3 || /\d/.test(w)) && !SEARCH_SKIP.has(w)))];
+// Everything a record can be found by: { in: where the words are, text, weight }. Its own name counts most, its description
+// next. A question is also found through its theories and its benchmarks, which count least, so the theory itself ranks above
+// the question it belongs to. Archived questions are left out.
+function searchRecords(s) {
+  const theoryText = (t) => [t.theory_id, t.name, t.hypothesis].filter(Boolean).join(' ');
+  const questions = Object.values(s.questions || {}).filter((q) => q.status !== 'archived').map((q) => ({ kind: 'question', id: q.question_id, places: [
+    { in: 'title', text: q.question_id + ' ' + (q.title || ''), weight: 3 },
+    { in: 'description', text: [q.question, q.summary, ...(q.keywords || [])].filter(Boolean).join(' '), weight: 2 },
+    ...theoriesOn(s, q).map((id) => ({ in: 'theory ' + id + ' (' + s.theories[id].name + ')', text: theoryText(s.theories[id]), weight: 1 })),
+    ...(q.benchmark_ids || []).map((id) => { const b = s.benchmarks[id] || {}; return { in: 'benchmark ' + id + (b.description ? ' (' + (b.description.length > 120 ? b.description.slice(0, 117) + '...' : b.description) + ')' : ''), text: [id, b.type, b.description].filter(Boolean).join(' '), weight: 1 }; }),
+  ] }));
+  const theories = Object.values(s.theories).map((t) => ({ kind: 'theory', id: t.theory_id, places: [
+    { in: 'name', text: t.theory_id + ' ' + (t.name || ''), weight: 3 },
+    { in: 'hypothesis', text: t.hypothesis || '', weight: 2 },
+  ] }));
+  return [...questions, ...theories].map((r) => ({ ...r, places: r.places.map((p) => ({ ...p, stems: new Set(searchWords(p.text).map(stemOf)) })) }));
+}
+// Each word counts once per record, at the best place it was found: that place's weight, times how rare the word is in the
+// ledger (ln(1 + records / records that have it)). A word that only begins the same (spec, specification) counts half.
+function searchLedger(s, query) {
+  const words = [...new Map(searchWords(query).map((w) => [stemOf(w), w]))].map(([stem, word]) => ({ stem, word }));
+  const records = searchRecords(s);
+  const part = (a, b) => { const [x, y] = a.length < b.length ? [a, b] : [b, a]; return x.length >= 4 && y.startsWith(x); };
+  const strength = (p, stem) => (p.stems.has(stem) ? 1 : [...p.stems].some((x) => part(x, stem)) ? 0.5 : 0);
+  const found = records.map((r) => words.map(({ stem }) => r.places.reduce((best, p) => { const v = p.weight * strength(p, stem); return v > best.v ? { v, in: p.in } : best; }, { v: 0, in: null })));
+  const rarity = words.map((_w, i) => { const n = found.filter((f) => f[i].v > 0).length; return n ? Math.log(1 + records.length / n) : 0; });
+  const hits = records.map((r, k) => {
+    const at = new Map();
+    words.forEach(({ word }, i) => { if (found[k][i].v) at.set(found[k][i].in, [...(at.get(found[k][i].in) || []), word]); });
+    return { ...r, score: found[k].reduce((n, f, i) => n + f.v * rarity[i], 0), found_in: [...at].map(([where, ws]) => where + ': ' + ws.join(', ')) };
+  }).filter((h) => h.score > 0);
+  return { words: words.map((w) => w.word), missing: words.filter((_w, i) => !rarity[i]).map((w) => w.word), hits: hits.map((h, i) => [h, i]).sort(([x, i], [y, j]) => y.score - x.score || i - j).map(([h]) => h) };
 }
 // The theories of a question: those linked to it, those proposed for it, and those with an ok run recorded for it. Another
 // question's theory on a shared benchmark is not one of them. A theory's runs on the question's benchmarks all count,
@@ -1725,6 +1756,55 @@ function buildWorld() {
 // A question on two benchmarks, so a theory can lead on one and be untested on the other. rae asks whether
 // a better spec helps beyond parsers: frontier-spec-ab and promql. TH-093 has a clear gain on frontier-spec-ab
 // and no runs on promql (a promising lead). kim ran TH-104 on promql and it did not move (mixed).
+// A ledger with enough in it that nobody reads it from end to end: a dozen questions, more theories, and benchmarks whose
+// descriptions hold words the questions do not. For the search.
+function searchWorld() {
+  const s = makeMultiUserWorld();
+  const MODEL = 'gemini-4-hydrogen-medium';
+  const bench = (id, owner, description) => { s.benchmarks[id] = { benchmark_id: id, type: 'custom', description, benchmark_rev: 'v1', versions: [{ version: 'v1', status: 'active', reason: 'created' }], status: 'active', status_reason: 'created', official_scorer: 'overall_pass_rate', scorers: [{ scorer_id: 'overall_pass_rate', direction: 'higher', unit: 'ratio', description: 'Unweighted pass rate across all outcomes[]' }], owner, github_repo: owner + '/' + id }; s.github[owner + '/' + id] = ['main', 'c0ffee1']; };
+  bench('marathon-tasks', 'rae', 'Forty coding jobs that each take several hours. The score is the share finished.');
+  bench('tool-pick', 'ana', 'Each item has one correct tool among sixty. The score is how often it is picked first.');
+  bench('page-fields', 'kim', 'Pull the supplier, the total and the due date out of 200 scanned invoices and receipts.');
+  bench('planted-bugs', 'ben', 'Pull requests with one planted bug each. The score is the share of bugs named.');
+  const question = (question_id, owner, title, summary, benchmark_ids) => { s.questions[question_id] = { question_id, title, summary, owner, benchmark_ids, baseline: { arm: 'CONTROL', model: MODEL }, scoring: Object.fromEntries(benchmark_ids.map((id) => [id, 'overall_pass_rate'])), repo_url: 'https://git.theorycraft.gigamind.io/questions/' + question_id }; };
+  question('Q-LONGRUN', 'rae', 'What keeps an agent on track over a long job?', 'Jobs that run for hours drift, stall or begin again from nothing.', ['marathon-tasks']);
+  question('Q-TOOLCOUNT', 'ana', 'How many tools can an agent carry?', 'Every tool added is one more to choose between.', ['tool-pick']);
+  question('Q-LAYOUT', 'kim', 'Is a picture of the page better than its text?', 'Text alone loses where things stood on the page.', ['page-fields']);
+  question('Q-REVIEW', 'ben', 'Does a second agent catch what the first one missed?', 'One agent writes, another reads the change before it lands.', ['planted-bugs']);
+  question('Q-EXAMPLES', 'ben', 'Do worked examples beat instructions?', 'Showing two finished answers against describing what a good one has.', ['frontier-spec-ab']);
+  question('Q-ASK', 'ana', 'When should an agent stop and ask the person?', 'Too many interruptions are as bad as none.', []);
+  question('Q-MEMORY', 'kim', 'Does remembering earlier jobs help with the next one?', 'What is worth carrying from one job to another.', ['marathon-tasks']);
+  question('Q-PLANFIRST', 'rae', 'Does writing a plan first lead to better code?', 'A plan costs tokens before any code exists.', ['frontier-spec-ab']);
+  question('Q-CHEAPMODEL', 'ben', 'Can a cheaper model do the routine steps?', 'Send the easy steps to a small model and the rest to a large one.', ['frontier-spec-ab']);
+  question('Q-LANGUAGE', 'kim', 'Does the programming language change how often an agent succeeds?', 'The same tasks in five languages.', []);
+  const theory = (theory_id, question_id, owner, name, hypothesis) => { s.theories[theory_id] = { theory_id, name, hypothesis, status: 'testing', owner, submitted_by: owner, question_id }; s.github[owner + '/' + theory_id.toLowerCase()] = ['c0ffee1']; };
+  theory('TH-501', 'Q-LONGRUN', 'rae', 'Handover note at every checkpoint', 'An agent that writes a short note of what is done and what is left before its context fills up carries on in the next session without redoing work.');
+  theory('TH-502', 'Q-LONGRUN', 'ana', 'One session per subtask', 'Starting each part of a job with an empty context stops early mistakes from spreading.');
+  theory('TH-511', 'Q-TOOLCOUNT', 'ana', 'Small toolbox', 'An agent offered only the five tools a task needs picks the correct one more often than an agent offered all sixty.');
+  theory('TH-512', 'Q-TOOLCOUNT', 'ben', 'Tools found by search', 'Hiding the tools behind a search keeps the list short without taking any away.');
+  theory('TH-521', 'Q-LAYOUT', 'kim', 'Page image first', 'A picture of the page keeps the columns that text extraction jumbles.');
+  theory('TH-522', 'Q-LAYOUT', 'rae', 'Text with coordinates', 'Giving each line its position on the page is as good as the picture and cheaper.');
+  theory('TH-531', 'Q-REVIEW', 'ben', 'Reviewer with a checklist', 'A fixed list of failure kinds makes a reviewer look past the first bug it sees.');
+  theory('TH-532', 'Q-REVIEW', 'kim', 'Reviewer from another model family', 'Two models of different make do not share the same blind spots.');
+  theory('TH-541', 'Q-EXAMPLES', 'ben', 'Two worked examples', 'Two finished answers show the shape of a good one faster than a page of rules.');
+  theory('TH-551', 'Q-ASK', 'ana', 'Ask only before what cannot be undone', 'Reversible steps go ahead; deleting, paying and publishing wait for a yes.');
+  theory('TH-561', 'Q-MEMORY', 'kim', 'Lessons file', 'A file of mistakes from earlier jobs, read at the beginning, prevents repeating them.');
+  theory('TH-571', 'Q-PLANFIRST', 'rae', 'Plan reviewed before any code', 'Errors found in a plan cost less to fix than errors found in code.');
+  theory('TH-581', 'Q-CHEAPMODEL', 'ben', 'Small model for file search', 'Finding files needs little reasoning, so a small model loses nothing there.');
+  theory('TH-591', 'Q-LANGUAGE', 'kim', 'Strict compiler as a tutor', 'A compiler that explains each error gives the agent a second teacher.');
+  // Runs of ten items each: how many passed, run by run.
+  const ran = (benchmark_id, theory_id, by, passes) => passes.forEach((n, i) => s.runs.push({ run_id: benchmark_id + '-' + (theory_id || 'ctrl').toLowerCase() + '-' + (i + 1), benchmark_id, benchmark_rev: 'v1', arm: theory_id || 'CONTROL', theory_id: theory_id || null, model: MODEL, status: 'ok', failure_reason: null, tokens: 90000 + i * 1500, agent_time_s: 180 + i, paired_control_run_id: null, outcomes: testOutcomes(Array.from({ length: 10 }, (_x, k) => ['item_' + String(k + 1).padStart(2, '0'), k < 2 ? 'visible' : 'hidden', 'task', k < n ? 'passed' : 'failed', k < n ? null : 'Not solved'])), submitted_by: by, code_ref: { repo: by + '/' + (theory_id || benchmark_id).toLowerCase(), commit: 'c0ffee1' }, certification: 'uncertified' }));
+  ran('marathon-tasks', null, 'rae', [4, 5, 4, 5]);
+  ran('marathon-tasks', 'TH-501', 'rae', [8, 7, 8]);
+  ran('marathon-tasks', 'TH-502', 'ana', [5, 4, 5]);
+  ran('tool-pick', null, 'ana', [5, 5, 6, 5]);
+  ran('tool-pick', 'TH-511', 'ana', [8, 9, 8]);
+  ran('tool-pick', 'TH-512', 'ben', [7]);
+  ran('page-fields', null, 'kim', [6, 5, 6, 6]);
+  ran('page-fields', 'TH-521', 'kim', [8, 8, 9]);
+  return s;
+}
+
 function standingWorld() {
   const s = makeMultiUserWorld();
   s.questions['Q-SPECWIDE'] = {
@@ -1855,7 +1935,7 @@ AgentSim.define({
     transports: { stdio: false },
     implements: ['LIVE-EVENTS'],
     auth: { issuer: SIM_ISS, server: SIM_SERVER },
-    instructions: 'Theorycraft is a shared ledger of research questions about what makes AI agents work better: each question has competing theories, the benchmarks they are tested on, and the runs that say which theory is ahead. When someone asks whether anyone has researched something, what works best for something, or what the evidence is, look here as well as the web: list_research_questions with a few words of the topic finds the question, and get_research_question gives its answer, its leading theory and how sure that is. To add to the research: list_research_questions (create_research_question if none fits) -> submit_theory -> list_benchmarks (select or create_benchmark) -> update_research_question -> record_run CONTROL baseline -> record_run theories on same wave -> record_gate (kind=smoke, passed=true, model_family=first dash token of model) -> get_theory / get_research_question. Use rescore_run for in-place answer-key updates; use update_benchmark (status: quarantined) + create_benchmark_version for broken benchmarks.',
+    instructions: 'Theorycraft is a shared ledger of research questions about what makes AI agents work better: each question has competing theories, the benchmarks they are tested on, and the runs that say which theory is ahead. When someone asks whether anyone has researched something, what works best for something, or what the evidence is, look here as well as the web: search_research with what they said finds the questions and theories on it, and get_research_question gives its answer, its leading theory and how sure that is. To add to the research: search_research (create_research_question if none fits) -> submit_theory -> list_benchmarks (select or create_benchmark) -> update_research_question -> record_run CONTROL baseline -> record_run theories on same wave -> record_gate (kind=smoke, passed=true, model_family=first dash token of model) -> get_theory / get_research_question. Use rescore_run for in-place answer-key updates; use update_benchmark (status: quarantined) + create_benchmark_version for broken benchmarks.',
   },
 
   intent: {
@@ -2066,6 +2146,12 @@ AgentSim.define({
         scenes: ['A promising lead tops a two-benchmark question: leading, not confirmed, with the run that would confirm it', 'A clear gain on every benchmark of the question is Established: the question has an answer', 'Across questions: the answered ones first, then the one that only has a lead'],
       },
       {
+        title: 'Finding a question or a theory from a sentence',
+        persona: 'Contributor',
+        narrative: 'Someone says what they are after in their own words, without knowing whether the ledger holds it as a question or as a theory. One search answers with both, best match first, each with the call that opens it. A question turns up through its theories and its benchmarks too, and a sentence that matches nothing says so.',
+        scenes: ['A question found through one of its theories', 'A question found through its benchmark', 'A theory found directly', 'A sentence that matches nothing', 'How the search pages, ranks and refuses'],
+      },
+      {
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
@@ -2092,6 +2178,7 @@ AgentSim.define({
     'BENCH-VERSIONING': 'Benchmarks maintain explicit version history (v1, v2, ...): update_benchmark (status) quarantines/invalidates flawed versions, create_benchmark_version publishes redesigned versions and lists the previously no-effect theories to rerun.',
     'REST-API': 'All 17 endpoints are mirrored on the HTTP JSON REST API and documented in emcp://openapi.',
     'SKILLS': 'Progressive skills integrate-runner (how to wire any CLI/runner into the REST ingestion & SSE lifecycle) and build-scorer (how to write, preview, and promote a pluggable scorer over raw outcomes[]) load on demand.',
+    'RESEARCH-SEARCH': 'NEW. One search takes a sentence and answers with the research questions and theories that use its words, in one list, best match first, ten at a time. Each row says where its words were found and carries the call that opens it. A question is found through its theories and its benchmarks as well as its own words. Words found nowhere are named, and a sentence that matches nothing says so.',
     'QUESTION-DISCOVERY': 'Search existing open questions & benchmarks before starting duplicate research; surface current knowledge + supporting evidence.',
     'QUESTION-REPO-PAPERS': 'One public Forgejo repo per question (OIDC SSO via same identity) holding full downloaded papers + searchable hybrid/genealogy index, benchmarks, and experiment code; deduplicates already-indexed papers.',
     'SHARED-EXPERIMENT-PLAN': 'One shared experiment plan per question where any signed-in contributor can append waves/targets (tagged with contributor) without being able to cancel another user\'s work; pull-based freshness (active < 12h, stale 12-48h, abandoned > 48h).',
@@ -2139,6 +2226,7 @@ AgentSim.define({
     '11. Planning and tracking an experiment': () => trackerWorld(),
     '12. Tracking an experiment: launching the wave': () => launchWorld(),
     '13. Reading a question: an answer, or only a lead': () => standingWorld(),
+    '14. Finding a question or a theory from a sentence': () => searchWorld(),
   },
 
   tools: {
@@ -2174,7 +2262,7 @@ AgentSim.define({
         const who = me(s, ctx);
         const have = s.questions[a.question_id];
         if (have) return refuse('already_owned', `${a.question_id} already exists and is owned by ${have.owner}`, { question_id: a.question_id, owner: have.owner });
-        s.questions[a.question_id] = { question_id: a.question_id, title: String(a.title || a.question_id), owner: who, benchmark_ids: [], baseline: null, scoring: {}, ...(Array.isArray(a.theory_ids) && a.theory_ids.length ? { theory_ids: a.theory_ids } : {}) };
+        s.questions[a.question_id] = { question_id: a.question_id, title: String(a.title || a.question_id), ...(a.question ? { question: String(a.question) } : {}), owner: who, benchmark_ids: [], baseline: null, scoring: {}, ...(Array.isArray(a.theory_ids) && a.theory_ids.length ? { theory_ids: a.theory_ids } : {}) };
         return { ok: true, applied: true, question_id: a.question_id, owner: who };
       },
     },
@@ -2229,7 +2317,7 @@ AgentSim.define({
         if (!a.theory_id || a.theory_id === 'auto') a = { ...a, theory_id: 'TH-' + (Math.max(0, ...Object.keys(s.theories).map((k) => Number((k.match(/^TH-(\d+)$/) || [])[1] || 0))) + 1) };
         if (s.theories[a.theory_id]) return refuse('already_exists', `${a.theory_id} exists, submitted by ${s.theories[a.theory_id].submitted_by}`, { theory_id: a.theory_id });
         if (!s.questions[a.question_id]) return refuse('unknown_question', `no question ${a.question_id}`, { question_id: a.question_id });
-        s.theories[a.theory_id] = { theory_id: a.theory_id, name: String(a.name), status: 'testing', owner: who, submitted_by: who, question_id: a.question_id };
+        s.theories[a.theory_id] = { theory_id: a.theory_id, name: String(a.name), ...(a.hypothesis ? { hypothesis: String(a.hypothesis) } : {}), status: 'testing', owner: who, submitted_by: who, question_id: a.question_id };
         return { ok: true, applied: true, theory_id: a.theory_id, owner: who, submitted_by: who, ...(planOf(s, a.question_id) ? { next: 'To test it: call amend_experiment_plan { question_id: "' + a.question_id + '", add_wave: "' + who + '-w1", theory_id: "' + a.theory_id + '" }. It adds your steps to the question\'s experiment plan and answers with the first task.' } : {}) };
       },
     },
@@ -3214,27 +3302,52 @@ const model = a.model || 'gemini-4-hydrogen-medium';
         return { ok: true, applied: hit.length > 0, attributed: hit.map((r) => r.run_id), theory_id: a.theory_id };
       },
     },
+    search_research: {
+      implements: ["QUESTION-DISCOVERY","RESEARCH-SEARCH"],
+      doc: "Use this for \"has anyone looked into X?\", \"is there a question or a theory about X?\" and \"what is known about X?\", and before starting a question or a theory of your own. Give it the person's own words; words you add yourself match other things. It answers with the research questions and theories that use those words, in one list, best match first, ten at a time. A question is found by its own words and also through its theories and its benchmarks. Each row says which words were found and where, a theory's row says what it claims, and more is the call that opens it. Words nobody uses are listed in not_found: a row that shares only a passing word with the sentence may be about something else. It matches words, not meaning, so when nothing fits, search once more with other words for the same thing, and if that finds nothing either, nobody has a question or a theory on it yet. For one theory (whether it holds up, where it still needs runs), open the theory: its question only covers the question's own benchmarks. For where a question has got to, open the question. Archived questions are left out. (REST: GET /api/v1/search)",
+      inputSchema: {"type":"object","properties":{"query":{"type":"string","description":"What to look for, in the person's own words: the sentence as they said it, or the part of it that names the topic."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many results. Default 10."}},"required":["query"]},
+      example: { query: 'Does a typed spec help an agent write a parser?' },
+      run(s, a = {}) {
+        const { words, missing, hits } = searchLedger(s, a.query);
+        if (!words.length) return refuse('FIELD_REQUIRED', 'query needs at least one word of the topic to look for. To see every question, call list_research_questions {}; for every theory, list_theories {}.', { field: 'query' });
+        const p = pageOf(hits, a);
+        return {
+          query: String(a.query), sorted_by: 'best match first', total: p.total, offset: p.offset, next: p.next,
+          results: p.rows.map((h) => {
+            if (h.kind === 'theory') {
+              const t = s.theories[h.id];
+              return { kind: 'theory', theory_id: t.theory_id, name: t.name, claims: t.hypothesis || null, status: t.status, owner: t.owner || t.submitted_by, question_ids: Object.values(s.questions || {}).filter((q) => q.status !== 'archived' && theoriesOn(s, q).includes(t.theory_id)).map((q) => q.question_id), found_in: h.found_in, more: 'Call get_theory { theory_id: "' + t.theory_id + '" } for this theory on its own: whether it holds up, its result on every benchmark on the ledger, the ones where it still needs runs, and its runs.' };
+            }
+            const q = s.questions[h.id];
+            return { kind: 'question', question_id: q.question_id, title: q.title, status: q.status || 'open', owner: q.owner, found_in: h.found_in, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for the question as a whole: its answer so far and how its theories compare on its own benchmarks.' };
+          }),
+          not_found: missing,
+          ...(p.total ? {} : { nothing_found: 'No question or theory uses any of these words: ' + words.join(', ') + '. This matches words, not meaning, so search once more with other words for the same thing. If that finds nothing either, nobody has a question or a theory on it yet: say so. create_research_question opens one.' }),
+          ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call search_research { query: ' + JSON.stringify(String(a.query)) + ', offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}),
+        };
+      },
+    },
     list_research_questions: {
-      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING"],
-      doc: "Use this for \"what questions are there?\", \"has anyone researched X?\" (query: the topic, in a few words; look here before starting a question of your own), \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
-      inputSchema: {"type":"object","properties":{"query":{"type":"string","description":"Words to look for, such as a topic. Only questions that match are listed, best match first."},"status":{"type":"string","description":"Only questions in this status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many questions. Default 10."}}},
+      implements: ["SERVER-TOOLS","QUESTION-STANDING"],
+      doc: "Use this for \"what questions are there?\", \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. To find the ones on a topic, use search_research. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      inputSchema: {"type":"object","properties":{"status":{"type":"string","description":"Only questions in this status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many questions. Default 10."}}},
       example: {},
       run(s, a = {}, ctx) {
         const certifiedOnly = a.certified_only === true;
         const order = (x) => { const i = x.lead ? STANDINGS.indexOf(x.lead.standing) : -1; return i < 0 ? STANDINGS.length : i; };
-        const all = Object.values(s.questions).filter((q) => (a.include_archived || q.status !== 'archived') && (!a.status || (q.status || 'open') === a.status) && questionMatch(s, q, a.query) > 0).map((q) => {
+        const all = Object.values(s.questions).filter((q) => (a.include_archived || q.status !== 'archived') && (!a.status || (q.status || 'open') === a.status)).map((q) => {
           const lead = questionStanding(s, q, certifiedOnly).theories[0] || null;
           return { question_id: q.question_id, title: q.title, summary: q.summary || '', status: q.status || 'open', owner: q.owner, repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, benchmark_ids: q.benchmark_ids, theory_ids: theoriesOn(s, q), answered: Boolean(lead && lead.standing === 'Established'), lead: lead && { theory_id: lead.theory_id, name: lead.name, standing: lead.standing, coverage: lead.coverage, verdict: lead.verdict, lift: lead.lift, ci90: lead.ci90 }, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for this question\'s theories in rank order with the standing of each, its baseline and how it is scored.' };
         });
         // Most settled first: by the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then by the size of its lift. Ties keep the ledger's order.
-        const sorted = all.map((x, i) => [x, i]).sort(([x, i], [y, j]) => (a.query ? questionMatch(s, s.questions[y.question_id], a.query) - questionMatch(s, s.questions[x.question_id], a.query) : 0) || order(x) - order(y) || Math.abs((y.lead && y.lead.lift) ?? 0) - Math.abs((x.lead && x.lead.lift) ?? 0) || i - j).map(([x]) => x);
+        const sorted = all.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x) - order(y) || Math.abs((y.lead && y.lead.lift) ?? 0) - Math.abs((x.lead && x.lead.lift) ?? 0) || i - j).map(([x]) => x);
         const p = pageOf(sorted, a);
-        return { ...(a.query ? { query: String(a.query) } : {}), sorted_by: (a.query ? 'the best match first, then ' : '') + 'the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift', certified_only: certifiedOnly, total: p.total, offset: p.offset, next: p.next, questions: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_research_questions { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
+        return { sorted_by: 'the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift', certified_only: certifiedOnly, total: p.total, offset: p.offset, next: p.next, questions: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_research_questions { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
       },
     },
     get_research_question: {
       implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING","CERT-LEADERBOARD","NOTABLE-RESULT-CERT","ATTRIBUTION-LEADERBOARD"],
-      doc: "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
+      doc: "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not, and leaves out every benchmark outside the question: get_theory says where a theory still needs runs across the ledger; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
       run(s, a = {}, ctx) {
@@ -3254,7 +3367,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           ...(planOf(s, q.question_id) ? { at_work: planView(s, planOf(s, q.question_id)).nodes.filter((n) => OPEN_STEP(n)).map((n) => ({ contributor: n.contributor, step: n.title, freshness: n.freshness, hours_since_activity: n.hours_since_activity })), experiment_plan: 'at_work is who is running what on this question now, from its experiment plan. Call read_experiment_plan { question_id: "' + q.question_id + '" } for your own steps on it, or to test a theory of your own.' } : {}),
           sorted_by: 'rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it',
           total: p.total, offset: p.offset, next: p.next,
-          theories: p.rows.map((t) => ({ ...t, more: 'Call get_theory { theory_id: "' + t.theory_id + '" } for what it claims and every run on it.' })),
+          theories: p.rows.map((t) => ({ ...t, more: 'Call get_theory { theory_id: "' + t.theory_id + '" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs.' })),
           ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + ' theories. Call get_research_question { question_id: "' + q.question_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}),
         };
       },
@@ -3661,7 +3774,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
     'GET /api/v1/benchmarks': {
       implements: ['CATALOG-TOP-CI90', 'REST-API'],
       tool: 'list_benchmarks',
-      doc: 'List benchmarks with version history, status, official scorer, and ok run counts.',
+      doc: 'List benchmarks with version history, status, official scorer, ok run counts, and whether each has a build (has_build).',
       auth: 'optional',
       query: { status: 'active' },
       status: 200,
@@ -3669,7 +3782,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
         const q = req.query || {};
         let list = Object.values(s.benchmarks);
         if (q.status) list = list.filter((b) => b.status === q.status);
-        return { benchmarks: list.map((b) => ({ benchmark_id: b.benchmark_id, type: b.type, version: b.benchmark_rev, status: b.status, official_scorer: b.official_scorer })) };
+        return { benchmarks: list.map((b) => ({ benchmark_id: b.benchmark_id, type: b.type, version: b.benchmark_rev, status: b.status, official_scorer: b.official_scorer, has_build: Boolean((s.builds || {})[b.benchmark_id]) })) };
       },
     },
     'POST /api/v1/benchmarks/:id/versions': {
@@ -4017,8 +4130,8 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Does a typed spec actually help an agent write a correct parser? What is leading on that question right now?'),
-          call('list_research_questions', { query: 'typed spec parser' }),
-          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.questions[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.questions[0].more)),
+          call('search_research', { query: 'typed spec parser' }),
+          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.results[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.results[0].more)),
           call('get_research_question', { question_id: 'Q-SPEC' }),
           expect('CERT-LEADERBOARD', "every control counts by default: the baseline is 4 controls, and kim's uncertified kim-ctrl-0 is flagged", (_s, last) => base(last, 'frontier-spec-ab').control_n === 4 && base(last, 'frontier-spec-ab').uncertified_controls.join() === 'kim-ctrl-0'),
           say("The baseline is four control runs. One of them, kim's kim-ctrl-0, is not certified yet."),
@@ -4232,8 +4345,8 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           start('rae', { agent: 'rae' }),
           signIn('rae'),
           user('Does a typed spec actually help an agent write a correct parser? What is leading on that question right now?'),
-          call('list_research_questions', { query: 'typed spec parser' }),
-          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.questions[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.questions[0].more)),
+          call('search_research', { query: 'typed spec parser' }),
+          expect('QUESTION-DISCOVERY', 'the search finds Q-SPEC and its row carries the call that opens it', (_s, last) => last.results[0].question_id === 'Q-SPEC' && /get_research_question/.test(last.results[0].more)),
           call('get_research_question', { question_id: 'Q-SPEC' }),
           expect('CERT-LEADERBOARD', "ana's TH-300 ties for first with a significant gain, on runs nobody has certified", (_s, last) => rows(last, 'frontier-spec-ab').slice(0, 2).some((r) => r.theory_id === 'TH-300' && r.verdict === 'SIGNIFICANT_GAIN' && r.certified_runs === 0)),
           say("TH-300, ana's theory, ties TH-093 for first with a significant gain, but none of its two runs is certified yet."),
@@ -4405,8 +4518,8 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           start('ana', { agent: 'ana' }),
           signIn('ana'),
           user("I'm writing specs for our coding agents and someone told me there's a better way than long prose docs. What's the best way to write specs? Has anyone done real research on this?"),
-          call('list_research_questions', { query: 'specs for coding agents' }),
-          expect('QUESTION-DISCOVERY', 'list_research_questions with a topic finds the open question Q-SPEC, on frontier-spec-ab, before Ana duplicates the research', (_s, last) => last.questions.length >= 1 && last.questions[0].question_id === 'Q-SPEC' && last.questions[0].benchmark_ids.includes('frontier-spec-ab') && /get_research_question/.test(last.questions[0].more)),
+          call('search_research', { query: 'specs for coding agents' }),
+          expect('QUESTION-DISCOVERY', 'search_research with a topic finds the open question Q-SPEC, on frontier-spec-ab, before Ana duplicates the research', (s, last) => last.results[0].question_id === 'Q-SPEC' && s.questions['Q-SPEC'].benchmark_ids.includes('frontier-spec-ab') && /get_research_question/.test(last.results[0].more)),
           call('get_research_question', { question_id: 'Q-SPEC' }),
           expect('QUESTION-DISCOVERY', 'get_research_question gives the standing of the question: the theories with a clear gain (TH-093, TH-104) at the top, the Forgejo repo URL, and the contributors', (_s, last) => last.question_id === 'Q-SPEC' && last.theories.some((e) => e.theory_id === 'TH-093' && e.verdict === 'SIGNIFICANT_GAIN') && last.theories.some((e) => e.theory_id === 'TH-104' && e.verdict === 'SIGNIFICANT_GAIN') && last.repo_url === 'https://git.theorycraft.gigamind.io/questions/Q-SPEC' && last.contributors.some((c) => c.contributor === 'rae')),
           say("Actually, yes — there's a small team already researching this openly on Theorycraft under Q-SPEC (frontier-spec-ab). Here's what their results show so far:\n\n• If you can exhaustively write out every case of your spec up front (e.g., hand-written Gherkin / typed invariants), that currently leads the board — TH-093 beats plain prose by +0.38 pass rate (3 certified runs).\n• When you can't specify everything exhaustively up front, requirements-by-simulation or an interactive Q&A pass like /grill-me is the strongest practical alternative — TH-104 beats plain prose by +0.26 pass rate (3 certified runs).\n\nIf you want, we can contribute to this question — I can pull the team's paper dump, search for other spec techniques they haven't tried yet, and test one against their benchmark."),
@@ -5107,6 +5220,85 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           say('Two questions have an answer and one has a lead.\n\n| question | answered | leading theory | standing | tested on |\n| --- | --- | --- | --- | --- |\n| Q-SPEC | yes | TH-093 | Established | 1 of 1 |\n| Q-REASON | yes | TH-300 | Established | 1 of 1 |\n| Q-SPECWIDE | no | TH-093 | Promising lead | 1 of 2 |\n\nQ-SPECWIDE is the one to act on: TH-093 has not been run on promql.'),
           stop(),
         ], [], { needs: 'none' },
+      ),
+    ],
+    '14. Finding a question or a theory from a sentence': [
+      scene(
+        'A question found through one of its theories',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          user("I've started having my agent leave itself a little handover note before it runs out of context, and it picks up much better afterwards. Is anyone on Theorycraft looking into that, and what's the bigger question they're trying to answer?"),
+          call('search_research', { query: 'having my agent leave itself a handover note before it runs out of context' }),
+          expect('RESEARCH-SEARCH', 'Q-LONGRUN is found through its theory TH-501: the words are the theory\'s, not in the question\'s title or description, and the row says so', (_s, last) => { const q = last.results.find((r) => r.question_id === 'Q-LONGRUN'); return Boolean(q) && q.found_in.some((x) => /^theory TH-501 .*handover/.test(x)) && !q.found_in.some((x) => /^(title|description): .*(handover|note|context)/.test(x)) && q.more.startsWith('Call get_research_question { question_id: "Q-LONGRUN" }'); }),
+          expect('RESEARCH-SEARCH', 'the theory itself is the first row, names the question it is on and carries the call that opens it', (_s, last) => { const t = last.results[0]; return t.theory_id === 'TH-501' && t.question_ids.join() === 'Q-LONGRUN' && t.more.startsWith('Call get_theory { theory_id: "TH-501" }'); }),
+          call('get_research_question', { question_id: 'Q-LONGRUN' }),
+          say("Yes. rae's theory TH-501, \"Handover note at every checkpoint\", is the same idea: the agent writes down what is done and what is left before its context fills up.\n\nThe bigger question is Q-LONGRUN, \"What keeps an agent on track over a long job?\" TH-501 is in front there: on marathon-tasks, forty coding jobs of several hours each, it finished clearly more than the plain agent did."),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'A question found through its benchmark',
+        [
+          start('ben', { agent: 'ben' }),
+          signIn('ben'),
+          user('We pull totals and due dates off scanned invoices all day at work. Is there a question on Theorycraft that gets tested on something like that? Where has it got to?'),
+          call('search_research', { query: 'pull totals and due dates off scanned invoices' }),
+          expect('RESEARCH-SEARCH', 'Q-LAYOUT is first, found through its benchmark page-fields, whose description the row carries: nothing in the question or its theories mentions invoices', (_s, last) => { const q = last.results[0]; return q.question_id === 'Q-LAYOUT' && q.found_in.some((x) => /^benchmark page-fields .*: .*invoice/.test(x)) && !q.found_in.some((x) => /^(title|description|theory).*: .*invoice/.test(x)); }),
+          call('get_research_question', { question_id: 'Q-LAYOUT' }),
+          say('Yes: Q-LAYOUT, "Is a picture of the page better than its text?" It is tested on page-fields, which pulls the supplier, total and due date out of 200 scanned invoices and receipts.\n\nGiving the agent the page as an image (TH-521) is ahead of the plain agent there. The rival idea, text with each line\'s position on the page (TH-522), has not been run yet.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'A theory found directly',
+        [
+          start('kim', { agent: 'kim' }),
+          signIn('kim'),
+          user('Someone told me there was a theory on Theorycraft that an agent does better with just the few tools the job needs and not the whole lot. I could help test it. Which benchmarks does it still need runs on?'),
+          call('search_research', { query: 'an agent does better with just the few tools the job needs' }),
+          expect('RESEARCH-SEARCH', 'the theory TH-511 is on the first page as a row of its own, with the call that opens it', (_s, last) => { const t = last.results.find((r) => r.theory_id === 'TH-511'); return Boolean(t) && t.kind === 'theory' && t.more.startsWith('Call get_theory { theory_id: "TH-511" }'); }),
+          call('get_theory', { theory_id: 'TH-511' }),
+          expect('RESEARCH-SEARCH', 'the theory opened from the search has its result on tool-pick: a clear gain', (_s, last) => last.settled_on.some((d) => d.benchmark_id === 'tool-pick' && d.verdict === 'SIGNIFICANT_GAIN')),
+          expect('RESEARCH-SEARCH', 'it also names the six benchmarks the theory still needs runs on, which its question does not say', (_s, last) => last.needs_runs_on.map((d) => d.benchmark_id).sort().join() === 'frontier-spec-ab,lossy-dna,marathon-tasks,page-fields,planted-bugs,promql'),
+          say("That is ana's theory TH-511, \"Small toolbox\": an agent offered only the five tools a task needs picks the correct one more often than one offered all sixty.\n\nIt is settled on tool-pick, with a clear gain over the plain agent on three runs. It has never been run on the other six: frontier-spec-ab, lossy-dna, promql, marathon-tasks, page-fields and planted-bugs. Each needs at least three runs. Which one would you like to take?"),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'A sentence that matches nothing',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Has anybody on Theorycraft checked whether an agent tries harder if you promise it a tip?'),
+          call('search_research', { query: 'Has anybody checked whether an agent tries harder if you promise it a tip?' }),
+          expect('RESEARCH-SEARCH', 'nothing matches: no rows, the words looked for are named, and the answer says to try other words before calling it new', (_s, last) => last.total === 0 && last.results.length === 0 && last.not_found.length > 0 && /matches words, not meaning, so search once more/.test(last.nothing_found) && /create_research_question/.test(last.nothing_found)),
+          say('Not that I can find. No question or theory on Theorycraft mentions tips, promises or trying harder. Do you want to open a question on it?'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      // Proved by replay, not given to an agent: how the pages, the words and the refusal behave.
+      scene(
+        'How the search pages, ranks and refuses',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          call('search_research', { query: 'code, tools, a plan, worked examples, a small model, long jobs, the page and a reviewer' }),
+          expect('RESEARCH-SEARCH', 'a broad search answers ten rows, how many there are in all, and the call for the next ten', (_s, last) => last.results.length === 10 && last.total > 10 && last.next === 10 && /offset: 10/.test(last.more)),
+          call('search_research', { query: 'code, tools, a plan, worked examples, a small model, long jobs, the page and a reviewer', offset: 10 }),
+          expect('RESEARCH-SEARCH', 'the second page carries on from the first, and every row on it carries its own call', (_s, last) => last.offset === 10 && last.results.length === Math.min(10, last.total - 10) && last.results.every((r) => (r.kind === 'theory' ? r.more.includes(r.theory_id) : r.more.includes(r.question_id)))),
+          call('search_research', { query: 'Q-LAYOUT' }),
+          expect('RESEARCH-SEARCH', 'an id finds its own record first', (_s, last) => last.results[0].question_id === 'Q-LAYOUT'),
+          call('search_research', { query: 'does an agent write a better invoice with music playing?' }),
+          expect('RESEARCH-SEARCH', 'when only some of the words are used, the rows come back and the words nobody uses are named', (_s, last) => last.total > 0 && last.not_found.includes('music') && !last.not_found.includes('invoice')),
+          call('submit_theory', { theory_id: 'TH-599', question_id: 'Q-LONGRUN', name: 'Heartbeat', hypothesis: 'An agent that prints a kettle emoji every ten minutes notices sooner that it has stalled.' }),
+          call('search_research', { query: 'kettle' }),
+          expect('RESEARCH-SEARCH', 'a theory just submitted is found by the words of its hypothesis, and so is the question it was submitted to', (_s, last) => last.results.map((r) => r.theory_id || r.question_id).join() === 'TH-599,Q-LONGRUN'),
+          call('search_research', { query: 'what research is there?' }),
+          expect('RESEARCH-SEARCH', 'a sentence with no word of a topic in it is refused, and the refusal says how to list everything', (_s, last) => last.ok === false && last.code === 'FIELD_REQUIRED' && /list_research_questions/.test(last.reason)),
+          say('The search needs a word of the topic. To see everything there is, I can list the questions.'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
       ),
     ],
   },
