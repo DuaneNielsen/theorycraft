@@ -150,7 +150,7 @@ app:
                 },
             )
             assert plan["question_id"] == "Q1"
-            assert plan["summary"]["ready_nodes"] == ["Q1-FRAME"]
+            assert plan["task"]["step"] == "Step 1 of 11: Frame the question"
 
             # 4. Complete FRAME -> run calibration CONTROL via deterministic runner.py.
             _http_json(

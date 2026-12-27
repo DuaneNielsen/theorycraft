@@ -4,6 +4,8 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::builds::BenchmarkItem;
+
 #[derive(Debug, Clone)]
 pub enum LedgerError {
     NotFound(String),
@@ -86,7 +88,7 @@ pub struct BenchmarkRecord {
     pub status_reason: String,
     #[serde(default)]
     pub description: String,
-    /// Official scorer plugin id; must fit `measurement_class` (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
+    /// Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows.
     pub official_scorer: String,
     pub prior_flawed_version: Option<String>,
     pub created_at: String,
@@ -154,9 +156,9 @@ pub struct TheoryLogRecord {
     pub created_at: String,
 }
 
-/// The read of GET /api/v1/runs and the MCP tool `list_runs`: filters, one page, the fields to return.
-/// A page is `{runs, total, limit, offset, next, fields}`: `total` counts every match, `next` is the offset of the
-/// next page (null on the last). Default 50 runs per page (at most 500) in the compact field set.
+// The read of GET /api/v1/runs and the MCP tool `list_runs`: filters, one page, the fields to return.
+// A page is `{runs, total, limit, offset, next, fields}`: `total` counts every match, `next` is the offset of the
+// next page (null on the last). Default 50 runs per page (at most 500) in the compact field set.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 pub struct ListRunsReq {
     pub benchmark_id: Option<String>,
@@ -289,6 +291,9 @@ pub struct OutcomeRecord {
     pub duration_ms: Option<f64>,
     #[serde(default)]
     pub error: Option<String>,
+    /// What the agent produced, whole: the text the judge graded, on a judge-scored benchmark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 fn default_split() -> String {
@@ -422,17 +427,19 @@ pub struct BenchmarkRanking {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct CreateBenchmarkReq {
     pub benchmark_id: String,
+    /// (alias: bench_type)
     #[serde(rename = "type", alias = "bench_type", default = "default_bench_type")]
     pub bench_type: String,
     #[serde(default = "default_version")]
     pub version: String,
     #[serde(default = "default_active")]
     pub status: String,
+    /// (alias: status_reason)
     #[serde(default, alias = "status_reason")]
     pub reason: String,
     #[serde(default)]
     pub description: String,
-    /// Official scorer plugin id; must fit `measurement_class` (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
+    /// Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows.
     pub official_scorer: String,
     #[serde(default)]
     pub official_scorer_direction: String,
@@ -448,12 +455,15 @@ pub struct CreateBenchmarkReq {
     pub delta_min_mode: Option<String>,
     #[serde(default)]
     pub delta_min_note: Option<String>,
-    /// binary_battery | continuous | judge_rubric. Decides which scorers may be official (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).
+    /// binary_battery | continuous | judge_rubric. Decides which scorers may be official; list_scorers says which.
     #[serde(default)]
     pub measurement_class: Option<String>,
     /// stochastic (default) | deterministic: the benchmark's control type (as set_control_type).
     #[serde(default)]
     pub control_type: Option<String>,
+    /// Every item of this version. Can be sent later with update_benchmark.
+    #[serde(default)]
+    pub items: Option<Vec<BenchmarkItem>>,
     /// The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark,
     /// or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller
     /// gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit.
@@ -522,6 +532,9 @@ pub struct CreateBenchmarkVersionReq {
     pub version: String,
     #[serde(default)]
     pub reason: String,
+    /// Every item of the new version. Leave out to keep the items of the version before.
+    #[serde(default)]
+    pub items: Option<Vec<BenchmarkItem>>,
 }
 
 /// A hand-made batch for a scorer's "try it" widget: lightweight runs ({run_id, outcomes: [...]}) and the control runs that
@@ -570,8 +583,8 @@ pub struct CodeRef {
     /// exist at `commit` when given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// The code host when `repo` is a bare path: "github.com" (the default) or a configured host ("forge", the local
-    /// GitLab). Folded into `repo` on record ("forge/jdoe/research").
+    /// Leave out for GitHub. Only for a bare `repo` path on another code host this server is configured for; folded into
+    /// `repo` on record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
 }
@@ -652,6 +665,7 @@ pub struct SubmitRunReq {
     pub agent_time_s: f64,
     /// Run tags; tags.question defaults to the theory's question.
     #[serde(default = "default_tags")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub tags: Value,
     /// Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`.
     #[serde(default)]
@@ -855,18 +869,22 @@ pub fn validate_question_status(status: &str) -> Result<&'static str, String> {
         })
 }
 
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-pub struct UpdateQuestionReq {
-    /// Updated short title for the question; absent leaves it unchanged.
-    #[serde(default)]
+// What an update changes in a question; what is absent stays.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+pub struct QuestionChange {
     pub title: Option<String>,
-    /// Updated question statement; absent leaves it unchanged.
-    #[serde(default)]
+    /// The question statement.
     pub question: Option<String>,
-    /// Updated lifecycle status: `open`, `answered`, `closed`, or `archived`; absent leaves it unchanged.
-    #[serde(default)]
-    #[schemars(extend("enum" = ["open", "answered", "closed", "archived"]))]
+    /// open, answered, closed or archived.
     pub status: Option<String>,
+    /// The benchmarks in the question. Replaces the list.
+    pub benchmark_ids: Option<Vec<String>>,
+    pub theory_ids: Option<Vec<String>>,
+    /// What every theory is compared against, such as {arm: "CONTROL", model: "<model>"}.
+    pub baseline: Option<QuestionBaseline>,
+    /// Which metric each benchmark is ranked by in this question: {"<benchmark_id>": "<scorer_id>"}.
+    #[serde(default)]
+    pub scoring: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
@@ -928,7 +946,10 @@ pub struct RecordRunReq {
     pub benchmark_id: String,
     #[serde(default)]
     pub benchmark_rev: Option<String>,
+    /// Default: the theory_id, or CONTROL when there is no theory.
+    #[serde(default)]
     pub arm: String,
+    /// The theory the run tests. Leave it out for a control run.
     #[serde(default)]
     pub theory_id: Option<String>,
     #[serde(default = "default_model")]
@@ -957,14 +978,16 @@ pub struct RecordRunReq {
     #[serde(default)]
     pub evidence_path: Option<String>,
     #[serde(default = "default_tags")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub tags: Value,
     /// Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`.
     #[serde(default)]
     pub question: Option<String>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeRecord>,
-    /// The exact code the run ran {repo, commit, path?, host?}, as submit_run's: push it first, then cite the commit. Required
-    /// for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md).
+    /// The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is not
+    /// the whole repo (a monorepo's "theories/TH-201"). Push it first, then cite the commit. Required for a signed-in caller
+    /// (a runner token included) and checked on its code host (docs/submitting-runs.md).
     #[serde(default)]
     pub code_ref: Option<CodeRef>,
 }
@@ -988,7 +1011,7 @@ pub struct ReanalysisRecord {
     pub created_at: String,
 }
 
-/// Request payload for `POST /api/v1/questions/{question_id}/reanalyses` and MCP `record_reanalysis`.
+// Request payload for `POST /api/v1/questions/{question_id}/reanalyses` and MCP `record_reanalysis`.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct RecordReanalysisReq {
     /// Short descriptive title for the retrospective re-analysis.
@@ -999,7 +1022,7 @@ pub struct RecordReanalysisReq {
     pub findings: String,
     /// Existing ledger `run_id`s analyzed (must be non-empty; every ID must exist in `runs`).
     pub source_run_ids: Vec<String>,
-    /// Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as `submit_run`.
+    /// Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as a run's.
     #[serde(default)]
     pub code_ref: Option<CodeRef>,
     /// Optional compute/API cost in USD incurred by the re-analysis (must be >= 0).
@@ -1061,8 +1084,8 @@ pub struct PatchRunReq {
     pub force: bool,
 }
 
-/// Attribute a registered `theory_id` to one run (`run_id`) or a bulk selection of unattributed treatment runs
-/// (`question_id` + `arm`, optionally narrowed by `benchmark_id` and `wave`) without touching outcomes, scores, or gates.
+// Attribute a registered `theory_id` to one run (`run_id`) or a bulk selection of unattributed treatment runs
+// (`question_id` + `arm`, optionally narrowed by `benchmark_id` and `wave`) without touching outcomes, scores, or gates.
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct SetRunTheoryReq {
     /// Target a single run by ID. Mutually exclusive with bulk selector (`question_id` + `arm`).
@@ -1095,8 +1118,8 @@ pub fn canonical_run_status(s: &str) -> String {
     if s == "failed" { "invalid".to_string() } else { s }
 }
 
-/// Mark a set of runs invalid in one call: explicit run_ids, or every run of a wave (narrowed by the
-/// optional filters). A reason is mandatory.
+// Mark a set of runs invalid in one call: explicit run_ids, or every run of a wave (narrowed by the
+// optional filters). A reason is mandatory.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct InvalidateRunsReq {
     #[serde(default)]
@@ -1132,8 +1155,8 @@ pub struct UpdateRunStatusReq {
     pub analysis_ref: Option<String>,
 }
 
-/// Record a rescore in place on an existing run row: replaces outcomes[], records the prior score/status/rev in
-/// `run_rescores` history, updates `scorer_revision`, invalidates cached scores, and recomputes the official score.
+// Record a rescore in place on an existing run row: replaces outcomes[], records the prior score/status/rev in
+// `run_rescores` history, updates `scorer_revision`, invalidates cached scores, and recomputes the official score.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct RescoreRunReq {
     /// Replacement per-item outcomes produced by the updated scorer or answer key.

@@ -321,7 +321,7 @@ async fn report_issue_authenticated_linked_caller_files_via_sudo_with_diagnostic
         json!({
             "title": "Support batch question comparison",
             "body": "Add a side-by-side comparison mode for two questions.",
-            "tool_or_route": "question_leaderboard",
+            "tool_or_route": "get_research_question",
             "labels": ["enhancement"]
         }),
         Some(&alice_jwt),

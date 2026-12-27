@@ -33,6 +33,12 @@ ledger opened outside the framework, as in the tests, applies it in `LedgerDb::f
 | 4 | benchmark_measurement_class | keyed backfill: the classes settled on 2026-12-08 |
 | 5 | theory_benchmarks_retired | the unread retired per-theory list, so `db copy` finds it |
 | 6 | users | the `users` table: a display name per user id, recorded from a signed-in caller's token claims |
+| 23 | benchmark_builds | `benchmark_builds`, and on `benchmarks` the items and whether the engine was chosen |
+| 24 | run_progress | `run_progress`: the last report of a running run |
+| 25 | plan_runner_repo | `experiment_plans.runner_repo` |
+| 29 | plan_positions | `position` on `plan_nodes` and `plan_run_targets`: the order of a plan's steps and a step's targets, filled in for existing plans |
+| 39 | plan_ids_per_question | `plan_nodes`, `plan_run_targets` and `plan_decisions` keyed by question and id (`question_id` added to `plan_run_targets`) |
+| 40 | outcome_output | `outcomes.output`: the text a judge graded, which a build's judge check samples |
 
 - Step 1 is `CREATE TABLE/INDEX IF NOT EXISTS` plus `add_column_if_missing` for every column added since the tables were
   created (an older SQLite file gains what it lacks; today's file is unchanged). Booleans are BOOLEAN on new ledgers and
@@ -48,7 +54,10 @@ ledger opened outside the framework, as in the tests, applies it in `LedgerDb::f
   before questions owned benchmarks has it already (step 1 renamed `theory_benchmarks` to it) and is unchanged; every other ledger,
   PostgreSQL included, gets it empty. Without it `db copy` refused a real ledger: "source table
   theory_benchmarks_retired is missing from the target schema".
-- Expand-only: add nullable or defaulted columns in a new numbered step; never edit a shipped step.
+- Step 39 makes its three tables again under the new key and copies the rows, because SQLite cannot change a key in place.
+  Run targets whose step went with a deleted question are dropped, with a warning in the log. A server from before it cannot
+  add run targets to the new table: retire the old colour before the first plan is made or amended on the new one.
+- Expand-only (step 39 is the exception): add nullable or defaulted columns in a new numbered step; never edit a shipped step.
 
 ## Moving a ledger to PostgreSQL
 
@@ -74,9 +83,9 @@ PARITY_A=/path/to/final.backup.sqlite PARITY_B="$EMCP_LEDGER__STORAGE__URL" \
 ```
 
 It starts `emcp-ledger-v2` once on each ledger (loopback ports, no config file, scorers from `--scorers-dir`, default
-`./scorers`) and compares, as canonical JSON (object keys sorted), the REST answers of `list_benchmarks`,
-`list_theories`, `list_questions`, `top_theories` and `question_leaderboard` for every question and each of its linked
-benchmarks. It prints a table of reads and, for each read that differs, up to 20 JSON pointers with both values; exit 0
+`./scorers`) and compares, as canonical JSON (object keys sorted), the REST answers of `/api/v1/benchmarks`,
+`/api/v1/theories`, `/api/v1/questions`, `/api/v1/leaderboard/top`, and `/api/v1/questions/{question_id}/leaderboard` for every question
+and each of its linked benchmarks. It prints a table of reads and, for each read that differs, up to 20 JSON pointers with both values; exit 0
 when every read matches, 1 when one differs, 2 on a usage or start error. The canonical JSON of both answers to every read
 is kept under `<work dir>/reads` when something differs (or always, with `--work-dir`).
 
@@ -143,8 +152,11 @@ concurrent live multi-user write batches (1,300+ write operations across rolls w
 
 ### Rollback
 
-Because schema migrations are strictly expand-only (see *Schema and migrations*), rolling back one release is safe
-without touching the database:
+A release whose migrations only add tables and columns (see *Schema and migrations*) is rolled back without touching the
+database. Step 39 is not one of those: the server from before it starts on the migrated ledger and answers every read, but
+a plan it is asked to make with run targets fails (500) and leaves the plan's steps without targets. Going back across
+step 39 means restoring the dump taken before the roll (*Backups and restore*), which loses what was written since; so
+stop both colours, dump, then start the new build. For any other release:
 
 1. Repoint the active binary symlink back to the previous known-good binary.
 2. Run the same colour-by-colour drain restart: restart `green`, verify `green` `/api/v1/health` is `200 OK`, then
@@ -169,10 +181,17 @@ without touching the database:
      ```sql
      CREATE DATABASE theorycraft_restore LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;
      ```
-  3. Restore the dump:
+  3. Restore the dump into the empty database:
      ```bash
-     pg_restore --no-owner --no-privileges --clean --if-exists \
+     pg_restore --no-owner --no-privileges --exit-on-error \
        -d "$RESTORE_DATABASE_URL" theorycraft-YYYYMMDDTHHMMSSZ.dump
+     ```
+     Over a ledger in place, drop its schemas first, in the same transaction. `pg_restore --clean` does not do: it cannot
+     drop a schema that holds a table the dump does not know, such as one a later migration made.
+     ```bash
+     SCHEMAS=$(psql "$URL" -Atc "SELECT string_agg(quote_ident(nspname), ', ') FROM pg_namespace WHERE nspname LIKE 'emcp\_%'")
+     { echo "DROP SCHEMA $SCHEMAS CASCADE;"; pg_restore --no-owner --no-privileges -f - theorycraft-YYYYMMDDTHHMMSSZ.dump; } \
+       | psql "$URL" -q -v ON_ERROR_STOP=1 --single-transaction
      ```
   4. Verify row counts and read-back parity (`emcp-ledger-v2 parity-check` against a reference snapshot or
      `/api/v1/runs?limit=1` after starting one colour), then start both colours.

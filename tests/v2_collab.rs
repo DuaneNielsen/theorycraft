@@ -1,9 +1,9 @@
 //! Multi-user collaboration integration tests (Phase 3):
-//!   - Question discovery (`search_questions`, enhanced `question_answer`)
+//!   - Question discovery (`list_research_questions` with a query, `get_research_question`)
 //!   - Forgejo paper dump (`get_question_repo`, `add_papers_to_dump`, `search_question_papers` hybrid + genealogy, `fetch_paper`)
 //!   - Shared experiment plan (`read_experiment_plan` freshness, `amend_experiment_plan` multi-user, `update_experiment_step` `not_step_owner` agency)
-//!   - Notable Results (`benchmark.notable_result` SSE, `list_notable_results`, `question_leaderboard` badges)
-//!   - Contributor attribution (`contributor_leaderboard`, `reproduced_by`, immutable theory `owner`)
+//!   - Notable Results (`benchmark.notable_result` SSE, `list_notable_results`, `get_research_question` badges)
+//!   - Contributor attribution (`get_research_question`, `reproduced_by`, immutable theory `owner`)
 //!
 //! Runs against SQLite by default and PostgreSQL under `--profile pg` (`backend::test_config()`).
 //! Run with: `testq cargo nextest run --locked --test v2_collab`.
@@ -32,6 +32,7 @@ fn root() -> PathBuf {
 }
 
 async fn start_auth_ledger(issuer: &Issuer, code_mock: &CodeMock) -> TestServer {
+    backend::select_testkit_backend();
     let yaml = format!(
         "server: {{mcp: {{session_mode: stateless}}}}\n\
          app: {{scorers_dir: \"{}\", ui_dir: \"{}\", {}}}\n\
@@ -109,7 +110,7 @@ async fn seed_q_spec(s: &TestServer, duane_tok: &str) {
 
     mcp_call(
         s,
-        "create_question",
+        "create_research_question",
         json!({
             "question_id": "Q-SPEC",
             "title": "What is the best way to write specs for coding agents?"
@@ -120,22 +121,11 @@ async fn seed_q_spec(s: &TestServer, duane_tok: &str) {
 
     mcp_call(
         s,
-        "set_question_links",
+        "update_research_question",
         json!({
             "question_id": "Q-SPEC",
-            "benchmark_ids": ["toy-spec-add"]
-        }),
-        Some(duane_tok),
-    )
-    .await;
-
-    mcp_call(
-        s,
-        "configure_question",
-        json!({
-            "question_id": "Q-SPEC",
-            "benchmark_id": "toy-spec-add",
-            "scorer_id": "jeffreys_net_bits",
+            "benchmark_ids": ["toy-spec-add"],
+            "scoring": {"toy-spec-add": "jeffreys_net_bits"},
             "baseline": {"arm": "CONTROL", "model": "toy-model"}
         }),
         Some(duane_tok),
@@ -165,11 +155,11 @@ async fn seed_q_spec(s: &TestServer, duane_tok: &str) {
         let rid = format!("ctrl-{i}");
         mcp_call(
             s,
-            "submit_run",
+            "record_run",
             json!({
                 "run_id": rid,
                 "benchmark_id": "toy-spec-add",
-                "control": true,
+                "question": "Q-SPEC",
                 "model": "toy-model",
                 "code_ref": {"repo": "duane/toy-spec-add", "commit": "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"},
                 "tokens": 100,
@@ -186,7 +176,7 @@ async fn seed_q_spec(s: &TestServer, duane_tok: &str) {
             let rid = format!("{tid}-r{i}");
             mcp_call(
                 s,
-                "submit_run",
+                "record_run",
                 json!({
                     "run_id": rid,
                     "benchmark_id": "toy-spec-add",
@@ -215,16 +205,16 @@ async fn collab_discovery_and_paper_dump_hybrid_and_genealogy() {
 
     seed_q_spec(&s, &duane).await;
 
-    // 1. Discovery: search_questions + question_answer
-    let found = mcp_call(&s, "search_questions", json!({"query": "best way to write specs for coding agents"}), None).await;
-    assert_eq!(found["matches"][0]["question_id"], "Q-SPEC");
-    assert!(found["matches"][0]["benchmark_ids"].as_array().unwrap().contains(&json!("toy-spec-add")));
+    // 1. Discovery: list_research_questions with a query, then get_research_question
+    let found = mcp_call(&s, "list_research_questions", json!({"query": "best way to write specs for coding agents"}), None).await;
+    assert_eq!(found["questions"][0]["question_id"], "Q-SPEC");
+    assert!(found["questions"][0]["benchmark_ids"].as_array().unwrap().contains(&json!("toy-spec-add")));
 
-    let ans = mcp_call(&s, "question_answer", json!({"question_id": "Q-SPEC"}), None).await;
+    let ans = mcp_call(&s, "get_research_question", json!({"question_id": "Q-SPEC"}), None).await;
     assert_eq!(ans["question_id"], "Q-SPEC");
     assert!(ans["repo_url"].as_str().unwrap().contains("/Q-SPEC"));
-    assert!(ans["contributors"].as_array().unwrap().contains(&json!("duane")));
-    let ev_ids: Vec<&str> = ans["supporting_evidence"]
+    assert!(ans["contributors"].as_array().unwrap().iter().any(|c| c["contributor"] == "duane"));
+    let ev_ids: Vec<&str> = ans["theories"]
         .as_array()
         .unwrap()
         .iter()
@@ -384,7 +374,7 @@ async fn collab_shared_plan_freshness_and_step_owner_agency() {
     )
     .await;
 
-    let plan = mcp_call(&s, "read_experiment_plan", json!({"question_id": "Q-SPEC"}), None).await;
+    let plan = mcp_call(&s, "read_experiment_plan", json!({"question_id": "Q-SPEC", "detail": "full"}), None).await;
     let nodes = plan["nodes"].as_array().unwrap();
     let d = nodes.iter().find(|n| n["node_id"] == "duane-wave-1").unwrap();
     let b = nodes.iter().find(|n| n["node_id"] == "ben-wave-1").unwrap();
@@ -419,7 +409,7 @@ async fn collab_shared_plan_freshness_and_step_owner_agency() {
     assert_eq!(amended["ok"], true);
     assert_eq!(amended["added_nodes"][0]["node_id"], "ana-wave-1");
     assert_eq!(amended["added_nodes"][0]["contributor"], "ana");
-    assert_eq!(amended["added_nodes"][0]["freshness"], "active");
+    assert_eq!(amended["now_at"], "Step 1 of 1: Grammar-fuzzed invariant counterexamples (TH-305)", "her own steps only: {amended}");
 
     // Ana CAN update her own step
     let own = mcp_call(
@@ -430,7 +420,32 @@ async fn collab_shared_plan_freshness_and_step_owner_agency() {
     )
     .await;
     assert_eq!(own["status"], "running");
-    assert_eq!(own["contributor"], "ana");
+
+    // She reads her own step with the others' beside it, and closes it, though the question is not hers.
+    let hers = mcp_call(&s, "read_experiment_plan", json!({"question_id": "Q-SPEC"}), Some(&ana)).await;
+    assert_eq!(hers["steps"], json!(["1. Grammar-fuzzed invariant counterexamples (TH-305) (now)"]));
+    let others: Vec<&Value> = hers["others_at_work"].as_array().unwrap().iter().map(|o| &o["contributor"]).collect();
+    assert_eq!(others, ["duane", "ben"]);
+    let done = mcp_call(
+        &s,
+        "complete_experiment_step",
+        json!({"question_id": "Q-SPEC", "node_id": "ana-wave-1", "outcome_note": "done", "force": true, "override_reason": "no targets"}),
+        Some(&ana),
+    )
+    .await;
+    assert_eq!((&done["completed"], &done["turn"]), (&json!("ana-wave-1"), &json!("nobody")), "{done}");
+    // Not another's step, nor a benchmark change, which gives the owner's runner tokens a right.
+    let refused = mcp_call(&s, "complete_experiment_step", json!({"question_id": "Q-SPEC", "node_id": "ben-wave-1", "outcome_note": "x"}), Some(&ana)).await;
+    assert_eq!(refused["code"], "not_owner", "{refused}");
+    let updates = json!({"benchmark_updates": [{"benchmark_id": "frontier-spec-ab", "operation": "set_delta_min", "delta_min": 0.1}]});
+    let refused = mcp_call(
+        &s,
+        "complete_experiment_step",
+        json!({"question_id": "Q-SPEC", "node_id": "ana-wave-1", "outcome_note": "x", "evidence": updates}),
+        Some(&ana),
+    )
+    .await;
+    assert_eq!(refused["code"], "not_owner", "{refused}");
 }
 
 #[tokio::test]
@@ -473,7 +488,7 @@ async fn collab_notable_result_sse_certification_and_contributor_leaderboard() {
     for i in 1..=3 {
         last_run = mcp_call(
             &s,
-            "submit_run",
+            "record_run",
             json!({
                 "run_id": format!("ana-300-s{i}"),
                 "benchmark_id": "toy-spec-add",
@@ -523,7 +538,7 @@ async fn collab_notable_result_sse_certification_and_contributor_leaderboard() {
     // Duane reproduces TH-300 and certifies all runs
     let repro = mcp_call(
         &s,
-        "submit_run",
+        "record_run",
         json!({
             "run_id": "duane-300-r1",
             "benchmark_id": "toy-spec-add",
@@ -548,23 +563,24 @@ async fn collab_notable_result_sse_certification_and_contributor_leaderboard() {
     // Certified-only leaderboard shows TH-300 with notable_result: false and reproduced_by: ["duane"]
     let cert_board = mcp_call(
         &s,
-        "question_leaderboard",
-        json!({"question_id": "Q-SPEC", "benchmark_id": "toy-spec-add", "certified_only": true}),
+        "get_research_question",
+        json!({"question_id": "Q-SPEC", "certified_only": true}),
         None,
     )
     .await;
-    let th300 = cert_board["rankings"]
+    let th300 = cert_board["theories"]
         .as_array()
         .unwrap()
         .iter()
         .find(|r| r["theory_id"] == "TH-300")
-        .unwrap();
+        .unwrap()["benchmarks"][0]
+        .clone();
     assert!(th300["certified_runs"].as_u64().unwrap() >= 3);
     assert_eq!(th300["notable_result"], false);
     assert!(th300["reproduced_by"].as_array().unwrap().contains(&json!("duane")));
 
-    // Contributor leaderboard credits Ana (winning_theories_owned + certified_wins) and Duane (reproductions_contributed)
-    let contrib = mcp_call(&s, "contributor_leaderboard", json!({"question_id": "Q-SPEC"}), None).await;
+    // The question's contributors credit Ana (winning_theories_owned + certified_wins) and Duane (reproductions_contributed)
+    let contrib = mcp_call(&s, "get_research_question", json!({"question_id": "Q-SPEC"}), None).await;
     let list = contrib["contributors"].as_array().unwrap();
     let ana_row = list.iter().find(|c| c["contributor"] == "ana").unwrap();
     let duane_row = list.iter().find(|c| c["contributor"] == "duane").unwrap();
@@ -639,7 +655,7 @@ async fn fork_aware_question_repo_and_paper_search() {
 
     mcp_call(
         &s,
-        "create_question",
+        "create_research_question",
         json!({"question_id": "Q-FORK", "title": "How do specs affect coding agent accuracy?"}),
         Some(&duane),
     )

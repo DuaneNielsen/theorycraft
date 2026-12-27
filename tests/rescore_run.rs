@@ -29,6 +29,7 @@ fn pool_outcomes(passed: usize, total: usize) -> Vec<OutcomeRecord> {
             weight: None,
             duration_ms: None,
             error: None,
+            output: None,
         })
         .collect()
 }
@@ -43,6 +44,7 @@ fn setup_service() -> (tempfile::TempDir, LedgerService) {
 async fn seed_yield_benchmark(svc: &LedgerService, owner: Option<&str>) {
     svc.create_benchmark_as(
         CreateBenchmarkReq {
+            items: None,
             benchmark_id: "theory-yield-test".into(),
             bench_type: "literature_discovery".into(),
             version: "pool-v2".into(),
@@ -287,6 +289,7 @@ async fn rescore_handles_invalid_and_retired_version_runs_explicitly() {
     svc.create_benchmark_version(
         "theory-yield-test",
         CreateBenchmarkVersionReq {
+            items: None,
             version: "pool-v3".into(),
             reason: "historical bump".into(),
         },

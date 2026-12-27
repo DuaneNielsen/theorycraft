@@ -172,9 +172,9 @@ async fn legacy_paths_and_verbs_are_the_registered_routes() {
     ] {
         assert!(routes.contains(&(m.to_string(), p.to_string())), "{m} {p} not registered: {routes:?}");
     }
-    // MCP: exactly the ledger's 74 tools (retired set_theory_benchmarks is REST-only), no framework webhook tools.
+    // MCP: exactly the ledger's 66 tools (named in tests/wire/mcp.rs; retired set_theory_benchmarks is REST-only), no framework webhook tools.
     let tools = s.mcp(None).await.list_tools().await;
-    assert_eq!(tools.len(), 74, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
+    assert_eq!(tools.len(), 66, "{:?}", tools.iter().map(|t| t["name"].as_str()).collect::<Vec<_>>());
     assert!(!tools.iter().any(|t| t["name"] == "set_theory_benchmarks"));
     s.stop().await;
 }
@@ -188,7 +188,7 @@ async fn refusals_are_200_results_with_codes_and_faults_are_envelopes() {
     assert_eq!(st, 200, "{b}");
     assert_eq!(b, json!({"ok": false, "applied": false, "code": "FIELD_REQUIRED", "reason": "benchmark_id is required", "details": {"field": "benchmark_id"}}));
     // refusal over MCP is a normal result too
-    let r = s.mcp(None).await.call("set_benchmark_status", json!({"benchmark_id": "nope", "status": "quarantined", "reason": ""}), Default::default()).await;
+    let r = s.mcp(None).await.call("create_benchmark", json!({"benchmark_id": " ", "official_scorer": "overall_pass_rate"}), Default::default()).await;
     assert_eq!(r["isError"], false, "{r}");
     assert_eq!(r["structuredContent"]["code"], "FIELD_REQUIRED");
     // faults: 404 and 409 envelopes, and a body that does not match the input schema
@@ -199,19 +199,19 @@ async fn refusals_are_200_results_with_codes_and_faults_are_envelopes() {
     assert_eq!(st, 201, "{b}");
     let (st, b) = rest.post("/api/v1/theories", &json!({"theory_id": "TH-7", "name": "b"}), None).await;
     assert_eq!((st, b["error"]["code"].as_str()), (409, Some("CONFLICT")), "{b}");
-    let (st, b) = rest.post("/api/v1/runs", &json!({"benchmark_id": "bm-clash"}), None).await;
+    let (st, b) = rest.post("/api/v1/runs", &json!({"arm": "CONTROL"}), None).await;
     assert_eq!((st, b["error"]["code"].as_str()), (422, Some("INVALID_INPUT")), "{b}");
     s.stop().await;
 }
 
-/// multi-user step D: the ownership tools are MCP tools as well as REST routes, and configure_question answers over both. Auth is
+/// multi-user step D: the ownership tools are MCP tools as well as REST routes, and a question is configured over both. Auth is
 /// off here, so the owner guards pass; a benchmark the question does not link is still refused (unknown_benchmark).
 #[tokio::test]
 async fn ownership_tools_answer_over_rest_and_mcp() {
     let (s, _) = start("", "").await;
     let rest = s.rest();
     let names: Vec<String> = s.mcp(None).await.list_tools().await.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect();
-    for t in ["create_question", "create_benchmark", "set_question_links", "configure_question"] {
+    for t in ["create_research_question", "create_benchmark", "update_research_question"] {
         assert!(names.iter().any(|n| n == t), "{t} is not an MCP tool: {names:?}");
     }
     mk_bench(&rest, "bm-own").await;
@@ -220,9 +220,9 @@ async fn ownership_tools_answer_over_rest_and_mcp() {
     let (st, b) = rest.call("PUT", "/api/v1/questions/Q-OWN/config", Some(&json!({"benchmark_id": "bm-own", "scorer_id": "overall_pass_rate",
         "baseline": {"arm": "CONTROL", "model": "gemini-x"}})), &[]).await;
     assert_eq!((st, b["ok"].as_bool(), b["scoring"]["bm-own"].as_str()), (200, Some(true), Some("overall_pass_rate")), "{b}");
-    let r = s.mcp(None).await.call("configure_question", json!({"question_id": "Q-OWN", "benchmark_id": "elsewhere", "scorer_id": "overall_pass_rate"}), Default::default()).await;
+    let r = s.mcp(None).await.call("update_research_question", json!({"question_id": "Q-OWN", "scoring": {"elsewhere": "overall_pass_rate"}}), Default::default()).await;
     assert_eq!((r["isError"].as_bool(), r["structuredContent"]["code"].as_str()), (Some(false), Some("unknown_benchmark")), "{r}");
-    let r = s.mcp(None).await.call("configure_question", json!({"question_id": "Q-OWN", "benchmark_id": "bm-own", "scorer_id": "oracle_pass_rate"}), Default::default()).await;
+    let r = s.mcp(None).await.call("update_research_question", json!({"question_id": "Q-OWN", "scoring": {"bm-own": "oracle_pass_rate"}}), Default::default()).await;
     assert_eq!(r["structuredContent"]["code"], "scorer_not_registered", "{r}");
     s.stop().await;
 }
@@ -234,7 +234,7 @@ async fn submission_tools_answer_over_rest_and_mcp() {
     let (s, _) = start("", "").await;
     let rest = s.rest();
     let names: Vec<String> = s.mcp(None).await.list_tools().await.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect();
-    for t in ["submit_theory", "submit_run", "certify_run"] {
+    for t in ["submit_theory", "record_run", "certify_run"] {
         assert!(names.iter().any(|n| n == t), "{t} is not an MCP tool: {names:?}");
     }
     mk_bench(&rest, "bm-sub").await;
@@ -248,7 +248,7 @@ async fn submission_tools_answer_over_rest_and_mcp() {
     assert_eq!((st, b["certification"].as_str(), b["tags"]["question"].as_str()), (201, Some("uncertified"), Some("Q-SUB")), "{b}");
     let (st, b) = rest.post("/api/v1/runs/submit", &run, None).await;
     assert_eq!((st, b["code"].as_str()), (200, Some("already_exists")), "{b}");
-    let r = s.mcp(None).await.call("submit_run", json!({"run_id": "sub-ctrl", "benchmark_id": "bm-sub", "control": true}), Default::default()).await;
+    let r = s.mcp(None).await.call("record_run", json!({"run_id": "sub-ctrl", "benchmark_id": "bm-sub", "question": "Q-SUB"}), Default::default()).await;
     assert_eq!((r["isError"].as_bool(), r["structuredContent"]["control"].as_bool()), (Some(false), Some(true)), "{r}");
     let (st, b) = rest.post("/api/v1/runs/sub-1/certify", &json!({"note": "reran it"}), None).await;
     assert_eq!((st, b["certified_by"].as_str(), b["note"].as_str()), (200, Some("local"), Some("reran it")), "{b}");
@@ -259,7 +259,7 @@ async fn submission_tools_answer_over_rest_and_mcp() {
     s.stop().await;
 }
 
-/// multi-user step F: question_leaderboard and the one-benchmark controls summary answer over REST and MCP; certified_only narrows
+/// multi-user step F: the leaderboard (REST) and the one-benchmark controls summary (REST and MCP); certified_only narrows
 /// both. Auth is off here, so runs recorded by the runner are uncertified until the local user certifies them, and
 /// GET /api/v1/controls keeps its per-model shape.
 #[tokio::test]
@@ -292,17 +292,20 @@ async fn certified_leaderboards_and_controls_answer_over_rest_and_mcp() {
     assert_eq!(sc["rankings"][0]["certified_runs"], 1, "{sc}");
     let (st, sc) = rest.post("/api/v1/benchmarks/bm-cert/score", &json!({"scorer_id": "overall_pass_rate", "model": "gemini-x", "certified_only": true}), None).await;
     assert_eq!((st, sc["control_n"].as_u64(), sc.get("uncertified_controls").is_none()), (200, Some(1), true), "{sc}");
-    let r = s.mcp(None).await.call("question_leaderboard", json!({"question_id": "Q-CERT", "benchmark_id": "bm-cert", "certified_only": true}), Default::default()).await;
-    assert_eq!(r["structuredContent"], lb, "MCP and REST answer alike");
+    // get_research_question counts the same certified runs.
+    let r = s.mcp(None).await.call("get_research_question", json!({"question_id": "Q-CERT", "certified_only": true}), Default::default()).await;
+    let q = &r["structuredContent"];
+    assert_eq!((q["certified_only"].as_bool(), q["baselines"][0]["control_n"].as_u64()), (Some(true), Some(1)), "{r}");
+    assert_eq!(q["theories"][0]["benchmarks"][0]["n_treatment"], 1, "{r}");
     let (st, b) = rest.get("/api/v1/questions/Q-CERT/leaderboard?benchmark_id=elsewhere", None).await;
     assert_eq!((st, b["error"]["code"].as_str()), (404, Some("NOT_FOUND")), "{b}");
 
     let (st, c) = rest.get("/api/v1/benchmarks/bm-cert/controls?scorer_id=overall_pass_rate&certified_only=true", None).await;
     assert_eq!((st, c["models"][0]["model"].as_str(), c["models"][0]["n_ok"].as_u64()), (200, Some("gemini-x"), Some(1)), "{c}");
-    let r = s.mcp(None).await.call("get_controls_summary", json!({"benchmark_id": "bm-cert", "scorer_id": "overall_pass_rate"}), Default::default()).await;
-    assert_eq!(r["structuredContent"]["models"][0]["n_ok"], 3, "{r}");
-    let r = s.mcp(None).await.call("get_controls_summary", json!({"model": "gemini-x"}), Default::default()).await;
-    assert_eq!(r["isError"], true, "benchmark_id is required: {r}");
+    let (_, c) = rest.get("/api/v1/benchmarks/bm-cert/controls?scorer_id=overall_pass_rate", None).await;
+    assert_eq!(c["models"][0]["n_ok"], 3, "{c}");
+    let r = s.mcp(None).await.call("get_benchmark", json!({"benchmark_id": "bm-cert"}), Default::default()).await;
+    assert_eq!(r["structuredContent"]["baseline"][0]["n_ok"], 3, "{r}");
     let (st, old) = rest.get("/api/v1/controls?model=gemini-x&benchmark_id=bm-cert", None).await;
     assert_eq!((st, old["model"].as_str(), old["controls"][0]["n_ok"].as_u64()), (200, Some("gemini-x"), Some(3)), "{old}");
     let (_, top) = rest.get("/api/v1/leaderboard/top?model=gemini-x&only_significant=false&certified_only=true", None).await;
@@ -382,9 +385,6 @@ async fn owner_backfill_uses_unique_links_and_q2_ruling_once() {
         assert_eq!(owners, [("TH-001",Some("Q1")),("TH-002",None),("TH-003",None),("TH-065",Some("Q2"))]);
         let (_, report) = rest.get("/api/v1/health/status-guard", None).await;
         assert_eq!(report["unassigned"], json!(["TH-002","TH-003"]));
-        let (_, list) = rest.get("/api/v1/theories?owner=unassigned", None).await;
-        let ids: Vec<_> = list["theories"].as_array().unwrap().iter().map(|t| &t["theory_id"]).collect();
-        assert_eq!(json!(ids), report["unassigned"]);
         let (status, updated) = rest.post("/api/v1/theories", &json!({"theory_id":"TH-003","name":"orphan"}), None).await;
         assert_eq!(status, 201);
         assert!(updated["owner_question_id"].is_null());
@@ -394,6 +394,22 @@ async fn owner_backfill_uses_unique_links_and_q2_ruling_once() {
                 "INSERT INTO question_theories VALUES ('Q3','TH-003')", []).unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn a_run_needs_a_question_and_a_run_of_a_theory_takes_the_theorys() {
+    let (server, _) = start("", "").await;
+    let rest = server.rest();
+    mk_bench(&rest, "strict").await;
+    let (status, r) = rest.post("/api/v1/runs", &json!({"benchmark_id": "strict"}), None).await;
+    assert_eq!((status, r["code"].as_str(), r["details"]["field"].as_str()), (200, Some("question_required"), Some("tags.question")), "{r}");
+    assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q-STRICT", "title": "strict", "benchmark_ids": ["strict"]}), None).await.0, 201);
+    assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": "TH-STRICT", "name": "t", "question_id": "Q-STRICT"}), None).await.0, 201);
+    let (status, r) = rest.post("/api/v1/runs", &json!({"run_id": "strict-1", "benchmark_id": "strict", "theory_id": "TH-STRICT"}), None).await;
+    assert_eq!(status, 201, "{r}");
+    let (_, r) = rest.get("/api/v1/runs/strict-1", None).await;
+    assert_eq!(r["tags"]["question"], "Q-STRICT", "{r}");
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -417,13 +433,13 @@ async fn benchmark_class_route_refuses_a_misfit_with_a_stable_code() {
     let (s, _) = start("", "").await;
     let rest = s.rest();
     mk_bench(&rest, "bm-class").await;
-    // overall_pass_rate is no binary_battery scorer: a semantic refusal, HTTP 200, with actionable allowed_scorers + hint
+    // overall_pass_rate is no binary_battery scorer: a semantic refusal, HTTP 200, with actionable allowed + hint
     let (st, r) = rest.call("PATCH", "/api/v1/benchmarks/bm-class/class", Some(&json!({"measurement_class": "binary_battery"})), &[]).await;
     assert_eq!((st, r["code"].as_str(), r["applied"].clone()), (200, Some("class_scorer_mismatch"), json!(false)), "{r}");
-    assert!(r["reason"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
+    assert_eq!(r["reason"], "overall_pass_rate cannot be the official scorer of a binary_battery benchmark", "{r}");
     assert_eq!(r["details"]["measurement_class"], "binary_battery", "{r}");
     assert_eq!(r["details"]["official_scorer"], "overall_pass_rate", "{r}");
-    assert_eq!(r["details"]["allowed_scorers"], json!(["jeffreys_net_bits"]), "{r}");
+    assert_eq!(r["details"]["allowed"], json!(["jeffreys_net_bits"]), "{r}");
     assert!(r["details"]["hint"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
     // POST /api/v1/benchmarks with invalid (measurement_class, official_scorer) also returns the actionable hint on first refusal
     let (st, r) = rest.post("/api/v1/benchmarks", &json!({
@@ -433,7 +449,7 @@ async fn benchmark_class_route_refuses_a_misfit_with_a_stable_code() {
         "official_scorer": "overall_pass_rate"
     }), None).await;
     assert_eq!((st, r["code"].as_str(), r["applied"].clone()), (200, Some("class_scorer_mismatch"), json!(false)), "{r}");
-    assert_eq!(r["details"]["allowed_scorers"], json!(["jeffreys_net_bits"]), "{r}");
+    assert_eq!(r["details"]["allowed"], json!(["jeffreys_net_bits"]), "{r}");
     assert!(r["details"]["hint"].as_str().unwrap_or("").contains("jeffreys_net_bits"), "{r}");
     let (_, r) = rest.call("PATCH", "/api/v1/benchmarks/bm-class/class", Some(&json!({"measurement_class": "nope"})), &[]).await;
     assert_eq!(r["code"], "class_invalid", "{r}");
@@ -536,8 +552,8 @@ async fn every_route_a_skill_names_resolves_on_the_router() {
     let paths = doc["paths"].as_object().expect("paths").clone();
     // The index is the router's: the ones that were missing, the hand-mounted SSE route, and the MCP tool of each.
     for (p, m, tool) in [
-        ("/api/v1/controls", "get", Some("get_controls_by_model")),
-        ("/api/v1/health/status-guard", "get", Some("status_guard")),
+        ("/api/v1/controls", "get", None),
+        ("/api/v1/health/status-guard", "get", Some("list_theories_without_evidence")),
         ("/api/v1/benchmarks/{benchmark_id}", "get", Some("get_benchmark")),
         ("/api/v1/whoami", "get", Some("whoami")),
         ("/api/v1/openapi", "get", Some("openapi")),
@@ -579,7 +595,7 @@ async fn every_route_a_skill_names_resolves_on_the_router() {
     s.stop().await;
 }
 
-/// one benchmark by id over REST and MCP, the same object as its list row; an unknown id is NOT_FOUND.
+/// one benchmark by id over REST and MCP, every field of its list row in it; an unknown id is NOT_FOUND.
 #[tokio::test]
 async fn get_benchmark_reads_one_benchmark_by_id() {
     let (s, _) = start("", "").await;
@@ -590,7 +606,9 @@ async fn get_benchmark_reads_one_benchmark_by_id() {
     assert_eq!((st, b["benchmark_id"].as_str()), (200, Some("bm-one")), "{b}");
     let (_, list) = rest.get("/api/v1/benchmarks", None).await;
     let row = list["benchmarks"].as_array().unwrap().iter().find(|r| r["benchmark_id"] == "bm-one").unwrap().clone();
-    assert_eq!(b, row, "GET by id answers the list row");
+    for (k, v) in row.as_object().unwrap().iter().filter(|(k, _)| *k != "more") {
+        assert_eq!(&b[k], v, "GET by id answers the list row's {k}");
+    }
     let (st, b) = rest.get("/api/v1/benchmarks/nope", None).await;
     assert_eq!((st, b["error"]["code"].as_str()), (404, Some("NOT_FOUND")), "{b}");
     assert!(!b.to_string().contains("no such route"), "{b}");

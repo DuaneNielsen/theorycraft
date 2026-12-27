@@ -202,9 +202,10 @@ async fn question_resource_openapi_patch_archive_config_status_and_delete() {
         ["application/json"]["schema"]["properties"];
     assert!(cfg_props["status"].is_object(), "config PUT schema must include status: {cfg_props}");
 
-    // 404 on unknown question for GET, PATCH, DELETE.
+    // Unknown question: 404 for GET and DELETE; PATCH answers the refusal update_research_question gives.
     assert_eq!(rest.get("/api/v1/questions/Q-UNKNOWN", None).await.0, 404);
-    assert_eq!(rest.call("PATCH", "/api/v1/questions/Q-UNKNOWN", Some(&json!({"title": "New"})), &[]).await.0, 404);
+    let (st, b) = rest.call("PATCH", "/api/v1/questions/Q-UNKNOWN", Some(&json!({"title": "New"})), &[]).await;
+    assert_eq!((st, b["code"].as_str(), b["applied"].as_bool()), (200, Some("unknown_question"), Some(false)), "{b}");
     assert_eq!(rest.call("DELETE", "/api/v1/questions/Q-UNKNOWN", None, &[]).await.0, 404);
 
     // Create Q-LIFE and verify GET /api/v1/questions/Q-LIFE.
@@ -219,10 +220,13 @@ async fn question_resource_openapi_patch_archive_config_status_and_delete() {
     assert_eq!(q["question"], "Initial statement?");
     assert_eq!(q["status"], "open");
 
-    // PATCH validation: empty patch, empty title, invalid status -> 400.
-    assert_eq!(rest.call("PATCH", "/api/v1/questions/Q-LIFE", Some(&json!({})), &[]).await.0, 400);
-    assert_eq!(rest.call("PATCH", "/api/v1/questions/Q-LIFE", Some(&json!({"title": "   "})), &[]).await.0, 400);
-    assert_eq!(rest.call("PATCH", "/api/v1/questions/Q-LIFE", Some(&json!({"status": "bogus"})), &[]).await.0, 400);
+    // PATCH validation: an empty title and an invalid status are refused, and neither changes anything.
+    let (st, b) = rest.call("PATCH", "/api/v1/questions/Q-LIFE", Some(&json!({"title": "   ", "status": "closed"})), &[]).await;
+    assert_eq!((st, b["code"].as_str(), b["details"]["field"].as_str()), (200, Some("INVALID_QUESTION_UPDATE"), Some("title")), "{b}");
+    let (st, b) = rest.call("PATCH", "/api/v1/questions/Q-LIFE", Some(&json!({"title": "New", "status": "bogus"})), &[]).await;
+    assert_eq!((st, b["code"].as_str(), b["details"]["field"].as_str()), (200, Some("INVALID_QUESTION_UPDATE"), Some("status")), "{b}");
+    let (_, q) = rest.get("/api/v1/questions/Q-LIFE", None).await;
+    assert_eq!((q["title"].as_str(), q["status"].as_str()), (Some("Original"), Some("open")), "{q}");
 
     // PATCH title, question, status -> archived.
     let (st, patched) = rest
@@ -275,7 +279,7 @@ async fn question_resource_openapi_patch_archive_config_status_and_delete() {
     );
     let (st, del) = rest.call("DELETE", "/api/v1/questions/Q-THROW", None, &[]).await;
     assert_eq!(st, 200, "{del}");
-    assert_eq!(del["deleted"], true);
+    assert_eq!(del["deleted"], del["question_id"]);
     assert_eq!(rest.get("/api/v1/questions/Q-THROW", None).await.0, 404);
 
     // DELETE refuses with 409 CONFLICT when runs exist, preserving the question and pointing to PATCH status=archived.
@@ -352,9 +356,9 @@ async fn question_patch_and_delete_enforce_owner_and_runner_token_guards() {
     assert_eq!(rest.call("PATCH", "/api/v1/questions/Q-OWNED", Some(&json!({"title": "Anon"})), &[]).await.0, 401);
     assert_eq!(rest.call("DELETE", "/api/v1/questions/Q-OWNED", None, &[]).await.0, 401);
 
-    // 2. Non-owner (bob) -> 403 on PATCH and DELETE.
+    // 2. Non-owner (bob): PATCH is refused not_owner, DELETE is 403.
     let (st, b) = rest.call("PATCH", "/api/v1/questions/Q-OWNED", Some(&json!({"title": "Bob"})), &bob_h).await;
-    assert_eq!(st, 403, "non-owner PATCH must 403: {b}");
+    assert_eq!((st, b["code"].as_str(), b["details"]["owner"].as_str()), (200, Some("not_owner"), Some("alice")), "{b}");
     let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-OWNED", None, &bob_h).await;
     assert_eq!(st, 403, "non-owner DELETE must 403: {b}");
 
@@ -374,7 +378,7 @@ async fn question_patch_and_delete_enforce_owner_and_runner_token_guards() {
 
     let (st, b) = rest.call("DELETE", "/api/v1/questions/Q-OWNED", None, &alice_h).await;
     assert_eq!(st, 200, "owner DELETE on empty question must succeed: {b}");
-    assert_eq!(b["deleted"], true);
+    assert_eq!(b["deleted"], "Q-OWNED");
     assert_eq!(rest.get("/api/v1/questions/Q-OWNED", None).await.0, 404);
 
     s.stop().await;
@@ -413,7 +417,7 @@ async fn record_run_rejects_treatment_without_theory_id_and_allows_control_or_at
         201
     );
 
-    // 1. Non-CONTROL arm with missing theory_id -> 400 TREATMENT_MISSING_THEORY_ID + how_to.
+    // 1. Non-CONTROL arm with missing theory_id -> refused, TREATMENT_MISSING_THEORY_ID.
     let (st, b) = rest
         .post(
             "/api/v1/runs",
@@ -429,12 +433,11 @@ async fn record_run_rejects_treatment_without_theory_id_and_allows_control_or_at
             None,
         )
         .await;
-    assert_eq!(st, 400, "missing theory_id on treatment must 400: {b}");
-    assert_eq!(b["error"]["code"], "TREATMENT_MISSING_THEORY_ID", "{b}");
-    let how_to = b["error"]["details"]["how_to"].as_str().unwrap_or("");
-    assert!(how_to.contains("list_theories") && how_to.contains("submit_theory") && how_to.contains("CONTROL"), "{b}");
+    let refused = json!({"ok": false, "applied": false, "code": "TREATMENT_MISSING_THEORY_ID",
+        "reason": "a non-CONTROL (treatment) run requires a non-empty theory_id", "details": {"arm": "H1"}});
+    assert_eq!((st, &b), (200, &refused));
 
-    // 2. Non-CONTROL arm with whitespace-only theory_id -> 400 TREATMENT_MISSING_THEORY_ID.
+    // 2. Non-CONTROL arm with whitespace-only theory_id -> the same refusal.
     let (st, b) = rest
         .post(
             "/api/v1/runs",
@@ -451,8 +454,7 @@ async fn record_run_rejects_treatment_without_theory_id_and_allows_control_or_at
             None,
         )
         .await;
-    assert_eq!(st, 400, "whitespace theory_id on treatment must 400: {b}");
-    assert_eq!(b["error"]["code"], "TREATMENT_MISSING_THEORY_ID", "{b}");
+    assert_eq!((st, &b), (200, &refused));
 
     // 3. MCP record_run also rejects non-CONTROL without theory_id.
     let (st, mcp_resp) = mcp_call(
@@ -471,9 +473,7 @@ async fn record_run_rejects_treatment_without_theory_id_and_allows_control_or_at
     )
     .await;
     assert_eq!(st, 200, "{mcp_resp}");
-    assert_eq!(mcp_resp["result"]["isError"], true, "{mcp_resp}");
-    let err_text = mcp_resp["result"]["content"][0]["text"].as_str().unwrap_or("");
-    assert!(err_text.contains("TREATMENT_MISSING_THEORY_ID") && err_text.contains("theory_id"), "{mcp_resp}");
+    assert_eq!((&mcp_resp["result"]["isError"], &mcp_resp["result"]["structuredContent"]), (&json!(false), &refused), "{mcp_resp}");
 
     // 4. CONTROL (case-insensitive) with null theory_id -> 201 Created.
     let (st, b) = rest
@@ -1052,7 +1052,7 @@ async fn delete_question_with_runs_preserves_records_detaches_runs_and_tombstone
     let (st, del) = rest.call("DELETE", "/api/v1/questions/Q-KEEP?confirm=q-keep", None, &alice_h).await;
     assert_eq!(st, 200, "{del}");
     assert_eq!(del["ok"], true);
-    assert_eq!(del["deleted"], true);
+    assert_eq!(del["deleted"], del["question_id"]);
     assert_eq!(del["question_id"], "Q-KEEP");
     assert_eq!(del["detached_run_count"], 2);
     assert_eq!(del["preserved_reanalysis_count"], 1);
@@ -1147,7 +1147,7 @@ async fn delete_question_with_runs_preserves_records_detaches_runs_and_tombstone
     assert_eq!(st, 409, "case-insensitive reuse of deleted question_id must 409: {reuse_ci}");
     assert_eq!(reuse_ci["error"]["code"], "QUESTION_ID_TOMBSTONED", "{reuse_ci}");
 
-    // 11. MCP `delete_question` with `confirm` works end-to-end on a question with a run,
+    // 11. MCP `delete_research_question` with `confirm` works end-to-end on a question with a run,
     //     and empty question delete without `confirm` remains backwards-compatible.
     assert_eq!(
         rest.call("POST", "/api/v1/questions", Some(&json!({"question_id": "Q-MCP-DEL", "title": "MCP Del"})), &alice_h)
@@ -1177,14 +1177,14 @@ async fn delete_question_with_runs_preserves_records_detaches_runs_and_tombstone
     );
     let (st, mcp_res) = mcp_call(
         &s,
-        "delete_question",
+        "delete_research_question",
         json!({"question_id": "Q-MCP-DEL", "confirm": "Q-MCP-DEL"}),
         Some(&alice_jwt),
     )
     .await;
     assert_eq!(st, 200, "{mcp_res}");
     let sc = &mcp_res["result"]["structuredContent"];
-    assert_eq!(sc["deleted"], true, "{mcp_res}");
+    assert_eq!(sc["deleted"], "Q-MCP-DEL", "{mcp_res}");
     assert_eq!(sc["detached_run_count"], 1, "{mcp_res}");
 
     // Empty question delete without confirm still succeeds.
@@ -1196,7 +1196,7 @@ async fn delete_question_with_runs_preserves_records_detaches_runs_and_tombstone
     );
     let (st, empty_del) = rest.call("DELETE", "/api/v1/questions/Q-EMPTY-OK", None, &alice_h).await;
     assert_eq!(st, 200, "{empty_del}");
-    assert_eq!(empty_del["deleted"], true);
+    assert_eq!(empty_del["deleted"], "Q-EMPTY-OK");
     assert_eq!(empty_del["detached_run_count"], 0);
 
     s.stop().await;

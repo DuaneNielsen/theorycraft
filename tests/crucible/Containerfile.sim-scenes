@@ -1,0 +1,7 @@
+# The machine an agent scene of test_sim_scenes.py runs in: what rehearsal's own runner installs (runner.mjs), for podman.
+FROM docker.io/library/node:24-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates procps && rm -rf /var/lib/apt/lists/*
+RUN npm install -g --no-fund --no-audit @anthropic-ai/claude-code
+RUN groupmod -n claude node && usermod -l claude -d /home/claude -m node && mkdir -p /home/claude/work && chown claude:claude /home/claude/work
+WORKDIR /home/claude/work
+CMD ["sleep", "infinity"]

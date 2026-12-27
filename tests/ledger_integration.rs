@@ -712,21 +712,15 @@ async fn mcp_streamable_http_tools_and_skills() {
     // 2. tools/list
     let tools_list = mcp.rpc("tools/list", json!({})).await;
     let tools = tools_list["result"]["tools"].as_array().unwrap();
-    assert!(tools.iter().any(|t| t["name"] == "top_theories"));
+    assert!(tools.iter().any(|t| t["name"] == "get_theory"));
     assert!(tools.iter().any(|t| t["name"] == "get_skill"));
 
-    // 3. tools/call top_theories
-    let top_call = mcp.rpc("tools/call", json!({"name": "top_theories",
-        "arguments": { "model": "gemini-4-hydrogen-medium", "limit": 5, "only_significant": true }})).await;
-    assert_eq!(top_call["result"]["isError"], false);
-    let sc = &top_call["result"]["structuredContent"];
-    let dna = sc["by_benchmark"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["benchmark_id"] == "lossy-dna")
-        .unwrap();
-    assert_eq!(dna["top"][0]["theory_id"], "TH-097");
+    // 3. tools/call get_theory
+    let call = mcp.rpc("tools/call", json!({"name": "get_theory",
+        "arguments": { "theory_id": "TH-097", "model": "gemini-4-hydrogen-medium" }})).await;
+    assert_eq!(call["result"]["isError"], false);
+    let settled = &call["result"]["structuredContent"]["settled_on"];
+    assert!(settled.as_array().unwrap().iter().any(|x| x["benchmark_id"] == "lossy-dna" && x["verdict"] == "SIGNIFICANT_GAIN"), "{call}");
 
     // 4. tools/call get_skill for integrate-runner and build-scorer
     for (skill_name, needle) in [("integrate-runner", "POST /api/v1/runs"), ("build-scorer", "--describe")] {
@@ -1977,7 +1971,7 @@ async fn measurement_class_decides_which_scorer_may_be_official() {
     assert_eq!(b["measurement_class"], "binary_battery");
     // a scorer that does not fit the class is refused at creation, and an unknown class too
     let e = service.create_benchmark(serde_json::from_value(class_bench("cls-bad", "overall_pass_rate", Some("binary_battery"))).unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("does not fit measurement_class binary_battery"), "{e}");
+    assert!(e.to_string().contains("cannot be the official scorer of a binary_battery benchmark"), "{e}");
     let e = service.create_benchmark(serde_json::from_value(class_bench("cls-bad", "jeffreys_net_bits", Some("fancy"))).unwrap()).await.unwrap_err();
     assert!(e.to_string().contains("measurement_class must be one of"), "{e}");
     // an unclassified benchmark keeps working with any scorer, and is reported by the guard until classified
@@ -1985,7 +1979,7 @@ async fn measurement_class_decides_which_scorer_may_be_official() {
     assert_eq!(service.status_guard().await.unwrap()["unclassified"], json!(["cls-none"]));
     // classifying needs the current official scorer to fit
     let e = service.set_measurement_class("cls-none", serde_json::from_value(json!({"measurement_class": "binary_battery"})).unwrap()).unwrap_err();
-    assert!(e.to_string().contains("does not fit"), "{e}");
+    assert!(e.to_string().contains("cannot be the official scorer of"), "{e}");
     service.register_scorer("cls-none", serde_json::from_value(json!({"scorer_id": "jeffreys_net_bits"})).unwrap()).await.unwrap();
     service.set_official_scorer("cls-none", serde_json::from_value(json!({"scorer_id": "jeffreys_net_bits"})).unwrap()).await.unwrap();
     service.set_measurement_class("cls-none", serde_json::from_value(json!({"measurement_class": "binary_battery"})).unwrap()).unwrap();
@@ -1993,7 +1987,7 @@ async fn measurement_class_decides_which_scorer_may_be_official() {
     // once classified, promoting a scorer that does not fit is refused
     service.register_scorer("cls-none", serde_json::from_value(json!({"scorer_id": "overall_pass_rate"})).unwrap()).await.unwrap();
     let e = service.set_official_scorer("cls-none", serde_json::from_value(json!({"scorer_id": "overall_pass_rate"})).unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("does not fit measurement_class binary_battery"), "{e}");
+    assert!(e.to_string().contains("cannot be the official scorer of a binary_battery benchmark"), "{e}");
 }
 
 #[tokio::test]
@@ -2001,7 +1995,7 @@ async fn benchmark_class_is_required_on_create_when_the_switch_is_on() {
     let srv = start_server().await;
     let service = LedgerService::new(srv.service.db.clone(), srv.service.scorers.clone()).with_require_benchmark_class(true);
     let e = service.create_benchmark(serde_json::from_value(class_bench("cls-req", "jeffreys_net_bits", None)).unwrap()).await.unwrap_err();
-    assert_eq!(e.to_string().trim_start_matches("bad request: "), "measurement_class is required", "{e}");
+    assert_eq!(e.to_string().trim_start_matches("bad request: "), "measurement_class is required: binary_battery, continuous or judge_rubric", "{e}");
     service.create_benchmark(serde_json::from_value(class_bench("cls-req", "jeffreys_net_bits", Some("binary_battery"))).unwrap()).await.unwrap();
 }
 
@@ -2060,7 +2054,7 @@ async fn control_profile_reports_spread_crash_tail_and_headroom_and_control_type
     assert_eq!(p["multimodal_hint"], true, "{p}");
     // headroom is the pass-rate ceiling (1.0) minus the control mean (0.7166...)
     assert!((p["headroom"].as_f64().unwrap() - (1.0 - 43.0 / 60.0)).abs() < 1e-3, "{p}");
-    assert!(service.set_control_type("prof", serde_json::from_value(json!({"control_type": "sometimes"})).unwrap()).unwrap_err().to_string().contains("must be one of"));
+    assert!(service.set_control_type("prof", serde_json::from_value(json!({"control_type": "sometimes"})).unwrap()).unwrap_err().to_string().contains("must be stochastic or deterministic"));
     service.set_control_type("prof", serde_json::from_value(json!({"control_type": "deterministic"})).unwrap()).unwrap();
     let list = service.list_benchmarks(None, None).unwrap();
     assert_eq!(list["benchmarks"][0]["control_type"], "deterministic");
@@ -2101,7 +2095,7 @@ async fn a_bounded_deterministic_score_may_be_continuous_with_the_literature_sco
     service.create_benchmark(serde_json::from_value(class_bench("cls-lit", "lit_discovery_eval", Some("continuous"))).unwrap()).await.unwrap();
     service.create_benchmark(serde_json::from_value(class_bench("cls-lit2", "lit_discovery_eval", Some("judge_rubric"))).unwrap()).await.unwrap();
     let e = service.create_benchmark(serde_json::from_value(class_bench("cls-lit3", "lit_discovery_eval", Some("binary_battery"))).unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("does not fit"), "{e}");
+    assert!(e.to_string().contains("cannot be the official scorer of"), "{e}");
 }
 
 #[tokio::test]
@@ -2112,7 +2106,7 @@ async fn a_pool_theory_count_may_be_a_continuous_benchmark_with_a_per_run_ceilin
     let s = srv.service.db.get_scorer("cls-yield", "theories_extracted").unwrap().unwrap();
     assert_eq!(s.floor_kind, "data_dependent", "{s:?}");
     let e = service.create_benchmark(serde_json::from_value(class_bench("cls-yield2", "theories_extracted", Some("binary_battery"))).unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("does not fit"), "{e}");
+    assert!(e.to_string().contains("cannot be the official scorer of"), "{e}");
 }
 
 #[tokio::test]

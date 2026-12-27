@@ -19,12 +19,24 @@
         {
           "scorer_id": "overall_pass_rate",
           "direction": "higher",
-          "description": "Unweighted pass rate across all outcomes[]"
+          "unit": "ratio",
+          "description": "Unweighted pass rate across all outcomes[]",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "overall_pass_rate.mjs"
+          }
         },
         {
           "scorer_id": "hidden_s_test",
           "direction": "higher",
-          "description": "Hidden split pass rate (s_test)"
+          "unit": "ratio",
+          "description": "Hidden split pass rate (s_test)",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "hidden_s_test.mjs"
+          }
         }
       ],
       "owner": "rae",
@@ -48,7 +60,13 @@
         {
           "scorer_id": "bpb_weighted_eval",
           "direction": "lower",
-          "description": "Base-weighted held-out bits per base across eval files"
+          "unit": "bits/base",
+          "description": "Base-weighted held-out bits per base across eval files",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "bpb_weighted_eval.py"
+          }
         }
       ],
       "owner": "rae",
@@ -72,7 +90,13 @@
         {
           "scorer_id": "oracle_pass_rate",
           "direction": "higher",
-          "description": "Prometheus v3.13.5 conformance pass rate"
+          "unit": "ratio",
+          "description": "Prometheus v3.13.5 conformance pass rate",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "oracle_pass_rate.mjs"
+          }
         }
       ],
       "owner": "rae",
@@ -184,27 +208,39 @@
       "items": [
         {
           "item_id": "vis_01",
-          "split": "visible"
+          "split": "visible",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         },
         {
           "item_id": "vis_02",
-          "split": "visible"
+          "split": "visible",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         },
         {
           "item_id": "hid_01",
-          "split": "hidden"
+          "split": "hidden",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         },
         {
           "item_id": "hid_02",
-          "split": "hidden"
+          "split": "hidden",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         },
         {
           "item_id": "hid_03",
-          "split": "hidden"
+          "split": "hidden",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         },
         {
           "item_id": "hid_04",
-          "split": "hidden"
+          "split": "hidden",
+          "task": "Summarise the paper in two sentences and name both of the sources it builds on.",
+          "rubric": "Pass if both sources are named and nothing is claimed that the paper does not say. Otherwise fail."
         }
       ]
     }
@@ -252,6 +288,14 @@
       "owner": "ana",
       "submitted_by": "ana",
       "question_id": "Q-REASON"
+    },
+    "TH-410": {
+      "theory_id": "TH-410",
+      "name": "Read the query plan before rewriting",
+      "status": "testing",
+      "owner": "kim",
+      "submitted_by": "kim",
+      "question_id": "Q-SLOWSQL"
     }
   },
   "theoryLogs": [
@@ -2157,7 +2201,7 @@
           "category": "spec",
           "status": "failed",
           "duration_ms": 1.5,
-          "error": "rerun failed here"
+          "error": "AssertionError: hid_03_r_before_h: output does not match the reference"
         },
         {
           "item_id": "hid_18_fr202_cycle",
@@ -2165,7 +2209,7 @@
           "category": "spec",
           "status": "failed",
           "duration_ms": 1.5,
-          "error": "rerun failed here"
+          "error": "AssertionError: hid_18_fr202_cycle: output does not match the reference"
         }
       ],
       "submitted_by": "kim",
@@ -2752,32 +2796,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 1 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 2 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 3 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 4 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 5 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 6 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -2808,32 +2858,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 7 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 8 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 9 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 10 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 11 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 12 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -2864,32 +2920,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 13 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 14 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 15 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 16 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 17 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 18 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -2920,32 +2982,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 19 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 20 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 21 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 22 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 23 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 24 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -2976,32 +3044,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 25 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 26 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 27 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 28 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 29 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 30 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3032,32 +3106,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 31 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 32 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 33 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 34 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 35 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 36 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3088,32 +3168,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 37 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 38 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 39 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 40 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 41 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 42 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3144,32 +3230,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 43 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 44 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and on a second study that it describes but does not name."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 45 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 46 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 47 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 48 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3200,32 +3292,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 49 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 50 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 51 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 52 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 53 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 54 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3256,32 +3354,38 @@
         {
           "item_id": "vis_01",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 55 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "vis_02",
           "split": "visible",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 56 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_01",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 57 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_02",
           "split": "hidden",
-          "status": "passed"
+          "status": "passed",
+          "output": "Paper 58 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025."
         },
         {
           "item_id": "hid_03",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 59 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024."
         },
         {
           "item_id": "hid_04",
           "split": "hidden",
-          "status": "failed"
+          "status": "failed",
+          "output": "Paper 60 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language."
         }
       ],
       "partial": [],
@@ -3570,180 +3674,6 @@
       "pilot_model": "claude-sonnet-5"
     }
   },
-  "judgeSamples": {
-    "lit-review": [
-      {
-        "entry_id": "out-01",
-        "output": "Paper 1 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-02",
-        "output": "Paper 2 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-03",
-        "output": "Paper 3 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-04",
-        "output": "Paper 4 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-05",
-        "output": "Paper 5 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-06",
-        "output": "Paper 6 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-07",
-        "output": "Paper 7 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and on a second study that it describes but does not name.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-08",
-        "output": "Paper 8 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-09",
-        "output": "Paper 9 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-10",
-        "output": "Paper 10 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-11",
-        "output": "Paper 11 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-12",
-        "output": "Paper 12 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-13",
-        "output": "Paper 13 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-14",
-        "output": "Paper 14 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-15",
-        "output": "Paper 15 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-16",
-        "output": "Paper 16 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-17",
-        "output": "Paper 17 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-18",
-        "output": "Paper 18 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-19",
-        "output": "Paper 19 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-20",
-        "output": "Paper 20 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-21",
-        "output": "Paper 21 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-22",
-        "output": "Paper 22 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-23",
-        "output": "Paper 23 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-24",
-        "output": "Paper 24 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-25",
-        "output": "Paper 25 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-26",
-        "output": "Paper 26 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-27",
-        "output": "Paper 27 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-28",
-        "output": "Paper 28 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-29",
-        "output": "Paper 29 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-30",
-        "output": "Paper 30 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-31",
-        "output": "Paper 31 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-32",
-        "output": "Paper 32 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025.",
-        "judge_verdict": "pass"
-      },
-      {
-        "entry_id": "out-33",
-        "output": "Paper 33 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024.",
-        "judge_verdict": "fail"
-      },
-      {
-        "entry_id": "out-34",
-        "output": "Paper 34 tests whether a typed spec helps an agent write a parser, and reports a gain on hidden tests. It builds on Chen 2024 and Okafor 2025. It also proves the gain holds for every language.",
-        "judge_verdict": "fail"
-      }
-    ]
-  },
   "pluginMeta": {
     "rae/promql-fix@aaa1110": {
       "promql_repair_bits": {
@@ -3801,6 +3731,12 @@
       "scoring": {
         "frontier-spec-ab": "overall_pass_rate"
       },
+      "theory_ids": [
+        "TH-093",
+        "TH-094",
+        "TH-104",
+        "TH-300"
+      ],
       "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC"
     },
     "Q-REASON": {
@@ -3825,6 +3761,24 @@
         "frontier-spec-ab": "overall_pass_rate"
       },
       "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON"
+    },
+    "Q-SLOWSQL": {
+      "question_id": "Q-SLOWSQL",
+      "title": "Can an agent make a slow SQL query faster without changing its answer?",
+      "summary": "No benchmark yet. Kim proposes reading the query plan first (TH-410).",
+      "keywords": [
+        "sql",
+        "performance",
+        "query plan"
+      ],
+      "owner": "rae",
+      "benchmark_ids": [],
+      "baseline": {
+        "arm": "CONTROL",
+        "model": "gemini-4-hydrogen-medium"
+      },
+      "scoring": {},
+      "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SLOWSQL"
     }
   },
   "questionRepos": {
@@ -3900,35 +3854,60 @@
       "papers": []
     }
   },
-  "experimentPlans": {
+  "plans": {
     "Q-SPEC": {
       "question_id": "Q-SPEC",
+      "playbook": "custom",
+      "status": "active",
       "revision": 2,
+      "created_by": "rae",
+      "created_at": "2026-12-10T09:00:00Z",
+      "updated_at": "2026-12-16T17:00:00Z",
+      "runner_repo": "rae/q-spec-runs",
       "nodes": [
         {
           "node_id": "rae-wave-1",
+          "wave": "rae-w1",
+          "kind": "custom",
           "title": "Baseline + TH-093/TH-104 hidden-test verification",
-          "contributor": "rae",
+          "instructions": null,
           "status": "running",
-          "last_activity_at": "2026-12-16T17:00:00Z",
-          "ok": 6,
-          "running": 1,
-          "remaining": 2
+          "spec": {},
+          "outcome": null,
+          "outcome_note": null,
+          "evidence": null,
+          "completed_by": null,
+          "contributor": "rae",
+          "last_activity_at": "2026-12-16T17:00:00Z"
         },
         {
           "node_id": "ben-wave-1",
-          "title": "Grammar-guided invariant synthesis sweep",
-          "contributor": "ben",
+          "wave": "ben-w1",
+          "kind": "custom",
+          "title": "Few-shot worked examples sweep",
+          "instructions": null,
           "status": "running",
-          "last_activity_at": "2026-12-14T15:00:00Z",
-          "ok": 0,
-          "running": 0,
-          "remaining": 3
+          "spec": {},
+          "outcome": null,
+          "outcome_note": null,
+          "evidence": null,
+          "completed_by": null,
+          "contributor": "ben",
+          "last_activity_at": "2026-12-14T15:00:00Z"
         }
-      ]
+      ],
+      "edges": [],
+      "targets": [],
+      "decisions": []
     }
   },
   "github": {
+    "rae/q-spec-runs": [
+      "c0ffee1"
+    ],
+    "ana/q-spec-runs": [
+      "c0ffee1"
+    ],
     "kim/bench-lit-recall": [
       "main"
     ],
@@ -3936,7 +3915,7 @@
       "a1b2c3d"
     ],
     "kim/ctrl": [
-      "c0ffee",
+      "7d3a91e",
       "b4d1e5f"
     ],
     "ana/th-300": [
@@ -3958,7 +3937,8 @@
     ],
     "acme/bench-promql": [
       "main",
-      "seed"
+      "seed",
+      "5d2e8f1"
     ],
     "rae/promql-fix": [
       "a1b2c3d",

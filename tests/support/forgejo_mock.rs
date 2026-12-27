@@ -1,4 +1,4 @@
-//! In-process mock Forgejo HTTP server for testing `forgejo_push_token` provisioning.
+//! In-process mock Forgejo HTTP server for testing `get_repo_push_token` provisioning.
 //! Simulates Forgejo v1 admin/user/org/team/repo/token endpoints and records every call for assertions.
 #![allow(dead_code)]
 

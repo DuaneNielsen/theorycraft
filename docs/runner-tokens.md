@@ -7,8 +7,8 @@ runner's token file, and every runner on that host reads the file.
 
 ## One token per person, not per agent session
 
-The token belongs to a person, not to an agent session. **One** signed-in MCP session mints it once
-(`create_api_token`) and writes it to the token file (`~/.config/theorycraft/token`, mode 600, never echoed; the
+The token belongs to a person, not to an agent session. **One** signed-in session mints it once
+(`POST /v1/create_api_token`) and writes it to the token file (`~/.config/theorycraft/token`, mode 600, never echoed; the
 recipe is below). After that:
 
 - every runner on that machine uses the file through the research `LedgerClient`, which reads it by itself;
@@ -25,9 +25,9 @@ theory write.
 A token acts as the user who minted it, and `whoami` names that user. It can **submit runs** and **gate its
 minter's work**:
 
-- every read (lists, leaderboards, controls, runs, theories, `whoami`, `list_api_tokens`);
-- these writes: `record_run`, `submit_run`, `append_run_outcomes`, `complete_run`, `set_run_evidence`,
-  `update_run_status`;
+- every read (lists, leaderboards, controls, runs, theories, `whoami`, `POST /v1/list_api_tokens`);
+- these writes: `record_run`, `append_run_outcomes`, `complete_run`, `report_run_progress`, and the REST
+  routes `PATCH /api/v1/runs/{run_id}/evidence` and `PATCH /api/v1/runs/{run_id}/status`;
 - `record_gate` on a benchmark the minter owns, or one linked by a question the minter owns
   (allow-owned). On any other benchmark, an unknown one included, it is refused
   with the same 403 `RUNNER_TOKEN_FORBIDDEN` (`details`: `{"tool": "record_gate", "benchmark_id", "minter"}`);
@@ -37,7 +37,7 @@ minter's work**:
 
 Every other write is refused with HTTP 403 and the app error code `RUNNER_TOKEN_FORBIDDEN`. The message names the
 refused tool and `details` is `{"tool": "<tool>"}`; on MCP the tool result has `isError` and carries the same code,
-message and details. This includes `certify_run`, `invalidate_runs`, `set_question_links` (linking benchmarks to a question is evaluation scope and stays owner-JWT-only; note `PUT /api/v1/theories/{id}/benchmarks` is a deprecated no-op), `set_inference_engine`, and every
+message and details. This includes `certify_run`, `invalidate_runs`, `update_research_question` (linking benchmarks to a question is evaluation scope and stays owner-JWT-only; note `PUT /api/v1/theories/{id}/benchmarks` is a deprecated no-op), `update_benchmark`, and every
 benchmark, scorer, question, or theory-status edit. Minting and revoking tokens are also refused: they need the user's own sign-in.
 The minter may own benchmarks, but the token still cannot certify. Certification and invalidation stay with
 the signed-in user. The ledger's authorizer (`src/v2/handlers.rs`, `runner_token_policy`) enforces this before the
@@ -57,26 +57,29 @@ What happens to the run (read from `src/service.rs`: `write_run`, `rank_benchmar
 - **It ranks** as soon as it completes `ok`: every run and control counts on the leaderboards by default. It does
   not wait for certification or for a gate.
 - **It starts uncertified.** Certification is a badge on the run and a `certified_only: true` filter on the
-  leaderboards, `top_theories` and the controls summary; it is never a gate.
+  leaderboards, the questions' standings and the controls summary; it is never a gate.
 - **Only the benchmark's owner certifies it**, signed in, with `certify_run` (MCP, or
   `POST /api/v1/runs/{run_id}/certify` with their sign-in), once (`already_certified` after that), with an optional
   note on how they checked it. Anyone else gets `not_owner`, the question owner included. A token cannot certify,
   not even the benchmark owner's own token.
 - **It cites its code.** Signed in (a token included), `record_run` requires `code_ref {repo, commit, path?}`: push the
-  experiment code first, then cite the commit, plus its folder in the repo when that is not the root. It is checked exactly like `submit_run`'s, and a run without it, or
+  experiment code first, then cite the commit, plus its folder in the repo when that is not the root. It is checked to exist, and a run without it, or
   citing a commit that is not there or a host the ledger does not take, is refused with `details.how_to` saying
   what to send. The standard (code in any repo: a monorepo with a path per theory, or a repo of its own; full sha) and each refusal:
   [submitting-runs.md](submitting-runs.md), or the `submitting-runs` skill. The run records the token's minter as
-  `submitted_by` and the code; a run of someone else's theory is not labelled `reproduced_by`. Also put the runner
+  `submitted_by` and the code; a run of someone else's theory is labelled `reproduced_by` the minter. Also put the runner
   commit in `tags.instrument` (e.g. `a1b2c3d+tm:9f1e`).
-- **`tags.question` is required** on a v2 ledger: pass `question=` to `start_run`, or set `EMCP_QUESTION`.
+- **Name the question** it is for in `tags.question`: pass `question=` to `start_run`, or set `EMCP_QUESTION`. The ledger
+  refuses a run without one unless its benchmark has a build or `app.require_run_question` is off.
+- **It can say where it is.** While it runs, `report_run_progress` (`POST /api/v1/runs/{run_id}/progress`: `phase`,
+  `items_done`, the outcomes graded so far) shows on the pages and counts towards nothing.
 
-`submit_run` (`POST /api/v1/runs/submit`) is the other runner write, for one case only: a **finished** run that must
-carry its submitter and code. It takes `code_ref {repo, commit, path?}` (required when signed in and checked like
+`POST /api/v1/runs/submit` is the older route for a **finished** run, kept for runners that use it; it has no MCP tool,
+and `record_run` with status `ok` does the same. It takes `code_ref {repo, commit, path?}` (required when signed in and checked like
 `record_run`'s, [submitting-runs.md](submitting-runs.md)), records `submitted_by` (the token's minter), labels a run of another person's theory
 `reproduced_by` you, and refuses an existing `run_id` (`already_exists`). It stores the run complete with status
 `ok` and **no wave**, so only a gate that cites the run's `run_ids` covers it. It also ranks at once, uncertified,
-and is certified the same way. The research `LedgerClient` has no `submit_run` method.
+and is certified the same way. The research `LedgerClient` has no method for it.
 
 ### The smoke gate
 
@@ -123,7 +126,7 @@ ledger.complete_run(run_id, status="ok", tokens=95400, agent_time_s=142.3,
 ```
 
 A crash mid-run: `ledger.complete_run(run_id, status="failed", failure_reason="...")`, which stores the run invalid
-with cause `infra_failure`. The runner may also void one of its runs with `update_run_status` (status `invalid`, a
+with cause `infra_failure`. The runner may also void one of its runs with `PATCH /api/v1/runs/{run_id}/status` (status `invalid`, a
 reason and a cause); voiding many at once (`invalidate_runs`, by run ids or wave) needs the signed-in user.
 
 ## Agent recipe: mint and store a runner token
@@ -135,7 +138,8 @@ ledger's MCP server (WorkOS, the `/mcp` sign-in).
 1. **Check the sign-in.** Call the ledger's MCP tool `whoami`. It must answer `authenticated: true` with the
    user's `identity`. If `identity` is null, the session is not signed in. Ask the user to sign in through `/mcp`.
    A write would also start the sign-in.
-2. **Mint.** Call `create_api_token` with `{"label": "research runners <host>"}`, where `<host>` is the output of
+2. **Mint.** Call `/v1/create_api_token` (POST; a signed-in MCP session has the same call as a tool, which the framework
+   adds when `auth.api_tokens` is on) with `{"label": "research runners <host>"}`, where `<host>` is the output of
    `hostname`. The result is `{id, label, expires_at, scopes, token}`. The `token` (`emcp_pat_<id>_<secret>`) is
    shown once. Do not repeat it in chat, a commit, an issue, a log or a command line. Keep the `id`: it is how you
    revoke the token.
@@ -186,9 +190,9 @@ if it leaks. For a write the token cannot make, sign in to the ledger's MCP serv
 
 ## Managing tokens
 
-- `list_api_tokens` (MCP, or REST `POST /v1/list_api_tokens`) lists your tokens: `id`, `label`, `created_at`,
+- `POST /v1/list_api_tokens` lists your tokens: `id`, `label`, `created_at`,
   `last_used_at` and `revoked_at`. It never shows the secret.
-- `revoke_api_token {"id": "<id>"}` (signed in, REST `POST /v1/revoke_api_token`) revokes a token. Revoke it when
+- `POST /v1/revoke_api_token` with `{"id": "<id>"}` (signed in) revokes a token. Revoke it when
   a host is retired, when the file may have leaked, or when you replace the token. After revoking, mint a new token
   and store it again.
 - The ledger sets no token lifetime (`config/emcp-ledger-v2.yaml`, `auth.api_tokens`): a token works until it is

@@ -4,10 +4,9 @@ use serde_json::{json, Value};
 
 use crate::support::*;
 
-const TOOLS: [&str; 18] = [
-    "list_benchmarks", "list_theories", "top_theories", "check_theory_confidence", "get_controls_summary", "record_run",
-    "append_run_outcomes", "query_run_outcomes", "register_scorer", "score_runs", "set_official_scorer",
-    "set_benchmark_status", "create_benchmark_version", "list_rerun_candidates", "attach_theory_log", "get_theory_results",
+const TOOLS: [&str; 10] = [
+    "list_benchmarks", "list_theories", "update_benchmark", "record_run",
+    "append_run_outcomes", "register_scorer", "create_benchmark_version", "attach_theory_log",
     "get_skill", "complete_run",
 ];
 
@@ -40,10 +39,11 @@ async fn tools_list_names_and_schemas() {
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     let mut want = TOOLS.to_vec();
-    want.extend(["invalidate_runs", "record_gate", "status_guard"]);
-    want.extend(["create_question", "create_benchmark", "set_question_links", "configure_question"]);
-    want.extend(["submit_theory", "submit_run", "certify_run"]);
-    want.push("question_leaderboard");
+    want.extend(["invalidate_runs", "record_gate"]);
+    want.push("create_benchmark");
+    want.extend(["submit_theory", "certify_run"]);
+    // a running run says where it is
+    want.push("report_run_progress");
     // multi-user step C: the caller's identity and what it owns
     want.push("whoami");
     // one benchmark by id, and the route index
@@ -51,43 +51,34 @@ async fn tools_list_names_and_schemas() {
     // the paged run list
     want.push("list_runs");
     // the read routes that were REST-only
-    want.extend(["health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model", "question_answer"]);
-    // the Questions view's pooled logit lift
-    want.push("question_pooled_lift");
+    want.extend(["health", "list_scorers", "get_run"]);
     // which benchmark is hardest / most sensitive
     want.push("compare_benchmarks");
-    // delta_min over MCP for a signed-in owner
-    want.push("set_delta_min");
     // in-place run rescoring with preserved history
     want.push("rescore_run");
-    // inference engine over MCP for a signed-in owner
-    want.push("set_inference_engine");
     // read-only token usage analytics
     want.push("get_token_usage");
     // native per-question experiment planner
     want.extend([
         "create_experiment_plan",
         "read_experiment_plan",
-        "next_experiment_steps",
         "update_experiment_step",
         "complete_experiment_step",
         "amend_experiment_plan",
         "raise_plan_decision",
         "answer_plan_decision",
     ]);
-    // multi-user collaboration: discovery, Forgejo paper dump, notable results & contributor attribution
+    // multi-user collaboration: Forgejo paper dump and notable results
     want.extend([
-        "search_questions",
         "get_question_repo",
         "search_question_papers",
         "fetch_paper",
         "add_papers_to_dump",
         "list_notable_results",
-        "contributor_leaderboard",
     ]);
     // per-user Forgejo push token provisioning, owner-gated PR review/merge & Forgejo issue reporting
     want.extend([
-        "forgejo_push_token",
+        "get_repo_push_token",
         "list_repo_pull_requests",
         "get_pull_request",
         "merge_pull_request",
@@ -99,14 +90,32 @@ async fn tools_list_names_and_schemas() {
         "list_reanalyses",
         "record_reanalysis",
     ]);
-    // single-question resource read & lifecycle (GET/PATCH/DELETE /api/v1/questions/{question_id})
+    // research questions, and theories read across questions
     want.extend([
-        "get_question",
-        "update_question",
-        "delete_question",
+        "create_research_question",
+        "list_research_questions",
+        "get_research_question",
+        "update_research_question",
+        "delete_research_question",
+        "get_theory",
+        "list_theories_without_evidence",
     ]);
     // lightweight in-place theory_id attribution on existing unattributed treatment runs
     want.push("set_run_theory");
+    // benchmark builds
+    want.push("read_benchmark_build");
+    want.extend([
+        "create_benchmark_build",
+        "configure_benchmark_build",
+        "set_build_activity",
+        "submit_writeup",
+        "record_build_evidence",
+        "request_writeup_change",
+        "accept_writeup",
+        "waive_build_criterion",
+    ]);
+    // the review queues of a build
+    want.extend(["read_review_queue", "submit_review", "hand_review_to_agent"]);
     want.sort();
     assert_eq!(names, want);
     for t in tools {
@@ -114,13 +123,7 @@ async fn tools_list_names_and_schemas() {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
     }
     let rec = tools.iter().find(|t| t["name"] == "record_run").unwrap();
-    assert_eq!(rec["inputSchema"]["required"], json!(["benchmark_id", "arm"]));
-    let skill = tools.iter().find(|t| t["name"] == "get_skill").unwrap();
-    // submitting-runs is the standard for citing a run's code
-    assert_eq!(
-        skill["inputSchema"]["properties"]["name"]["enum"],
-        json!(["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate", "issue"])
-    );
+    assert_eq!(rec["inputSchema"]["required"], json!(["benchmark_id"]));
     // create_experiment_plan schema must expose replace, force, and override_reason matching the handler & refusal message
     let plan = tools.iter().find(|t| t["name"] == "create_experiment_plan").unwrap();
     let plan_props = &plan["inputSchema"]["properties"];
@@ -153,11 +156,11 @@ async fn tools_list_names_and_schemas() {
             "{tool_name}.arm_theories must have a non-empty description: {tool}"
         );
     }
-    // create_benchmark schema must document valid official_scorer values per measurement_class
+    // create_benchmark points to list_scorers for the scorers a class allows (the sim's text); the configure-benchmark skill and docs/errors.md name them (skills.rs tests)
     let bench = tools.iter().find(|t| t["name"] == "create_benchmark").unwrap();
     for field in ["official_scorer", "measurement_class"] {
         let desc = bench["inputSchema"]["properties"][field]["description"].as_str().unwrap_or("");
-        assert!(desc.contains("jeffreys_net_bits"), "create_benchmark.{field} description lacks valid scorer hint: {desc}");
+        assert!(desc.contains("list_scorers"), "create_benchmark.{field} description lacks valid scorer hint: {desc}");
     }
 }
 
@@ -165,7 +168,7 @@ async fn tools_list_names_and_schemas() {
 async fn create_experiment_plan_mcp_force_override_round_trip() {
     let env = Env::start().await;
     let qid = format!("Q{}", &uniq("")[..6].to_uppercase());
-    env.tool_ok("create_question", json!({
+    env.tool_ok("create_research_question", json!({
         "question_id": qid,
         "title": "Plan force override MCP test",
         "question": "Does create_experiment_plan accept force and override_reason over MCP?"
@@ -221,7 +224,7 @@ async fn experiment_plan_arm_theories_mcp_round_trip() {
         "measurement_class": "binary_battery",
         "description": "MCP arm_theories round-trip benchmark"
     })).await;
-    env.tool_ok("create_question", json!({
+    env.tool_ok("create_research_question", json!({
         "question_id": qid,
         "title": "MCP arm_theories round-trip",
         "question": "Do create_experiment_plan and amend_experiment_plan accept arm_theories over MCP?"
@@ -238,7 +241,7 @@ async fn experiment_plan_arm_theories_mcp_round_trip() {
         "hypothesis": "H2 improves pass rate on the benchmark",
         "question_id": qid
     })).await;
-    env.tool_ok("set_question_links", json!({
+    env.tool_ok("update_research_question", json!({
         "question_id": qid,
         "benchmark_ids": [bm],
         "theory_ids": [th1, th2]
@@ -255,6 +258,8 @@ async fn experiment_plan_arm_theories_mcp_round_trip() {
         "arm_theories": { "H1": th1 },
         "n": 2
     })).await;
+    assert_eq!(created["ok"], true);
+    let created = env.tool_ok("read_experiment_plan", json!({"question_id": qid, "detail": "full"})).await;
     let u1 = created["untested_theories"].as_array().unwrap();
     let t1 = u1.iter().find(|x| x["theory_id"] == th1).unwrap();
     let t2 = u1.iter().find(|x| x["theory_id"] == th2).unwrap();
@@ -267,11 +272,31 @@ async fn experiment_plan_arm_theories_mcp_round_trip() {
         "reason": "bind H2 to registered theory via MCP",
         "arm_theories": { "H2": th2 }
     })).await;
+    assert_eq!(amended["ok"], true);
+    let amended = env.tool_ok("read_experiment_plan", json!({"question_id": qid, "detail": "full"})).await;
     let u2 = amended["untested_theories"].as_array().unwrap();
     let t1_after = u2.iter().find(|x| x["theory_id"] == th1).unwrap();
     let t2_after = u2.iter().find(|x| x["theory_id"] == th2).unwrap();
     assert_eq!(t1_after["has_plan_target"], true, "th1 stays bound: {amended}");
     assert_eq!(t2_after["has_plan_target"], true, "H2->th2 must be bound via amend_experiment_plan: {amended}");
+}
+
+/// Whoever goes for the runs or for a scorer is told that another scorer's ranking is one call, not a job to do by hand.
+#[tokio::test]
+async fn the_ranking_by_another_scorer_is_named_where_one_would_look() {
+    let env = Env::start().await;
+    let l = env.rpc("tools/list", json!({})).await;
+    let tools = l["result"]["tools"].as_array().unwrap();
+    let mut texts: Vec<(&str, String)> = ["get_benchmark", "list_scorers", "list_runs"]
+        .map(|name| (name, tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap().to_string()))
+        .to_vec();
+    let r = env.rpc("resources/read", json!({"uri": "skill://build-scorer/SKILL.md"})).await;
+    let skill = r["result"]["contents"][0]["text"].as_str().unwrap();
+    texts.push(("build-scorer", skill.lines().find(|l| l.starts_with("description:")).unwrap().to_string()));
+    for (name, text) in texts {
+        assert!(text.contains("get_benchmark") || name == "get_benchmark", "{name}: {text}");
+        assert!(text.contains("scorer_id") && text.contains("saved") || name == "list_scorers" && text.contains("scorer_id"), "{name}: {text}");
+    }
 }
 
 #[tokio::test]
@@ -280,8 +305,9 @@ async fn resources_list_and_read_skills() {
     let l = env.rpc("resources/list", json!({})).await;
     let res = l["result"]["resources"].as_array().unwrap();
     let uris: Vec<&str> = res.iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris[..8], [
+    assert_eq!(uris[..9], [
         "skill://benchmark-calibration/SKILL.md",
+        "skill://build-benchmark/SKILL.md",
         "skill://build-scorer/SKILL.md",
         "skill://collaborate/SKILL.md",
         "skill://configure-benchmark/SKILL.md",
@@ -317,6 +343,7 @@ async fn resources_openapi_catalog() {
             uris,
             [
                 "skill://benchmark-calibration/SKILL.md",
+                "skill://build-benchmark/SKILL.md",
                 "skill://build-scorer/SKILL.md",
                 "skill://collaborate/SKILL.md",
                 "skill://configure-benchmark/SKILL.md",
@@ -327,7 +354,7 @@ async fn resources_openapi_catalog() {
                 "emcp://openapi"
             ]
         );
-        assert_eq!(res[8]["mimeType"], "application/json");
+        assert_eq!(res[9]["mimeType"], "application/json");
 
         // the openapi catalog lists every REST endpoint
         let r = env.rpc("resources/read", json!({"uri": "emcp://openapi"})).await;
@@ -365,10 +392,10 @@ async fn tool_result_envelope_and_errors() {
     assert!(r.structured["benchmarks"].is_array());
 
     assert_tool_error(&env.tool("no_such_tool", json!({})).await, "unknown tool: no_such_tool");
-    assert_tool_error(&env.tool("check_theory_confidence", json!({})).await, "theory_id is required");
+    assert_tool_error(&env.tool("get_theory", json!({})).await, "theory_id");
     assert_tool_error(&env.tool("get_skill", json!({"name": "nope"})).await, "unknown skill: nope");
-    assert_tool_error(&env.tool("record_run", json!({"benchmark_id": "x"})).await, "json error");
-    assert_tool_error(&env.tool("check_theory_confidence", json!({"theory_id": "nope-th"})).await, "unknown theory");
+    assert_tool_error(&env.tool("record_run", json!({"arm": "CONTROL"})).await, "json error");
+    assert_tool_error(&env.tool("get_theory", json!({"theory_id": "nope-th"})).await, "unknown theory");
     // arguments omitted entirely
     let r = env.rpc("tools/call", json!({"name": "list_theories"})).await;
     assert_eq!(r["result"]["isError"], false);
@@ -383,26 +410,28 @@ async fn every_tool_round_trip() {
     let (_, treat) = seed_gain_cell(&env, &bm, &model, &tid, &bm).await;
 
     // list_benchmarks / list_theories match REST
-    let l = env.tool_ok("list_benchmarks", json!({"type": "spec_fidelity"})).await;
+    let l = env.tool_ok("list_benchmarks", json!({"limit": 1000})).await;
     assert!(find(&l["benchmarks"], "benchmark_id", &bm).is_some());
     let rest = env.get("/api/v1/benchmarks?type=spec_fidelity").await.expect(200);
-    assert_eq!(find(&l["benchmarks"], "benchmark_id", &bm), find(&rest["benchmarks"], "benchmark_id", &bm));
+    // the tool's row is the REST row without the fields only the web app reads
+    let (row, whole) = (find(&l["benchmarks"], "benchmark_id", &bm).unwrap(), find(&rest["benchmarks"], "benchmark_id", &bm).unwrap());
+    for (k, v) in row.as_object().unwrap() {
+        assert_eq!(v, &whole[k], "{k}");
+    }
     let l = env.tool_ok("list_theories", json!({"status": "testing"})).await;
     assert!(find(&l["theories"], "theory_id", &tid).is_some());
 
     // reads
-    let top = env.tool_ok("top_theories", json!({"model": model, "limit": 3, "only_significant": true})).await;
-    assert_eq!(find(&top["by_benchmark"], "benchmark_id", &bm).unwrap()["top"][0]["theory_id"], tid.as_str());
-    let conf = env.tool_ok("check_theory_confidence", json!({"theory_id": tid, "model": model})).await;
-    assert_eq!(conf["confident_benchmarks"][0]["benchmark_id"], bm.as_str());
-    let ctl = env.tool_ok("get_controls_summary", json!({"model": model, "benchmark_id": bm})).await;
-    // multi-user step F: the tool reads one benchmark across every model (here narrowed to one); GET /api/v1/controls keeps the
-    // per-model shape for the viewer until it moves.
+    let th = env.tool_ok("get_theory", json!({"theory_id": tid, "model": model})).await;
+    assert_eq!(th["settled_on"][0]["benchmark_id"], bm.as_str(), "{th}");
+    let one = env.tool_ok("get_benchmark", json!({"benchmark_id": bm, "model": model})).await;
+    assert_eq!((one["baseline"][0]["model"].as_str(), one["baseline"][0]["n_ok"].as_u64()), (Some(model.as_str()), Some(4)), "{one}");
+    // GET /api/v1/controls keeps the per-model shape for the viewer.
+    let ctl = env.get(&format!("/api/v1/benchmarks/{bm}/controls?model={model}")).await.expect(200);
     assert_eq!((ctl["models"][0]["model"].as_str(), ctl["models"][0]["n_ok"].as_u64()), (Some(model.as_str()), Some(4)), "{ctl}");
-    assert_eq!(ctl, env.get(&format!("/api/v1/benchmarks/{bm}/controls?model={model}")).await.expect(200));
     let old = env.get(&format!("/api/v1/controls?model={model}&benchmark_id={bm}")).await.expect(200);
     assert_eq!(old["controls"][0]["n_ok"], 4);
-    let q = env.tool_ok("query_run_outcomes", json!({"run_id": treat[0], "status": "failed"})).await;
+    let q = env.tool_ok("get_run", json!({"run_id": treat[0]})).await;
     assert_eq!(q["total_matching"], 2);
 
     // writes: record_run (auto id), append, query
@@ -419,27 +448,29 @@ async fn every_tool_round_trip() {
     // scorers
     let reg = env.tool_ok("register_scorer", json!({"benchmark_id": bm, "scorer_id": "jeffreys_net_bits"})).await;
     assert!(find(&reg["scorers"], "scorer_id", "jeffreys_net_bits").is_some(), "{reg}");
-    assert_tool_error(&env.tool("register_scorer", json!({"benchmark_id": bm, "scorer_id": "nope_plugin"})).await, "unknown scorer plugin");
-    let sc = env.tool_ok("score_runs", json!({"benchmark_id": bm, "scorer_id": "jeffreys_net_bits", "model": model})).await;
-    assert_eq!(sc["is_official_scorer"], false);
-    let off = env.tool_ok("set_official_scorer", json!({"benchmark_id": bm, "scorer_id": "jeffreys_net_bits", "reason": "bits", "model": model})).await;
-    assert_eq!(off["is_official_scorer"], true);
+    let no = env.tool("register_scorer", json!({"benchmark_id": bm, "scorer_id": "nope_plugin"})).await;
+    assert_eq!(no.structured["code"], "SCORER_PLUGIN_UNKNOWN", "{}", no.text);
+    let before = env.get(&format!("/api/v1/benchmarks/{bm}")).await.expect(200)["official_scorer"].clone();
+    env.tool_ok("get_benchmark", json!({"benchmark_id": bm, "scorer_id": "jeffreys_net_bits", "model": model})).await;
+    assert_eq!(env.get(&format!("/api/v1/benchmarks/{bm}")).await.expect(200)["official_scorer"], before, "a preview changes nothing");
+    env.tool_ok("update_benchmark", json!({"benchmark_id": bm, "official_scorer": "jeffreys_net_bits", "reason": "bits"})).await;
+    assert_eq!(env.get(&format!("/api/v1/benchmarks/{bm}")).await.expect(200)["official_scorer"], "jeffreys_net_bits");
 
     // benchmark lifecycle
-    assert_tool_error(&env.tool("set_benchmark_status", json!({"benchmark_id": bm, "status": "quarantined", "reason": ""})).await, "reason is required");
-    let st = env.tool_ok("set_benchmark_status", json!({"benchmark_id": bm, "status": "quarantined", "reason": "wall"})).await;
+    assert_tool_error(&env.tool("update_benchmark", json!({"benchmark_id": bm, "status": "quarantined", "reason": ""})).await, "reason is required");
+    let st = env.tool_ok("update_benchmark", json!({"benchmark_id": bm, "status": "quarantined", "reason": "wall"})).await;
     assert_eq!(st["status"], "quarantined");
     let v2 = env.tool_ok("create_benchmark_version", json!({"benchmark_id": bm, "version": "v2", "reason": "fix"})).await;
     assert_eq!(v2["current_version"], "v2");
-    let rr = env.tool_ok("list_rerun_candidates", json!({"benchmark_id": bm, "from_version": "v1", "model": model})).await;
+    let rr = env.get(&format!("/api/v1/benchmarks/{bm}/rerun-candidates?from_version=v1&model={model}")).await.expect(200);
     assert_eq!(rr["from_version"], "v1");
     assert_eq!(rr["target_version"], "v2");
 
     // theory tools
     let log = env.tool_ok("attach_theory_log", json!({"theory_id": tid, "kind": "note", "author": "me", "run_ids": treat, "body": "hello"})).await;
     assert!(log.is_object());
-    let res = env.tool_ok("get_theory_results", json!({"theory_id": tid, "model": model})).await;
-    assert_eq!(res["theory"]["theory_id"], tid.as_str());
+    let res = env.tool_ok("get_theory", json!({"theory_id": tid, "model": model})).await;
+    assert_eq!(res["theory_id"], tid.as_str());
     assert_eq!(res["logs"].as_array().unwrap().len(), 1);
     // Retired set_theory_benchmarks is hidden from MCP tools/list (#11460), while the legacy REST route still returns its deprecation notice.
     let tools_list = env.rpc("tools/list", json!({})).await;
@@ -456,7 +487,7 @@ async fn every_tool_round_trip() {
     assert_eq!(map.body["deprecated"], json!(true));
 
     // skills
-    for (name, needle) in [("integrate-runner", "POST /api/v1/runs"), ("build-scorer", "--describe"), ("configure-benchmark", "PATCH /api/v1/benchmarks/{benchmark_id}/inference-engine")] {
+    for (name, needle) in [("integrate-runner", "POST /api/v1/runs"), ("build-scorer", "--describe"), ("build-benchmark", "read_benchmark_build"), ("configure-benchmark", "PATCH /api/v1/benchmarks/{benchmark_id}")] {
         let s = env.tool_ok("get_skill", json!({"name": name})).await;
         assert_eq!(s["name"], name);
         assert_eq!(s["uri"], format!("skill://{name}/SKILL.md"));

@@ -1,11 +1,11 @@
 """Deterministic API/contract tests for Theorycraft multi-user collaboration (Group 7).
 
 Derived directly from the approved Group 7 Rehearsal scenarios (7.1, 7.2, 7.3):
-  - Scenario 7.1: Discovery & existing evidence (search_questions, question_answer)
+  - Scenario 7.1: Discovery & existing evidence (list_research_questions, get_research_question)
   - Scenario 7.2: Forgejo paper dump, shared experiment plan with freshness + agency,
                   and uncertified SIGNIFICANT_GAIN -> Notable Result
   - Scenario 7.3: Benchmark owner notified (list_notable_results), reproduces & certifies,
-                  certified_only leaderboard + contributor_leaderboard attribution
+                  certified_only standings + contributor attribution
 """
 
 from __future__ import annotations
@@ -234,6 +234,8 @@ auth:
     srv = subprocess.Popen(
         [str(binary), "--config", str(cfg_path)],
         cwd=REPO_ROOT,
+        # the questions' Forgejo is a stand-in too, never the real one
+        env={**os.environ, "THEORYCRAFT_FORGEJO_URL": code_host.url},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -271,23 +273,17 @@ def _seed_base_question(base_url: str, duane_tok: str) -> dict:
     assert cb.get("ok") is not False, f"create_benchmark refused: {cb}"
     _mcp_call(
         base_url,
-        "create_question",
+        "create_research_question",
         {"question_id": question["question_id"], "title": question["title"]},
         token=duane_tok,
     )
     _mcp_call(
         base_url,
-        "set_question_links",
-        {"question_id": question["question_id"], "benchmark_ids": [bench["benchmark_id"]]},
-        token=duane_tok,
-    )
-    _mcp_call(
-        base_url,
-        "configure_question",
+        "update_research_question",
         {
             "question_id": question["question_id"],
-            "benchmark_id": bench["benchmark_id"],
-            "scorer_id": "jeffreys_net_bits",
+            "benchmark_ids": [bench["benchmark_id"]],
+            "scoring": {bench["benchmark_id"]: "jeffreys_net_bits"},
             "baseline": {"arm": "CONTROL", "model": question["baseline_model"]},
         },
         token=duane_tok,
@@ -311,11 +307,11 @@ def _seed_base_question(base_url: str, duane_tok: str) -> dict:
         rid = f"ctrl-{i}"
         _mcp_call(
             base_url,
-            "submit_run",
+            "record_run",
             {
                 "run_id": rid,
                 "benchmark_id": bench["benchmark_id"],
-                "control": True,
+                "question": "Q-SPEC",
                 "model": question["baseline_model"],
                 "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
                 "tokens": 100,
@@ -331,10 +327,11 @@ def _seed_base_question(base_url: str, duane_tok: str) -> dict:
             rid = f"{tid}-r{i}"
             _mcp_call(
                 base_url,
-                "submit_run",
+                "record_run",
                 {
                     "run_id": rid,
                     "benchmark_id": bench["benchmark_id"],
+                    "question": "Q-SPEC",
                     "theory_id": tid,
                     "model": question["baseline_model"],
                     "code_ref": {"repo": "duane/toy-spec-add", "commit": commit},
@@ -402,7 +399,7 @@ def test_toy_collab_runner_deterministic_scoring() -> None:
 
 
 def test_contract_discovery_and_evidence() -> None:
-    """Scenario 7.1 contract: search_questions + question_answer surface Q-SPEC, TH-093, TH-104."""
+    """Scenario 7.1 contract: list_research_questions + get_research_question surface Q-SPEC, TH-093, TH-104."""
     issuer = _MockIssuer()
     code_host = _MockCodeHost()
     try:
@@ -413,19 +410,19 @@ def test_contract_discovery_and_evidence() -> None:
 
                 found = _mcp_call(
                     base_url,
-                    "search_questions",
+                    "list_research_questions",
                     {"query": "best way to write specs for coding agents"},
                 )
-                matches = found.get("matches", [])
+                matches = found.get("questions", [])
                 assert matches and matches[0]["question_id"] == "Q-SPEC"
                 assert "toy-spec-add" in matches[0].get("benchmark_ids", [])
 
-                ans = _mcp_call(base_url, "question_answer", {"question_id": "Q-SPEC"})
+                ans = _mcp_call(base_url, "get_research_question", {"question_id": "Q-SPEC"})
                 assert ans["question_id"] == "Q-SPEC"
-                evidence_ids = {e["theory_id"] for e in ans.get("supporting_evidence", [])}
+                evidence_ids = {e["theory_id"] for e in ans.get("theories", [])}
                 assert {"TH-093", "TH-104"}.issubset(evidence_ids)
                 assert ans.get("repo_url")
-                assert "duane" in ans.get("contributors", [])
+                assert "duane" in {c["contributor"] for c in ans.get("contributors", [])}
             finally:
                 srv.terminate()
                 srv.wait(timeout=5)
@@ -517,7 +514,7 @@ def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
                 assert added["total_papers"] == 5
                 assert added.get("commit_sha")
 
-                plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC"})
+                plan = _mcp_call(base_url, "read_experiment_plan", {"question_id": "Q-SPEC", "detail": "full"})
                 plan_nodes = {n["node_id"]: n for n in plan.get("nodes", [])}
                 assert plan_nodes["duane-wave-1"]["freshness"] == "active"
                 assert plan_nodes["ben-wave-1"]["freshness"] == "abandoned"
@@ -554,15 +551,16 @@ def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
                 for i in range(1, 4):
                     _mcp_call(
                         base_url,
-                        "submit_run",
+                        "record_run",
                         {
                             "run_id": f"ana-305-s{i}",
                             "benchmark_id": "toy-spec-add",
                             "theory_id": th305["theory_id"],
                             "model": qdata["question"]["baseline_model"],
+                            # the question's own repo, at the commit the ledger recorded there
                             "code_ref": {
                                 "repo": th305["code_ref"]["repo"],
-                                "commit": "f7a29e10f7a29e10f7a29e10f7a29e10f7a29e10",
+                                "commit": added["commit_sha"],
                             },
                             "tokens": 115,
                             "agent_time_s": 1.2,
@@ -573,14 +571,14 @@ def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
 
                 board = _mcp_call(
                     base_url,
-                    "question_leaderboard",
-                    {"question_id": "Q-SPEC", "benchmark_id": "toy-spec-add"},
+                    "get_research_question",
+                    {"question_id": "Q-SPEC"},
                 )
                 assert any(
                     r.get("theory_id") == "TH-305"
                     and r.get("notable_result") is True
                     and r.get("badge") == "Notable Result"
-                    for r in board.get("rankings", [])
+                    for t in board["theories"] for r in t["benchmarks"]
                 )
             finally:
                 srv.terminate()
@@ -591,7 +589,7 @@ def test_contract_paper_dump_shared_plan_and_notable_result() -> None:
 
 
 def test_contract_owner_reproduce_and_certify() -> None:
-    """Scenario 7.3 contract: list_notable_results(owned_only=True), reproduce, certify, contributor_leaderboard."""
+    """Scenario 7.3 contract: list_notable_results(owned_only=True), reproduce, certify, contributors of the question."""
     qdata = _load_fixture("question.json")
     th300 = qdata["collab_theories"]["scenario_3"]
     issuer = _MockIssuer()
@@ -619,7 +617,7 @@ def test_contract_owner_reproduce_and_certify() -> None:
                 for i in range(1, 4):
                     _mcp_call(
                         base_url,
-                        "submit_run",
+                        "record_run",
                         {
                             "run_id": f"ana-300-s{i}",
                             "benchmark_id": "toy-spec-add",
@@ -649,7 +647,7 @@ def test_contract_owner_reproduce_and_certify() -> None:
                 # Duane reproduces TH-300 and certifies all runs.
                 repro = _mcp_call(
                     base_url,
-                    "submit_run",
+                    "record_run",
                     {
                         "run_id": "duane-300-r1",
                         "benchmark_id": "toy-spec-add",
@@ -668,21 +666,17 @@ def test_contract_owner_reproduce_and_certify() -> None:
 
                 cert_board = _mcp_call(
                     base_url,
-                    "question_leaderboard",
-                    {
-                        "question_id": "Q-SPEC",
-                        "benchmark_id": "toy-spec-add",
-                        "certified_only": True,
-                    },
+                    "get_research_question",
+                    {"question_id": "Q-SPEC", "certified_only": True},
                 )
                 assert any(
                     r.get("theory_id") == "TH-300"
                     and r.get("certified_runs", 0) >= 3
                     and r.get("notable_result") is False
-                    for r in cert_board.get("rankings", [])
+                    for t in cert_board["theories"] for r in t["benchmarks"]
                 )
 
-                contrib = _mcp_call(base_url, "contributor_leaderboard", {"question_id": "Q-SPEC"})
+                contrib = _mcp_call(base_url, "get_research_question", {"question_id": "Q-SPEC"})
                 by_handle = {c["contributor"]: c for c in contrib.get("contributors", [])}
                 assert by_handle["ana"]["winning_theories_owned"] >= 1
                 assert by_handle["ana"]["certified_wins"] >= 1

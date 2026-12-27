@@ -28,14 +28,14 @@ pub async fn seed_file(fixture: &Value, path: &Path) -> Result<(), String> {
 /// The sign-in issuer, with GitHub's API on the same address: a repo or commit exists when the fixture's `github` map
 /// has it. The map names no paths, so every path in a commit it has exists.
 pub async fn outside_world(fixture: &Value, listener: tokio::net::TcpListener) -> Issuer {
-    let code = FixtureCodeHost::new(&fixture["github"]);
+    let code = FixtureCodeHost::with_plugins(fixture);
     Issuer::start_on(listener, github(code)).await
 }
 
 fn github(code: Arc<FixtureCodeHost>) -> Router {
     Router::new().fallback(move |uri: Uri| {
         let code = code.clone();
-        async move { if github_has(&code, &uri) { StatusCode::OK } else { StatusCode::NOT_FOUND } }
+        async move { if github_has(&code, &uri) { (StatusCode::OK, plugin_at(&code, &uri)) } else { (StatusCode::NOT_FOUND, String::new()) } }
     })
 }
 
@@ -52,6 +52,16 @@ fn github_has(code: &FixtureCodeHost, uri: &Uri) -> bool {
     parts.len() >= 2 && (parts.len() == 2 || commit.is_some()) && code.has(&parts[..2].join("/"), commit)
 }
 
+/// The text of the scorer plugin a `.../contents/{path}?ref={sha}` request asks for; empty for any other file.
+fn plugin_at(code: &FixtureCodeHost, uri: &Uri) -> String {
+    let parts: Vec<&str> = uri.path().trim_start_matches("/repos/").splitn(4, '/').collect();
+    let commit = uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("ref=")));
+    match (parts.as_slice(), commit) {
+        ([owner, name, "contents", path], Some(commit)) => code.plugin(&format!("{owner}/{name}"), commit, path).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 /// A token for `subject` that lasts `seconds`.
 pub fn token(issuer: &Issuer, subject: &str, seconds: u64) -> String {
     issuer.token_with(subject, json!({"exp": jsonwebtoken::get_current_timestamp() + seconds}))
@@ -62,7 +72,7 @@ pub fn server_config(db_file: &Path, bind: &str, outside: &str, root: &Path) -> 
     format!(
         "server: {{rest: {{bind: \"{bind}\"}}, mcp: {{session_mode: stateless}}}}\n\
          auth: {{enabled: true, mode: optional, issuer: \"{outside}\", audience: \"{RESOURCE}\", resource: \"{RESOURCE}\"}}\n\
-         app: {{db_file: \"{}\", github_api: \"{outside}\", scorers_dir: \"{}\", ui_dir: \"{}\"}}\n",
+         app: {{db_file: \"{}\", github_api: \"{outside}\", scorers_dir: \"{}\", ui_dir: \"{}\", require_run_question: false}}\n",
         db_file.display(),
         root.join("scorers").display(),
         root.join("ui").display(),

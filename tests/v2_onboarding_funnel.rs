@@ -384,7 +384,7 @@ async fn unauthenticated_and_failed_mcp_calls_do_not_increment() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": "create_question", "arguments": {"question_id": "Q1", "title": "Nope"}}
+            "params": {"name": "create_research_question", "arguments": {"question_id": "Q1", "title": "Nope"}}
         }))
         .send()
         .await

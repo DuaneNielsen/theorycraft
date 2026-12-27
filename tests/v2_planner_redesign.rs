@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use emcp_testkit::{TestConfig, TestServer};
 use serde_json::{Value, json};
 
+#[path = "support/backend.rs"]
+mod backend;
 #[path = "support/code_mock.rs"]
 mod code_mock;
 #[path = "support/issuer.rs"]
@@ -18,6 +20,7 @@ fn root() -> PathBuf {
 }
 
 async fn open_ledger() -> TestServer {
+    backend::select_testkit_backend();
     let yaml = format!(
         "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\"}}\n",
         root().join("scorers").display(),
@@ -27,6 +30,7 @@ async fn open_ledger() -> TestServer {
 }
 
 async fn open_ledger_allowing_legacy_runs() -> TestServer {
+    backend::select_testkit_backend();
     let yaml = format!(
         "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\", require_run_question: false}}\n",
         root().join("scorers").display(),
@@ -36,6 +40,7 @@ async fn open_ledger_allowing_legacy_runs() -> TestServer {
 }
 
 async fn auth_ledger_with_code(issuer: &Issuer, code: &code_mock::CodeMock) -> TestServer {
+    backend::select_testkit_backend();
     let yaml = format!(
         "server: {{mcp: {{session_mode: stateless}}}}\napp: {{scorers_dir: \"{}\", ui_dir: \"{}\", {}}}\n\
          auth: {{enabled: true, mode: optional, issuer: {}, audience: {RESOURCE}, resource: {RESOURCE}, api_tokens: {{enabled: true}}}}\n",
@@ -152,6 +157,16 @@ async fn record_run(
     assert_eq!(r.status(), 201, "record_run {run_id}: {}", r.text().await.unwrap());
 }
 
+/// The whole plan of a question: a write answers with the next task only.
+async fn plan_of(http: &reqwest::Client, base: &str, q: &str) -> Value {
+    http.get(format!("{base}/api/v1/questions/{q}/plan")).send().await.unwrap().json().await.unwrap()
+}
+
+async fn step_of(http: &reqwest::Client, base: &str, q: &str, node: &str) -> Value {
+    let plan = plan_of(http, base, q).await;
+    plan["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == node).unwrap().clone()
+}
+
 #[tokio::test]
 async fn q5_q5w4_smoke_credit_dedup_historical_controls_and_th159_remediation() {
     let s = open_ledger_allowing_legacy_runs().await;
@@ -189,7 +204,15 @@ async fn q5_q5w4_smoke_credit_dedup_historical_controls_and_th159_remediation() 
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    let initial: Value = r.json().await.unwrap();
+    // This wave counts its clean smoke runs toward N; by default a scored step counts scored runs only.
+    let r = http
+        .patch(format!("{base}/api/v1/questions/Q5/plan/nodes/Q5W4-BATCH"))
+        .json(&json!({"spec": {"credit_smoke_to_scored": true}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let initial = plan_of(&http, base, "Q5").await;
 
     // Even at 0 runs, planned counts & metadata are populated accurately.
     let batch0 = initial["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q5W4-BATCH").unwrap();
@@ -380,7 +403,7 @@ async fn q6_untested_theories_warnings_subjects_tbd_and_no_retrospective_bypass(
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    let plan: Value = r.json().await.unwrap();
+    let plan = plan_of(&http, base, "Q6").await;
 
     // All 9 theories appear in untested_theories and plan JSON; warnings non-empty.
     let untested = plan["untested_theories"].as_array().unwrap();
@@ -536,8 +559,7 @@ async fn outcome_failed_marks_node_failed_and_enforces_calibration_n() {
     assert_eq!(r.status(), 200);
     let res: Value = r.json().await.unwrap();
     assert_eq!(res["ok"], true);
-    assert_eq!(res["status"], "failed");
-    assert_eq!(res["outcome"], "failed");
+    assert_eq!(res["completed"], "Q2-CALIB");
 
     let plan: Value = http.get(format!("{base}/api/v1/questions/Q2/plan")).send().await.unwrap().json().await.unwrap();
     let calib = plan["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q2-CALIB").unwrap();
@@ -645,13 +667,14 @@ async fn structured_evidence_verification_and_openapi_schema() {
         }
     })).send().await.unwrap().json().await.unwrap();
     assert_eq!(ok["ok"], true);
-    assert_eq!(ok["status"], "done");
+    assert_eq!(ok["completed"], "Q3-FRAME");
 
     let plan: Value = http.get(format!("{base}/api/v1/questions/Q3/plan")).send().await.unwrap().json().await.unwrap();
     let frame = plan["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q3-FRAME").unwrap();
     assert_eq!(frame["evidence"]["run_ids"], json!(["RUN-EV-1"]));
     assert_eq!(frame["evidence"]["gate_ids"], json!(["GATE-EV-1"]));
     assert_eq!(frame["evidence"]["code_ref"]["commit"], "abc1234");
+    assert_eq!(frame["status"], "done");
     assert_eq!(frame["outcome"], "passed");
 }
 
@@ -663,10 +686,10 @@ async fn replace_plan_safety_guard_and_list_questions_shape() {
 
     create_question(&http, base, "Q8", "Q8 replace guard").await;
 
-    // Both REST and MCP list_questions return a JSON object with "questions" array (test_08).
+    // Both REST and MCP list_research_questions return a JSON object with "questions" array (test_08).
     let rest_qs: Value = http.get(format!("{base}/api/v1/questions")).send().await.unwrap().json().await.unwrap();
     assert!(rest_qs.is_object() && rest_qs["questions"].is_array());
-    let (st, mcp_qs_raw) = mcp_call(&s, "list_questions", json!({}), None).await;
+    let (st, mcp_qs_raw) = mcp_call(&s, "list_research_questions", json!({}), None).await;
     assert_eq!(st, 200);
     let mcp_qs = mcp_result_json(&mcp_qs_raw);
     assert!(mcp_qs.is_object() && mcp_qs["questions"].is_array());
@@ -811,12 +834,12 @@ async fn q6_calib_band_ok_derived_and_downstream_blocked_on_inconclusive_or_fail
     assert_eq!(r.status(), 200);
     let closed: Value = r.json().await.unwrap();
     assert_eq!(closed["ok"], true);
-    assert_eq!(closed["outcome"], "inconclusive");
-    assert_eq!(closed["ready_nodes"], json!([]), "downstream must NOT unlock after inconclusive CALIB");
 
     // Verify downstream Q61W1-LIT is blocked in both read_experiment_plan and next_experiment_steps.
     let plan2: Value = http.get(format!("{base}/api/v1/questions/Q61/plan")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(plan2["summary"]["ready_nodes"], json!([]), "downstream must NOT unlock after inconclusive CALIB");
     let calib2 = plan2["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q61-CALIB").unwrap();
+    assert_eq!(calib2["outcome"], "inconclusive");
     assert_eq!(calib2["spec"]["band_ok"], json!(false), "derived band_ok=false must not be overwritten by spoofed true");
     let lit = plan2["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q61W1-LIT").unwrap();
     assert_eq!(lit["ready"], json!(false));
@@ -867,7 +890,7 @@ async fn q6_calib_band_ok_derived_and_downstream_blocked_on_inconclusive_or_fail
         .json(&json!({"outcome_note": "in-band", "outcome": "passed"}))
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(done62["ok"], true);
-    assert_eq!(done62["ready_nodes"], json!(["Q62W1-LIT"]));
+    assert_eq!(plan_of(&http, base, "Q62").await["summary"]["ready_nodes"], json!(["Q62W1-LIT"]));
 }
 
 #[tokio::test]
@@ -922,7 +945,7 @@ async fn q6_ahead_of_gate_scored_runs_and_honest_imported_prior_data_route() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    let plan0: Value = r.json().await.unwrap();
+    let plan0 = plan_of(&http, base, "Q63").await;
 
     // Before pre-batch gates close, all 15 scored runs MUST be classified as ahead_of_gate_runs, NOT credited to BATCH!
     let batch0 = plan0["nodes"].as_array().unwrap().iter().find(|n| n["node_id"] == "Q63W1-BATCH").unwrap();
@@ -1018,7 +1041,6 @@ async fn q6_ahead_of_gate_scored_runs_and_honest_imported_prior_data_route() {
         assert_eq!(cr.status(), 200, "import {nid}");
         let body: Value = cr.json().await.unwrap();
         assert_eq!(body["ok"], true, "import {nid}: {body}");
-        assert_eq!(body["outcome"], "imported");
     }
 
     // Verify read_experiment_plan preserves outcome="imported" on gates AND credits all 15 runs to BATCH!
@@ -1042,7 +1064,7 @@ async fn q6_ahead_of_gate_scored_runs_and_honest_imported_prior_data_route() {
         .json(&json!({"outcome_note": "15 imported runs reconciled", "outcome": "passed"}))
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(batch_done["ok"], true);
-    assert_eq!(batch_done["ready_nodes"], json!(["Q63W1-ANALYSE"]));
+    assert_eq!(plan_of(&http, base, "Q63").await["summary"]["ready_nodes"], json!(["Q63W1-ANALYSE"]));
 }
 
 #[tokio::test]
@@ -1093,7 +1115,7 @@ async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_ben
         }))
         .send().await.unwrap();
     assert_eq!(r.status(), 201);
-    let plan0: Value = r.json().await.unwrap();
+    let plan0 = plan_of(&http, base, "Q64").await;
     assert_eq!(plan0["untested_theories"].as_array().unwrap().len(), 1);
     assert_eq!(plan0["untested_theories"][0]["theory_id"], "TH-167");
     assert_eq!(plan0["untested_theories"][0]["has_plan_target"], false);
@@ -1124,8 +1146,10 @@ async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_ben
     let amended: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/amend"))
         .json(&json!({"reason": "bind H1 to TH-167", "arm_theories": {"H1": "TH-167"}}))
         .send().await.unwrap().json().await.unwrap();
-    assert_eq!(amended["untested_theories"][0]["theory_id"], "TH-167");
-    assert_eq!(amended["untested_theories"][0]["has_plan_target"], true);
+    assert_eq!(amended["applied"], true, "{amended}");
+    let bound = plan_of(&http, base, "Q64").await;
+    assert_eq!(bound["untested_theories"][0]["theory_id"], "TH-167");
+    assert_eq!(bound["untested_theories"][0]["has_plan_target"], true);
 
     let theories_ok: Value = http.post(format!("{base}/api/v1/questions/Q64/plan/nodes/Q64W1-THEORIES/complete"))
         .json(&json!({"outcome_note": "H1 bound to TH-167", "outcome": "passed"}))
@@ -1162,7 +1186,7 @@ async fn q6_arm_theories_binding_and_theories_coverage_and_hidden_set_theory_ben
         }))
         .send().await.unwrap();
     assert_eq!(r.status(), 201);
-    let p65: Value = r.json().await.unwrap();
+    let p65 = plan_of(&http, base, "Q65").await;
     assert_eq!(p65["untested_theories"][0]["theory_id"], "TH-169");
     assert_eq!(p65["untested_theories"][0]["has_plan_target"], true);
 }
@@ -1453,7 +1477,7 @@ async fn done_step_not_blocked_by_inconclusive_upstream_while_pending_step_remai
         .await
         .unwrap();
     assert_eq!(calib_close["ok"], true);
-    assert_eq!(calib_close["outcome"], "inconclusive");
+    assert_eq!(step_of(&http, base, "Q68", "Q68-CALIB").await["outcome"], "inconclusive");
 
     // Mark Q68W1-LIT done+passed (simulating already-completed step when CALIB closed inconclusive).
     let lit_close: Value = http
@@ -1471,7 +1495,6 @@ async fn done_step_not_blocked_by_inconclusive_upstream_while_pending_step_remai
         .await
         .unwrap();
     assert_eq!(lit_close["ok"], true);
-    assert_eq!(lit_close["outcome"], "passed");
 
     // Read plan and verify Q68W1-LIT is satisfied with upstream_warnings (NOT blocked), while Q68W1-PREREG stays blocked.
     let plan: Value = http
@@ -1663,8 +1686,8 @@ async fn verdict_delivery_check_a_healthy_attributed_and_gated_wave_passes() {
         .unwrap();
     assert_eq!(writeup["ok"], true, "{writeup}");
     assert_eq!(writeup["applied"], true, "{writeup}");
-    assert_eq!(writeup["status"], "done", "{writeup}");
-    assert_eq!(writeup["outcome"], "passed", "{writeup}");
+    let closed = step_of(&http, base, "Q11501A", "Q11501A-W1-WRITEUP").await;
+    assert_eq!((&closed["status"], &closed["outcome"]), (&json!("done"), &json!("passed")), "{closed}");
 }
 
 /// TC-M-11501 (b): Unattributed treatment runs (theory_id IS NULL) in wave W2 -> WRITEUP (passed)
@@ -1966,7 +1989,7 @@ async fn verdict_delivery_check_d_saturated_benchmark_passes_cleanly() {
         .unwrap();
     assert_eq!(writeup["ok"], true, "{writeup}");
     assert_eq!(writeup["applied"], true, "{writeup}");
-    assert_eq!(writeup["outcome"], "passed", "{writeup}");
+    assert_eq!(step_of(&http, base, "Q11501D", "Q11501D-W1-WRITEUP").await["outcome"], "passed");
 }
 
 /// TC-M-11501 (e): Control-only wave and wave with allow_unattributed_ablations: true -> WRITEUP (passed) passes cleanly.
@@ -2140,8 +2163,8 @@ async fn verdict_delivery_check_f_inconclusive_outcome_passes_without_attributab
         .send().await.unwrap().json().await.unwrap();
     assert_eq!(inconclusive["ok"], true, "{inconclusive}");
     assert_eq!(inconclusive["applied"], true, "{inconclusive}");
-    assert_eq!(inconclusive["status"], "done", "{inconclusive}");
-    assert_eq!(inconclusive["outcome"], "inconclusive", "{inconclusive}");
+    let closed = step_of(&http, base, "Q11501F", "Q11501F-W1-WRITEUP").await;
+    assert_eq!((&closed["status"], &closed["outcome"]), (&json!("done"), &json!("inconclusive")), "{closed}");
 }
 
 
@@ -2351,13 +2374,19 @@ fn vd_plan(q: &str, bench: &str, th: &str, extra_target: Value) -> Value {
     })
 }
 
+/// The plan with its scored step counting clean smoke runs.
+fn crediting_smoke(mut plan: Value) -> Value {
+    plan["nodes"][0]["spec"] = json!({"credit_smoke_to_scored": true});
+    plan
+}
+
 /// TC-M-11501 (m): a credited smoke run alone satisfies the batch (target_n 1) and so must satisfy the WRITEUP.
 #[tokio::test]
 async fn verdict_delivery_check_m_credited_smoke_run_is_delivery() {
     let s = open_ledger().await;
     let http = reqwest::Client::new();
     let base = &s.base_url;
-    vd_setup(&http, base, "Q11501M", "bm-11501-m", "TH-11501-M", true, vd_plan("Q11501M", "bm-11501-m", "TH-11501-M", json!({}))).await;
+    vd_setup(&http, base, "Q11501M", "bm-11501-m", "TH-11501-M", true, crediting_smoke(vd_plan("Q11501M", "bm-11501-m", "TH-11501-M", json!({})))).await;
     record_run(&http, base, "r-m", "bm-11501-m", "TH-11501-M", Some("TH-11501-M"), "claude-sonnet-5", Some("w1"), "ok", json!({"question": "Q11501M", "stage": "smoke"})).await;
     record_smoke_gate(&http, base, "g-m", "bm-11501-m", "w1", &["r-m"]).await;
     assert_eq!(vd_complete(&http, base, "Q11501M", "Q11501M-W1-BATCH").await["applied"], true);
@@ -2437,7 +2466,7 @@ async fn verdict_delivery_check_q_smoke_counts_false_excludes_smoke_runs() {
     let s = open_ledger().await;
     let http = reqwest::Client::new();
     let base = &s.base_url;
-    vd_setup(&http, base, "Q11501Q", "bm-11501-q", "TH-11501-Q", true, vd_plan("Q11501Q", "bm-11501-q", "TH-11501-Q", json!({}))).await;
+    vd_setup(&http, base, "Q11501Q", "bm-11501-q", "TH-11501-Q", true, crediting_smoke(vd_plan("Q11501Q", "bm-11501-q", "TH-11501-Q", json!({})))).await;
     let r = http
         .post(format!("{base}/api/v1/theories"))
         .json(&json!({"theory_id": "TH-11501-Q", "name": "Theory", "hypothesis": "Hypothesis for TH-11501-Q", "owner_question_id": "Q11501Q", "scope": {"smoke_counts": false}}))

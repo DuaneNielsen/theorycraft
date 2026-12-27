@@ -84,6 +84,9 @@ pub fn add_hand_routes(doc: &mut Value) {
             }
         }
     }
+    // This tool and its route are two handlers (handlers.rs, SearchQuestionPapersTool), so the framework does not pair them.
+    let search = &mut doc["paths"]["/api/v1/questions/{question_id}/papers/search"]["get"];
+    search["x-mcp-tool"] = search["operationId"].clone();
     for route in hand_routes() {
         let mut parameters = Vec::new();
         let props = route.input.get("properties").and_then(Value::as_object);

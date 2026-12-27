@@ -189,7 +189,7 @@ async fn delta_min_relative_mode_note_and_resolution() {
     assert_eq!(find(&l["benchmarks"], "benchmark_id", &b2).unwrap()["delta_min_mode"], "relative");
 }
 
-/// set_delta_min over MCP is the PATCH .../delta-min handler: the same answers, refusals and stored setting.
+/// update_benchmark over MCP and the PATCH .../delta-min route store the same setting and refuse for the same reasons.
 #[tokio::test]
 async fn delta_min_over_mcp_answers_as_rest() {
     let env = Env::start().await;
@@ -198,13 +198,11 @@ async fn delta_min_over_mcp_answers_as_rest() {
     let url = format!("/api/v1/benchmarks/{bm}/delta-min");
     let bench = |l: Value| find(&l["benchmarks"], "benchmark_id", &bm).unwrap().clone();
     let body = json!({"delta_min": 0.2, "mode": "relative", "note": "restated on the new version"});
-    let mut args = body.clone();
-    args["benchmark_id"] = json!(bm);
-    let over_mcp = env.tool_ok("set_delta_min", args).await;
+    let args = json!({"benchmark_id": bm, "delta_min": 0.2, "delta_min_mode": "relative", "reason": "restated on the new version"});
+    env.tool_ok("update_benchmark", args).await;
     let stored_mcp = bench(env.get("/api/v1/benchmarks").await.expect(200));
-    let over_rest = env.patch(&url, body).await.expect(200);
-    assert_eq!(over_mcp, over_rest);
-    assert_eq!((over_mcp["delta_min"].clone(), over_mcp["mode"].clone()), (json!(0.2), json!("relative")), "{over_mcp}");
+    env.patch(&url, body).await.expect(200);
+    assert_eq!((stored_mcp["delta_min"].clone(), stored_mcp["delta_min_mode"].clone()), (json!(0.2), json!("relative")), "{stored_mcp}");
     let stored_rest = bench(env.get("/api/v1/benchmarks").await.expect(200));
     for k in ["delta_min", "delta_min_mode", "delta_min_note"] {
         assert_eq!(stored_mcp[k], stored_rest[k], "{k}");
@@ -214,15 +212,12 @@ async fn delta_min_over_mcp_answers_as_rest() {
         (json!({"delta_min": 50.0, "mode": "relative"}), "fraction")] {
         let rest = env.patch(&url, bad.clone()).await;
         assert_error_contains(&rest, 400, needle);
-        let mut a = bad;
-        a["benchmark_id"] = json!(bm);
-        let r = env.tool("set_delta_min", a).await;
+        let r = env.tool("update_benchmark", json!({"benchmark_id": bm, "delta_min": bad["delta_min"], "delta_min_mode": bad["mode"]})).await;
         assert_tool_error(&r, needle);
-        assert_eq!(r.structured, rest.body, "MCP and REST refuse alike");
+        assert_eq!((&r.structured["code"], &r.structured["reason"]), (&rest.body["code"], &rest.body["reason"]), "MCP and REST refuse alike");
     }
     // null clears it
-    let r = env.tool_ok("set_delta_min", json!({"benchmark_id": bm, "delta_min": null})).await;
-    assert!(r["delta_min"].is_null(), "{r}");
+    env.tool_ok("update_benchmark", json!({"benchmark_id": bm, "delta_min": null})).await;
     assert!(bench(env.get("/api/v1/benchmarks").await.expect(200))["delta_min"].is_null());
 }
 
@@ -655,7 +650,10 @@ async fn timeout_counts_survive_protocol_invalidation() {
         let detail = env.get(&format!("/api/v1/runs/{id}")).await.expect(200);
         assert_eq!(detail["status"], "ok");
         assert_eq!(detail["timed_out"], true);
-        assert_eq!(find(&runs["runs"], "run_id", id).unwrap(), &detail);
+        // the detail has every column of the list row, and more
+        for (field, value) in find(&runs["runs"], "run_id", id).unwrap().as_object().unwrap() {
+            assert_eq!(&detail[field], value, "{field}");
+        }
     }
     let advice_url = format!("/api/v1/theories/{tid}/rule-advice");
     let cell = find_cell(&env.get(&advice_url).await.expect(200), &bm);
@@ -738,7 +736,7 @@ async fn validity_gates_and_mechanisms_control_cell_eligibility() {
     canary["theory_id"] = json!(tid);
     canary["instrument"] = json!("i1");
     canary["run_ids"] = json!(&cited[..8]);
-    let saved = env.post("/api/v1/gates", canary.clone()).await.expect(201);
+    let saved = env.post("/api/v1/gates", canary.clone()).await.expect(201)["gate"].clone();
     assert_eq!(saved["run_ids"], canary["run_ids"]);
     assert_eq!(saved["model_family"], "claude");
     assert_eq!(saved["task_subset"], "all");
@@ -976,9 +974,10 @@ async fn status_guard_reports_loss_of_the_last_backing_cell() {
     let report = env.get(path).await.expect(200);
     let entry = find(&report["unbacked"], "theory_id", &tid).unwrap();
     assert_eq!(entry["current_status"], "accepted");
+    assert!(find(&report["violations"], "theory_id", &tid).is_some_and(|v| v["problem"] == "no backing evidence cell"), "{report}");
     assert_eq!(entry["owner_question_id"], "Q1");
     assert!(entry["flags"].to_string().contains("VOIDED"));
-    assert_eq!(env.tool("status_guard", json!({})).await.structured, report);
+    assert_eq!(env.tool("list_theories_without_evidence", json!({})).await.structured, report);
     let results = env.get(&format!("/api/v1/theories/{tid}/results")).await.expect(200);
     assert_eq!(results["theory"]["status"], "accepted");
     assert_eq!(results["logs"].as_array().unwrap().len(), 1);
@@ -1010,15 +1009,14 @@ async fn run_question_is_checked_on_both_transports_and_only_accounts_for_ok_run
     let tid = mk_theory(&env, &bm).await;
     let base = json!({"benchmark_id":bm,"arm":"CONTROL","model":"gemini-test","wave":"fixture",
         "outcomes":pass_outcomes(5, 10)});
-    let missing = env.post("/api/v1/runs", base.clone()).await;
     let mut body = base.clone();
     body["tags"] = json!({"question":"Q99999999"});
     let unknown = env.tool("record_run", body.clone()).await;
     assert!(!unknown.is_error);
-    for (result, code) in [(missing.expect(200), "question_required"), (unknown.structured, "unknown_question")] {
+    for result in [env.post("/api/v1/runs", body.clone()).await.expect(200), unknown.structured] {
         assert_eq!(result["ok"], false);
         assert_eq!(result["applied"], false);
-        assert_eq!(result["code"], code);
+        assert_eq!(result["code"], "unknown_question");
         assert_eq!(result["details"]["field"], "tags.question");
     }
     let q = env.post("/api/v1/questions", json!({"title":uniq("second")})).await.expect(201)["question_id"].clone();

@@ -35,7 +35,7 @@
         "question_id": "Q-SPEC",
         "now_at": "Step 8 of 11: Launch gate",
         "turn": "owner",
-        "next": "Waiting on the question owner. Call next_experiment_steps { question_id: \"Q-SPEC\" } once they have answered."
+        "next": "Waiting on the question owner. Call read_experiment_plan { question_id: \"Q-SPEC\" } once they have answered."
       },
       "changes": [
         {

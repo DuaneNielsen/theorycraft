@@ -233,14 +233,14 @@ pub fn compare(benches: &[BenchFacts], model: Option<&str>) -> Value {
         "most_sensitive": sensitive,
         "definitions": {
             "hardest": "lowest CONTROL median as a share of saturation (the official scorer's progress scale: 0 at its floor, 1 at its ceiling); over several models a benchmark takes its hardest model. Benchmarks whose scorer has no floor and ceiling are ranked separately (unbounded), on the raw control median within each scorer",
-            "most_sensitive": "median |pooled logit lift| across the benchmark's theories (question_pooled_lift's computation on log_gap_score, pooled over models) divided by the control run-to-run spread (SD of the control logits pooled within model, floored at 0.2)",
+            "most_sensitive": "median |pooled logit lift| across the benchmark's theories (the lift get_research_question reports, on log_gap_score, pooled over models) divided by the control run-to-run spread (SD of the control logits pooled within model, floored at 0.2)",
             "not_rankable": "not active, fewer than 2 control runs on any one model, or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer",
         },
     })
 }
 
 /// One benchmark's place in a comparison: {hardness, sensitivity}, each its ranked row (with rank) or its not-rankable
-/// reasons. question_answer attaches it to each of its benchmarks.
+/// reasons. The question's answer attaches it to each of its benchmarks.
 pub fn benchmark_view(cmp: &Value, benchmark_id: &str) -> Value {
     let find = |v: &Value| v.as_array().and_then(|a| a.iter().find(|r| r["benchmark_id"] == benchmark_id)).cloned();
     let h = &cmp["hardest"];

@@ -26,16 +26,14 @@ fn world_2() -> Value {
 #[tokio::test]
 async fn once_the_benchmark_owner_certifies_it_the_control_counts_in_the_certified_view_too() {
     let s = Server::start(&world_2()).await;
-    let board = json!({"question_id": "Q-SPEC", "benchmark_id": "frontier-spec-ab"});
-    let before = s.call("rae", "question_leaderboard", board.clone()).await;
+    let baseline = |q: &Value| q["baselines"].as_array().unwrap().iter().find(|b| b["benchmark_id"] == "frontier-spec-ab").unwrap().clone();
+    let before = baseline(&s.call("rae", "get_research_question", json!({"question_id": "Q-SPEC"})).await);
     assert_eq!((&before["control_n"], &before["uncertified_controls"]), (&json!(4), &json!(["kim-ctrl-0"])), "{before}");
 
     let certified = s.call("rae", "certify_run", json!({"run_id": "kim-ctrl-0", "note": "read the harness config"})).await;
     assert_eq!(certified["certified_by"], "rae", "{certified}");
 
-    let mut certified_only = board;
-    certified_only["certified_only"] = json!(true);
-    let after = s.call("rae", "question_leaderboard", certified_only).await;
+    let after = baseline(&s.call("rae", "get_research_question", json!({"question_id": "Q-SPEC", "certified_only": true})).await);
     assert_eq!(after["control_n"], 4, "{after}");
     let run = s.run("kim-ctrl-0").await;
     assert!(run.to_string().contains("read the harness config"), "{run}");
@@ -56,18 +54,18 @@ async fn anyone_submits_a_control_run_and_it_starts_uncertified() {
     .map(|(item, split, status)| json!({"item_id": item, "split": split, "category": "spec", "status": status, "duration_ms": 1.5}))
     .collect();
     let submit = |run_id: &str, commit: &str| {
-        json!({"run_id": run_id, "control": true, "benchmark_id": "frontier-spec-ab", "model": "gemini-4-hydrogen-medium",
+        json!({"run_id": run_id, "benchmark_id": "frontier-spec-ab", "model": "gemini-4-hydrogen-medium",
                "code_ref": {"repo": "kim/ctrl", "commit": commit}, "outcomes": outcomes})
     };
-    let submitted = s.call("kim", "submit_run", submit("kim-ctrl-1", "c0ffee")).await;
+    let submitted = s.call("kim", "record_run", submit("kim-ctrl-1", "7d3a91e")).await;
     assert_eq!((&submitted["certification"], &submitted["control"]), (&json!("uncertified"), &json!(true)), "{submitted}");
 
     // The code check asks the stand-in for GitHub, which has only the fixture's commits.
-    let refused = s.call("kim", "submit_run", submit("kim-ctrl-2", "0000000")).await;
+    let refused = s.call("kim", "record_run", submit("kim-ctrl-2", "0000000")).await;
     assert_eq!(refused["ok"], false, "{refused}");
 
     // A write needs a signed-in caller.
-    assert_eq!(s.post("submit_run", submit("kim-ctrl-3", "c0ffee"), None).await.status(), 401);
+    assert_eq!(s.post("record_run", submit("kim-ctrl-3", "7d3a91e"), None).await.status(), 401);
 }
 
 #[tokio::test]

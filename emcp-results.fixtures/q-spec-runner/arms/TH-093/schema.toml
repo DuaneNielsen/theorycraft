@@ -1,0 +1,15 @@
+[record.task]
+id = "string, unique"
+waits_on = "list of task ids"
+
+[record.milestone]
+id = "string, unique"
+holds = "list of task ids"
+
+[[invariant]]
+name = "acyclic"
+rule = "the waits_on relation has no cycle"
+
+[[invariant]]
+name = "milestone before held tasks"
+rule = "a milestone record comes after every task it holds"

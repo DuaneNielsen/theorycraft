@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use emcp_ledger::github::{CodeHost, CodeHostKind, Forgejo, GitLab, NamedCodeHost, RepoAlias};
+use emcp_ledger::github::{CodeHost, CodeHostKind, Forgejo, GitHub, GitLab, NamedCodeHost, RepoAlias};
 use emcp_ledger::models::LedgerResult;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -163,7 +163,7 @@ async fn a_commit_or_repo_missing_from_the_gitlab_is_refused_naming_that_host() 
     let r = s.submit_run_as(req(run("q4-x", json!({"repo": "git@forge:jdoe/research", "commit": "deadbee"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
     assert_eq!(sans_how_to(&r), json!({"repo": "git@forge:jdoe/research", "commit": "deadbee", "host": "GitLab forge:8929"}));
-    assert!(r["reason"].as_str().unwrap().starts_with("the run names git@forge:jdoe/research@deadbee, which is not on GitLab forge:8929. Push"), "{r}");
+    assert!(r["reason"].as_str().unwrap().starts_with("the run names git@forge:jdoe/research@deadbee, which is not on GitLab forge:8929"), "{r}");
     assert!(s.db.get_run("q4-x").unwrap().is_none(), "not recorded");
     let r = s.submit_run_as(req(run("q4-y", json!({"repo": "jdoe/nope", "commit": "abc1234", "host": "forge"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
@@ -185,12 +185,12 @@ async fn github_behaviour_is_unchanged() {
     }
     assert_eq!(github.asked().len(), 2);
     // Q4's original friction: the GitLab path without its host is a GitHub repo, refused as before (same code and
-    // details), and the reason says how to name a self-hosted GitLab
+    // details), and the how-to says how to name a self-hosted GitLab
     let r = s.submit_run_as(req(run("q4-gh", json!({"repo": "jdoe/research", "commit": "abc1234"}))), Some("q4")).await.unwrap();
     assert_eq!(code(&r), "code_not_found", "{r}");
     assert_eq!(sans_how_to(&r), json!({"repo": "jdoe/research", "commit": "abc1234"}));
     assert!(r["reason"].as_str().unwrap().contains("which is not on GitHub"), "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("git@forge:group/name"), "{r}");
+    assert!(r["details"]["how_to"]["message"].as_str().unwrap().contains("GitLab forge:8929 by URL or code_ref.host"), "{r}");
     assert!(gitlab.asked().is_empty());
 }
 
@@ -827,5 +827,38 @@ async fn forgejo_admin_basic_auth_verifies_private_personal_fork_and_falls_back_
         calls.iter().any(|(a, p)| a.as_deref() == Some(expected_bot.as_str())
             && p == "/api/v1/repos/theorycraft/research/git/commits/abc1234"),
         "expected token fallback check on org repo: {calls:?}"
+    );
+}
+
+/// The text of a scorer plugin is read from each kind of host at its commit; a file that is not there is None.
+#[tokio::test]
+async fn every_kind_of_host_reads_a_file_at_a_commit() {
+    use axum::http::{StatusCode, Uri};
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let asked = seen.clone();
+    let app = axum::Router::new().fallback(move |uri: Uri| {
+        asked.lock().unwrap().push(uri.path_and_query().unwrap().as_str().to_string());
+        async move { if uri.path().contains("nope") { (StatusCode::NOT_FOUND, "") } else { (StatusCode::OK, "id: 'mine'") } }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let hosts: [Arc<dyn CodeHost>; 3] = [
+        Arc::new(GitHub::new(&url, None).unwrap()),
+        Arc::new(GitLab::new(&url, "GitLab test", None).unwrap()),
+        Arc::new(Forgejo::new(&url, "Forgejo test", None).unwrap()),
+    ];
+    for h in &hosts {
+        assert_eq!(h.read_file("kim/lab", "abc1234", "scorers/mine.mjs").await.unwrap().as_deref(), Some("id: 'mine'"));
+        assert_eq!(h.read_file("kim/lab", "abc1234", "nope.mjs").await.unwrap(), None);
+    }
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        [&seen[0], &seen[2], &seen[4]],
+        [
+            "/repos/kim/lab/contents/scorers/mine.mjs?ref=abc1234",
+            "/api/v4/projects/kim%2Flab/repository/files/scorers%2Fmine.mjs/raw?ref=abc1234",
+            "/api/v1/repos/kim/lab/raw/scorers/mine.mjs?ref=abc1234",
+        ]
     );
 }

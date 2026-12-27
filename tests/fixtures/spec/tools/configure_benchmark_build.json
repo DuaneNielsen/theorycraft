@@ -1,0 +1,114 @@
+{
+  "tool": "configure_benchmark_build",
+  "cases": [
+    {
+      "id": "configure_benchmark_build-63aa2a11-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner sends a change from the app and the turn goes back to the agent > Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:38:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "bbb2220",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 2
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              },
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 2,
+                "by": "rae",
+                "at": 642
+              }
+            ],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "pilot_model": "claude-sonnet-5"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "now_at": "Step 3 of 7: Tasks, task 2 of 6",
+        "turn": "agent",
+        "next": "Your next task is in next_task.",
+        "next_task": {
+          "step": "Step 3 of 7: Tasks, task 2 of 6",
+          "title": "Write a reference solution for every item",
+          "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+          "calls_to_make": [
+            {
+              "tool": "record_build_evidence",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "evidence": {
+                  "solutions_written": "<number>",
+                  "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                }
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/pilot_model",
+          "value": "claude-sonnet-5",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "BUILD-SCORING",
+        "BUILD-OBSERVED"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 
 ## Design contract
 
-1. **Inspect is an instrument, not a new benchmark revision.** Every exported run carries `tags.instrument = inspect-<version>+tm:<hash8>` and an `inspect-` run ID prefix, keeping Inspect cells cleanly separated from legacy runner cells in `rule_advice` and `score_runs`.
+1. **Inspect is an instrument, not a new benchmark revision.** Every exported run carries `tags.instrument = inspect-<version>+tm:<hash8>` and an `inspect-` run ID prefix, keeping Inspect cells cleanly separated from legacy runner cells in `rule_advice` and rankings.
 2. **`.eval` logs are the immutable evidence archive.** `evidence_path` points to the `.eval` file on disk so any run can be inspected in `inspect view` or re-scored later without re-running the model.
 3. **Existing official scorers stay authoritative.** Wrap your benchmark's official deterministic scorer in an Inspect `@scorer` (or export raw outcomes and let the ledger's official scorer evaluate them).
 

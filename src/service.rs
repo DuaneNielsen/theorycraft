@@ -5,8 +5,9 @@ use emcp::paging::{ListSpec, PageOrder, PageWindow, PagedList};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::builds::{item_count, read_items};
 use crate::db::{now_iso8601, LedgerDb};
-use crate::models::{log_author, refused, CertifyRunReq, ListRunsReq, ConfigureQuestionReq, RunProvenance, StatusLogReq, SubmitRunReq, SubmitTheoryReq};
+use crate::models::{log_author, refused, CachedScore, CertifyRunReq, ListRunsReq, ConfigureQuestionReq, RunProvenance, StatusLogReq, SubmitRunReq, SubmitTheoryReq};
 use crate::models::{canonical_run_status, canonical_theory_status, InvalidateRunsReq, SetControlTypeReq, SetDeltaMinReq, SetInferenceEngineReq, SetMeasurementClassReq, RUN_STATUSES, THEORY_STATUSES};
 use crate::models::{
     AttachTheoryLogReq, BenchmarkRanking, BenchmarkRecord, CompleteRunReq, CreateBenchmarkReq,
@@ -16,6 +17,7 @@ use crate::models::{
     SetRunEvidenceReq, SetRunTheoryReq, UpdateRunStatusReq, CodeRef, ReanalysisRecord, RecordReanalysisReq,
 };
 use crate::github::{code_path_ok, code_url, host_matches, parse_repo_with, path_ok, CodeHost, NamedCodeHost, RepoRef, Unchecked};
+use crate::plan_brief;
 use crate::scorers::ScorerEngine;
 use crate::stats::{compute_ci90, compute_priors, mean, median, r4, sample_var, variance_band};
 
@@ -261,10 +263,7 @@ pub fn check_class_fit(class: &str, scorer: &str) -> LedgerResult<()> {
     if allowed.contains(&scorer) {
         return Ok(());
     }
-    Err(LedgerError::BadRequest(format!(
-        "scorer {scorer} does not fit measurement_class {class} (allowed official_scorer for {class}: {})",
-        allowed.join(", ")
-    )))
+    Err(LedgerError::BadRequest(format!("{scorer} cannot be the official scorer of a {class} benchmark")))
 }
 
 /// Linear-interpolated quantile of an ascending slice.
@@ -485,6 +484,25 @@ fn host_path(repo: &str, host_hint: Option<&str>, hosts: &[NamedCodeHost]) -> St
 /// The certifier with auth off (no signed-in caller): the framework's `auth.default_user` default.
 pub const LOCAL_USER: &str = "local";
 
+/// What the scoring answered; None, with the cause in the log, when a plugin failed.
+pub(crate) fn scored<T>(answer: LedgerResult<T>) -> LedgerResult<Option<T>> {
+    match answer {
+        Err(LedgerError::Internal(cause)) => {
+            tracing::error!(%cause, "a scorer plugin failed");
+            Ok(None)
+        }
+        other => other.map(Some),
+    }
+}
+
+/// The note an answer carries in place of what `scored` could not work out.
+pub(crate) fn not_scored(scorer_id: &str) -> String {
+    format!(
+        "{scorer_id} could not score every run here, so the baseline or the ranking is missing. Often there are no control runs yet \
+         on the same model and items to score against. The server's log names the run it failed on."
+    )
+}
+
 impl LedgerService {
     pub fn new(db: Arc<LedgerDb>, scorers: Arc<ScorerEngine>) -> Self {
         Self {
@@ -634,8 +652,8 @@ impl LedgerService {
 
     /// The refusal for code that was not given at all (FIELD_REQUIRED, `details.field`), with the how-to.
     fn code_required(&self, use_: CodeUse, field: &str, why: &str, benchmark_id: Option<&str>, theory_id: Option<&str>) -> Value {
-        let (sentence, how_to) = self.code_how_to(use_, benchmark_id, theory_id);
-        refused("FIELD_REQUIRED", format!("{field} is required: {why}. {sentence}"), json!({ "field": field.split_whitespace().next().unwrap_or(field), "how_to": how_to }))
+        let how_to = self.code_how_to(use_, benchmark_id, theory_id).1;
+        refused("FIELD_REQUIRED", format!("{field} is required: {why}"), json!({ "field": field.split_whitespace().next().unwrap_or(field), "how_to": how_to }))
     }
 
     /// The code check for a signed-in caller. A github.com repo (and commit, when given) must exist on GitHub, a repo on
@@ -686,6 +704,22 @@ impl LedgerService {
         }
     }
 
+    /// Whether `repo` has `commit` on its code host. False when nothing knows the host.
+    pub(crate) async fn commit_exists(&self, repo: &str, commit: &str, host_hint: Option<&str>) -> LedgerResult<bool> {
+        match self.host_for(repo, host_hint) {
+            Some(host) => host.exists(&host_path(repo, host_hint, &self.code_hosts), Some(commit)).await,
+            None => Ok(false),
+        }
+    }
+
+    /// The text of one file of `repo` at `commit`; None when it is not there or nothing knows the host.
+    pub(crate) async fn read_code_file(&self, repo: &str, commit: &str, path: &str, host_hint: Option<&str>) -> LedgerResult<Option<String>> {
+        match self.host_for(repo, host_hint) {
+            Some(host) if code_path_ok(path) => host.read_file(&host_path(repo, host_hint, &self.code_hosts), commit, path).await,
+            _ => Ok(None),
+        }
+    }
+
     /// The repo and commit half of `code_refusal`.
     async fn repo_refusal(
         &self,
@@ -706,6 +740,11 @@ impl LedgerService {
             details["how_to"] = how_to;
             Some(refused(code, format!("{reason}. {sentence}"), details))
         };
+        // The reason is one plain sentence; how to cite code, on whichever host, is in details.how_to.
+        let not_found = |host: &str, mut details: Value| {
+            details["how_to"] = self.code_how_to(use_, benchmark_id, theory_id).1;
+            Some(refused("code_not_found", format!("{what} names {repo}{at}, which is not on {host}"), details))
+        };
         let not_allowed = |host: &str| {
             refuse(
                 "code_host_not_allowed",
@@ -717,30 +756,25 @@ impl LedgerService {
             RepoRef::GitHub(_) if run && !self.run_may_use_github() => not_allowed("GitHub"),
             RepoRef::GitHub(r) if commit_ok && self.code_host.exists(&r, commit).await? => None,
             // GitHub (or not a repo reference at all): the refusal is as before, plus where code on another host goes
-            RepoRef::GitHub(_) | RepoRef::Malformed => refuse(
-                "code_not_found",
-                format!(
-                    "{what} names {repo}{at}, which is not on GitHub (code on a self-hosted GitLab or another configured host: \
-                     give its URL, e.g. git@forge:group/name, or code_ref.host)"
-                ),
-                json!({ "repo": repo, "commit": commit }),
-            ),
+            RepoRef::GitHub(_) | RepoRef::Malformed => not_found("GitHub", json!({ "repo": repo, "commit": commit })),
             RepoRef::Other { host, path } => match self.code_hosts.iter().find(|h| host_matches(&host, &h.aliases)) {
                 None => refuse(
                     "code_host_unsupported",
                     format!(
-                        "{what} names {repo}{at}, on {host}, which is neither GitHub nor a configured code host (supported: {})",
-                        self.code_hosts_for(CodeUse::Benchmark).join(", ")
+                        "{what} names {repo}{at}, on {host}, which is neither GitHub nor a configured code host (supported: {}){}",
+                        self.code_hosts_for(CodeUse::Benchmark).join(", "),
+                        // GitHub is not asked about a repo said to be elsewhere, so whoever guessed the host is told what to do
+                        if host_hint.is_some_and(|h| !h.trim().is_empty()) {
+                            format!(". If you mean {path} on GitHub, send the same code_ref without host")
+                        } else {
+                            String::new()
+                        }
                     ),
                     json!({ "repo": repo, "commit": commit, "host": host, "supported": self.code_hosts_for(CodeUse::Benchmark) }),
                 ),
                 Some(h) if run && !self.run_may_use(h) => not_allowed(&h.label),
                 Some(h) if commit_ok && path_ok(&path) && h.host.exists(&path, commit).await? => None,
-                Some(h) => refuse(
-                    "code_not_found",
-                    format!("{what} names {repo}{at}, which is not on {}", h.label),
-                    json!({ "repo": repo, "commit": commit, "host": h.label }),
-                ),
+                Some(h) => not_found(&h.label, json!({ "repo": repo, "commit": commit, "host": h.label })),
             },
         })
     }
@@ -761,6 +795,7 @@ impl LedgerService {
         caller: Option<&str>,
         benchmark_id: &str,
         theory_id: Option<&str>,
+        question_id: Option<&str>,
     ) -> LedgerResult<Result<Option<CodeRef>, Value>> {
         let code = code_ref.map(|c| self.normalize_code_ref(c.qualified())).filter(|c| c.repo_commit().is_some());
         if caller.is_none() {
@@ -769,17 +804,72 @@ impl LedgerService {
         let Some(c) = &code else {
             return Ok(Err(self.code_required(
                 CodeUse::Run,
-                "code_ref {repo, commit}",
-                "it is what the benchmark owner inspects or reruns before certifying",
+                "code_ref {repo, commit, path?}",
+                "push the experiment code first and cite the commit",
                 Some(benchmark_id),
                 theory_id,
             )));
         };
+        if let Some(found) = self.in_question_repo(c, question_id).await? {
+            return Ok(if found {
+                Ok(code)
+            } else {
+                Err(refused(
+                    "code_not_found",
+                    format!("the run names {}@{}, which is not in the question's repo", c.repo, c.commit),
+                    json!({ "repo": c.repo, "commit": c.commit, "how_to": self.code_how_to(CodeUse::Run, Some(benchmark_id), theory_id).1 }),
+                ))
+            });
+        }
         let host_hint = code_ref.and_then(|c| c.host.as_deref());
         Ok(match self.code_refusal(CodeUse::Run, &c.repo, Some(&c.commit), c.path.as_deref(), host_hint, (Some(benchmark_id), theory_id)).await? {
             Some(r) => Err(r),
             None => Ok(code),
         })
+    }
+
+    /// Whether a run's code is a commit in its question's own Forgejo repo, named by its URL or as "questions/<id>":
+    /// None when the run cites some other repo or that repo is on a configured code host (the ordinary check applies).
+    /// The commit is one the ledger recorded there, or one the ledger's Forgejo has.
+    async fn in_question_repo(&self, code: &CodeRef, question_id: Option<&str>) -> LedgerResult<Option<bool>> {
+        let Some(qid) = question_id.map(|q| crate::db::normalize_id_case(q.trim(), "Q")) else { return Ok(None) };
+        if self.db.get_question(&qid)?.is_none() {
+            return Ok(None);
+        }
+        let plain = |s: &str| {
+            let s = s.trim().trim_end_matches('/');
+            let s = s.strip_suffix(".git").unwrap_or(s);
+            s.split_once("://").map_or(s, |(_, rest)| rest).to_ascii_lowercase()
+        };
+        let Ok(cfg) = crate::forgejo_push::ForgejoPushConfig::from_env_optional_admin() else { return Ok(None) };
+        // Read, never created here: recording a run on another repo must not open one for the question.
+        let url = self.db.question_repo_url(&qid)?.unwrap_or_else(|| format!("{}/{}/{qid}", cfg.base_url, cfg.org));
+        let cited = plain(&code.repo);
+        if cited != plain(&url) && cited != format!("questions/{}", qid.to_ascii_lowercase()) {
+            return Ok(None);
+        }
+        if let RepoRef::Other { host, .. } = parse_repo_with(&url, &[])
+            && self.code_hosts.iter().any(|h| host_matches(&host, &h.aliases))
+            && cited == plain(&url)
+        {
+            return Ok(None);
+        }
+        let path_ok = code.path.as_deref().is_none_or(code_path_ok);
+        if self.db.question_repo_has_commit(&qid, &code.commit)? {
+            return Ok(Some(path_ok));
+        }
+        let Some((owner, repo)) = crate::forgejo_push::parse_forgejo_repo_url(&url, &cfg.host()) else { return Ok(Some(false)) };
+        let forgejo = match (cfg.admin_token.clone(), cfg.admin_basic.clone()) {
+            (None, Some((user, password))) => crate::github::Forgejo::with_basic_auth(&cfg.base_url, "Forgejo", user, password)?,
+            (token, _) => crate::github::Forgejo::new(&cfg.base_url, "Forgejo", token)?,
+        };
+        let name = format!("{owner}/{repo}");
+        let found = forgejo.exists(&name, Some(&code.commit)).await?
+            && match code.path.as_deref() {
+                Some(p) => path_ok && forgejo.path_exists(&name, &code.commit, p).await?,
+                None => true,
+            };
+        Ok(Some(found))
     }
 
     /// The check a signed-in run write makes of its code (record_run, submit_run): `code` (its host folded in, its path
@@ -952,12 +1042,17 @@ impl LedgerService {
         gate.benchmark_rev.get_or_insert(benchmark.current_version);
         self.db.record_gate(&gate)?;
         self.emit("ledger.updated", &gate.benchmark_id, json!({"entity":"gate","id":gate.gate_id}));
-        Ok(serde_json::to_value(gate)?)
+        Ok(json!({ "ok": true, "applied": true, "gate": gate }))
     }
 
     /// Installs the ordered event sink (once).
     pub fn set_event_sink(&self, tx: tokio::sync::mpsc::UnboundedSender<SseEvent>) {
         let _ = self.event_sink.set(tx);
+    }
+
+    /// Tells the pages that show this benchmark to read it again.
+    pub(crate) fn benchmark_changed(&self, id: &str) {
+        self.emit("ledger.updated", id, json!({ "entity": "benchmark", "id": id }));
     }
 
     pub(crate) fn emit(&self, event_type: &str, benchmark_id: &str, payload: Value) {
@@ -978,16 +1073,16 @@ impl LedgerService {
         status: Option<&str>,
         bench_type: Option<&str>,
     ) -> LedgerResult<Value> {
-        let list = self.db.list_benchmarks(status, bench_type)?;
-        let names = self.db.user_names()?;
-        let mut out = Vec::with_capacity(list.len());
-        for b in list {
-            out.push(self.benchmark_view(b, &names)?);
-        }
-        Ok(json!({ "benchmarks": out }))
+        Ok(json!({ "benchmarks": self.benchmark_views(self.db.list_benchmarks(status, bench_type)?)? }))
     }
 
-    /// One benchmark, the same object as its `list_benchmarks` row (GET /api/v1/benchmarks/{id}).
+    /// Each benchmark with its versions, scorers and settings.
+    pub(crate) fn benchmark_views(&self, list: Vec<BenchmarkRecord>) -> LedgerResult<Vec<Value>> {
+        let names = self.db.user_names()?;
+        list.into_iter().map(|b| self.benchmark_view(b, &names)).collect()
+    }
+
+    /// One benchmark, the same object as its `list_benchmarks` row.
     pub fn get_benchmark(&self, benchmark_id: &str) -> LedgerResult<Value> {
         let b = self
             .db
@@ -1000,18 +1095,7 @@ impl LedgerService {
     fn benchmark_view(&self, b: crate::models::BenchmarkRecord, names: &HashMap<String, String>) -> LedgerResult<Value> {
         let ok_runs = self.db.count_ok_runs(&b.benchmark_id, &b.current_version)?;
         let versions = self.db.list_benchmark_versions(&b.benchmark_id)?;
-        let scorer_code = self.db.scorer_code_refs(&b.benchmark_id)?;
-        let scorers = self
-            .db
-            .list_scorers(&b.benchmark_id)?
-            .into_iter()
-            .map(|s| {
-                let code = scorer_code.get(&s.scorer_id).map_or(Value::Null, |c| self.code_json(c));
-                let mut v = serde_json::to_value(s)?;
-                v["code_ref"] = code;
-                Ok(v)
-            })
-            .collect::<LedgerResult<Vec<_>>>()?;
+        let scorers = self.scorer_views(&b.benchmark_id)?;
         let owner = self.db.benchmark_owner(&b.benchmark_id)?.flatten();
         Ok(json!({
             "benchmark_id": b.benchmark_id,
@@ -1037,6 +1121,39 @@ impl LedgerService {
             "versions": versions,
             "scorers": scorers,
         }))
+    }
+
+    /// The scorers registered on a benchmark, each with where its code is.
+    fn scorer_views(&self, benchmark_id: &str) -> LedgerResult<Vec<Value>> {
+        let code = self.db.scorer_code_refs(benchmark_id)?;
+        self.db
+            .list_scorers(benchmark_id)?
+            .into_iter()
+            .map(|s| {
+                let code = code.get(&s.scorer_id).map_or(Value::Null, |c| self.code_json(c));
+                let mut v = serde_json::to_value(s)?;
+                v["code_ref"] = code;
+                Ok(v)
+            })
+            .collect()
+    }
+
+    /// Says where a benchmark's code is, or points it at a new commit. A signed-in caller's code is checked on its host.
+    pub(crate) async fn set_benchmark_code(&self, id: &str, code_ref: &CodeRef, caller: Option<&str>) -> LedgerResult<Value> {
+        let code = self.normalize_code_ref(code_ref.qualified());
+        if code.repo.is_empty() {
+            return Ok(refused("FIELD_REQUIRED", "code_ref {repo, commit, path?} is required", json!({ "field": "code_ref" })));
+        }
+        let commit = Some(code.commit.as_str()).filter(|c| !c.is_empty());
+        if caller.is_some()
+            && let Some(r) = self
+                .code_refusal(CodeUse::Benchmark, &code.repo, commit, code.path.as_deref(), code_ref.host.as_deref(), (Some(id), None))
+                .await?
+        {
+            return Ok(r);
+        }
+        self.db.set_benchmark_code(id, &code)?;
+        Ok(json!({"ok": true, "applied": true, "benchmark_id": id, "github_repo": code.repo, "code_ref": self.benchmark_code_json(id)?}))
     }
 
     pub fn set_benchmark_delta_min(&self, id: &str, req: SetDeltaMinReq) -> LedgerResult<Value> {
@@ -1083,28 +1200,35 @@ impl LedgerService {
         }
 
         match req.measurement_class.as_deref() {
-            Some(class) => check_class_fit(class, &req.official_scorer)?,
+            Some(class) => {
+                check_class_value(class)?;
+                if !self.scorers.installed(&req.official_scorer).is_some() {
+                    return Err(LedgerError::BadRequest(format!("unknown scorer plugin: {}", req.official_scorer)));
+                }
+                check_class_fit(class, &req.official_scorer)?;
+            }
             None if self.require_benchmark_class || caller.is_some() => {
-                return Err(LedgerError::BadRequest("measurement_class is required".into()));
+                return Err(LedgerError::BadRequest("measurement_class is required: binary_battery, continuous or judge_rubric".into()));
             }
             None => {}
         }
         if let Some(ct) = req.control_type.as_deref() {
             check_control_type(ct)?;
         }
+        let items = match req.items.clone().map(read_items).transpose() {
+            Ok(items) => items,
+            Err(refusal) => return Ok(refusal),
+        };
         // The benchmark's code: code_ref {repo, commit, path?, host?}, or the older github_repo (the repo alone).
         let code: Option<CodeRef> = match (&req.code_ref, req.github_repo.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
             (Some(c), _) => Some(self.normalize_code_ref(c.qualified())),
             (None, Some(repo)) => Some(self.normalize_code_ref(CodeRef { repo: repo.to_string(), commit: String::new(), path: None, host: None })),
             (None, None) => None,
         };
-        if caller.is_some() {
-            let cited = match (&req.code_ref, &code) {
-                (Some(_), Some(c)) => c.repo_commit().is_some(),
-                (None, Some(c)) => !c.repo.is_empty(),
-                _ => false,
-            };
-            let Some(c) = code.as_ref().filter(|_| cited) else {
+        // Signed in, code that is cited is checked. None at all is allowed: a benchmark that starts from an idea has no
+        // repo yet, and its code is attached once there is one.
+        if caller.is_some() && code.is_some() {
+            let Some(c) = code.as_ref().filter(|c| !c.repo.is_empty()) else {
                 return Ok(self.code_required(CodeUse::Benchmark, "code_ref {repo, commit}", "it is the code the benchmark's runs are measured with",
                     Some(&req.benchmark_id), None));
             };
@@ -1157,7 +1281,7 @@ impl LedgerService {
             bench_type: req.bench_type,
             current_version: req.version,
             status: req.status,
-            status_reason: req.reason,
+            status_reason: if req.reason.trim().is_empty() { "created".into() } else { req.reason },
             description: req.description,
             official_scorer: req.official_scorer.clone(),
             prior_flawed_version: None,
@@ -1229,14 +1353,21 @@ impl LedgerService {
                 self.db.register_scorer(&lg)?;
             }
         }
+        if let Some(items) = &items {
+            self.db.set_benchmark_items(&bench.benchmark_id, items)?;
+        }
         let mut out = json!({
             "benchmark_id": bench.benchmark_id,
             "type": bench.bench_type,
+            "version": bench.current_version,
             "current_version": bench.current_version,
             "status": bench.status,
             "official_scorer": bench.official_scorer,
             "measurement_class": req.measurement_class,
         });
+        if let Some(items) = &items {
+            out["items"] = item_count(items);
+        }
         if let Some(who) = caller {
             out["ok"] = json!(true);
             out["applied"] = json!(true);
@@ -1311,35 +1442,94 @@ impl LedgerService {
         self.create_benchmark_version(id, req)
     }
 
-    /// `register_scorer` on behalf of `caller`. Authenticated: benchmark owner only (not_owner), `unit` and
-    /// `code_ref {repo, commit, path?}` are required and the repo, commit and path (when given) must exist on their code
-    /// host, GitHub or a configured GitLab (code_not_found). A given code_ref is recorded either way, its `host` folded
-    /// into `repo`.
+    /// `register_scorer` on behalf of `caller`. The plugin is one installed here, or the one in the owner's repo at
+    /// `code_ref`, which is read and never run (repo_scorer.rs); its bounds are checked. Authenticated: benchmark owner only
+    /// (not_owner), a `plugin_path` stays inside the scorers folder (plugin_path_not_allowed), `unit` and `code_ref {repo, commit, path?}` are required and the repo, commit and path (when given)
+    /// must exist on their code host, GitHub or a configured GitLab (code_not_found). A given code_ref is recorded either
+    /// way, its `host` folded into `repo`.
     pub async fn register_scorer_as(&self, id: &str, req: RegisterScorerReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let b = self.db.get_benchmark(id)?.ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {id}")))?;
         if let Some(r) = self.benchmark_guard(id, caller)? {
             return Ok(r);
         }
-        let host_hint = req.code_ref.as_ref().and_then(|c| c.host.clone());
-        let code = req.code_ref.as_ref().map(|c| self.normalize_code_ref(c.qualified()));
+        // The server runs the file this names: only the operator (sign-in off) may name one outside the scorers folder.
+        if caller.is_some()
+            && let Some(path) = req.plugin_path.as_deref().filter(|p| !p.is_empty() && !self.scorers.in_scorers_dir(p))
+        {
+            return Ok(refused(
+                "plugin_path_not_allowed",
+                "plugin_path must name a file in the server's scorers folder; for a plugin in your own repo leave it out and cite code_ref",
+                json!({ "plugin_path": path }),
+            ));
+        }
+        let host_hint = req.code_ref.as_ref().and_then(|c| c.host.as_deref());
+        let code = req.code_ref.as_ref().map(|c| self.normalize_code_ref(c.qualified())).filter(|c| c.repo_commit().is_some());
+        let mut scorer = ScorerRecord {
+            benchmark_id: b.benchmark_id.clone(),
+            scorer_id: req.scorer_id.clone(),
+            direction: req.direction.clone(),
+            unit: req.unit.clone(),
+            description: req.description.clone(),
+            plugin_path: req.plugin_path.clone(),
+            floor_kind: "none".to_string(),
+            floor: None,
+            ceiling: None,
+        };
+        let installed = self.scorers.resolve_plugin_path(&scorer).ok();
+        if let Some(path) = &installed {
+            if let Ok(meta) = self.scorers.describe_plugin(path).await {
+                meta.check_bounds()?;
+                (scorer.floor_kind, scorer.floor, scorer.ceiling) = (meta.floor_kind, meta.floor, meta.ceiling);
+                if scorer.unit.is_empty() && caller.is_none() {
+                    scorer.unit = meta.unit;
+                }
+                if scorer.description.is_empty() {
+                    scorer.description = meta.description;
+                }
+            }
+        } else {
+            let found = match &code {
+                Some(c) => self.repo_scorer(c, host_hint, &req.scorer_id).await?,
+                None => None,
+            };
+            let Some(found) = found else {
+                return Err(LedgerError::BadRequest(format!("unknown scorer plugin: {}", req.scorer_id)));
+            };
+            crate::scorers::check_bounds_contract(&req.scorer_id, &found.floor_kind, found.floor, found.ceiling)?;
+            (scorer.floor_kind, scorer.floor, scorer.ceiling) = (found.floor_kind, found.floor, found.ceiling);
+        }
         if caller.is_some() {
             if req.unit.trim().is_empty() {
                 return Err(LedgerError::BadRequest("unit is required".into()));
             }
-            let Some(c) = code.as_ref().filter(|c| c.repo_commit().is_some()) else {
-                return Ok(self.code_required(CodeUse::Scorer, "code_ref {repo, commit}", "it is the scorer plugin that computes the score",
+            let Some(c) = &code else {
+                return Ok(self.code_required(CodeUse::Scorer, "code_ref {repo, commit, path?}", "it is the scorer plugin that computes the score",
                     Some(id), None));
             };
-            if let Some(r) = self.code_refusal(CodeUse::Scorer, &c.repo, Some(&c.commit), c.path.as_deref(), host_hint.as_deref(), (Some(id), None)).await? {
+            if let Some(r) = self.code_refusal(CodeUse::Scorer, &c.repo, Some(&c.commit), c.path.as_deref(), host_hint, (Some(id), None)).await? {
                 return Ok(r);
             }
         }
-        let scorer_id = req.scorer_id.clone();
-        let mut out = self.register_scorer(id, req).await?;
-        if let Some(c) = code.as_ref().filter(|c| c.repo_commit().is_some()) {
-            self.db.set_scorer_code_ref(id, &scorer_id, c)?;
-            out["code_ref"] = self.db.scorer_code_ref(id, &scorer_id)?.map_or(Value::Null, |c| self.code_json(&c));
+
+        self.db.register_scorer(&scorer)?;
+        let mut out = json!({ "benchmark_id": b.benchmark_id, "official_scorer": b.official_scorer });
+        if let Some(c) = &code {
+            self.db.set_scorer_code_ref(id, &scorer.scorer_id, c)?;
+            out["code_ref"] = self.code_json(c);
+        }
+        out["scorers"] = json!(self.scorer_views(&b.benchmark_id)?);
+        if installed.is_none() {
+            out["note"] = json!(self.not_installed(&scorer.scorer_id));
         }
         Ok(out)
+    }
+
+    /// What a scorer registered from its owner's repo still needs before it can score.
+    pub(crate) fn not_installed(&self, scorer_id: &str) -> String {
+        format!(
+            "{scorer_id} is registered on what its file declares, but its plugin is not installed on this server, so runs have no \
+             {scorer_id} score yet. Whoever runs the server puts the plugin in its scorers folder; saved runs are then scored as they are."
+        )
     }
 
     pub async fn set_official_scorer_as(
@@ -1366,12 +1556,12 @@ impl LedgerService {
     pub fn set_inference_engine(&self, id: &str, req: SetInferenceEngineReq) -> LedgerResult<Value> {
         if !crate::inference::ENGINES.contains(&req.inference_engine.as_str()) {
             return Err(LedgerError::BadRequest(format!(
-                "inference_engine must be one of {} (got {})",
-                crate::inference::ENGINES.join(", "),
-                req.inference_engine
+                "inference_engine must be one of {}",
+                crate::inference::ENGINES.join(", ")
             )));
         }
         self.db.set_inference_engine(id, &req.inference_engine)?;
+        self.db.set_inference_engine_chosen(id, true)?;
         Ok(json!({ "benchmark_id": id, "inference_engine": req.inference_engine }))
     }
 
@@ -1415,18 +1605,28 @@ impl LedgerService {
         if req.version.trim().is_empty() {
             return Err(LedgerError::BadRequest("version is required".into()));
         }
+        let items = match req.items.map(read_items).transpose() {
+            Ok(items) => items,
+            Err(refusal) => return Ok(refusal),
+        };
         let (b, prev) = self.db.create_benchmark_version(
             benchmark_id,
             req.version.trim(),
             req.reason.trim(),
         )?;
         let versions = self.db.list_benchmark_versions(benchmark_id)?;
-        Ok(json!({
+        let mut out = json!({
             "benchmark_id": b.benchmark_id,
             "current_version": b.current_version,
             "prior_version": prev,
             "versions": versions,
-        }))
+        });
+        // without items the new version keeps those of the old one
+        if let Some(items) = &items {
+            self.db.set_benchmark_items(benchmark_id, items)?;
+            out["items"] = item_count(items);
+        }
+        Ok(out)
     }
 
     pub async fn list_rerun_candidates(
@@ -1562,7 +1762,8 @@ impl LedgerService {
     }
 
     /// Every distinct scorer plugin in use, with its live `--describe` (including its explanation of how the score is
-    /// calculated) and the benchmarks that use it.
+    /// calculated), its unit and code as the benchmarks registered them, the benchmarks that use it, and which scorers each
+    /// measurement class allows as official.
     pub async fn list_scorers(&self) -> LedgerResult<Value> {
         let official: std::collections::HashMap<String, String> = self
             .db
@@ -1581,6 +1782,11 @@ impl LedgerService {
                 Ok(path) => self.scorers.describe_plugin(&path).await.ok(),
                 Err(_) => None,
             };
+            let mut code = None;
+            for r in &records {
+                code = code.or(self.db.scorer_code_ref(&r.benchmark_id, &id)?);
+            }
+            let unit = records.iter().map(|r| r.unit.clone()).find(|u| !u.is_empty());
             let benchmarks: Vec<Value> = records
                 .iter()
                 .map(|r| json!({"benchmark_id": r.benchmark_id, "official": official.get(&r.benchmark_id) == Some(&id)}))
@@ -1588,7 +1794,8 @@ impl LedgerService {
             out.push(json!({
                 "scorer_id": id,
                 "direction": meta.as_ref().map(|m| m.direction.clone()).unwrap_or_else(|| first.direction.clone()),
-                "unit": meta.as_ref().map(|m| m.unit.clone()).unwrap_or_else(|| first.unit.clone()),
+                "unit": unit.or_else(|| meta.as_ref().map(|m| m.unit.clone())).unwrap_or_default(),
+                "code_ref": code.map(|c| self.code_json(&c)),
                 "description": meta.as_ref().map(|m| m.description.clone()).unwrap_or_else(|| first.description.clone()),
                 "explanation": meta.as_ref().map(|m| m.explanation.clone()).unwrap_or_default(),
                 "doc": meta.as_ref().map(|m| m.doc.clone()).unwrap_or(Value::Null),
@@ -1600,7 +1807,8 @@ impl LedgerService {
                 "benchmarks": benchmarks,
             }));
         }
-        Ok(json!({ "scorers": out }))
+        let classes: serde_json::Map<String, Value> = MEASUREMENT_CLASSES.iter().map(|(c, s)| (c.to_string(), json!(s))).collect();
+        Ok(json!({ "measurement_classes": classes, "scorers": out }))
     }
 
     /// Run a scorer plugin on a small hand-made batch (the viewer's "try it" widget). Nothing is stored. The item priors
@@ -1660,52 +1868,39 @@ impl LedgerService {
         Ok(json!({ "ok": true, "input": payload, "output": output }))
     }
 
-    pub async fn register_scorer(
-        &self,
-        benchmark_id: &str,
-        req: RegisterScorerReq,
-    ) -> LedgerResult<Value> {
-        let b = self
-            .db
-            .get_benchmark(benchmark_id)?
-            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
+    pub async fn register_scorer(&self, benchmark_id: &str, req: RegisterScorerReq) -> LedgerResult<Value> {
+        self.register_scorer_as(benchmark_id, req, None).await
+    }
 
-        let mut scorer = ScorerRecord {
-            benchmark_id: b.benchmark_id.clone(),
-            scorer_id: req.scorer_id.clone(),
-            direction: req.direction.clone(),
-            unit: req.unit.clone(),
-            description: req.description.clone(),
-            plugin_path: req.plugin_path.clone(),
-            floor_kind: "none".to_string(),
-            floor: None,
-            ceiling: None,
+    /// A scorer as the ledger knows it, on `benchmark_id`: as registered there, else as another benchmark registered it,
+    /// else as its installed plugin describes itself. With it, the code the registration cites. None for an unknown one.
+    pub(crate) async fn known_scorer(&self, benchmark_id: &str, scorer_id: &str) -> LedgerResult<Option<(ScorerRecord, Option<CodeRef>)>> {
+        let registered = match self.db.get_scorer(benchmark_id, scorer_id)? {
+            Some(s) => Some(s),
+            None => self.db.all_scorers()?.into_iter().find(|s| s.scorer_id == scorer_id),
         };
-
-        // Verify plugin exists on disk
-        let plugin_path = self.scorers.resolve_plugin_path(&scorer).map_err(|_| {
-            LedgerError::BadRequest(format!("unknown scorer plugin: {}", req.scorer_id))
-        })?;
-        if let Ok(meta) = self.scorers.describe_plugin(&plugin_path).await {
-            meta.check_bounds()?;
-            scorer.floor_kind = meta.floor_kind.clone();
-            scorer.floor = meta.floor;
-            scorer.ceiling = meta.ceiling;
-            if scorer.unit.is_empty() {
-                scorer.unit = meta.unit;
-            }
-            if scorer.description.is_empty() {
-                scorer.description = meta.description;
-            }
+        if let Some(mut s) = registered {
+            let code = self.db.scorer_code_ref(&s.benchmark_id, scorer_id)?;
+            s.benchmark_id = benchmark_id.to_string();
+            return Ok(Some((s, code)));
         }
-
-        self.db.register_scorer(&scorer)?;
-        let scorers = self.db.list_scorers(&b.benchmark_id)?;
-        Ok(json!({
-            "benchmark_id": b.benchmark_id,
-            "official_scorer": b.official_scorer,
-            "scorers": scorers,
-        }))
+        let Some(path) = self.scorers.installed(scorer_id) else { return Ok(None) };
+        let meta = self.scorers.describe_plugin(&path).await?;
+        meta.check_bounds()?;
+        Ok(Some((
+            ScorerRecord {
+                benchmark_id: benchmark_id.to_string(),
+                scorer_id: scorer_id.to_string(),
+                direction: meta.direction,
+                unit: meta.unit,
+                description: meta.description,
+                plugin_path: None,
+                floor_kind: meta.floor_kind,
+                floor: meta.floor,
+                ceiling: meta.ceiling,
+            },
+            None,
+        )))
     }
 
     pub async fn rank_benchmark(
@@ -1742,32 +1937,43 @@ impl LedgerService {
                     "scorer {scorer_id} not registered on {benchmark_id}"
                 ))
             })?;
+        self.rank_by(&b, &scorer, model, rev_override, certified_only).await
+    }
+
+    /// The score of each of these runs of one benchmark version and model: the saved ones, or, when one is not saved,
+    /// worked out from the outcomes against the controls among them.
+    async fn scores_of(&self, b: &BenchmarkRecord, scorer: &ScorerRecord, runs: &[RunRecord]) -> LedgerResult<HashMap<String, CachedScore>> {
+        if let Some(saved) = self.scorers.saved_scores(&self.db, b, scorer, runs)? {
+            return Ok(saved);
+        }
+        let runs = self.db.with_outcomes(runs.to_vec())?;
+        let controls: Vec<_> = runs.iter().filter(|r| r.run.arm == "CONTROL").cloned().collect();
+        self.scorers.score_runs_batch(&self.db, b, scorer, &compute_priors(&controls), &controls, &runs).await
+    }
+
+    /// The theories on a benchmark ranked as `scorer` scores their saved outcomes, registered there or not.
+    pub(crate) async fn rank_by(
+        &self,
+        b: &BenchmarkRecord,
+        scorer: &ScorerRecord,
+        model: &str,
+        rev_override: Option<&str>,
+        certified_only: bool,
+    ) -> LedgerResult<BenchmarkRanking> {
         let rev = rev_override.unwrap_or(&b.current_version);
-        let mut ok_runs = self
-            .db
-            .load_runs_with_outcomes(&b.benchmark_id, rev, model, "ok")?;
+        let mut ok_runs = self.db.list_runs(Some(&b.benchmark_id), Some(rev), Some(model), None, None, Some("ok"), None)?;
         let certs = self.db.run_certifications(&b.benchmark_id)?;
         let certified = |run_id: &str| certs.get(run_id).is_some_and(|c| c.0);
         if certified_only {
-            ok_runs.retain(|r| certified(&r.run.run_id));
+            ok_runs.retain(|r| certified(&r.run_id));
         }
 
-        let ctrl_runs: Vec<_> = ok_runs
-            .iter()
-            .filter(|r| r.run.arm == "CONTROL")
-            .cloned()
-            .collect();
-        let priors = compute_priors(&ctrl_runs);
-
-        let score_map = self
-            .scorers
-            .score_runs_batch(&self.db, &b, &scorer, &priors, &ctrl_runs, &ok_runs)
-            .await?;
+        let score_map = self.scores_of(b, scorer, &ok_runs).await?;
 
         let ctrl_scored: Vec<(&RunRecord, f64)> = ok_runs
             .iter()
-            .filter(|r| r.run.arm == "CONTROL")
-            .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+            .filter(|r| r.arm == "CONTROL")
+            .filter_map(|r| score_map.get(&r.run_id).map(|s| (r, s.value)))
             .collect();
 
         let mut ctrl_vals: Vec<f64> = ctrl_scored.iter().map(|(_, v)| r4(*v)).collect();
@@ -1802,25 +2008,23 @@ impl LedgerService {
 
         let mut theory_ids = BTreeSet::new();
         for r in &ok_runs {
-            if let Some(ref tid) = r.run.theory_id {
+            if let Some(ref tid) = r.theory_id {
                 theory_ids.insert(tid.clone());
             }
         }
 
         let mut rows = Vec::new();
+        let mut theories = self.db.theories_run_on(&b.benchmark_id)?;
         for tid in theory_ids {
-            let theory = self.db.get_theory(&tid)?;
+            let (name, theory_owner, counts) = theories.remove(&tid).unwrap_or_else(|| (tid.clone(), None, true));
             // A theory is ranked only on its questions' linked benchmarks; other runs stay as history.
-            if let Some(t) = &theory
-                && !self.relevance(t)?.counts(&b.benchmark_id)
-            {
+            if !counts {
                 continue;
             }
-            let name = theory.map(|t| t.name).unwrap_or_else(|| tid.clone());
             let arm_scored: Vec<(&RunRecord, f64)> = ok_runs
                 .iter()
-                .filter(|r| r.run.theory_id.as_deref() == Some(tid.as_str()))
-                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
+                .filter(|r| r.theory_id.as_deref() == Some(tid.as_str()))
+                .filter_map(|r| score_map.get(&r.run_id).map(|s| (r, s.value)))
                 .collect();
             let mut arm_vals: Vec<f64> = arm_scored.iter().map(|(_, v)| r4(*v)).collect();
             arm_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -1831,15 +2035,14 @@ impl LedgerService {
             };
             let n_failed = *fail_counts.get(&tid).unwrap_or(&0);
             let ci = compute_ci90(&scorer.direction, &ctrl_scored, &arm_scored);
-            let theirs = || ok_runs.iter().filter(|r| r.run.theory_id.as_deref() == Some(tid.as_str()));
-            let certified_runs = theirs().filter(|r| certified(&r.run.run_id)).count();
+            let theirs = || ok_runs.iter().filter(|r| r.theory_id.as_deref() == Some(tid.as_str()));
+            let certified_runs = theirs().filter(|r| certified(&r.run_id)).count();
             let reproduced_by: Vec<String> = theirs()
-                .filter_map(|r| certs.get(&r.run.run_id).and_then(|c| c.1.clone()))
+                .filter_map(|r| certs.get(&r.run_id).and_then(|c| c.1.clone()))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            let submitters: BTreeSet<String> = theirs().filter_map(|r| r.run.submitted_by.clone()).collect();
-            let theory_owner = self.db.theory_owner(&tid)?;
+            let submitters: BTreeSet<String> = theirs().filter_map(|r| r.submitted_by.clone()).collect();
             let mut contributors_set: BTreeSet<String> = submitters.clone();
             if let Some(ref owner) = theory_owner {
                 contributors_set.insert(owner.clone());
@@ -1934,12 +2137,17 @@ impl LedgerService {
         benchmark_id: &str,
         req: SetOfficialScorerReq,
     ) -> LedgerResult<Value> {
-        let _b = self
-            .db
-            .get_benchmark(benchmark_id)?
-            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
         if let Some(class) = self.db.get_measurement_class(benchmark_id)? {
             check_class_fit(&class, &req.scorer_id)?;
+        }
+        self.make_scorer_official(benchmark_id, req).await
+    }
+
+    /// Makes a registered scorer official and answers with the new ranking. The measurement class is not asked: it lists
+    /// the shipped scorers only, and an owner may make a scorer of their own official.
+    pub(crate) async fn make_scorer_official(&self, benchmark_id: &str, req: SetOfficialScorerReq) -> LedgerResult<Value> {
+        if self.db.get_benchmark(benchmark_id)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")));
         }
         if self
             .db
@@ -1952,14 +2160,26 @@ impl LedgerService {
             )));
         }
         let prev = self.db.set_official_scorer(benchmark_id, &req.scorer_id)?;
-        // The re-rank: the given model's ranking, else every model with runs on the benchmark (by_model).
+        // The re-rank: the given model's ranking, else every model with runs on the benchmark (by_model). The change is made
+        // by now, so a ranking that cannot be worked out yet is left out with a note.
+        let mut unscored = false;
         let mut val = match req.model.as_deref() {
-            Some(model) => serde_json::to_value(&self.rank_benchmark(benchmark_id, Some(&req.scorer_id), model, None).await?)?,
+            Some(model) => match scored(self.rank_benchmark(benchmark_id, Some(&req.scorer_id), model, None).await)? {
+                Some(r) => serde_json::to_value(&r)?,
+                None => {
+                    unscored = true;
+                    json!({"benchmark_id": benchmark_id, "scorer_id": req.scorer_id, "is_official_scorer": true})
+                }
+            },
             None => {
                 let models = self.models_with_data(&[benchmark_id.to_string()])?;
                 let mut by_model = Vec::with_capacity(models.len());
                 for m in &models {
-                    let mut r = serde_json::to_value(&self.rank_benchmark(benchmark_id, Some(&req.scorer_id), m, None).await?)?;
+                    let Some(r) = scored(self.rank_benchmark(benchmark_id, Some(&req.scorer_id), m, None).await)? else {
+                        unscored = true;
+                        continue;
+                    };
+                    let mut r = serde_json::to_value(&r)?;
                     r["model"] = json!(m);
                     by_model.push(r);
                 }
@@ -1967,6 +2187,9 @@ impl LedgerService {
             }
         };
         if let Some(obj) = val.as_object_mut() {
+            if unscored {
+                obj.insert("note".into(), json!(not_scored(&req.scorer_id)));
+            }
             obj.insert("previous_official_scorer".into(), json!(prev));
             if !req.reason.is_empty() {
                 obj.insert("reason".into(), json!(req.reason));
@@ -2098,15 +2321,21 @@ impl LedgerService {
                 "variance_band": "missing",
             }));
         }
-        let scorer = self
-            .db
-            .get_scorer(&b.benchmark_id, sid)?
-            .ok_or_else(|| {
-                LedgerError::NotFound(format!(
-                    "scorer {sid} not registered on {}",
-                    b.benchmark_id
-                ))
-            })?;
+        let (scorer, _) = self
+            .known_scorer(&b.benchmark_id, sid)
+            .await?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown scorer {sid}: list_scorers lists the scorers the ledger has")))?;
+        if !self.scorers.can_score(&scorer) {
+            return Ok(json!({
+                "benchmark_id": b.benchmark_id,
+                "control_type": self.db.get_control_type(&b.benchmark_id)?,
+                "version": ver,
+                "scorer_id": sid,
+                "n_ok": 0,
+                "variance_band": "missing",
+                "note": self.not_installed(sid),
+            }));
+        }
         let priors = compute_priors(&ctrl_runs);
         let score_map = self
             .scorers
@@ -2219,7 +2448,7 @@ impl LedgerService {
                 self.db.get_question(&q)?.ok_or_else(|| LedgerError::NotFound(format!("unknown question: {q}")))?;
                 let linked = self.db.list_question_benchmarks(&q)?;
                 active.retain(|b| linked.contains(&b.benchmark_id));
-                let theories: BTreeSet<String> = self.db.theories_of_question(&q)?.into_iter().collect();
+                let theories: BTreeSet<String> = self.db.ranked_theories(&q)?.into_iter().collect();
                 Some((q, theories))
             }
             None => None,
@@ -2351,6 +2580,7 @@ impl LedgerService {
             .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
         let (baseline, scoring) = self.db.question_config(q)?;
         let scorer = scoring.get(&b.benchmark_id).map(String::as_str);
+        let own = self.db.ranked_theories(q)?;
         let names = self.db.user_names()?;
         let benchmark_owner = self.db.benchmark_owner(&b.benchmark_id)?.flatten();
         let mut out = json!({
@@ -2365,7 +2595,7 @@ impl LedgerService {
         });
         match &baseline {
             Some(base) => {
-                let cell = self.leaderboard_cell(&b, scorer, &base.model, certified_only).await?;
+                let cell = self.leaderboard_cell(&b, scorer, &base.model, certified_only, &own).await?;
                 for (k, v) in cell.as_object().into_iter().flatten() {
                     out[k.as_str()] = v.clone();
                 }
@@ -2375,7 +2605,7 @@ impl LedgerService {
                 let models = self.models_with_data(std::slice::from_ref(&b.benchmark_id))?;
                 let mut by_model = Vec::with_capacity(models.len());
                 for m in &models {
-                    by_model.push(self.leaderboard_cell(&b, scorer, m, certified_only).await?);
+                    by_model.push(self.leaderboard_cell(&b, scorer, m, certified_only, &own).await?);
                 }
                 out["model"] = json!(null);
                 out["models"] = json!(models);
@@ -2385,11 +2615,23 @@ impl LedgerService {
         Ok(out)
     }
 
-    /// One model's part of a question leaderboard on one benchmark: its ranking and the baseline's uncertified controls.
-    async fn leaderboard_cell(&self, b: &BenchmarkRecord, scorer: Option<&str>, model: &str, certified_only: bool) -> LedgerResult<Value> {
-        let ranked = self
+    /// One model's part of a question leaderboard on one benchmark: the ranking of the question's `own` theories and the
+    /// baseline's uncertified controls.
+    async fn leaderboard_cell(
+        &self,
+        b: &BenchmarkRecord,
+        scorer: Option<&str>,
+        model: &str,
+        certified_only: bool,
+        own: &[String],
+    ) -> LedgerResult<Value> {
+        let mut ranked = self
             .rank_benchmark_filtered(&b.benchmark_id, scorer, model, None, certified_only)
             .await?;
+        ranked.rankings.retain(|r| own.contains(&r.theory_id));
+        for (i, r) in ranked.rankings.iter_mut().enumerate() {
+            r.rank = i + 1;
+        }
         let uncertified_controls: Vec<String> = if certified_only {
             Vec::new()
         } else {
@@ -2429,7 +2671,7 @@ impl LedgerService {
                 continue;
             }
             let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
-            let theory_ids = self.db.theories_of_question(&q.question_id)?;
+            let theory_ids = self.db.ranked_theories(&q.question_id)?;
             let owner = self.db.question_owner(&q.question_id)?.flatten();
             out.push(json!({
                 "question_id": q.question_id,
@@ -2453,7 +2695,7 @@ impl LedgerService {
         };
         let names = self.db.user_names()?;
         let benchmark_ids = self.db.list_question_benchmarks(&q.question_id)?;
-        let theory_ids = self.db.theories_of_question(&q.question_id)?;
+        let theory_ids = self.db.ranked_theories(&q.question_id)?;
         let owner = self.db.question_owner(&q.question_id)?.flatten();
         let (baseline, scoring) = self.db.question_config(&q.question_id)?;
         Ok(json!({
@@ -2469,24 +2711,6 @@ impl LedgerService {
             "baseline": baseline,
             "scoring": scoring,
         }))
-    }
-
-    /// Updates a question's `title`, `question` statement, and/or `status` (owner check is performed by the caller/handler).
-    pub fn update_question_fields(
-        &self,
-        question_id: &str,
-        title: Option<&str>,
-        question: Option<&str>,
-        status: Option<&str>,
-    ) -> LedgerResult<Value> {
-        if self.db.update_question(question_id, title, question, status)?.is_none() {
-            return Err(LedgerError::NotFound(format!("unknown question: {question_id}")));
-        }
-        self.emit("ledger.updated", "", json!({ "entity": "question", "id": question_id }));
-        let mut out = self.get_question(question_id)?;
-        out["ok"] = json!(true);
-        out["applied"] = json!(true);
-        Ok(out)
     }
 
     pub fn create_question(&self, req: crate::models::CreateQuestionReq) -> LedgerResult<Value> {
@@ -2532,7 +2756,7 @@ impl LedgerService {
             self.db.set_question_theories(&rec.question_id, &req.theory_ids)?;
         }
         let benchmark_ids = self.db.list_question_benchmarks(&rec.question_id)?;
-        let theory_ids = self.db.theories_of_question(&rec.question_id)?;
+        let theory_ids = self.db.ranked_theories(&rec.question_id)?;
         self.emit(
             "ledger.updated",
             "",
@@ -2556,7 +2780,7 @@ impl LedgerService {
 
     /// The question-owner guard: an authenticated caller must own the question. Refuses unknown_question for a missing
     /// question and not_owner for someone else's; `what` finishes the not_owner reason.
-    fn question_guard(&self, question_id: &str, caller: Option<&str>, what: &str) -> LedgerResult<Option<Value>> {
+    pub(crate) fn question_guard(&self, question_id: &str, caller: Option<&str>, what: &str) -> LedgerResult<Option<Value>> {
         let Some(owner) = self.db.question_owner(question_id)? else {
             return Ok(Some(refused(
                 "unknown_question",
@@ -2700,46 +2924,37 @@ impl LedgerService {
         Ok(json!({
             "question_id": question_id,
             "benchmark_ids": self.db.list_question_benchmarks(question_id)?,
-            "theory_ids": self.db.theories_of_question(question_id)?,
+            "theory_ids": self.db.ranked_theories(question_id)?,
         }))
     }
 
     // --- Theories ---
 
     pub fn list_theories(&self, status: Option<&str>) -> LedgerResult<Value> {
-        self.list_theories_by_owner(status, None)
+        let status = status.map(canonical_theory_status);
+        let rows: Vec<Value> = self.db.list_theories(status.as_deref())?.iter().map(|t| self.theory_view(t)).collect::<LedgerResult<_>>()?;
+        Ok(json!({ "theories": rows }))
     }
 
-    pub fn list_theories_by_owner(&self, status: Option<&str>, owner: Option<&str>) -> LedgerResult<Value> {
-        let status = status.map(canonical_theory_status);
-        let theories = self.db.list_theories(status.as_deref())?;
-        let mut out = Vec::with_capacity(theories.len());
-        for t in theories {
-            if let Some(owner) = owner {
-                let wanted = (owner != "unassigned").then_some(owner);
-                if t.owner_question_id.as_deref() != wanted { continue; }
-            }
-            // Run history (benchmarks_tested) is kept apart from relevance, which comes from the questions only.
-            let benchmarks_tested = self.db.benchmarks_tested_by_theory(&t.theory_id)?;
-            let rel = self.relevance(&t)?;
-            let log_count = self.db.count_theory_logs(&t.theory_id)?;
-            out.push(json!({
-                "theory_id": t.theory_id,
-                "owner_question_id": t.owner_question_id,
-                "tool_mediated": t.tool_mediated,
-                "name": t.name,
-                "hypothesis": t.hypothesis,
-                "status": t.status,
-                "reference_url": t.reference_url,
-                "reference_citation": t.reference_citation,
-                "created_at": t.created_at,
-                "relevant_benchmarks": rel.benchmarks(),
-                "question_benchmarks": rel.question_benchmarks(),
-                "benchmarks_tested": benchmarks_tested,
-                "log_count": log_count,
-            }));
-        }
-        Ok(json!({ "theories": out }))
+    /// A theory with what it was tested on. Run history (benchmarks_tested) is kept apart from relevance, which comes from
+    /// the questions only.
+    pub(crate) fn theory_view(&self, t: &TheoryRecord) -> LedgerResult<Value> {
+        let rel = self.relevance(t)?;
+        Ok(json!({
+            "theory_id": t.theory_id,
+            "owner_question_id": t.owner_question_id,
+            "tool_mediated": t.tool_mediated,
+            "name": t.name,
+            "hypothesis": t.hypothesis,
+            "status": t.status,
+            "reference_url": t.reference_url,
+            "reference_citation": t.reference_citation,
+            "created_at": t.created_at,
+            "relevant_benchmarks": rel.benchmarks(),
+            "question_benchmarks": rel.question_benchmarks(),
+            "benchmarks_tested": self.db.benchmarks_tested_by_theory(&t.theory_id)?,
+            "log_count": self.db.count_theory_logs(&t.theory_id)?,
+        }))
     }
 
     /// Light hygiene before a theory is marked accepted or rejected (the full status rule is advice only):
@@ -2894,6 +3109,12 @@ impl LedgerService {
         out["question_id"] = json!(qid);
         out["submitted_by"] = json!(self.db.theory_submitted_by(&theory_id)?);
         out["owner"] = json!(self.db.theory_owner(&theory_id)?);
+        if self.db.has_plan(&qid)? {
+            out["next"] = json!(format!(
+                "To test it: call amend_experiment_plan {{ question_id: \"{qid}\", add_wave: \"{owner_to_set}-w1\", theory_id: \"{theory_id}\" }}. \
+                 It adds your steps to the question's experiment plan and answers with the first task."
+            ));
+        }
         Ok(out)
     }
 
@@ -3119,40 +3340,7 @@ impl LedgerService {
         let mut needs_conf = Vec::new();
 
         for b in active {
-            let scorer = self
-                .db
-                .get_scorer(&b.benchmark_id, &b.official_scorer)?
-                .ok_or_else(|| {
-                    LedgerError::NotFound(format!(
-                        "scorer {} not registered on {}",
-                        b.official_scorer, b.benchmark_id
-                    ))
-                })?;
-            let ok_runs =
-                self.db
-                    .load_runs_with_outcomes(&b.benchmark_id, &b.current_version, model, "ok")?;
-            let ctrl_runs: Vec<_> = ok_runs
-                .iter()
-                .filter(|r| r.run.arm == "CONTROL")
-                .cloned()
-                .collect();
-            let priors = compute_priors(&ctrl_runs);
-            let score_map = self
-                .scorers
-                .score_runs_batch(&self.db, &b, &scorer, &priors, &ctrl_runs, &ok_runs)
-                .await?;
-
-            let ctrl_scored: Vec<(&RunRecord, f64)> = ok_runs
-                .iter()
-                .filter(|r| r.run.arm == "CONTROL")
-                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
-                .collect();
-            let arm_scored: Vec<(&RunRecord, f64)> = ok_runs
-                .iter()
-                .filter(|r| r.run.theory_id.as_deref() == Some(th.theory_id.as_str()))
-                .filter_map(|r| score_map.get(&r.run.run_id).map(|s| (&r.run, s.value)))
-                .collect();
-            let ci = compute_ci90(&scorer.direction, &ctrl_scored, &arm_scored);
+            let ci = self.official_ci(&b, model, &th.theory_id, false).await?;
 
             if ci.has_confidence {
                 confident.push(json!({
@@ -3203,6 +3391,37 @@ impl LedgerService {
             "needs_confidence_benchmarks": needs_conf,
             "details": details,
         }))
+    }
+
+    /// A theory's result against the control on one benchmark's current version, by the official scorer.
+    pub(crate) async fn official_ci(&self, b: &BenchmarkRecord, model: &str, theory_id: &str, certified_only: bool) -> LedgerResult<crate::models::Ci90Result> {
+        let scorer = self
+            .db
+            .get_scorer(&b.benchmark_id, &b.official_scorer)?
+            .ok_or_else(|| {
+                LedgerError::NotFound(format!(
+                    "scorer {} not registered on {}",
+                    b.official_scorer, b.benchmark_id
+                ))
+            })?;
+        let mut ok_runs = self.db.list_runs(Some(&b.benchmark_id), Some(&b.current_version), Some(model), None, None, Some("ok"), None)?;
+        if certified_only {
+            let certs = self.db.run_certifications(&b.benchmark_id)?;
+            ok_runs.retain(|r| certs.get(&r.run_id).is_some_and(|c| c.0));
+        }
+        let score_map = self.scores_of(b, &scorer, &ok_runs).await?;
+
+        let ctrl_scored: Vec<(&RunRecord, f64)> = ok_runs
+            .iter()
+            .filter(|r| r.arm == "CONTROL")
+            .filter_map(|r| score_map.get(&r.run_id).map(|s| (r, s.value)))
+            .collect();
+        let arm_scored: Vec<(&RunRecord, f64)> = ok_runs
+            .iter()
+            .filter(|r| r.theory_id.as_deref() == Some(theory_id))
+            .filter_map(|r| score_map.get(&r.run_id).map(|s| (r, s.value)))
+            .collect();
+        Ok(compute_ci90(&scorer.direction, &ctrl_scored, &arm_scored))
     }
 
     /// Audit the currently stored status against eligible in-scope comparisons.
@@ -3608,7 +3827,11 @@ impl LedgerService {
             created_at: now_iso8601(),
         };
         self.db.insert_theory_log(&log)?;
-        Ok(serde_json::to_value(&log)?)
+        let mut out = serde_json::to_value(&log)?;
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        out["logs"] = json!(self.db.list_theory_logs(theory_id)?.len());
+        Ok(out)
     }
 
     pub async fn get_theory_results(
@@ -3654,17 +3877,89 @@ impl LedgerService {
         self.record_run_with(req, code, None)
     }
 
-    /// `record_run` on behalf of `caller`. A signed-in caller (a runner token acts as its minter) must cite the code
-    /// the run ran, `code_ref {repo, commit}`, checked exactly as submit_run's (`run_code`: FIELD_REQUIRED,
-    /// code_not_found, code_host_unsupported, code_host_not_allowed, each with `details.how_to`); it is recorded as
-    /// the run's submitter when the run has none yet, and the code with the run. None (auth off) records as before.
-    pub async fn record_run_as(&self, req: RecordRunReq, caller: Option<&str>) -> LedgerResult<Value> {
-        let theory = req.theory_id.clone().or_else(|| Some(req.arm.clone()).filter(|a| a.trim().to_ascii_uppercase().starts_with("TH-")));
-        let code = match self.run_code(req.code_ref.as_ref(), caller, req.benchmark_id.trim(), theory.as_deref()).await? {
+    /// `record_run` on behalf of `caller`: a control run, or a run of anyone's theory. The arm defaults to the theory,
+    /// or to CONTROL without one. A signed-in caller (a runner token acts as its minter) must cite the code the run ran,
+    /// `code_ref {repo, commit}` (`run_code`: FIELD_REQUIRED, code_not_found, code_host_unsupported,
+    /// code_host_not_allowed, each with `details.how_to`), and is recorded as its submitter when the run has none yet; the
+    /// run starts uncertified, and a run of someone else's theory is labelled reproduced_by the caller. A run on a
+    /// benchmark with a build is labelled with the build's readiness. None (auth off) records no person and checks no code.
+    pub async fn record_run_as(&self, mut req: RecordRunReq, caller: Option<&str>) -> LedgerResult<Value> {
+        let b = self
+            .db
+            .get_benchmark(req.benchmark_id.trim())?
+            .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {}", req.benchmark_id)))?;
+        req.benchmark_id = b.benchmark_id.clone();
+        req.theory_id = req.theory_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let theory = match req.theory_id.as_deref() {
+            Some(t) => self.db.get_theory(&crate::db::normalize_id_case(t, "TH-"))?,
+            None => None,
+        };
+        if let Some(t) = &theory {
+            req.theory_id = Some(t.theory_id.clone());
+        }
+        if req.arm.trim().is_empty() {
+            req.arm = req.theory_id.clone().unwrap_or_else(|| "CONTROL".into());
+        }
+        let control = req.arm.trim().eq_ignore_ascii_case("CONTROL");
+        if !control && req.theory_id.is_none() {
+            return Ok(refused(
+                "TREATMENT_MISSING_THEORY_ID",
+                "a non-CONTROL (treatment) run requires a non-empty theory_id",
+                json!({ "arm": req.arm }),
+            ));
+        }
+        checked_run(&req.status, req.cause.as_deref(), req.analysis_ref.as_deref())?;
+        let tag = |key: &str| req.tags.get(key).and_then(Value::as_str).map(str::to_owned);
+        let question = tag("question").or_else(|| req.question.clone()).or_else(|| theory.as_ref().and_then(|t| t.owner_question_id.clone()));
+        let stage = tag("stage");
+        let code = match self.run_code(req.code_ref.as_ref(), caller, &b.benchmark_id, req.theory_id.as_deref(), question.as_deref()).await? {
             Ok(code) => code,
             Err(refusal) => return Ok(refusal),
         };
-        self.record_run_with(req, code, caller)
+        if caller.is_some() && theory.is_none() && let Some(t) = &req.theory_id {
+            return Err(LedgerError::NotFound(format!("unknown theory: {t}")));
+        }
+        let (theory_owner, theory_submitted_by) = match &theory {
+            Some(t) => (self.db.theory_owner(&t.theory_id)?, self.db.theory_submitted_by(&t.theory_id)?),
+            None => (None, None),
+        };
+        let reproduced_by = caller.filter(|who| theory.is_some() && theory_owner.as_deref() != Some(who));
+        let build = self.build_label(&b.benchmark_id, stage.as_deref())?;
+
+        let model = req.model.clone();
+        let mut out = self.record_run_with(req, code.clone(), caller)?;
+        let run_id = out["run_id"].as_str().unwrap_or_default().to_string();
+        self.db.set_run_recorded(&run_id, reproduced_by)?;
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        if let Some(who) = caller {
+            out["as"] = json!(who);
+            out["certification"] = json!("uncertified");
+        }
+        if control {
+            out["control"] = json!(true);
+        }
+        if let Some(who) = reproduced_by {
+            out["reproduced_by"] = json!(who);
+            out["theory_submitted_by"] = json!(theory_submitted_by);
+            out["theory_owner"] = json!(theory_owner);
+        }
+        if out["status"] == "ok"
+            && let Some(t) = &theory
+            && let Some(mut event) = self.check_and_emit_notable_result(&b.benchmark_id, &model, &t.theory_id).await
+        {
+            event["event"] = json!("benchmark.notable_result");
+            event["code_ref"] = json!(code);
+            out["notable_result"] = json!(true);
+            out["badge"] = json!("Notable Result");
+            out["notable_event"] = event;
+        }
+        if let Some(label) = build {
+            self.start_progress(&run_id, out["status"] == "running", &label)?;
+            out["build_readiness"] = json!(label.readiness);
+            out["below_standard"] = json!(label.below_standard);
+        }
+        Ok(out)
     }
 
     /// record_run's write, then the submitter (when it has none) and the code (as given; never cleared by a run that
@@ -3726,9 +4021,19 @@ impl LedgerService {
         } else {
             Some(now.clone())
         };
+        // Where a question is required, a run of a theory that names none is for the question the theory was proposed for.
+        if self.require_run_question && req.tags.get("question").is_none()
+            && let Some(tid) = &clean_theory_id
+            && let Some(q) = self.db.get_theory(&crate::db::normalize_id_case(tid, "TH-"))?.and_then(|t| t.owner_question_id)
+        {
+            if !req.tags.is_object() {
+                req.tags = json!({});
+            }
+            req.tags["question"] = json!(q);
+        }
         if self.enforce_validity {
             match req.tags.get("question") {
-                None if self.require_run_question && sub.is_none() => return Err(LedgerError::BadRequest("tags.question is required".into())),
+                None if self.require_run_question && sub.is_none() && self.db.get_build(&b.benchmark_id)?.is_none() => return Err(LedgerError::BadRequest("tags.question is required".into())),
                 Some(value) => {
                     let known = match value.as_str() {
                         Some(id) => self.db.get_question(id)?.is_some(),
@@ -3832,7 +4137,7 @@ impl LedgerService {
                 .any(|g| g.benchmark_id == rec.benchmark_id && g.passed);
             if !has_passing_gate {
                 resp["gate_hint"] = json!(
-                    "No passing smoke gate exists for this benchmark yet; call record_gate (kind='smoke', passed=true) so runs count in theory_rule_advice and top_theories."
+                    "No passing smoke gate exists for this benchmark yet; call record_gate (kind='smoke', passed=true) so runs count toward the status a theory's results imply."
                 );
             }
         }
@@ -3866,7 +4171,8 @@ impl LedgerService {
             return Ok(run_exists(&run_id));
         }
         let theory_ref = theory.as_ref().map(|t| t.theory_id.clone());
-        let code = match self.run_code(req.code_ref.as_ref(), caller, &b.benchmark_id, theory_ref.as_deref()).await? {
+        let question = req.tags.get("question").and_then(Value::as_str).map(str::to_owned).or_else(|| theory.as_ref().and_then(|t| t.owner_question_id.clone()));
+        let code = match self.run_code(req.code_ref.as_ref(), caller, &b.benchmark_id, theory_ref.as_deref(), question.as_deref()).await? {
             Ok(code) => code,
             Err(refusal) => return Ok(refusal),
         };
@@ -3979,6 +4285,15 @@ impl LedgerService {
             ));
         }
         self.emit("ledger.updated", &run.benchmark_id, json!({ "entity": "run_certification", "id": run.run_id }));
+        let counts_in: Vec<Value> = self
+            .db
+            .questions_of_benchmark(&run.benchmark_id)?
+            .into_iter()
+            .map(|(id, title)| {
+                let more = format!("Call get_research_question {{ question_id: \"{id}\", certified_only: true }} for this question's leaderboard on certified runs only.");
+                json!({ "question_id": id, "title": title, "more": more })
+            })
+            .collect();
         Ok(json!({
             "ok": true,
             "applied": true,
@@ -3986,6 +4301,7 @@ impl LedgerService {
             "certification": "certified",
             "certified_by": by,
             "note": note,
+            "counts_in": counts_in,
         }))
     }
 
@@ -4052,6 +4368,7 @@ impl LedgerService {
                 "total_outcomes": total_outcomes,
             }),
         );
+        self.end_progress(&run.run_id)?;
         for (ev_type, key, payload) in crate::planner::plan_events_for_run(
             &self.db,
             &run.benchmark_id,
@@ -4067,6 +4384,9 @@ impl LedgerService {
             "status": run.status,
             "cause": run.cause,
             "timed_out": run.timed_out,
+            "benchmark_id": run.benchmark_id,
+            "benchmark_rev": run.benchmark_rev,
+            "outcome_count": total_outcomes,
             "total_outcomes": total_outcomes,
             "event_emitted": "run.completed",
         }))
@@ -4140,6 +4460,8 @@ impl LedgerService {
             );
         }
         Ok(json!({
+            "ok": true,
+            "applied": true,
             "invalidated": runs.iter().map(|r| r.run_id.clone()).collect::<Vec<_>>(),
             "already_invalid": already,
             "count": runs.len(),
@@ -4318,6 +4640,7 @@ impl LedgerService {
                     "ok": true,
                     "applied": false,
                     "unchanged": true,
+                    "attributed": [],
                     "run_id": run.run_id,
                     "benchmark_id": run.benchmark_id,
                     "arm": run.arm,
@@ -4361,6 +4684,7 @@ impl LedgerService {
             "ok": true,
             "applied": true,
             "unchanged": false,
+            "attributed": [&updated.run_id],
             "run_id": updated.run_id,
             "benchmark_id": updated.benchmark_id,
             "arm": updated.arm,
@@ -4554,6 +4878,7 @@ impl LedgerService {
             "arm": arm_raw,
             "theory_id": theory.theory_id,
             "updated_count": updated_run_ids.len(),
+            "attributed": updated_run_ids,
             "updated_run_ids": updated_run_ids,
             "unchanged_run_ids": unchanged_run_ids,
             "skipped_run_ids": skipped_run_ids,
@@ -4716,10 +5041,17 @@ impl LedgerService {
             "previous_benchmark_rev": record.previous_benchmark_rev,
             "benchmark_rev": record.new_benchmark_rev,
             "history_count": history_count,
+            "rescores": history_count,
         }))
     }
 
     // ---- experiment planner ----
+
+    /// The event of a changed plan.
+    fn emit_plan_updated(&self, qid: &str, mut what: Value) {
+        what["question_id"] = json!(qid);
+        self.emit("plan.updated", qid, what);
+    }
 
     pub fn create_experiment_plan(
         &self,
@@ -4728,34 +5060,49 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        if self.db.question_owner(&qid)?.is_none() {
+            return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
+        }
         if let Some(r) = self.question_guard(&qid, caller, "creates its experiment plan")? {
             return Ok(r);
         }
-        let plan = crate::planner::create_plan(&self.db, &qid, &req, caller)?;
-        self.emit(
-            "plan.updated",
+        let plan = match crate::planner::create_plan(&self.db, &qid, &req, caller)? {
+            Ok(plan) => plan,
+            Err(refusal) => return Ok(refusal),
+        };
+        self.emit_plan_updated(
             &qid,
-            json!({
-                "question_id": qid,
-                "revision": plan.revision,
-                "action": "created",
-                "playbook": plan.playbook,
-                "ready_nodes": plan.summary["ready_nodes"],
-            }),
+            json!({"revision": plan.revision, "action": "created", "playbook": plan.playbook, "ready_nodes": plan.summary["ready_nodes"]}),
         );
-        Ok(serde_json::to_value(plan)?)
+        let ahead = format!(
+            "The plan has {} steps, done one at a time. A step that needs runs is several tasks (run one, run the rest, close), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_experiment_plan for the next one.{}",
+            plan.nodes.len(),
+            plan_brief::runs_planned(&plan)
+        );
+        Ok(plan_brief::joined(json!({"ok": true, "applied": true, "ahead": ahead}), plan_brief::brief(&plan, None)))
     }
 
-    pub fn read_experiment_plan(&self, question_id: &str, wave: Option<&str>) -> LedgerResult<Value> {
+    /// The caller's own steps and the one task in hand.
+    pub fn read_plan_brief(&self, question_id: &str, caller: Option<&str>) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        let plan = crate::planner::read_plan(&self.db, &qid, wave)?;
-        Ok(serde_json::to_value(plan)?)
+        let plan = crate::planner::read_plan(&self.db, &qid, None)?;
+        Ok(Value::Object(plan_brief::brief(&plan, caller)))
+    }
+
+    /// The whole plan: every step, run target, gate and decision, beside everything `read_plan_brief` answers.
+    pub fn read_experiment_plan(&self, question_id: &str, wave: Option<&str>, caller: Option<&str>) -> LedgerResult<Value> {
+        let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
+        let plan = crate::planner::read_plan(&self.db, &qid, None)?;
+        let full = match wave {
+            Some(_) => full_plan(&crate::planner::read_plan(&self.db, &qid, wave)?)?,
+            None => full_plan(&plan)?,
+        };
+        Ok(plan_brief::joined(full, plan_brief::brief(&plan, caller)))
     }
 
     pub fn next_experiment_steps(&self, question_id: &str) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        let next = crate::planner::next_steps(&self.db, &qid)?;
-        Ok(serde_json::to_value(next)?)
+        crate::planner::next_steps(&self.db, &qid)
     }
 
     pub fn update_experiment_step(
@@ -4766,31 +5113,22 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        let res = crate::planner::update_step(&self.db, &qid, node_id.trim(), &req, caller)?;
-        if res.get("ok") != Some(&Value::Bool(false)) {
-            self.emit(
-                "plan.updated",
-                &qid,
-                json!({
-                    "question_id": qid,
-                    "node_id": res["node_id"],
-                    "status": res["status"],
-                    "action": "step_updated",
-                }),
-            );
-        }
-        Ok(res)
+        let node_id = node_id.trim();
+        let plan = match crate::planner::update_step(&self.db, &qid, node_id, &req, caller)? {
+            Ok(plan) => plan,
+            Err(refusal) => return Ok(refusal),
+        };
+        let status = plan.nodes.iter().find(|n| n.node_id == node_id).map(|n| n.status.clone());
+        self.emit_plan_updated(&qid, json!({"node_id": node_id, "status": status, "action": "step_updated"}));
+        Ok(plan_brief::joined(json!({"ok": true, "applied": true, "node_id": node_id, "status": status}), plan_brief::receipt(&plan, caller)))
     }
 
-    pub async fn complete_experiment_step(
-        &self,
-        question_id: &str,
-        node_id: &str,
-        req: crate::planner::CompleteStepReq,
-        caller: Option<&str>,
-    ) -> LedgerResult<Value> {
-        self.complete_experiment_step_with_auth(question_id, node_id, req, caller, false)
-            .await
+    /// A step is closed, and a decision on it raised, by whoever works it or by the question's owner.
+    fn plan_step_guard(&self, qid: &str, node_id: &str, caller: Option<&str>, what: &str) -> LedgerResult<Option<Value>> {
+        if crate::planner::is_step_owner(&self.db, qid, node_id, caller)? {
+            return Ok(None);
+        }
+        self.question_guard(qid, caller, what)
     }
 
     pub async fn complete_experiment_step_with_auth(
@@ -4802,7 +5140,14 @@ impl LedgerService {
         via_runner: bool,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        if let Some(r) = self.question_guard(&qid, caller, "completes steps on its experiment plan")? {
+        let node_id = node_id.trim();
+        if let Some(r) = self.plan_step_guard(&qid, node_id, caller, "completes steps on its experiment plan")? {
+            return Ok(r);
+        }
+        // Benchmark updates give the owner's runner tokens a right: only the owner declares them.
+        if req.evidence.as_ref().is_some_and(|e| !e.benchmark_updates.is_empty())
+            && let Some(r) = self.question_guard(&qid, caller, "declares benchmark_updates on its experiment plan")?
+        {
             return Ok(r);
         }
         if let Some(ref cr) = req.evidence.as_ref().and_then(|e| e.code_ref.as_ref()) {
@@ -4825,22 +5170,13 @@ impl LedgerService {
                 return Ok(refusal);
             }
         }
-        let res = crate::planner::complete_step_with_auth(&self.db, &qid, node_id.trim(), &req, caller, via_runner, self.enforce_validity)?;
-        if res.get("ok") == Some(&Value::Bool(true)) {
-            self.emit(
-                "plan.updated",
-                &qid,
-                json!({
-                    "question_id": qid,
-                    "node_id": node_id.trim(),
-                    "status": res["status"],
-                    "outcome": res["outcome"],
-                    "action": "step_completed",
-                    "ready_nodes": res["ready_nodes"],
-                }),
-            );
-        }
-        Ok(res)
+        let (closed, plan) = crate::planner::complete_step_with_auth(&self.db, &qid, node_id, &req, caller, via_runner, self.enforce_validity)?;
+        let Some(plan) = plan else { return Ok(closed) };
+        self.emit_plan_updated(
+            &qid,
+            json!({"node_id": node_id, "status": closed["status"], "outcome": closed["outcome"], "action": "step_completed", "ready_nodes": closed["ready_nodes"]}),
+        );
+        Ok(plan_brief::joined(json!({"ok": true, "applied": true, "completed": node_id}), plan_brief::receipt(&plan, caller)))
     }
 
     pub fn amend_experiment_plan(
@@ -4850,35 +5186,19 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        let reason = if req.reason.trim().is_empty() {
-            "collaborator amendment".to_string()
-        } else {
-            req.reason.clone()
+        let reason = if req.reason.trim().is_empty() { "collaborator amendment" } else { req.reason.as_str() };
+        let (plan, added_ids) = match crate::planner::amend_plan(&self.db, &qid, &req, caller)? {
+            Ok(amended) => amended,
+            Err(refusal) => return Ok(refusal),
         };
-        let (plan, added_ids) = crate::planner::amend_plan(&self.db, &qid, &req, caller)?;
-        let added_nodes: Vec<&crate::planner::PlanNodeView> = plan
-            .nodes
-            .iter()
-            .filter(|n| added_ids.iter().any(|id| id == &n.node_id))
-            .collect();
-        self.emit(
-            "plan.updated",
+        self.emit_plan_updated(
             &qid,
-            json!({
-                "question_id": qid,
-                "revision": plan.revision,
-                "action": "amended",
-                "reason": reason,
-                "ready_nodes": plan.summary["ready_nodes"],
-            }),
+            json!({"revision": plan.revision, "action": "amended", "reason": reason, "ready_nodes": plan.summary["ready_nodes"]}),
         );
-        let mut out = serde_json::to_value(&plan)?;
-        if let Some(obj) = out.as_object_mut() {
-            obj.insert("ok".into(), json!(true));
-            obj.insert("applied".into(), json!(true));
-            obj.insert("added_nodes".into(), serde_json::to_value(added_nodes)?);
-        }
-        Ok(out)
+        let added = plan.nodes.iter().filter(|n| added_ids.contains(&n.node_id));
+        let added: Vec<Value> = added.map(|n| json!({"node_id": n.node_id, "title": n.title, "contributor": n.contributor})).collect();
+        let done = json!({"ok": true, "applied": true, "revision": plan.revision, "added_nodes": added});
+        Ok(plan_brief::joined(done, plan_brief::receipt(&plan, caller)))
     }
 
     pub fn raise_plan_decision(
@@ -4888,21 +5208,16 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        if let Some(r) = self.question_guard(&qid, caller, "raises decisions on its experiment plan")? {
+        if let Some(r) = self.plan_step_guard(&qid, &req.node_id, caller, "raises decisions on its experiment plan")? {
             return Ok(r);
         }
-        let dec = crate::planner::raise_decision(&self.db, &qid, &req)?;
-        self.emit(
-            "plan.updated",
-            &qid,
-            json!({
-                "question_id": qid,
-                "node_id": dec.node_id,
-                "decision_id": dec.decision_id,
-                "action": "decision_raised",
-            }),
-        );
-        Ok(serde_json::to_value(dec)?)
+        let (dec, plan) = match crate::planner::raise_decision(&self.db, &qid, &req)? {
+            Ok(raised) => raised,
+            Err(refusal) => return Ok(refusal),
+        };
+        self.emit_plan_updated(&qid, json!({"node_id": dec.node_id, "decision_id": dec.decision_id, "action": "decision_raised"}));
+        let done = json!({"ok": true, "applied": true, "decision_id": dec.decision_id, "status": dec.status});
+        Ok(plan_brief::joined(done, plan_brief::receipt(&plan, caller)))
     }
 
     pub fn answer_plan_decision(
@@ -4913,10 +5228,19 @@ impl LedgerService {
         caller: Option<&str>,
     ) -> LedgerResult<Value> {
         let qid = crate::db::normalize_id_case(question_id.trim(), "Q");
-        if let Some(r) = self.question_guard(&qid, caller, "answers decisions on its experiment plan")? {
-            return Ok(r);
+        let Some(owner) = self.db.question_owner(&qid)? else {
+            return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
+        };
+        if let Some(who) = caller.filter(|who| owner.as_deref() != Some(who)) {
+            crate::planner::require_plan(self.db.raw_db(), &qid)?;
+            let owned_by = owner.as_deref().unwrap_or("nobody");
+            return Ok(refused(
+                "not_owner",
+                format!("{qid} is owned by {owned_by}; only the owner answers its plan decisions"),
+                json!({"owner": owner, "caller": who}),
+            ));
         }
-        let dec = crate::planner::answer_decision(&self.db, &qid, decision_id.trim(), &req, caller)?;
+        let (dec, plan) = crate::planner::answer_decision(&self.db, &qid, decision_id.trim(), &req, caller)?;
         self.emit(
             "plan.decision_answered",
             &qid,
@@ -4929,7 +5253,8 @@ impl LedgerService {
                 "answered_by": dec.answered_by,
             }),
         );
-        Ok(serde_json::to_value(dec)?)
+        let done = json!({"ok": true, "applied": true, "decision_id": dec.decision_id, "answer_key": dec.answer_key, "answered_by": dec.answered_by});
+        Ok(plan_brief::joined(done, plan_brief::receipt(&plan, caller)))
     }
 
     pub fn get_run(&self, run_id: &str) -> LedgerResult<Value> {
@@ -4945,6 +5270,16 @@ impl LedgerService {
         out["certified_by"] = json!(cert.as_ref().map(|(by, _, _)| by));
         out["certified_at"] = json!(cert.as_ref().and_then(|(_, at, _)| at.as_deref()));
         out["certification_note"] = json!(cert.as_ref().and_then(|(_, _, note)| note.as_deref()));
+        out["certified"] = json!(cert.is_some());
+        let provenance = self.db.run_provenance(run_id)?.unwrap_or_default();
+        out["reproduced_by"] = json!(provenance.reproduced_by);
+        // What was certified is the code the run cites: recording the run again takes the certification away.
+        out["certified_commit"] = json!(provenance.code_commit.filter(|_| cert.is_some()));
+        if let Some(p) = self.db.run_progress(run_id)? {
+            for (key, value) in serde_json::to_value(p)?.as_object().into_iter().flatten() {
+                out[key] = value.clone();
+            }
+        }
         Ok(out)
     }
 
@@ -4974,7 +5309,7 @@ impl LedgerService {
     }
 
     /// A benchmark's code as `code_json`, null when it has none on record.
-    fn benchmark_code_json(&self, benchmark_id: &str) -> LedgerResult<Value> {
+    pub(crate) fn benchmark_code_json(&self, benchmark_id: &str) -> LedgerResult<Value> {
         Ok(self.db.benchmark_code_ref(benchmark_id)?.map_or(Value::Null, |c| self.code_json(&c)))
     }
 
@@ -4996,6 +5331,7 @@ impl LedgerService {
             "code_ref": self.code_json(&code),
             "cost_usd": rec.cost_usd,
             "submitted_by": rec.submitted_by,
+            "recorded_by": rec.submitted_by,
             "created_at": rec.created_at,
         })
     }
@@ -5108,7 +5444,10 @@ impl LedgerService {
             created_at: now_iso8601(),
         };
         self.db.insert_reanalysis(&mut rec)?;
-        Ok(self.reanalysis_json(&rec))
+        let mut out = self.reanalysis_json(&rec);
+        out["ok"] = json!(true);
+        out["applied"] = json!(true);
+        Ok(out)
     }
 
     /// List retrospective re-analyses for a question (`GET /api/v1/questions/{question_id}/reanalyses`
@@ -5143,9 +5482,12 @@ impl LedgerService {
         let want_cert = fields.iter().any(|f| {
             matches!(*f, "certification" | "certified_by" | "certified_at" | "certification_note")
         });
+        let ids: Vec<&str> = rows.iter().map(|(run, _)| run.run_id.as_str()).collect();
+        let counts = if fields.contains(&"outcome_count") { self.db.outcome_counts(&ids)? } else { Default::default() };
         let runs = rows.into_iter().map(|(run, score)| {
             let run_id = run.run_id.clone();
             let mut row = serde_json::to_value(run)?;
+            row["outcome_count"] = json!(counts.get(&run_id).copied().unwrap_or(0));
             row["score"] = json!(score);
             row["code_ref"] = self.run_code_ref(&run_id)?;
             if want_history {
@@ -5168,8 +5510,8 @@ pub use emcp::paging::{DEFAULT_LIMIT as RUNS_PAGE_DEFAULT, MAX_LIMIT as RUNS_PAG
 
 /// The fields a run list returns by default: enough to pick a run, small enough to page through.
 pub const RUN_FIELDS_COMPACT: &[&str] = &[
-    "run_id", "benchmark_id", "theory_id", "model", "arm", "status", "score", "wave", "created_at", "completed_at",
-    "submitted_by_name",
+    "run_id", "benchmark_id", "benchmark_rev", "theory_id", "model", "arm", "status", "score", "outcome_count", "wave",
+    "created_at", "completed_at", "submitted_by_name",
 ];
 
 /// Every field a run list can return (`fields=all`): the run record plus `score`, the official scorer's last cached
@@ -5178,7 +5520,7 @@ pub const RUN_FIELDS_ALL: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "wave", "status", "failure_reason",
     "failure_category", "cause", "analysis_ref", "timed_out", "tokens", "agent_time_s", "paired_control_run_id",
     "evidence_path", "tags", "created_at", "completed_at", "submitted_by", "submitted_by_name", "scorer_revision",
-    "score", "code_ref", "rescore_history", "certification", "certified_by", "certified_at", "certification_note",
+    "score", "outcome_count", "code_ref", "rescore_history", "certification", "certified_by", "certified_at", "certification_note",
 ];
 
 pub struct RunList;
@@ -5272,8 +5614,15 @@ fn run_exists(run_id: &str) -> Value {
     refused("already_exists", format!("run {run_id} exists"), json!({ "run_id": run_id }))
 }
 
+/// Every step, run target, gate and decision of a plan, and how to add steps to it.
+fn full_plan(plan: &crate::planner::PlanView) -> LedgerResult<Value> {
+    let mut out = serde_json::to_value(plan)?;
+    out["to_test_a_theory"] = json!(plan_brief::to_test_a_theory(&plan.question_id));
+    Ok(out)
+}
+
 /// The unknown_benchmark refusal naming every benchmark id that does not exist.
-fn unknown_benchmarks(unknown: Vec<String>) -> Value {
+pub(crate) fn unknown_benchmarks(unknown: Vec<String>) -> Value {
     refused("unknown_benchmark", format!("no benchmark {}", unknown.join(", ")), json!({ "unknown": unknown }))
 }
 
@@ -5281,6 +5630,6 @@ fn check_control_type(control_type: &str) -> LedgerResult<()> {
     if matches!(control_type, "stochastic" | "deterministic") {
         Ok(())
     } else {
-        Err(LedgerError::BadRequest(format!("control_type must be one of stochastic, deterministic (got {control_type})")))
+        Err(LedgerError::BadRequest("control_type must be stochastic or deterministic".into()))
     }
 }

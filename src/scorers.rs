@@ -11,7 +11,7 @@ use tokio::process::Command;
 
 use crate::db::{now_iso8601, LedgerDb};
 use crate::models::{
-    BenchmarkRecord, CachedScore, ItemPrior, LedgerError, LedgerResult, RunWithOutcomes,
+    BenchmarkRecord, CachedScore, ItemPrior, LedgerError, LedgerResult, RunRecord, RunWithOutcomes,
     ScorerRecord,
 };
 
@@ -96,6 +96,9 @@ struct PluginScoreEntry {
     ceiling: Option<f64>,
 }
 
+/// The kinds of file a plugin can be, besides one with no extension.
+pub const PLUGIN_EXTENSIONS: &[&str] = &["mjs", "js", "py", "sh"];
+
 pub struct ScorerEngine {
     scorers_dir: PathBuf,
     plugin_spawns: AtomicUsize,
@@ -117,6 +120,17 @@ impl ScorerEngine {
         self.plugin_spawns.load(Ordering::SeqCst)
     }
 
+    /// Whether `path` names a file in the scorers folder, found as `resolve_plugin_path` finds it and with symlinks and
+    /// `..` followed. The folder itself, a file that is not there and one anywhere else are not.
+    pub fn in_scorers_dir(&self, path: &str) -> bool {
+        let given = PathBuf::from(path);
+        let file = if given.is_file() { given } else { self.scorers_dir.join(path) };
+        match (file.canonicalize(), self.scorers_dir.canonicalize()) {
+            (Ok(file), Ok(dir)) => file.is_file() && file.starts_with(dir),
+            _ => false,
+        }
+    }
+
     /// Resolve a scorer's executable plugin path on disk.
     pub fn resolve_plugin_path(&self, scorer: &ScorerRecord) -> LedgerResult<PathBuf> {
         if let Some(ref explicit) = scorer.plugin_path {
@@ -130,40 +144,30 @@ impl ScorerEngine {
             }
         }
 
+        self.installed(&scorer.scorer_id).ok_or_else(|| {
+            LedgerError::NotFound(format!("scorer plugin not found for '{}' in {}", scorer.scorer_id, self.scorers_dir.display()))
+        })
+    }
+
+    /// The plugin installed in the scorers folder under this id. The id is a name, never a path out of the folder.
+    pub fn installed(&self, scorer_id: &str) -> Option<PathBuf> {
+        if scorer_id.is_empty() || scorer_id.starts_with('.') || scorer_id.contains(['/', '\\']) {
+            return None;
+        }
         // Exact match or common extensions in scorers_dir
-        let candidates = [
-            self.scorers_dir.join(&scorer.scorer_id),
-            self.scorers_dir.join(format!("{}.mjs", scorer.scorer_id)),
-            self.scorers_dir.join(format!("{}.js", scorer.scorer_id)),
-            self.scorers_dir.join(format!("{}.py", scorer.scorer_id)),
-            self.scorers_dir.join(format!("{}.sh", scorer.scorer_id)),
-        ];
-        for c in candidates {
-            if c.is_file() {
-                return Ok(c);
-            }
-        }
+        std::iter::once(self.scorers_dir.join(scorer_id))
+            .chain(PLUGIN_EXTENSIONS.iter().map(|x| self.scorers_dir.join(format!("{scorer_id}.{x}"))))
+            .find(|c| c.is_file())
+            .or_else(|| {
+                // Scan scorers_dir for any file whose stem matches scorer_id
+                let entries = std::fs::read_dir(&self.scorers_dir).ok()?;
+                entries.flatten().map(|e| e.path()).find(|p| p.is_file() && p.file_stem().and_then(|s| s.to_str()) == Some(scorer_id))
+            })
+    }
 
-        // Scan scorers_dir for any file whose stem matches scorer_id
-        if let Ok(entries) = std::fs::read_dir(&self.scorers_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file()
-                    && path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|stem| stem == scorer.scorer_id)
-                {
-                    return Ok(path);
-                }
-            }
-        }
-
-        Err(LedgerError::NotFound(format!(
-            "scorer plugin not found for '{}' in {}",
-            scorer.scorer_id,
-            self.scorers_dir.display()
-        )))
+    /// Whether the plugin of a registered scorer is on this server, so that it can score runs.
+    pub fn can_score(&self, scorer: &ScorerRecord) -> bool {
+        self.resolve_plugin_path(scorer).is_ok()
     }
 
     pub fn hash_file(path: &Path) -> LedgerResult<String> {
@@ -235,6 +239,31 @@ impl ScorerEngine {
         Ok(meta)
     }
 
+    /// The saved scores of these runs, read without a single outcome; None when one of them has still to be scored.
+    pub(crate) fn saved_scores(
+        &self,
+        db: &LedgerDb,
+        benchmark: &BenchmarkRecord,
+        scorer: &ScorerRecord,
+        runs: &[RunRecord],
+    ) -> LedgerResult<Option<HashMap<String, CachedScore>>> {
+        if runs.is_empty() || !self.can_score(scorer) {
+            return Ok(Some(HashMap::new()));
+        }
+        let plugin_sha256 = Self::hash_file(&self.resolve_plugin_path(scorer)?)?;
+        let ids: Vec<String> = runs.iter().map(|r| r.run_id.clone()).collect();
+        let scores = db.get_cached_scores(&scorer.scorer_id, &plugin_sha256, &ids)?;
+        // as in score_batch: a timeout with no output has the ledger's own score, and a saved score must be of that kind
+        let official = scorer.scorer_id == benchmark.official_scorer;
+        let timed_out: Vec<&str> = runs.iter().filter(|r| official && r.status == "ok" && r.timed_out).map(|r| r.run_id.as_str()).collect();
+        let outcomes = db.outcome_counts(&timed_out)?;
+        let all_saved = runs.iter().all(|r| {
+            let empty_timeout = outcomes.get(&r.run_id) == Some(&0);
+            scores.get(&r.run_id).is_some_and(|s| empty_timeout == (s.details["ledger_score"] == "empty_timeout"))
+        });
+        Ok(all_saved.then_some(scores))
+    }
+
     /// Score a batch of runs using content-hash caching in `run_scores`.
     /// Spawns the plugin AT MOST ONCE per batch for all uncached runs.
     pub async fn score_runs_batch(
@@ -260,7 +289,8 @@ impl ScorerEngine {
         control_runs: &[RunWithOutcomes],
         runs: &[RunWithOutcomes],
     ) -> LedgerResult<HashMap<String, CachedScore>> {
-        if runs.is_empty() {
+        // A scorer registered from its owner's repo scores nothing until its plugin is installed here.
+        if runs.is_empty() || !self.can_score(scorer) {
             return Ok(HashMap::new());
         }
 

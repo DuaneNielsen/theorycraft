@@ -43,6 +43,15 @@ pub fn ledger_in_memory() -> LedgerDb {
     }
 }
 
+/// A private, empty database with no ledger in it yet, for a test that builds an older one: a SQLite file at `path` or a
+/// fresh PostgreSQL schema.
+pub fn empty_database(path: &Path) -> emcp::db::Db {
+    match postgres_url() {
+        Some(url) => open_postgres(&url, &format!("theorycraft-test:{}", path.display())),
+        None => emcp::db::Db::open_sqlite(path, Duration::from_secs(10)).expect("open SQLite database"),
+    }
+}
+
 fn open_postgres(url: &str, name: &str) -> emcp::db::Db {
     emcp::db::Db::open_postgres(url, name, 4, Duration::from_secs(10)).expect("open PostgreSQL ledger schema")
 }

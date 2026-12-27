@@ -1,6 +1,6 @@
 //! Runner tokens: with auth.api_tokens on, a user signed in over MCP mints a personal API
 //! token with create_api_token, and a request authenticated by it may read and submit runs only (Duane 2026-12-11):
-//! record_run, submit_run, append_run_outcomes, complete_run, set_run_evidence and update_run_status; and record_gate on
+//! record_run, submit_run, append_run_outcomes, complete_run, report_run_progress, set_run_evidence and update_run_status; and record_gate on
 //! work its minter owns (a benchmark it owns, or one a question it owns links). Every other write, and record_gate on anyone else's benchmark,
 //! is refused 403 with code RUNNER_TOKEN_FORBIDDEN, a message naming the tool and details {tool}, on REST and MCP, by the ledger's
 //! authorizer (src/v2/handlers.rs, runner_token_policy). The token acts as its minter; revocation is a 401 on the next
@@ -19,6 +19,8 @@ mod backend;
 mod code_mock;
 #[path = "support/issuer.rs"]
 mod issuer;
+#[path = "support/sim_tools.rs"]
+mod sim_tools;
 use issuer::{Issuer, RESOURCE};
 
 fn root() -> PathBuf {
@@ -41,28 +43,39 @@ async fn ledger(issuer: &Issuer) -> TestServer {
 }
 
 /// The writes a runner token may make.
-const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status", "record_reanalysis"];
+const RUNNER: &[&str] = &["record_run", "submit_run", "append_run_outcomes", "complete_run", "report_run_progress", "set_run_evidence", "update_run_status", "record_reanalysis"];
 
 /// Every other ledger write (REST method, path, handler). All of them are refused for a runner token.
 const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks", "create_benchmark"),
+    ("PATCH", "/api/v1/benchmarks/bm", "update_benchmark"),
     ("PATCH", "/api/v1/benchmarks/bm/status", "set_benchmark_status"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
     ("PATCH", "/api/v1/benchmarks/bm/control-type", "set_control_type"),
+    ("POST", "/api/v1/benchmarks/bm/build", "create_benchmark_build"),
+    ("PATCH", "/api/v1/benchmarks/bm/build", "configure_benchmark_build"),
+    ("PUT", "/api/v1/benchmarks/bm/build/activity", "set_build_activity"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup", "submit_writeup"),
+    ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/evidence", "record_build_evidence"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup/change-request", "request_writeup_change"),
+    ("POST", "/api/v1/benchmarks/bm/build/writeup/accept", "accept_writeup"),
+    ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/waive", "waive_build_criterion"),
+    ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review", "submit_review"),
+    ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review/hand-to-agent", "hand_review_to_agent"),
     ("POST", "/api/v1/runs/t1/certify", "certify_run"),
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
-    ("POST", "/api/v1/questions", "create_question"),
-    ("PATCH", "/api/v1/questions/Q1", "update_question"),
-    ("DELETE", "/api/v1/questions/Q1", "delete_question"),
+    ("POST", "/api/v1/questions", "create_research_question"),
+    ("PATCH", "/api/v1/questions/Q1", "update_research_question"),
+    ("DELETE", "/api/v1/questions/Q1", "delete_research_question"),
     ("PUT", "/api/v1/questions/Q1/links", "set_question_links"),
     ("PUT", "/api/v1/questions/Q1/config", "configure_question"),
     ("POST", "/api/v1/questions/Q1/plan/decisions/D1/answer", "answer_plan_decision"),
     ("POST", "/api/v1/questions/Q1/papers", "add_papers_to_dump"),
     ("POST", "/api/v1/theories", "create_theory"),
     ("PUT", "/api/v1/theories/TH-1/benchmarks", "set_theory_benchmarks"),
-    ("POST", "/api/v1/forgejo/push-token", "forgejo_push_token"),
+    ("POST", "/api/v1/forgejo/push-token", "get_repo_push_token"),
     ("POST", "/api/v1/forgejo/pulls/theorycraft/Q1/1/merge", "merge_pull_request"),
     ("POST", "/api/v1/issues", "report_issue"),
 ];
@@ -72,21 +85,29 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
     vec![
         ("create_benchmark", json!({"benchmark_id": "bm-2", "type": "spec_fidelity", "measurement_class": "binary_battery",
             "official_scorer": "jeffreys_net_bits", "official_scorer_direction": "higher", "github_repo": "https://gitlab.example/alice/bm2"})),
-        ("set_benchmark_status", json!({"benchmark_id": "bm", "status": "quarantined", "reason": "token"})),
+        ("update_benchmark", json!({"benchmark_id": "bm", "delta_min": 0.2, "reason": "token"})),
         ("register_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
-        ("set_official_scorer", json!({"benchmark_id": "bm", "scorer_id": "overall_pass_rate"})),
         ("certify_run", json!({"run_id": "t1", "note": "by token"})),
         ("invalidate_runs", json!({"run_ids": ["t1"], "reason": "token", "cause": "infra_failure"})),
-        ("create_question", json!({"question_id": "Q9", "title": "By token"})),
-        ("update_question", json!({"question_id": "Q1", "title": "By token"})),
-        ("delete_question", json!({"question_id": "Q1"})),
-        ("set_question_links", json!({"question_id": "Q1", "benchmark_ids": ["bm"]})),
-        ("configure_question", json!({"question_id": "Q1", "benchmark_id": "bm", "scorer_id": "jeffreys_net_bits"})),
+        ("create_research_question", json!({"question_id": "Q9", "title": "By token"})),
+        ("update_research_question", json!({"question_id": "Q1", "title": "By token"})),
+        ("delete_research_question", json!({"question_id": "Q1"})),
+        ("update_research_question", json!({"question_id": "Q1", "benchmark_ids": ["bm"], "scoring": {"bm": "jeffreys_net_bits"}})),
         ("answer_plan_decision", json!({"question_id": "Q1", "decision_id": "D1", "answer_key": "approve"})),
         ("add_papers_to_dump", json!({"question_id": "Q1", "papers": [{"paper_id": "arxiv:0000.00001", "title": "By token"}]})),
-        ("forgejo_push_token", json!({})),
+        ("get_repo_push_token", json!({})),
         ("merge_pull_request", json!({"owner": "theorycraft", "repo": "Q1", "number": 1})),
         ("report_issue", json!({"title": "By token", "body": "repro steps"})),
+        ("create_benchmark_build", json!({"benchmark_id": "bm"})),
+        ("configure_benchmark_build", json!({"benchmark_id": "bm", "pilot_model": "m-1"})),
+        ("set_build_activity", json!({"benchmark_id": "bm", "note": "By token"})),
+        ("submit_writeup", json!({"benchmark_id": "bm", "markdown": "# bm"})),
+        ("record_build_evidence", json!({"benchmark_id": "bm", "criterion_id": "ISOLATION", "evidence": {"ref": "x"}})),
+        ("request_writeup_change", json!({"benchmark_id": "bm", "text": "By token"})),
+        ("accept_writeup", json!({"benchmark_id": "bm"})),
+        ("waive_build_criterion", json!({"benchmark_id": "bm", "criterion_id": "ISOLATION", "reason": "By token"})),
+        ("submit_review", json!({"benchmark_id": "bm", "queue": "item_review", "reviews": [{"entry_id": "i1", "verdict": "fair"}]})),
+        ("hand_review_to_agent", json!({"benchmark_id": "bm", "queue": "pilot_audit"})),
     ]
 }
 
@@ -175,6 +196,10 @@ async fn world(issuer: &Issuer) -> World {
     for name in ["create_api_token", "list_api_tokens", "revoke_api_token"] {
         assert!(tools.iter().any(|t| t["name"] == name), "{name} in tools/list");
     }
+    // The framework adds these three itself when auth.api_tokens is on. Everything else listed is the sim's tool list.
+    let ours: Vec<Value> = tools.iter().filter(|t| !t["name"].as_str().unwrap().ends_with("_api_token") && t["name"] != "list_api_tokens").cloned().collect();
+    assert_eq!(ours.len(), tools.len() - 3);
+    assert_eq!(sim_tools::differences(&ours), Vec::<String>::new());
     let minted = m.call("create_api_token", json!({"label": "research runners testhost"}), Default::default()).await;
     let t = &minted["structuredContent"];
     let token = t["token"].as_str().unwrap_or_else(|| panic!("minted: {minted}")).to_string();
@@ -244,20 +269,22 @@ async fn a_runner_token_submits_runs_over_rest_and_mcp_as_its_minter() {
     // MCP: the runner writes that are tools apply.
     let (st, b) = mcp_call(&w.s, "record_run", run("c3"), &w.token).await;
     applied("record_run", st, &b);
+    let (st, b) = mcp_call(&w.s, "report_run_progress", json!({"run_id": "c3", "phase": "running items", "items_done": 1}), &w.token).await;
+    applied("report_run_progress", st, &b);
     let (st, b) = mcp_call(&w.s, "append_run_outcomes", json!({"run_id": "c3", "outcomes": outcomes()}), &w.token).await;
     applied("append_run_outcomes", st, &b);
     let (st, b) = mcp_call(&w.s, "complete_run", json!({"run_id": "c3", "status": "ok"}), &w.token).await;
     applied("complete_run", st, &b);
-    let (st, b) = mcp_call(&w.s, "submit_run", sub("t2"), &w.token).await;
-    let out = applied("submit_run", st, &b);
-    assert_eq!(out["submitted_by"], "alice", "{out}");
+    let (st, b) = mcp_call(&w.s, "record_run", sub("t2"), &w.token).await;
+    let out = applied("record_run", st, &b);
+    assert_eq!(out["as"], "alice", "{out}");
 
     // Reads work with the token, on both surfaces.
     for p in ["/api/v1/benchmarks", "/api/v1/runs?benchmark_id=bm", "/api/v1/questions", "/api/v1/theories",
         "/api/v1/questions/Q1/leaderboard?benchmark_id=bm", "/api/v1/benchmarks/bm/controls", "/api/v1/leaderboard/top"] {
         assert_eq!(rest.call("GET", p, None, &h).await.0, 200, "{p}");
     }
-    for (tool, args) in [("whoami", json!({})), ("list_theories", json!({})), ("question_leaderboard", json!({"question_id": "Q1", "benchmark_id": "bm"})),
+    for (tool, args) in [("whoami", json!({})), ("list_theories", json!({})), ("get_research_question", json!({"question_id": "Q1"})),
         ("list_benchmarks", json!({})), ("list_api_tokens", json!({}))] {
         let (st, b) = mcp_call(&w.s, tool, args, &w.token).await;
         applied(tool, st, &b);
@@ -407,7 +434,7 @@ async fn a_runner_token_records_gates_only_on_its_minters_work() {
 
     // Owned benchmark and question-linked benchmark: applied on REST and MCP.
     let g = applied_rest("record_gate (owned bm, REST)", rest.call("POST", "/api/v1/gates", Some(&gate("g-own", "bm")), &h).await);
-    assert_eq!(g["gate_id"], "g-own", "{g}");
+    assert_eq!(g["gate"]["gate_id"], "g-own", "{g}");
     applied_rest("record_gate (question-linked, REST)", rest.call("POST", "/api/v1/gates", Some(&gate("g-linked", "bm-linked")), &h).await);
     let (st, b) = mcp_call(&w.s, "record_gate", gate("g-own-mcp", "bm"), &w.token).await;
     applied("record_gate (owned bm, MCP)", st, &b);
@@ -589,10 +616,10 @@ async fn reads_name_owners_and_submitters_from_the_writers_token_claims() {
         .map(|(a, b)| (a.to_string(), b.to_string())), "{qs}");
     let (_, bs) = rest.call("GET", "/api/v1/benchmarks", None, &[]).await;
     assert_eq!((bs["benchmarks"][0]["owner"].as_str(), bs["benchmarks"][0]["owner_name"].as_str()), (Some("user_alice"), Some("Alice Example")), "{bs}");
-    // the MCP tool answers the same
+    // over MCP the benchmark itself names its owner
     let m = s.mcp_with_headers(&ha).await;
-    let r = m.call("list_benchmarks", json!({}), Default::default()).await;
-    assert_eq!(r["structuredContent"]["benchmarks"][0]["owner_name"], "Alice Example", "{r}");
+    let r = m.call("get_benchmark", json!({"benchmark_id": "bm"}), Default::default()).await;
+    assert_eq!(r["structuredContent"]["owner_name"], "Alice Example", "{r}");
 
     // Alice mints a runner token; its runs are hers, named from her claims.
     let minted = m.call("create_api_token", json!({"label": "research runners testhost"}), Default::default()).await;
@@ -617,7 +644,7 @@ async fn reads_name_owners_and_submitters_from_the_writers_token_claims() {
 /// set_delta_min is a tool with the REST route's owner check: a signed-in non-owner is refused
 /// not_owner on both surfaces, the owner applies it over MCP, and the two surfaces answer alike.
 #[tokio::test]
-async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
+async fn delta_min_is_owner_only_over_mcp_and_rest() {
     backend::select_testkit_backend();
     let issuer = Issuer::start().await;
     let w = world(&issuer).await;
@@ -625,11 +652,10 @@ async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
     let rest = w.s.rest();
     let anon: [(&str, &str); 0] = [];
     let body = json!({"delta_min": 0.2, "mode": "relative", "note": "20% over the control median"});
-    let mut args = body.clone();
-    args["benchmark_id"] = json!("bm");
+    let args = json!({"benchmark_id": "bm", "delta_min": 0.2, "delta_min_mode": "relative", "reason": "20% over the control median"});
 
     // bob is signed in but does not own bm: the ledger's not_owner refusal, as data, on MCP and REST alike.
-    let (st, b) = mcp_call(&w.s, "set_delta_min", args.clone(), &bob).await;
+    let (st, b) = mcp_call(&w.s, "update_benchmark", args.clone(), &bob).await;
     assert_eq!(st, 200, "{b}");
     let refused = b["result"]["structuredContent"].clone();
     assert_eq!((refused["ok"].clone(), refused["code"].as_str()), (json!(false), Some("not_owner")), "{b}");
@@ -638,17 +664,16 @@ async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
     let (_, bm) = rest.call("GET", "/api/v1/benchmarks/bm", None, &anon).await;
     assert!(bm["delta_min"].is_null(), "bob's call applied nothing: {bm}");
 
-    // alice owns it: applied over MCP, and the REST route answers the same body.
-    let (st, b) = mcp_call(&w.s, "set_delta_min", args, &alice).await;
-    let over_mcp = applied("set_delta_min", st, &b);
-    assert_eq!(over_mcp, json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "20% over the control median"}));
+    // alice owns it: applied over MCP, and over the REST route.
+    let (st, b) = mcp_call(&w.s, "update_benchmark", args, &alice).await;
+    applied("update_benchmark", st, &b);
     let (_, bm) = rest.call("GET", "/api/v1/benchmarks/bm", None, &anon).await;
     assert_eq!((bm["delta_min"].clone(), bm["delta_min_mode"].clone()), (json!(0.2), json!("relative")), "{bm}");
     let (st, r) = rest.call("PATCH", "/api/v1/benchmarks/bm/delta-min", Some(&body), &[("authorization", w.alice.as_str())]).await;
-    assert_eq!((st, r), (200, over_mcp));
+    assert_eq!((st, r), (200, json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "20% over the control median"})));
 
     // the validation refusals come from the same service function
-    let (st, b) = mcp_call(&w.s, "set_delta_min", json!({"benchmark_id": "bm", "delta_min": 50.0, "mode": "relative"}), &alice).await;
+    let (st, b) = mcp_call(&w.s, "update_benchmark", json!({"benchmark_id": "bm", "delta_min": 50.0, "delta_min_mode": "relative"}), &alice).await;
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["result"]["structuredContent"]["code"], "DELTA_MIN_RELATIVE_RANGE", "{b}");
     w.s.stop().await;
@@ -656,7 +681,7 @@ async fn set_delta_min_over_mcp_is_owner_only_and_answers_as_rest() {
 
 /// Pre-registered benchmark updates for runner tokens (`THEORYCRAFT-T-PREREG-BENCH-WRITES`):
 /// - Without a matching approved PREREG step, runner tokens get 403 RUNNER_TOKEN_FORBIDDEN on
-///   `create_benchmark_version`, `set_delta_min`, and `set_inference_engine` (REST + MCP).
+///   `create_benchmark_version` (REST + MCP), `set_delta_min` and `set_inference_engine` (REST only).
 /// - A runner token CANNOT self-approve a PREREG step (closing PREREG with a runner token alone still refuses).
 /// - Closing PREREG via a signed-in non-runner owner session OR approving via an owner-answered `plan_decision`
 ///   authorizes ONLY the exact declared benchmark updates on benchmarks owned by the token's minter and linked
@@ -694,29 +719,31 @@ async fn a_runner_token_prereg_benchmark_writes_require_approved_matching_prereg
             "/api/v1/benchmarks/bm/versions",
             json!({"version": "v2", "reason": "prereg redesign"}),
             "create_benchmark_version",
-            json!({"benchmark_id": "bm", "version": "v2", "reason": "prereg redesign"}),
+            Some(json!({"benchmark_id": "bm", "version": "v2", "reason": "prereg redesign"})),
         ),
         (
             "PATCH",
             "/api/v1/benchmarks/bm/delta-min",
             json!({"delta_min": 0.2, "mode": "relative", "note": "prereg"}),
             "set_delta_min",
-            json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "prereg"}),
+            None,
         ),
         (
             "PATCH",
             "/api/v1/benchmarks/bm/inference-engine",
             json!({"inference_engine": "hodges_lehmann"}),
             "set_inference_engine",
-            json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"}),
+            None,
         ),
     ] {
         let (st, b) = rest.call(m, p, Some(&body), &hp).await;
         assert_eq!(st, 403, "no-prereg REST {tool}: {b}");
         assert_runner_refusal(tool, &b["error"]);
-        let (st, b) = mcp_call(&w.s, tool, mcp_args, &w.token).await;
-        assert!(st == 200 || st == 403, "no-prereg MCP {tool}: {st} {b}");
-        assert_runner_refusal(tool, &error_of(&b));
+        if let Some(mcp_args) = mcp_args {
+            let (st, b) = mcp_call(&w.s, tool, mcp_args, &w.token).await;
+            assert!(st == 200 || st == 403, "no-prereg MCP {tool}: {st} {b}");
+            assert_runner_refusal(tool, &error_of(&b));
+        }
     }
 
     // 2. Runner token CANNOT self-approve PREREG: closing PREREG via runner token without an owner plan_decision
@@ -866,29 +893,21 @@ async fn a_runner_token_prereg_benchmark_writes_require_approved_matching_prereg
         .await,
     );
 
-    // Exact matches succeed over REST and MCP.
+    // Exact matches succeed.
     let v_res = applied_rest(
         "create_benchmark_version via runner token (approved prereg, REST)",
         rest.call("POST", "/api/v1/benchmarks/bm/versions", Some(&json!({"version": "v2", "reason": "prereg v2"})), &hp).await,
     );
     assert_eq!(v_res["current_version"], "v2", "{v_res}");
-    let (st, b) = mcp_call(
-        &w.s,
-        "set_delta_min",
-        json!({"benchmark_id": "bm", "delta_min": 0.2, "mode": "relative", "note": "prereg"}),
-        &w.token,
-    )
-    .await;
-    let dm_res = applied("set_delta_min via runner token (approved prereg, MCP)", st, &b);
+    let dm_res = applied_rest(
+        "set_delta_min via runner token (approved prereg)",
+        rest.call("PATCH", "/api/v1/benchmarks/bm/delta-min", Some(&json!({"delta_min": 0.2, "mode": "relative", "note": "prereg"})), &hp).await,
+    );
     assert_eq!((dm_res["delta_min"].clone(), dm_res["mode"].clone()), (json!(0.2), json!("relative")), "{dm_res}");
-    let (st, b) = mcp_call(
-        &w.s,
-        "set_inference_engine",
-        json!({"benchmark_id": "bm", "inference_engine": "hodges_lehmann"}),
-        &w.token,
-    )
-    .await;
-    let eng_res = applied("set_inference_engine via runner token (approved prereg, MCP)", st, &b);
+    let eng_res = applied_rest(
+        "set_inference_engine via runner token (approved prereg)",
+        rest.call("PATCH", "/api/v1/benchmarks/bm/inference-engine", Some(&json!({"inference_engine": "hodges_lehmann"})), &hp).await,
+    );
     assert_eq!(eng_res["inference_engine"], "hodges_lehmann", "{eng_res}");
 
     // 4. Parameter mismatches are STILL refused with 403 RUNNER_TOKEN_FORBIDDEN.

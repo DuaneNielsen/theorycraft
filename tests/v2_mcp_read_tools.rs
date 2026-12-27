@@ -11,11 +11,11 @@ use serde_json::{Value, json};
 #[path = "support/backend.rs"]
 mod backend;
 
-const READ_TOOLS: [&str; 8] =
-    ["question_answer", "health", "list_questions", "list_scorers", "get_run", "list_gates", "theory_rule_advice", "get_controls_by_model"];
+const READ_TOOLS: [&str; 6] =
+    ["get_research_question", "health", "list_research_questions", "list_scorers", "get_run", "get_theory"];
 /// Writes that stay REST-only by decision (see the doc comment of `v2::handlers::register`).
-const REST_ONLY_WRITES: [&str; 6] = [
-    "create_theory", "update_run_status", "set_run_evidence", "try_scorer", "set_measurement_class", "set_control_type",
+const REST_ONLY_WRITES: [&str; 7] = [
+    "submit_run", "create_theory", "update_run_status", "set_run_evidence", "try_scorer", "set_measurement_class", "set_control_type",
 ];
 
 fn root() -> PathBuf {
@@ -37,6 +37,13 @@ async fn tool(s: &TestServer, name: &str, args: Value) -> Value {
     let r = s.mcp(None).await.call(name, args, Default::default()).await;
     assert_eq!(r["isError"].as_bool(), Some(false), "{name}: {r}");
     r["structuredContent"].clone()
+}
+
+/// The answer to one question, or to every open one, as the web app and the older clients read it (REST only).
+async fn question_answer(s: &TestServer, query: &str) -> Value {
+    let (st, b) = s.rest().get(&format!("/api/v1/questions/answer{query}"), None).await;
+    assert_eq!(st, 200, "{b}");
+    b
 }
 
 /// Records `n` runs of one arm in one wave over REST: controls pass `ctrl_pass` items, theory runs `pass`.
@@ -92,12 +99,11 @@ async fn read_routes_are_tools_and_the_rest_only_writes_are_not() {
     let (_, doc) = s.rest().get("/api/v1/openapi", None).await;
     for (p, tool) in [
         ("/api/v1/health", "health"),
-        ("/api/v1/questions", "list_questions"),
+        ("/api/v1/questions", "list_research_questions"),
+        ("/api/v1/questions/{question_id}", "get_research_question"),
         ("/api/v1/scorers", "list_scorers"),
         ("/api/v1/runs/{run_id}", "get_run"),
-        ("/api/v1/gates", "list_gates"),
-        ("/api/v1/theories/{theory_id}/rule-advice", "theory_rule_advice"),
-        ("/api/v1/controls", "get_controls_by_model"),
+        ("/api/v1/theories/{theory_id}", "get_theory"),
     ] {
         assert_eq!(doc["paths"][p]["get"]["x-mcp-tool"].as_str(), Some(tool), "GET {p}");
     }
@@ -115,13 +121,13 @@ async fn an_agent_with_only_mcp_answers_the_research_questions() {
     assert_eq!((h["ok"].as_bool(), h["service"].as_str()), (Some(true), Some("emcp-ledger")), "{h}");
 
     // What are the open research questions, and which benchmarks does each use?
-    let qs = tool(&s, "list_questions", json!({})).await;
+    let qs = tool(&s, "list_research_questions", json!({})).await;
     let q4 = qs["questions"].as_array().unwrap().iter().find(|q| q["question_id"] == "Q4").unwrap_or_else(|| panic!("{qs}"));
     assert_eq!(q4["benchmark_ids"], json!(["bm-lit"]), "{q4}");
     let status = q4["status"].as_str().unwrap().to_string();
-    let filtered = tool(&s, "list_questions", json!({"status": status})).await;
+    let filtered = tool(&s, "list_research_questions", json!({"status": status})).await;
     assert!(filtered["questions"].as_array().unwrap().iter().any(|q| q["question_id"] == "Q4"), "{filtered}");
-    let none = tool(&s, "list_questions", json!({"status": "no-such-status"})).await;
+    let none = tool(&s, "list_research_questions", json!({"status": "no-such-status"})).await;
     assert!(none["questions"].as_array().unwrap().is_empty(), "{none}");
 
     // How is each of its benchmarks scored, and how does jeffreys_net_bits work?
@@ -133,15 +139,17 @@ async fn an_agent_with_only_mcp_answers_the_research_questions() {
     assert!(j["benchmarks"].as_array().unwrap().iter().any(|b| b["benchmark_id"] == "bm-lit" && b["official"] == true), "{j}");
 
     // What is the best theory on Q4, and what evidence backs it?
-    let top = tool(&s, "top_theories", json!({"question_id": "Q4", "model": "m-1"})).await;
-    let leader = top["by_benchmark"][0]["top"].as_array().and_then(|a| a.first()).unwrap_or_else(|| panic!("{top}"));
-    assert_eq!(leader["theory_id"], "TH-LIT", "{top}");
-    let advice = tool(&s, "theory_rule_advice", json!({"theory_id": "TH-LIT"})).await;
-    let (_, rest_advice) = s.rest().get("/api/v1/theories/TH-LIT/rule-advice", None).await;
-    assert_eq!(advice, rest_advice, "MCP and REST answer the same advice");
-    assert_eq!(advice["theory_id"], "TH-LIT", "{advice}");
-    let results = tool(&s, "get_theory_results", json!({"theory_id": "TH-LIT", "model": "m-1"})).await;
-    let run_id = results["runs"][0]["run_id"].as_str().unwrap_or_else(|| panic!("{results}")).to_string();
+    let q = tool(&s, "get_research_question", json!({"question_id": "Q4"})).await;
+    assert_eq!(q["theories"][0]["theory_id"], "TH-LIT", "{q}");
+    assert_eq!(q["theories"][0]["coverage"], json!({"tested": 1, "of": 1, "untested_on": []}), "{q}");
+    let (_, rest_q) = s.rest().get("/api/v1/questions/Q4", None).await;
+    assert_eq!(q, rest_q, "MCP and REST answer the same question");
+    let theory = tool(&s, "get_theory", json!({"theory_id": "TH-LIT"})).await;
+    let (_, rest_theory) = s.rest().get("/api/v1/theories/TH-LIT", None).await;
+    assert_eq!(theory, rest_theory, "MCP and REST answer the same theory");
+    let (_, advice) = s.rest().get("/api/v1/theories/TH-LIT/rule-advice", None).await;
+    assert_eq!((&theory["model"], &theory["implied_status"]), (&json!("m-1"), &advice["implied_status"]), "{theory}");
+    let run_id = theory["runs"][0]["run_id"].as_str().unwrap_or_else(|| panic!("{theory}")).to_string();
     assert!(run_id.starts_with("lit-"), "{run_id}");
     let run = tool(&s, "get_run", json!({"run_id": run_id.clone()})).await;
     let (_, rest_run) = s.rest().get(&format!("/api/v1/runs/{run_id}"), None).await;
@@ -149,11 +157,15 @@ async fn an_agent_with_only_mcp_answers_the_research_questions() {
     assert_eq!((run["run_id"].as_str(), run["benchmark_id"].as_str()), (Some(run_id.as_str()), Some("bm-lit")), "{run}");
 
     // Baseline variance, per model.
-    let controls = tool(&s, "get_controls_by_model", json!({"benchmark_id": "bm-lit", "model": "m-1"})).await;
+    let one = tool(&s, "get_benchmark", json!({"benchmark_id": "bm-lit"})).await;
     let (_, rest_controls) = s.rest().get("/api/v1/controls?benchmark_id=bm-lit&model=m-1", None).await;
-    assert_eq!(controls, rest_controls, "MCP and REST answer the same controls");
+    let row = one["baseline"].as_array().unwrap().iter().find(|r| r["model"] == "m-1").unwrap_or_else(|| panic!("{one}"));
+    for k in ["n_ok", "mean", "variance_band"] {
+        assert_eq!(row[k], rest_controls["controls"][0][k], "{k}");
+    }
 
-    let gates = tool(&s, "list_gates", json!({})).await;
+    // The gates are read over REST only.
+    let (_, gates) = s.rest().get("/api/v1/gates", None).await;
     assert!(gates["gates"].is_array(), "{gates}");
     s.stop().await;
 }
@@ -168,12 +180,12 @@ async fn unknown_ids_are_not_found_over_mcp_like_rest() {
     s.stop().await;
 }
 
-/// The purpose-built read: the answer to each open question with its lead, evidence and caveats, from MCP alone.
+/// The purpose-built read: the answer to each open question with its lead, evidence and caveats, over REST.
 #[tokio::test]
 async fn question_answer_gives_the_lead_its_evidence_and_the_caveats() {
     let s = start().await;
     seed(&s).await;
-    let r = tool(&s, "question_answer", json!({})).await;
+    let r = question_answer(&s, "").await;
     let a = r["answers"].as_array().unwrap().iter().find(|a| a["question_id"] == "Q4").unwrap_or_else(|| panic!("{r}")).clone();
     assert_eq!((a["status"].as_str(), a["title"].as_str()), (Some("open"), Some("Literature search")), "{a}");
     // the lead, with its pooled verdict
@@ -199,16 +211,11 @@ async fn question_answer_gives_the_lead_its_evidence_and_the_caveats() {
     // the caveats: one benchmark x model is a single study
     let codes: Vec<&str> = a["caveats"].as_array().unwrap().iter().filter_map(|c| c["code"].as_str()).collect();
     assert!(codes.contains(&"single_study"), "{codes:?} {a}");
-    // MCP and REST answer the same
-    let (st, rest) = s.rest().get("/api/v1/questions/answer", None).await;
-    assert_eq!(st, 200);
-    assert_eq!(rest, r, "REST and MCP answer the same");
 
     // one question by id; an unknown id is an error
-    let one = tool(&s, "question_answer", json!({"question_id": "Q4"})).await;
+    let one = question_answer(&s, "?question_id=Q4").await;
     assert_eq!(one["answers"].as_array().unwrap().len(), 1, "{one}");
-    let bad = s.mcp(None).await.call("question_answer", json!({"question_id": "Q99"}), Default::default()).await;
-    assert_eq!(bad["isError"].as_bool(), Some(true), "{bad}");
+    assert_eq!(s.rest().get("/api/v1/questions/answer?question_id=Q99", None).await.0, 404);
     s.stop().await;
 }
 
@@ -223,7 +230,7 @@ async fn question_answer_names_ungated_cells_and_the_missing_gate() {
     assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": "TH-UNG", "name": "ungated idea", "question_id": "Q5"}), None).await.0, 201);
     post_runs(&s, "ctrl-w3", None, "w3", 6, &["a", "b"]).await;
     post_runs(&s, "ung", Some("TH-UNG"), "w3", 6, &["a", "b", "c", "d", "e"]).await;
-    let r = tool(&s, "question_answer", json!({"question_id": "Q5"})).await;
+    let r = question_answer(&s, "?question_id=Q5").await;
     let a = &r["answers"][0];
     assert_eq!(a["lead"]["theory_id"], "TH-UNG", "{a}");
     let ev = &a["evidence_for_lead"];
@@ -249,7 +256,7 @@ async fn question_answer_flags_treatment_runs_without_an_interleaved_control() {
         if ctrl { run["control"] = json!(true); } else { run["theory_id"] = json!("TH-LIT"); }
         assert_eq!(rest.post("/api/v1/runs/submit", &run, None).await.0, 201);
     }
-    let r = tool(&s, "question_answer", json!({"question_id": "Q4"})).await;
+    let r = question_answer(&s, "?question_id=Q4").await;
     let a = &r["answers"][0];
     assert!(a["evidence_for_lead"]["cells"].as_array().unwrap().is_empty(), "{a}");
     assert!(a["lead"].is_null() || a["lead"]["lift"]["verdict"] == "NEEDS_RUNS", "{a}");
@@ -265,7 +272,7 @@ async fn question_answer_without_runs_has_no_lead_and_says_needs_runs() {
     let rest = s.rest();
     assert_eq!(rest.post("/api/v1/questions", &json!({"question_id": "Q7", "title": "Empty"}), None).await.0, 201);
     assert_eq!(rest.post("/api/v1/theories/submit", &json!({"theory_id": "TH-E", "name": "e", "question_id": "Q7"}), None).await.0, 201);
-    let r = tool(&s, "question_answer", json!({"question_id": "Q7"})).await;
+    let r = question_answer(&s, "?question_id=Q7").await;
     let a = &r["answers"][0];
     assert!(a["lead"].is_null() && a["evidence_for_lead"].is_null(), "{a}");
     assert_eq!(a["caveats"][0]["code"], "needs_runs", "{a}");
@@ -333,7 +340,7 @@ async fn ux_discovery_index_and_input_aliases() {
     assert_eq!(st_alias, 200, "{alias_doc}");
     assert_eq!(alias_doc["openapi"], "3.1.0");
 
-    // create_question accepts `question` without `title`; create_benchmark accepts `bench_type` alias;
+    // create_research_question accepts `question` without `title`; create_benchmark accepts `bench_type` alias;
     // record_run accepts top-level `question` shorthand for `tags.question`.
     let (st_q, q) = rest.post("/api/v1/questions", &json!({"question_id": "Q-UX", "question": "Does ergonomics help?"}), None).await;
     assert_eq!(st_q, 201, "{q}");
@@ -351,7 +358,7 @@ async fn ux_discovery_index_and_input_aliases() {
     // MCP initialize emits server-level instructions (materialized as instructions.md by agy).
     let init = s.mcp(None).await.rpc("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}})).await;
     let instr = init["result"]["instructions"].as_str().unwrap_or("");
-    assert!(instr.contains("Golden Path") && instr.contains("record_gate"), "missing MCP instructions: {init}");
+    assert!(instr.contains("shared ledger of research questions") && instr.contains("record_gate"), "missing MCP instructions: {init}");
 
     // top_theories supports benchmark_id filter and hints available_models when a benchmark_id is mistakenly passed as model.
     let (st_top_b, top_b) = rest.get("/api/v1/leaderboard/top?benchmark_id=bm-ux", None).await;

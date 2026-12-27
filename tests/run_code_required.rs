@@ -101,12 +101,10 @@ fn submit(id: &str, code_ref: Value) -> Value {
         "outcomes": [{"item_id": "a", "split": "visible", "status": "passed"}]})
 }
 
-/// The how-to every code refusal carries: what to send, in the reason and as data, pointing at the skill and the doc.
+/// The how-to every code refusal carries in details: what to send, pointing at the skill and the doc.
 fn assert_how_to(r: &Value) {
-    let reason = r["reason"].as_str().unwrap_or_default();
     let h = &r["details"]["how_to"];
     let msg = h["message"].as_str().unwrap_or_else(|| panic!("no how_to: {r}"));
-    assert!(reason.ends_with(msg), "the reason ends with the how-to: {r}");
     for needle in ["code_ref {\"repo\": \"<owner>/<repo>\", \"commit\": \"<sha>\", \"path\": \"theories/TH-201\"}", "get_skill(\"submitting-runs\")",
         "docs/submitting-runs.md", "one monorepo with a path per theory, benchmark or scorer, or a repo of its own"] {
         assert!(msg.contains(needle), "how-to lacks {needle}: {msg}");
@@ -124,7 +122,7 @@ async fn a_signed_in_record_run_without_code_ref_is_refused_and_not_recorded() {
         ("r-4", Some(json!({"repo": " ", "commit": " "})))] {
         let r = s.record_run_as(req(record(id, bad)), Some("kim")).await.unwrap();
         assert_eq!((code(&r), r["details"]["field"].as_str()), ("FIELD_REQUIRED", Some("code_ref")), "{r}");
-        assert!(r["reason"].as_str().unwrap().starts_with("code_ref {repo, commit} is required: it is what the benchmark owner inspects"), "{r}");
+        assert_eq!(r["reason"], "code_ref {repo, commit, path?} is required: push the experiment code first and cite the commit", "{r}");
         assert_how_to(&r);
         assert!(s.db.get_run(id).unwrap().is_none(), "{id} not recorded");
     }
@@ -284,12 +282,12 @@ async fn auth_off_record_run_and_submit_run_are_unchanged() {
 }
 
 #[tokio::test]
-async fn a_record_run_naming_its_theory_only_by_arm_gets_that_theorys_how_to() {
+async fn a_record_run_naming_its_theory_only_by_arm_is_refused_and_a_control_runs_how_to_names_the_benchmark() {
     let (s, _, _) = world(None).await;
     let mut b = record("arm-only", None);
     b.as_object_mut().unwrap().remove("theory_id");
     let r = s.record_run_as(req(b), Some("kim")).await.unwrap();
-    assert_how_to(&r);
+    assert_eq!((code(&r), r["details"]["arm"].as_str()), ("TREATMENT_MISSING_THEORY_ID", Some("TH-201")), "{r}");
     // a control run's how-to names the benchmark's folder
     let mut c = record("ctrl", None);
     c["arm"] = json!("CONTROL");

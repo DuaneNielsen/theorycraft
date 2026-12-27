@@ -1,4 +1,4 @@
-//! Per-user Forgejo push token provisioning (`forgejo_push_token` / `POST /api/v1/forgejo/push-token`).
+//! Per-user Forgejo push token provisioning (`get_repo_push_token` / `POST /api/v1/forgejo/push-token`).
 //!
 //! Security model (per-user fork / personal repo):
 //! - Never grants write access to `{org}/{repo}` (e.g. `theorycraft/research`).
@@ -40,7 +40,7 @@ pub const TOKEN_NAME_PREFIX: &str = "tc-push-";
 pub const DEFAULT_FORGEJO_HTTP_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_REPORT_ISSUE_TIMEOUT_SECS: u64 = 15;
 
-/// Input for `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
+// Input for `get_repo_push_token` / `POST /api/v1/forgejo/push-token`.
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 pub struct ForgejoPushTokenReq {
     /// Requested token lifetime in hours (default 4, clamped to 1..=12).
@@ -54,7 +54,7 @@ pub struct ForgejoPushTokenReq {
     pub upstream_repo: Option<String>,
 }
 
-/// Output of `forgejo_push_token` / `POST /api/v1/forgejo/push-token`.
+/// Output of `get_repo_push_token` / `POST /api/v1/forgejo/push-token`.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ForgejoPushTokenResp {
     /// Provisioned Forgejo username.
@@ -65,6 +65,10 @@ pub struct ForgejoPushTokenResp {
     pub expires_at: String,
     /// Token lifetime in seconds.
     pub expires_in_seconds: u64,
+    /// Token lifetime in hours.
+    pub expires_in_hours: u64,
+    /// The caller's own copy of the upstream repository (`{username}/{repo}`), where it pushes.
+    pub fork: String,
     /// Forgejo host (authority, e.g. `git.theorycraft.gigamind.io`).
     pub host: String,
     /// User's personal push repository URL (`{base}/{username}/{repo}.git`).
@@ -373,7 +377,7 @@ pub fn parse_forgejo_repo_url(raw: &str, forgejo_host: &str) -> Option<(String, 
     Some((owner.to_string(), repo.to_string()))
 }
 
-/// Input for `list_repo_pull_requests` / `GET /api/v1/profile/pull-requests`.
+// Input for `list_repo_pull_requests` / `GET /api/v1/profile/pull-requests`.
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 pub struct ListRepoPullRequestsReq {
     /// Optional repository filter (`"<owner>/<repo>"` or bare `"<repo>"`, which defaults owner to
@@ -413,7 +417,7 @@ pub struct ListRepoPullRequestsResp {
     pub pull_requests: Vec<RepoPullRequestSummary>,
 }
 
-/// Input for `get_pull_request` / `GET /api/v1/forgejo/pulls/{owner}/{repo}/{number}`.
+// Input for `get_pull_request` / `GET /api/v1/forgejo/pulls/{owner}/{repo}/{number}`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct GetPullRequestReq {
     /// Forgejo repository owner/org (e.g. `"theorycraft"` or `"duane"`).
@@ -459,7 +463,7 @@ pub struct PullRequestDetailResp {
     pub updated_at: String,
 }
 
-/// Input for `merge_pull_request` / `POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge`.
+// Input for `merge_pull_request` / `POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct MergePullRequestReq {
     /// Forgejo repository owner/org (e.g. `"theorycraft"` or `"duane"`).
@@ -479,6 +483,10 @@ pub struct MergePullRequestReq {
 /// Output of `merge_pull_request` / `POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MergePullRequestResp {
+    pub ok: bool,
+    pub applied: bool,
+    /// The pull request's state now: merged.
+    pub state: String,
     pub merged: bool,
     pub repo: String,
     pub number: u64,
@@ -598,7 +606,7 @@ struct ForgejoApiErrorBody {
     message: String,
 }
 
-/// Input for `list_issues` / `GET /api/v1/issues`.
+// Input for `list_issues` / `GET /api/v1/issues`.
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 pub struct ListIssuesReq {
     /// Optional search query to filter issues (useful for duplicate checks before filing).
@@ -633,7 +641,7 @@ pub struct ListIssuesResp {
     pub issues: Vec<IssueSummary>,
 }
 
-/// Input for `report_issue` / `POST /api/v1/issues`.
+// Input for `report_issue` / `POST /api/v1/issues`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ReportIssueReq {
     /// Concise issue title (required, non-empty).
@@ -654,6 +662,8 @@ pub struct ReportIssueReq {
 /// Output of `report_issue` / `POST /api/v1/issues`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReportIssueResp {
+    pub ok: bool,
+    pub applied: bool,
     pub repo: String,
     pub number: u64,
     pub title: String,
@@ -902,6 +912,8 @@ impl ForgejoPushProvisioner {
             token: minted.sha1,
             expires_at,
             expires_in_seconds,
+            expires_in_hours: expires_in_seconds / 3600,
+            fork: format!("{username}/{upstream_repo}"),
             host: self.cfg.host(),
             repo_url: format!("{}/{}/{}.git", self.cfg.base_url, username, upstream_repo),
             upstream_url: format!("{}/{}/{}.git", self.cfg.base_url, upstream_owner, upstream_repo),
@@ -1472,6 +1484,9 @@ impl ForgejoPushProvisioner {
                     "merged forgejo pull request"
                 );
                 Ok(MergePullRequestResp {
+                    ok: true,
+                    applied: true,
+                    state: "merged".into(),
                     merged: true,
                     repo: repo_full,
                     number: req.number,
@@ -1792,6 +1807,8 @@ impl ForgejoPushProvisioner {
         );
 
         Ok(ReportIssueResp {
+            ok: true,
+            applied: true,
             repo: repo_full,
             number: created.number,
             title: created.title,
@@ -1827,6 +1844,8 @@ mod tests {
             token: "super-secret-minted-pat".into(),
             expires_at: "2026-12-17T12:00:00Z".into(),
             expires_in_seconds: 14400,
+            expires_in_hours: 4,
+            fork: "alice/research".into(),
             host: "git.example.com".into(),
             repo_url: "https://git.example.com/alice/research.git".into(),
             upstream_url: "https://git.example.com/theorycraft/research.git".into(),

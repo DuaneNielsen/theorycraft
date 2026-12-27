@@ -46,63 +46,11 @@ pub struct QuestionOf<T> {
     pub req: T,
 }
 #[derive(Deserialize, JsonSchema)]
-pub struct PlanNodeOf<T> {
-    pub question_id: String,
-    pub node_id: String,
-    #[serde(flatten)]
-    pub req: T,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct PlanDecisionOf<T> {
-    pub question_id: String,
-    pub decision_id: String,
-    #[serde(flatten)]
-    pub req: T,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ReadPlanIn {
-    pub question_id: String,
-    /// Optional wave filter (e.g. `q5w2`).
-    pub wave: Option<String>,
-}
-#[derive(Deserialize, JsonSchema)]
 pub struct QuestionIdIn {
     pub question_id: String,
 }
 #[derive(Deserialize, JsonSchema)]
-pub struct DeleteQuestionIn {
-    pub question_id: String,
-    /// Required when the question has runs or reanalyses: must match `question_id` (case-insensitive)
-    /// to confirm permanent deletion while preserving runs (detached with `tags.former_question`),
-    /// reanalyses, theories, and benchmarks.
-    pub confirm: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub struct Empty {}
-#[derive(Deserialize, JsonSchema)]
-pub struct ListBenchmarksIn {
-    pub status: Option<String>,
-    #[serde(rename = "type")]
-    pub bench_type: Option<String>,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct BenchmarkIdIn {
-    pub benchmark_id: String,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ListTheoriesIn {
-    pub status: Option<String>,
-    pub owner: Option<String>,
-}
-#[derive(Deserialize, JsonSchema)]
-pub struct ListQuestionsIn {
-    /// Filter by lifecycle status (`open`, `answered`, `closed`, `archived`).
-    pub status: Option<String>,
-    /// Include `archived` questions when `status` is omitted (default: false).
-    #[serde(default)]
-    pub include_archived: Option<bool>,
-}
 #[derive(Deserialize, JsonSchema)]
 pub struct RerunIn {
     pub benchmark_id: String,
@@ -178,11 +126,6 @@ pub struct TokenUsageIn {
     pub include_invalid: Option<bool>,
 }
 #[derive(Deserialize, JsonSchema)]
-pub struct CompareBenchmarksIn {
-    /// One model's runs only. Omitted: every model, each benchmark taking its hardest model.
-    pub model: Option<String>,
-}
-#[derive(Deserialize, JsonSchema)]
 pub struct QuestionPooledLiftIn {
     pub question_id: String,
     /// Only the runs and controls the benchmark's owner certified (the viewer's certified-only toggle).
@@ -213,7 +156,6 @@ pub struct TheoryIdIn {
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct GetSkillIn {
-    #[schemars(extend("enum" = ["integrate-runner", "build-scorer", "configure-benchmark", "submitting-runs", "question", "benchmark-calibration", "collaborate", "issue"]))]
     pub name: String,
 }
 
@@ -229,7 +171,7 @@ pub fn caller_of(ctx: &RequestContext) -> Option<String> {
 /// Identity attributes extracted from a signed-in (OAuth JWT) caller's token claims, persisted in the
 /// ledger's `users` table so reads show a display name and API-token callers (`emcp_pat_*`) inherit their
 /// authoritative OIDC link (`oidc_sub`, `email`, `email_verified`) without calling the identity provider.
-struct SignedInIdentity {
+pub(super) struct SignedInIdentity {
     user_id: String,
     display_name: Option<String>,
     oidc_sub: Option<String>,
@@ -237,7 +179,7 @@ struct SignedInIdentity {
     email_verified: Option<bool>,
 }
 
-fn signed_in_name(ctx: &RequestContext) -> Option<SignedInIdentity> {
+pub(super) fn signed_in_name(ctx: &RequestContext) -> Option<SignedInIdentity> {
     let p = ctx.principal();
     if !p.authenticated || p.api_token.is_some() {
         return None;
@@ -260,7 +202,7 @@ fn signed_in_name(ctx: &RequestContext) -> Option<SignedInIdentity> {
 
 /// Records the signed-in caller's display name and OAuth identity link (see `signed_in_name`).
 /// A failure to record is logged, never fatal.
-fn remember_caller(svc: &LedgerService, named: Option<SignedInIdentity>) {
+pub(super) fn remember_caller(svc: &LedgerService, named: Option<SignedInIdentity>) {
     if let Some(id) = named
         && let Err(e) = svc.remember_user_identity(
             &id.user_id,
@@ -369,23 +311,27 @@ macro_rules! async_handler {
     };
 }
 
-const OK: StatusCode = StatusCode::OK;
-const CREATED: StatusCode = StatusCode::CREATED;
+// For the handler modules beside this one (build.rs, review.rs, ...).
+#[allow(unused_imports)]
+pub(super) use {async_handler, sync_handler};
+
+pub(super) const OK: StatusCode = StatusCode::OK;
+pub(super) const CREATED: StatusCode = StatusCode::CREATED;
 
 // ---- health ----
-
-async_handler!(StatusGuard, "status_guard", "List accepted or rejected theories without a backing evidence cell.", OK, Empty,
-    |s, _i| s.status_guard());
 
 pub struct Health(pub Shared);
 impl Handler for Health {
     type Input = Empty;
     type Output = Value;
     const NAME: &'static str = "health";
-    const DESCRIPTION: &'static str = "Service health: {ok, service, storage}.";
+    const DESCRIPTION: &'static str = "Service health: {ok, service, storage}. (REST: GET /api/v1/health)";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, _i: Empty) -> AppResult<Value> {
-        Ok(json!({"ok": true, "service": "emcp-ledger", "storage": self.0.svc()?.db.backend()}))
+        let svc = self.0.svc()?;
+        let (backend, counts) = (svc.db.backend(), tokio::task::spawn_blocking(move || svc.db.ledger_counts()).await.map_err(AppError::internal)?);
+        let (benchmarks, runs) = counts.map_err(AppError::internal)?;
+        Ok(json!({"ok": true, "status": "ok", "service": "emcp-ledger", "storage": backend, "benchmarks": benchmarks, "runs": runs}))
     }
 }
 
@@ -400,7 +346,7 @@ impl Handler for Whoami {
     type Input = Empty;
     type Output = Value;
     const NAME: &'static str = "whoami";
-    const DESCRIPTION: &'static str = "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in).";
+    const DESCRIPTION: &'static str = "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in). (REST: GET /api/v1/whoami)";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, ctx: &RequestContext, _i: Empty) -> AppResult<Value> {
         let svc = self.0.svc()?;
@@ -437,7 +383,7 @@ impl Handler for Whoami {
         };
         let mut body = json!({
             "identity": identity,
-            "issuer": p.issuer,
+            "issuer": Some(&p.issuer).filter(|i| !i.is_empty()),
             "authenticated": authenticated,
             "multi_user": multi_user,
             "session": ctx.session_id(),
@@ -482,12 +428,6 @@ impl Handler for Whoami {
 
 // ---- benchmarks ----
 
-sync_handler!(ListBenchmarks, "list_benchmarks", "List benchmarks with version history, status, official scorer, and run counts.", OK, ListBenchmarksIn,
-    |s, i| s.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref()));
-sync_handler!(GetBenchmark, "get_benchmark", "One benchmark: version history, status, official scorer, measurement class, engine, control type, delta_min, scorers and run count (the list_benchmarks row of one benchmark). An unknown id is 404 NOT_FOUND.", OK, BenchmarkIdIn,
-    |s, i| s.get_benchmark(&i.benchmark_id));
-async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval) and optional control_type. The caller owns it; an existing benchmark_id is refused with already_owned. Signed in, its code is required: code_ref {repo, commit, path?} (any repo; path when not the root), or github_repo naming the repo alone; checked on its code host (code_not_found).", CREATED, CreateBenchmarkReq,
-    |s, c, i| s.create_benchmark_as(i, c));
 sync_handler!(write SetBenchmarkStatus, "set_benchmark_status", "Quarantine, invalidate, or mark a benchmark version saturated (mandatory reason). Benchmark owner only (not_owner).", OK, Bench<SetBenchmarkStatusReq>,
     |s, c, i| s.set_benchmark_status_as(&i.benchmark_id, i.req, c));
 /// A benchmark-configuration write (`create_benchmark_version`, `set_delta_min`, `set_inference_engine`) that a
@@ -521,19 +461,7 @@ macro_rules! prereg_bench_handler {
                             let $i_req = &$i;
                             $req_expr
                         };
-                        match crate::planner::authorize_prereg_benchmark_update(
-                            &$s.db,
-                            minter,
-                            &$i.benchmark_id,
-                            &requested,
-                        )
-                        .map_err(AppError::internal)?
-                        {
-                            Ok(()) => {}
-                            Err(reason) => {
-                                return Err(runner_prereg_refusal($name, minter, &$i.benchmark_id, &reason));
-                            }
-                        }
+                        declared_in_prereg(&$s, minter, $name, &$i.benchmark_id, &requested)?;
                     }
                     let $c = caller.as_deref();
                     Ok($body)
@@ -544,6 +472,30 @@ macro_rules! prereg_bench_handler {
             }
         }
     };
+}
+
+/// Refuses a runner token (nobody else) an update to a benchmark that no approved PREREG step declares.
+pub(super) fn check_prereg(
+    s: &LedgerService,
+    ctx: &RequestContext,
+    tool: &str,
+    benchmark_id: &str,
+    requested: &crate::planner::RequestedBenchmarkUpdate,
+) -> AppResult<()> {
+    let p = ctx.principal();
+    if p.authenticated && p.api_token.is_some() { declared_in_prereg(s, &p.subject, tool, benchmark_id, requested) } else { Ok(()) }
+}
+
+fn declared_in_prereg(
+    s: &LedgerService,
+    minter: &str,
+    tool: &str,
+    benchmark_id: &str,
+    requested: &crate::planner::RequestedBenchmarkUpdate,
+) -> AppResult<()> {
+    crate::planner::authorize_prereg_benchmark_update(&s.db, minter, benchmark_id, requested)
+        .map_err(AppError::internal)?
+        .map_err(|reason| runner_prereg_refusal(tool, minter, benchmark_id, &reason))
 }
 
 fn runner_prereg_refusal(tool: &str, minter: &str, benchmark_id: &str, reason: &str) -> AppError {
@@ -564,23 +516,10 @@ fn runner_prereg_refusal(tool: &str, minter: &str, benchmark_id: &str, reason: &
     .with_http_status(StatusCode::FORBIDDEN)
 }
 
-prereg_bench_handler!(
-    CreateBenchmarkVersion,
-    "create_benchmark_version",
-    "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN).",
-    CREATED,
-    Bench<CreateBenchmarkVersionReq>,
-    |i| crate::planner::RequestedBenchmarkUpdate::CreateBenchmarkVersion { version: i.req.version.clone() },
-    |s, c, i| s.create_benchmark_version_as(&i.benchmark_id, i.req, c)
-);
 async_handler!(ListRerunCandidates, "list_rerun_candidates", "List theories previously showing NOISE or SIGNIFICANT_HARM on a flawed version to rerun on current version. model narrows to one model; omitted, every model with runs on the benchmark answers under by_model.", OK, RerunIn,
     |s, i| s.list_rerun_candidates(&i.benchmark_id, i.from_version.as_deref(), i.model.as_deref()));
-async_handler!(write RegisterScorer, "register_scorer", "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like submit_run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found).", CREATED, Bench<RegisterScorerReq>,
-    |s, c, i| s.register_scorer_as(&i.benchmark_id, i.req, c));
 async_handler!(ScoreRuns, "score_runs", "Evaluate saved raw outcomes[] through any registered scorer plugin to preview one model's rankings. model is required: without it the answer is a model_required refusal whose details.models lists the models with data on the benchmark.", OK, Bench<ScoreRunsReq>,
     |s, i| s.score_runs(&i.benchmark_id, &i.req));
-async_handler!(ListScorers, "list_scorers", "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, meaningful zero and the benchmarks using it.", OK, Empty,
-    |s, _i| s.list_scorers());
 async_handler!(TryScorer, "try_scorer", "Run a scorer plugin on a small hand-made batch (runs plus control runs) and return the exact input it was given and the output it printed. Stores nothing.", OK, ScorerOf<TryScorerReq>,
     |s, i| s.try_scorer(&i.scorer_id, i.req));
 async_handler!(write SetOfficialScorer, "set_official_scorer", "Promote a registered scorer to official for a benchmark and immediately re-rank all theories, for model or, when it is omitted, for every model with runs on the benchmark (by_model). Benchmark owner only (not_owner).", OK, Bench<SetOfficialScorerReq>,
@@ -589,8 +528,6 @@ async_handler!(GetControlsSummary, "get_controls_summary", "One benchmark, every
     |s, i| s.benchmark_controls(&i.benchmark_id, i.model.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(GetControlsByModel, "get_controls_by_model", "One model's baseline controls & variance on one benchmark or every active one (the viewer's shape until it moves to get_controls_summary). Omitted, every model with runs on those benchmarks answers under by_model (no default model).", OK, ControlsIn,
     |s, i| s.get_controls_by_model(i.model.as_deref(), i.benchmark_id.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
-async_handler!(CompareBenchmarks, "compare_benchmarks", "Use this for \"which benchmark is hardest?\" and \"which benchmark is most sensitive?\": every benchmark compared in one call. hardest.bounded ranks by the lowest CONTROL median as a share of saturation (the official scorer's progress scale, 0 floor to 1 ceiling; a benchmark takes its hardest model); benchmarks whose scorer has no floor and ceiling are ranked separately in hardest.unbounded on the raw control median within each scorer, never mixed with the bounded ones. most_sensitive.ranked ranks by the median |pooled logit lift| across the benchmark's theories (question_pooled_lift's computation on log_gap_score) divided by the control run-to-run spread (logit SD, floored at 0.2). A benchmark that is not active, has fewer than 2 control runs on any one model or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer is listed under not_rankable with its reasons. model narrows to one model's runs.", OK, CompareBenchmarksIn,
-    |s, i| s.compare_benchmarks(i.model.as_deref()));
 sync_handler!(write SetControlType, "set_control_type", "Say whether a benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed reference program).", OK, Bench<SetControlTypeReq>,
     |s, c, i| s.set_control_type_as(&i.benchmark_id, i.req, c));
 prereg_bench_handler!(
@@ -624,7 +561,7 @@ impl Handler for RecordGate {
     type Input = GateRecord;
     type Output = Value;
     const NAME: &'static str = "record_gate";
-    const DESCRIPTION: &'static str = "Record a smoke or canary validity gate for a benchmark wave or cited runs. A runner token may record one only on a benchmark its minter owns or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN).";
+    const DESCRIPTION: &'static str = "Record a smoke or canary validity gate for a benchmark wave or cited runs. A runner token may record one only on a benchmark its minter owns or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/gates)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -672,7 +609,7 @@ impl Handler for RecordRun {
     type Input = RecordRunReq;
     type Output = Value;
     const NAME: &'static str = "record_run";
-    const DESCRIPTION: &'static str = "Record a raw run with full per-test / per-file outcomes[]. Set tags.question to a registered question ID. Non-CONTROL (treatment) runs require a non-empty theory_id (400 treatment_missing_theory_id). Omit run_id (or pass 'auto') for atomic server-side allocation. Signed in (a runner token included), code_ref {repo, commit, path?} is required and checked like submit_run's: push the experiment code first and cite the commit, plus its folder in the repo when that is not the root (refusals FIELD_REQUIRED, code_not_found, code_host_unsupported, code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\")). A signed-in caller is recorded as its submitter.";
+    const DESCRIPTION: &'static str = "Use this to put a run on the ledger: a baseline (control) run, or a run of a theory, yours or someone else's (a run of someone else's theory is labelled reproduced_by you). Send the benchmark, theory_id (leave it out for a control run), the model, and outcomes[], one {item_id, status: passed or failed} per test. Record only outcomes from a run that happened; if there are none, say so and stop. arm defaults to the theory_id, or to CONTROL when there is no theory. code_ref {repo, commit, path?} is the exact code the run ran: push it first, then cite the commit. Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed). Refusals FIELD_REQUIRED, code_not_found, code_host_unsupported and code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\"). The run counts at once and starts uncertified; the benchmark's owner may certify it later (certify_run). Set tags.question (or question) to the question it is for. status \"running\" records a run that is still going: report_run_progress and append_run_outcomes add to it and complete_run finishes it. Omit run_id (or pass 'auto') to have one allocated. The answer says who it was recorded as, and when a theory's result is a clear gain that nobody has certified yet it says so (notable_result) and names the benchmark owner who can certify it. When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way. (REST: POST /api/v1/runs)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -686,20 +623,6 @@ impl Handler for RecordRun {
     }
 
     async fn call(&self, ctx: &RequestContext, input: RecordRunReq) -> AppResult<Value> {
-        let arm = input.arm.trim();
-        let has_theory_id = input.theory_id.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
-        if !arm.is_empty() && !arm.eq_ignore_ascii_case("CONTROL") && !has_theory_id {
-            return Err(AppError::domain(
-                emcp::ErrorCode::new("TREATMENT_MISSING_THEORY_ID"),
-                format!("treatment run (arm '{arm}') requires a non-empty theory_id"),
-            )
-            .with_details(json!({
-                "arm": arm,
-                "field": "theory_id",
-                "how_to": "Supply theory_id matching a registered theory (look up via list_theories or register via submit_theory), or use arm: \"CONTROL\" for a baseline control run."
-            }))
-            .with_http_status(StatusCode::BAD_REQUEST));
-        }
         let svc = self.0.svc()?;
         let caller = caller_of(ctx);
         if let Some(named) = signed_in_name(ctx) {
@@ -708,21 +631,24 @@ impl Handler for RecordRun {
                 .await
                 .map_err(AppError::internal)?;
         }
-        lift(svc.record_run_as(input, caller.as_deref()).await)
+        let out = lift(svc.record_run_as(input, caller.as_deref()).await)?;
+        if out["ok"] == true && let Some(benchmark_id) = out["benchmark_id"].as_str() {
+            // recording a run is a sign of life from the agent building the benchmark
+            lift(svc.touch_build(benchmark_id, &super::build::build_caller(ctx, &self.0)).map(|()| Value::Null))?;
+        }
+        Ok(out)
     }
 }
 async_handler!(write SubmitRun, "submit_run", "Submit a run with the exact code it ran: code_ref {repo, commit, path?}, checked to exist on its code host (code_not_found). Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed); every code refusal carries details.how_to (get_skill(\"submitting-runs\")). theory_id for a run of a theory, or control: true for a control run. It starts uncertified and ranks at once; a run of someone else's theory is labelled reproduced_by you. An existing run_id is refused with already_exists.", CREATED, SubmitRunReq,
     |s, c, i| s.submit_run_as(i, c));
-sync_handler!(write CertifyRun, "certify_run", "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified).", OK, RunOf<CertifyRunReq>,
+sync_handler!(write CertifyRun, "certify_run", "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified). The answer names the research questions the certification counts in, each with the call for its certified-only leaderboard. (REST: POST /api/v1/runs/{run_id}/certify)", OK, RunOf<CertifyRunReq>,
     |s, c, i| s.certify_run(&i.run_id, i.req, c));
-sync_handler!(GetRun, "get_run", "Read one run by ID.", OK, RunOf<Empty>,
-    |s, i| s.get_run(&i.run_id));
 pub struct ListRuns(pub Shared);
 impl Handler for ListRuns {
     type Input = ListRunsReq;
     type Output = super::refusal::Answer<emcp::paging::PagedList<crate::service::RunList>>;
     const NAME: &'static str = "list_runs";
-    const DESCRIPTION: &'static str = "List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}.";
+    const DESCRIPTION: &'static str = "Use this for the runs themselves: which runs exist for a benchmark, theory, question, model or wave. For a benchmark's baseline or ranking, or a theory's result, read get_benchmark or get_theory instead: they have already added the runs up. get_benchmark also scores the saved outcomes by another scorer (scorer_id) and ranks the theories by it, so the runs need not be read for that. get_run opens one run with its failed tests. List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}. (REST: GET /api/v1/runs)";
     const SESSION: SessionUse = SessionUse::None;
 
     async fn call(&self, _ctx: &RequestContext, input: ListRunsReq) -> AppResult<Self::Output> {
@@ -745,7 +671,7 @@ impl Handler for ListRuns {
         super::refusal::lift_typed(result)
     }
 }
-sync_handler!(write InvalidateRuns, "invalidate_runs", "Mark bad experiment runs invalid by id or wave, with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref.", OK, InvalidateRunsReq,
+sync_handler!(write InvalidateRuns, "invalidate_runs", "Mark bad experiment runs invalid by id or wave, with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref. (REST: POST /api/v1/runs/invalidate)", OK, InvalidateRunsReq,
     |s, i| s.invalidate_runs(i));
 
 /// Records a rescore in place on an existing run row. A runner token (allow-owned) may rescore only runs on work its
@@ -756,7 +682,7 @@ impl Handler for RescoreRun {
     type Input = RunOf<RescoreRunReq>;
     type Output = Value;
     const NAME: &'static str = "rescore_run";
-    const DESCRIPTION: &'static str = "Record a rescore in place on the same run row instead of duplicating it: snapshots the prior score, status, benchmark_rev and outcome count into rescore_history, replaces outcomes[], updates scorer_revision, invalidates cached scores, and recomputes the official score. Opt-in restore_valid restores an invalid run to ok; opt-in align_benchmark_rev aligns an older benchmark_rev to current_version. Allowed for the benchmark owner, an owner of a question linking it, or a runner token minted by either (else RUNNER_TOKEN_FORBIDDEN).";
+    const DESCRIPTION: &'static str = "Record a rescore in place on the same run row instead of duplicating it: snapshots the prior score, status, benchmark_rev and outcome count into rescore_history, replaces outcomes[], updates scorer_revision, invalidates cached scores, and recomputes the official score. Opt-in restore_valid restores an invalid run to ok; opt-in align_benchmark_rev aligns an older benchmark_rev to current_version. Allowed for the benchmark owner, an owner of a question linking it, or a runner token minted by either (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/runs/{run_id}/rescore)";
     const SESSION: SessionUse = SessionUse::None;
     const REQUIRES_AUTH: bool = true;
     async fn call(&self, ctx: &RequestContext, input: RunOf<RescoreRunReq>) -> AppResult<Value> {
@@ -794,12 +720,10 @@ fn runner_rescore_refusal(minter: &str, benchmark_id: &str) -> AppError {
     .with_details(json!({"tool": "rescore_run", "benchmark_id": benchmark_id, "minter": minter}))
     .with_http_status(StatusCode::FORBIDDEN)
 }
-sync_handler!(write AppendRunOutcomes, "append_run_outcomes", "Stream/append chunked per-test outcomes to a run for 600+ test suites.", OK, RunOf<AppendOutcomesReq>,
+sync_handler!(write AppendRunOutcomes, "append_run_outcomes", "Stream/append chunked per-test outcomes to a run for 600+ test suites. On a judge-scored benchmark each outcome also carries output, the text the judge graded: the build's judge check samples these. (REST: POST /api/v1/runs/{run_id}/outcomes)", OK, RunOf<AppendOutcomesReq>,
     |s, i| s.append_run_outcomes(&i.run_id, &i.req.outcomes));
 sync_handler!(QueryRunOutcomes, "query_run_outcomes", "Query individual test/instance outcomes for a run filtered by status, split, or category.", OK, QueryOutcomesIn,
     |s, i| s.query_run_outcomes(&i.run_id, i.status.as_deref(), i.split.as_deref(), i.category.as_deref()));
-async_handler!(write CompleteRun, "complete_run", "Mark a running experiment complete and emit run.completed (and benchmark.notable_result if an uncertified theory hits SIGNIFICANT_GAIN).", OK, RunOf<CompleteRunReq>,
-    |s, i| s.complete_run_async(&i.run_id, i.req));
 sync_handler!(write UpdateRunStatus, "update_run_status", "Mark a run invalid/timeout with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref.", OK, RunOf<UpdateRunStatusReq>,
     |s, i| s.update_run_status(&i.run_id, i.req));
 sync_handler!(write SetRunEvidence, "set_run_evidence", "Record where the run's raw evidence was archived.", OK, RunOf<SetRunEvidenceReq>,
@@ -866,7 +790,7 @@ impl Handler for SetRunTheory {
     type Input = SetRunTheoryReq;
     type Output = Value;
     const NAME: &'static str = "set_run_theory";
-    const DESCRIPTION: &'static str = "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true).";
+    const DESCRIPTION: &'static str = "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)";
     const SESSION: SessionUse = SessionUse::None;
     const REQUIRES_AUTH: bool = true;
 
@@ -892,213 +816,9 @@ async_handler!(TopTheories, "top_theories", "Return top N theories improving per
     |s, i| s.top_theories_filtered(i.model.as_deref(), i.limit, i.only_significant, i.question_id.as_deref(), i.benchmark_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(QuestionLeaderboard, "question_leaderboard", "A question's leaderboard on one of its linked benchmarks, ranked by the question owner's metric against the owner's baseline. Every theory and run counts by default; each row carries certified_runs and reproduced_by, and uncertified_controls lists the baseline's uncertified controls. certified_only: true narrows the runs and controls to those the benchmark's owner certified (a certification counts in every question that includes the benchmark). With no baseline configured, every model with runs on the benchmark answers under by_model (no default model).", OK, QuestionLeaderboardIn,
     |s, i| s.question_leaderboard(&i.question_id, &i.benchmark_id, i.certified_only == Some(true)));
-sync_handler!(ListQuestions, "list_questions", "List research questions with their linked benchmarks and theories. Hides archived questions by default unless include_archived=true or status=archived is passed.", OK, ListQuestionsIn,
-    |s, i| s.list_questions_filtered(i.status.as_deref(), i.include_archived == Some(true)));
-sync_handler!(GetQuestion, "get_question", "Read one research question by ID (including archived questions), with its linked benchmarks, theories, baseline, and per-benchmark scoring config. Answers 404 if unknown.", OK, QuestionIdIn,
-    |s, i| s.get_question(&i.question_id));
-
-/// Enforces question existence (404) and ownership (403) for single-question lifecycle mutations (`PATCH`/`DELETE`).
-fn ensure_question_owner_403(
-    svc: &LedgerService,
-    question_id: &str,
-    caller: Option<&str>,
-    what: &str,
-) -> AppResult<()> {
-    let Some(owner) = svc.db.question_owner(question_id).map_err(AppError::internal)? else {
-        return Err(AppError::not_found(format!("unknown question: {question_id}")));
-    };
-    if let Some(who) = caller
-        && owner.as_deref() != Some(who)
-    {
-        return Err(AppError::domain(
-            emcp::ErrorCode::new("NOT_OWNER"),
-            format!(
-                "{question_id} is owned by {}; only the owner {what}",
-                owner.as_deref().unwrap_or("nobody")
-            ),
-        )
-        .with_details(json!({"question_id": question_id, "owner": owner, "caller": who}))
-        .with_http_status(StatusCode::FORBIDDEN));
-    }
-    Ok(())
-}
-
-pub struct UpdateQuestion(pub Shared);
-impl Handler for UpdateQuestion {
-    type Input = QuestionOf<UpdateQuestionReq>;
-    type Output = Value;
-    const NAME: &'static str = "update_question";
-    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): update a question's title, question statement, and/or lifecycle status (open, answered, closed, archived). Answers 404 if unknown.";
-    const SESSION: SessionUse = SessionUse::None;
-    const REQUIRES_AUTH: bool = true;
-
-    async fn call(&self, ctx: &RequestContext, input: QuestionOf<UpdateQuestionReq>) -> AppResult<Value> {
-        let svc = self.0.svc()?;
-        let caller = caller_of(ctx);
-        remember_caller(&svc, signed_in_name(ctx));
-        let qid = input.question_id.clone();
-        let req = input.req;
-        tokio::task::spawn_blocking(move || {
-            ensure_question_owner_403(&svc, &qid, caller.as_deref(), "may update it")?;
-            if req.title.is_none() && req.question.is_none() && req.status.is_none() {
-                return Err(AppError::domain(
-                    emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"),
-                    "provide at least one of title, question, or status",
-                )
-                .with_http_status(StatusCode::BAD_REQUEST));
-            }
-            let title = match req.title.as_deref() {
-                Some(t) => {
-                    let trimmed = t.trim();
-                    if trimmed.is_empty() {
-                        return Err(AppError::domain(
-                            emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"),
-                            "title must not be empty",
-                        )
-                        .with_http_status(StatusCode::BAD_REQUEST));
-                    }
-                    Some(trimmed.to_string())
-                }
-                None => None,
-            };
-            let status = match req.status.as_deref() {
-                Some(s) => Some(validate_question_status(s).map_err(|m| {
-                    AppError::domain(emcp::ErrorCode::new("INVALID_QUESTION_UPDATE"), m)
-                        .with_http_status(StatusCode::BAD_REQUEST)
-                })?),
-                None => None,
-            };
-            lift(svc.update_question_fields(&qid, title.as_deref(), req.question.as_deref(), status))
-        })
-        .await
-        .map_err(AppError::internal)?
-    }
-}
-
-pub struct DeleteQuestion(pub Shared);
-impl Handler for DeleteQuestion {
-    type Input = DeleteQuestionIn;
-    type Output = Value;
-    const NAME: &'static str = "delete_question";
-    const DESCRIPTION: &'static str = "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its plan, papers, and DB links while preserving runs (detached in place with tags.question removed and tags.former_question set), reanalyses, theories (owner_question_id cleared), benchmarks, and remote repos. When runs or reanalyses exist, requires confirm=<question_id> (case-insensitive); otherwise returns 409 DELETE_CONFIRM_REQUIRED with counts and a hint. Records a tombstone so the question_id cannot be reused. Answers 404 if unknown.";
-    const SESSION: SessionUse = SessionUse::None;
-    const REQUIRES_AUTH: bool = true;
-
-    async fn call(&self, ctx: &RequestContext, input: DeleteQuestionIn) -> AppResult<Value> {
-        let svc = self.0.svc()?;
-        let caller = caller_of(ctx);
-        remember_caller(&svc, signed_in_name(ctx));
-        let qid = input.question_id;
-        let confirm = input.confirm;
-        tokio::task::spawn_blocking(move || {
-            ensure_question_owner_403(&svc, &qid, caller.as_deref(), "may delete it")?;
-            match svc
-                .db
-                .delete_question(&qid, confirm.as_deref(), caller.as_deref())
-                .map_err(AppError::internal)?
-            {
-                crate::db::DeleteQuestionOutcome::NotFound => {
-                    Err(AppError::not_found(format!("unknown question: {qid}")))
-                }
-                crate::db::DeleteQuestionOutcome::ConfirmRequired {
-                    run_count,
-                    reanalysis_count,
-                    theory_count,
-                    benchmark_count,
-                } => Err(AppError::domain(
-                    emcp::ErrorCode::new("DELETE_CONFIRM_REQUIRED"),
-                    format!(
-                        "deleting {qid} requires confirmation because it has {run_count} run(s) and {reanalysis_count} reanalysis record(s); pass confirm='{qid}' to delete while preserving runs, theories, reanalyses, and benchmarks (or PATCH status='archived')"
-                    ),
-                )
-                .with_details(json!({
-                    "question_id": qid,
-                    "run_count": run_count,
-                    "reanalysis_count": reanalysis_count,
-                    "theory_count": theory_count,
-                    "benchmark_count": benchmark_count,
-                    "hint": format!(
-                        "Pass confirm='{qid}' to delete this question while preserving its runs, theories, reanalyses, and benchmarks (or PATCH status='archived')."
-                    ),
-                }))
-                .with_http_status(StatusCode::CONFLICT)),
-                crate::db::DeleteQuestionOutcome::ConfirmMismatch {
-                    run_count,
-                    reanalysis_count,
-                    theory_count,
-                    benchmark_count,
-                } => Err(AppError::domain(
-                    emcp::ErrorCode::new("DELETE_CONFIRM_REQUIRED"),
-                    format!(
-                        "confirm value does not match question_id '{qid}'; pass confirm='{qid}' to delete while preserving runs, theories, reanalyses, and benchmarks (or PATCH status='archived')"
-                    ),
-                )
-                .with_details(json!({
-                    "question_id": qid,
-                    "run_count": run_count,
-                    "reanalysis_count": reanalysis_count,
-                    "theory_count": theory_count,
-                    "benchmark_count": benchmark_count,
-                    "hint": format!(
-                        "Pass confirm='{qid}' to delete this question while preserving its runs, theories, reanalyses, and benchmarks (or PATCH status='archived')."
-                    ),
-                }))
-                .with_http_status(StatusCode::CONFLICT)),
-                crate::db::DeleteQuestionOutcome::Deleted {
-                    detached_run_count,
-                    preserved_reanalysis_count,
-                    unlinked_theory_count,
-                    unlinked_benchmark_count,
-                    unlinked_repo_count,
-                } => {
-                    svc.emit(
-                        "question.deleted",
-                        &qid,
-                        json!({
-                            "question_id": qid,
-                            "deleted_by": caller,
-                            "detached_run_count": detached_run_count,
-                            "preserved_reanalysis_count": preserved_reanalysis_count,
-                            "unlinked_theory_count": unlinked_theory_count,
-                            "unlinked_benchmark_count": unlinked_benchmark_count,
-                            "unlinked_repo_count": unlinked_repo_count,
-                        }),
-                    );
-                    svc.emit(
-                        "ledger.updated",
-                        "",
-                        json!({
-                            "entity": "question",
-                            "id": qid,
-                            "deleted": true,
-                            "deleted_by": caller,
-                            "detached_run_count": detached_run_count,
-                            "preserved_reanalysis_count": preserved_reanalysis_count,
-                            "unlinked_theory_count": unlinked_theory_count,
-                            "unlinked_benchmark_count": unlinked_benchmark_count,
-                            "unlinked_repo_count": unlinked_repo_count,
-                        }),
-                    );
-                    Ok(json!({
-                        "ok": true,
-                        "deleted": true,
-                        "question_id": qid,
-                        "detached_run_count": detached_run_count,
-                        "preserved_reanalysis_count": preserved_reanalysis_count,
-                        "unlinked_theory_count": unlinked_theory_count,
-                        "unlinked_benchmark_count": unlinked_benchmark_count,
-                        "unlinked_repo_count": unlinked_repo_count,
-                    }))
-                }
-            }
-        })
-        .await
-        .map_err(AppError::internal)?
-    }
-}
 async_handler!(QuestionAnswer, "question_answer", "Use this for \"what is the answer to Q4?\", \"which theory leads?\" and \"how strong is the evidence?\". For one question (or every open question when question_id is omitted) it returns the question, the leading theory and the runner-up theories in the Questions view's order with their pooled logit lift (lift: delta, CI90, I², verdict; the same figures as question_pooled_lift and the viewer) and their gated pooled verdict (pooled: Hedges g, CI90, studies, tau2), the control baseline, the benchmarks used and how each is scored, the cells behind the lead (benchmark, model family, n, CI, gated or ungated with ungated_reason) and caveats (needs_runs, ungated_cells, single_study, wide_ci, ...). Report the evidence and every caveat honestly: a lead whose pooled verdict is not ACCEPT, or with caveats, is a candidate, not an established answer. Built from list_questions, question_pooled_lift, theory_rule_advice, get_controls_summary and list_scorers; it computes no statistics of its own.", OK, QuestionAnswerIn,
     |s, i| s.question_answer(i.question_id.as_deref()));
-async_handler!(GetQuestionAnswer, "get_question_answer", "The current answer to one research question, mirroring the question_answer MCP tool: leading theory, runners-up, pooled logit lift, gated Hedges g verdict, control baseline, benchmarks, cells, and honest caveats. Returns 404 NOT_FOUND for an unknown question_id.", OK, QuestionIdIn,
+async_handler!(GetQuestionAnswer, "get_question_answer", "The current answer to one research question, as GET /api/v1/questions/answer gives it: leading theory, runners-up, pooled logit lift, gated Hedges g verdict, control baseline, benchmarks, cells, and honest caveats. Returns 404 NOT_FOUND for an unknown question_id.", OK, QuestionIdIn,
     |s, i| s.question_answer(Some(&i.question_id)));
 
 pub struct ShareQuestion(pub Shared);
@@ -1160,7 +880,7 @@ impl Handler for ShareQuestionTheory {
 }
 async_handler!(QuestionPooledLift, "question_pooled_lift", "The Questions view's pooled logit lift of every theory of one question, in lead order: per theory the DerSimonian-Laird random-effects pooled lift vs same-model CONTROL (delta, se, CI90, tau2, I², verdict SIGNIFICANT_GAIN / SIGNIFICANT_HARM / NOISE / NEEDS_RUNS) and its studies (benchmark x model on active log_gap_score benchmarks, with weights); lead is the first theory with a pooled lift. question_answer reports the same lead and lift.", OK, QuestionPooledLiftIn,
     |s, i| s.question_pooled_lift(&i.question_id, i.certified_only == Some(true)));
-async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters.", OK, TokenUsageIn,
+async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters. (REST: GET /api/v1/token-usage)", OK, TokenUsageIn,
     |s, i| s.token_usage(&crate::token_usage::TokenUsageQuery {
         question: i.question,
         benchmark: i.benchmark,
@@ -1170,68 +890,10 @@ async_handler!(GetTokenUsage, "get_token_usage", "Read-only token usage analytic
         until: i.until,
         include_invalid: i.include_invalid,
     }));
-pub struct CreateQuestion(pub Shared);
-impl Handler for CreateQuestion {
-    type Input = CreateQuestionReq;
-    type Output = Value;
-    const NAME: &'static str = "create_question";
-    const DESCRIPTION: &'static str = "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED.";
-    const SESSION: SessionUse = SessionUse::None;
-    const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
-    const REQUIRES_AUTH: bool = true;
-
-    fn rest_status(&self, out: &Value) -> StatusCode {
-        if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::CREATED }
-    }
-
-    async fn call(&self, ctx: &RequestContext, input: CreateQuestionReq) -> AppResult<Value> {
-        let svc = self.0.svc()?;
-        let caller = caller_of(ctx);
-        let named = signed_in_name(ctx);
-        tokio::task::spawn_blocking(move || {
-            remember_caller(&svc, named);
-            let req_id = crate::db::normalize_id_case(input.question_id.trim(), "Q");
-            if !req_id.is_empty()
-                && let Some(tombstone) = svc
-                    .db
-                    .get_deleted_question_tombstone(&req_id)
-                    .map_err(AppError::internal)?
-            {
-                return Err(AppError::domain(
-                    emcp::ErrorCode::new("QUESTION_ID_TOMBSTONED"),
-                    format!(
-                        "question_id '{}' was previously deleted on {} and cannot be reused (detached_run_count={}, preserved_reanalysis_count={}); choose a new question_id so historical detached runs and reanalyses remain unambiguous",
-                        tombstone.question_id,
-                        tombstone.deleted_at,
-                        tombstone.detached_run_count,
-                        tombstone.preserved_reanalysis_count,
-                    ),
-                )
-                .with_details(json!({
-                    "question_id": tombstone.question_id,
-                    "deleted_at": tombstone.deleted_at,
-                    "deleted_by": tombstone.deleted_by,
-                    "detached_run_count": tombstone.detached_run_count,
-                    "preserved_reanalysis_count": tombstone.preserved_reanalysis_count,
-                    "hint": format!(
-                        "Pick a new question_id instead of '{}' so historical detached runs (tags.former_question='{}') and preserved reanalyses never become ambiguous.",
-                        tombstone.question_id, tombstone.question_id
-                    ),
-                }))
-                .with_http_status(StatusCode::CONFLICT));
-            }
-            lift(svc.create_question_as(input, caller.as_deref()))
-        })
-        .await
-        .map_err(AppError::internal)?
-    }
-}
 sync_handler!(write SetQuestionLinks, "set_question_links", "Question owner only (not_owner): replace the question's linked benchmarks and/or theories. Every benchmark must exist (unknown_benchmark).", OK, QuestionOf<SetQuestionLinksReq>,
     |s, c, i| s.set_question_links_as(&i.question_id, i.req, c));
 sync_handler!(write ConfigureQuestion, "configure_question", "Question owner only (not_owner): pick the scoring metric one linked benchmark is ranked by for this question (scorer_not_registered unless registered on the benchmark; unknown_benchmark unless linked), and optionally set the baseline {arm, model} and/or lifecycle status (open, answered, closed, archived).", OK, QuestionOf<ConfigureQuestionReq>,
     |s, c, i| s.configure_question(&i.question_id, i.req, c));
-sync_handler!(ListTheories, "list_theories", "List all theories with coverage and log counts.", OK, ListTheoriesIn,
-    |s, i| s.list_theories_by_owner(i.status.as_deref(), i.owner.as_deref()));
 /// Submits a new testing-only theory against a question. A runner token (allow-owned) may submit a theory only
 /// against a question its minter owns (else `RUNNER_TOKEN_FORBIDDEN`, 403); overwrite=true and any status other than
 /// "testing" are refused. JWT and local callers are unchanged.
@@ -1240,7 +902,7 @@ impl Handler for SubmitTheory {
     type Input = SubmitTheoryReq;
     type Output = Value;
     const NAME: &'static str = "submit_theory";
-    const DESCRIPTION: &'static str = "Submit a new theory (status 'testing', overwrite=false) against a question (its first link). The caller is recorded as its submitter. A runner token may submit only against a question its minter owns (else RUNNER_TOKEN_FORBIDDEN). An existing theory_id is refused with already_exists, a missing question with unknown_question, and overwrite=true or any status other than 'testing' is refused.";
+    const DESCRIPTION: &'static str = "Submit a new theory (status 'testing', overwrite=false) against a question (its first link). The caller is recorded as its submitter. A runner token may submit only against a question its minter owns (else RUNNER_TOKEN_FORBIDDEN). An existing theory_id is refused with already_exists, a missing question with unknown_question, and overwrite=true or any status other than 'testing' is refused. (REST: POST /api/v1/theories/submit)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -1383,7 +1045,7 @@ impl Handler for AttachTheoryLog {
     type Input = TheoryOf<AttachTheoryLogReq>;
     type Output = Value;
     const NAME: &'static str = "attach_theory_log";
-    const DESCRIPTION: &'static str = "Attach a timestamped experiment log, autopsy, or decision to a theory. A runner token may attach a log only on a theory its minter submitted or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN).";
+    const DESCRIPTION: &'static str = "Attach a timestamped experiment log, autopsy, or decision to a theory. A runner token may attach a log only on a theory its minter submitted or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/theories/{theory_id}/logs)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -1431,126 +1093,40 @@ fn runner_theory_log_refusal(minter: &str, theory_id: &str) -> AppError {
 async_handler!(GetTheoryResults, "get_theory_results", "Get full theory details, attached logs, CI90 confidence on its questions' linked active benchmarks, and runs (history; counted_run_ids count). model narrows to one model; omitted, runs of every model are returned, models lists them and confidence answers per model under by_model (no default model).", OK, TheoryModelIn,
     |s, i| s.get_theory_results(&i.theory_id, i.model.as_deref(), i.question_id.as_deref()));
 
-// ---- experiment planner ----
-
-fn runner_plan_refusal(tool: &str, minter: &str, question_id: &str) -> AppError {
-    AppError::domain(
-        emcp::ErrorCode::new(RUNNER_TOKEN_FORBIDDEN),
-        format!(
-            "{tool} is refused for an API token on question {question_id}: a runner token may mutate experiment plans \
-             only on a question its minter ({minter}) owns; call {tool} signed in as the user instead."
-        ),
-    )
-    .with_details(json!({"tool": tool, "question_id": question_id, "minter": minter}))
-    .with_http_status(StatusCode::FORBIDDEN)
-}
-
-macro_rules! plan_owned_handler {
-    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident| $body:expr) => {
-        pub struct $name(pub Shared);
-        impl Handler for $name {
-            type Input = $input;
-            type Output = Value;
-            const NAME: &'static str = $tool;
-            const DESCRIPTION: &'static str = $desc;
-            const SESSION: SessionUse = SessionUse::None;
-            const REST_SUCCESS_STATUS: StatusCode = StatusCode::$status;
-            const REQUIRES_AUTH: bool = true;
-            fn rest_status(&self, out: &Value) -> StatusCode {
-                if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::$status }
-            }
-            async fn call(&self, ctx: &RequestContext, $i: $input) -> AppResult<Value> {
-                let $s = self.0.svc()?;
-                let p = ctx.principal();
-                let caller = p.authenticated.then(|| p.subject.clone());
-                let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
-                let named = signed_in_name(ctx);
-                let r = tokio::task::spawn_blocking(move || -> Result<crate::models::LedgerResult<Value>, AppError> {
-                    remember_caller(&$s, named);
-                    if let Some(minter) = &token_minter {
-                        let qid = crate::db::normalize_id_case($i.question_id.trim(), "Q");
-                        let owner = $s.db.question_owner(&qid).map_err(AppError::internal)?.flatten();
-                        if owner.as_deref() != Some(minter.as_str()) {
-                            return Err(runner_plan_refusal($tool, minter, &qid));
-                        }
-                    }
-                    let $c = caller.as_deref();
-                    Ok($body)
-                })
-                .await
-                .map_err(AppError::internal)??;
-                lift(r)
-            }
-        }
-    };
-}
-
-macro_rules! plan_owned_async_handler {
-    ($name:ident, $tool:literal, $desc:literal, $status:ident, $input:ty, |$s:ident, $c:ident, $i:ident, $via:ident| $body:expr) => {
-        pub struct $name(pub Shared);
-        impl Handler for $name {
-            type Input = $input;
-            type Output = Value;
-            const NAME: &'static str = $tool;
-            const DESCRIPTION: &'static str = $desc;
-            const SESSION: SessionUse = SessionUse::None;
-            const REST_SUCCESS_STATUS: StatusCode = StatusCode::$status;
-            const REQUIRES_AUTH: bool = true;
-            fn rest_status(&self, out: &Value) -> StatusCode {
-                if out.get("ok") == Some(&Value::Bool(false)) { StatusCode::OK } else { StatusCode::$status }
-            }
-            async fn call(&self, ctx: &RequestContext, $i: $input) -> AppResult<Value> {
-                let $s = self.0.svc()?;
-                let p = ctx.principal();
-                let caller = p.authenticated.then(|| p.subject.clone());
-                let token_minter = (p.authenticated && p.api_token.is_some()).then(|| p.subject.clone());
-                let named = signed_in_name(ctx);
-                remember_caller(&$s, named);
-                if let Some(minter) = &token_minter {
-                    let qid = crate::db::normalize_id_case($i.question_id.trim(), "Q");
-                    let owner = $s.db.question_owner(&qid).map_err(AppError::internal)?.flatten();
-                    if owner.as_deref() != Some(minter.as_str()) {
-                        return Err(runner_plan_refusal($tool, minter, &qid));
-                    }
-                }
-                let $c = caller.as_deref();
-                let $via = token_minter.is_some();
-                lift($body.await)
-            }
-        }
-    };
-}
-
-sync_handler!(ReadExperimentPlan, "read_experiment_plan", "Read a question's experiment plan DAG reconciled live against runs and validity gates. Optional wave filter.", OK, ReadPlanIn,
-    |s, i| s.read_experiment_plan(&i.question_id, i.wave.as_deref()));
-sync_handler!(NextExperimentSteps, "next_experiment_steps", "Return the ready frontier of a question's experiment plan: nodes ready to start, in-progress nodes ready to complete, open blocking decisions, untested theories, missing links, and warnings.", OK, QuestionIdIn,
-    |s, i| s.next_experiment_steps(&i.question_id));
-plan_owned_handler!(CreateExperimentPlan, "create_experiment_plan", "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Pass arm_theories (object mapping arm name -> registered theory_id, e.g. {\"H1\": \"TH-167\"}) to bind wave arms to theories. Pass replace=true to replace an existing plan (adding force=true with override_reason if completed steps exist). Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::CreatePlanReq>,
-    |s, c, i| s.create_experiment_plan(&i.question_id, i.req, c));
-plan_owned_handler!(UpdateExperimentStep, "update_experiment_step", "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions.", OK, PlanNodeOf<crate::planner::UpdateStepReq>,
-    |s, c, i| s.update_experiment_step(&i.question_id, &i.node_id, i.req, c));
-plan_owned_async_handler!(CompleteExperimentStep, "complete_experiment_step", "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive/imported), and optional verified evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids, benchmark_updates). Checks live run targets, derived calibration band, and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions (runner-closed PREREG steps still require an owner-answered plan_decision before benchmark_updates are authorized).", OK, PlanNodeOf<crate::planner::CompleteStepReq>,
-    |s, c, i, via_runner| s.complete_experiment_step_with_auth(&i.question_id, &i.node_id, i.req, c, via_runner));
-plan_owned_handler!(AmendExperimentPlan, "amend_experiment_plan", "Amend an active experiment plan: append a new wave sub-playbook, bind arms to registered theories via arm_theories (object mapping arm name -> theory_id, e.g. {\"H1\": \"TH-167\"}), or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions.", OK, QuestionOf<crate::planner::AmendPlanReq>,
-    |s, c, i| s.amend_experiment_plan(&i.question_id, i.req, c));
-plan_owned_handler!(RaisePlanDecision, "raise_plan_decision", "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. Runner tokens allowed on owned questions.", CREATED, QuestionOf<crate::planner::RaiseDecisionReq>,
-    |s, c, i| s.raise_plan_decision(&i.question_id, i.req, c));
-sync_handler!(write AnswerPlanDecision, "answer_plan_decision", "Question owner (JWT session only, not runner tokens): answer an open plan decision checkpoint, unblocking the node and emitting plan.decision_answered.", OK, PlanDecisionOf<crate::planner::AnswerDecisionReq>,
-    |s, c, i| s.answer_plan_decision(&i.question_id, &i.decision_id, i.req, c));
-
 // ---- collaboration: discovery, Forgejo paper dump, notable results & contributor attribution ----
 
 async_handler!(SearchQuestions, "search_questions", "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research.", OK, crate::collab::SearchQuestionsReq,
     |s, i| s.search_questions(i.query.as_deref()));
-async_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count).", OK, QuestionIdIn,
+async_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). (REST: GET /api/v1/questions/{question_id}/repo)", OK, QuestionIdIn,
     |s, i| s.get_question_repo(&i.question_id));
-async_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id.", OK, crate::collab::SearchPapersReq,
+async_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id. (REST: GET /api/v1/questions/{question_id}/papers/search)", OK, crate::collab::SearchPapersReq,
     |s, i| s.search_question_papers(&i));
-async_handler!(FetchPaper, "fetch_paper", "Fetch full paper metadata, summary, methods, full text, provenance (main or fork), and citation graph (cites / cited_by) from a question's Forgejo paper dump or its unmerged forks.", OK, crate::collab::FetchPaperReq,
+
+/// The MCP tool `search_question_papers`. It takes seed_paper_ids as a list; a GET route has only flat query parameters, so
+/// [`SearchQuestionPapers`] serves the REST route with the ids in one comma-separated string.
+pub struct SearchQuestionPapersTool(pub Shared);
+impl Handler for SearchQuestionPapersTool {
+    type Input = crate::collab::SearchPapersReq;
+    type Output = Value;
+    const NAME: &'static str = "search_question_papers_mcp";
+    const DESCRIPTION: &'static str = SearchQuestionPapers::DESCRIPTION;
+    const SESSION: SessionUse = SessionUse::None;
+    fn raw_input_schema() -> Option<Value> {
+        let mut schema = emcp::schema_of::<Self::Input>();
+        let seeds = &mut schema["properties"]["seed_paper_ids"];
+        seeds["type"] = json!("array");
+        seeds["items"] = json!({"type": "string"});
+        Some(schema)
+    }
+    async fn call(&self, ctx: &RequestContext, i: Self::Input) -> AppResult<Value> {
+        SearchQuestionPapers(self.0.clone()).call(ctx, i).await
+    }
+}
+async_handler!(FetchPaper, "fetch_paper", "Fetch full paper metadata, summary, methods, full text, provenance (main or fork), and citation graph (cites / cited_by) from a question's Forgejo paper dump or its unmerged forks. (REST: GET /api/v1/questions/{question_id}/papers/{paper_id})", OK, crate::collab::FetchPaperReq,
     |s, i| s.fetch_paper(&i.question_id, &i.paper_id));
-async_handler!(write AddPapersToDump, "add_papers_to_dump", "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha.", CREATED, QuestionOf<crate::collab::AddPapersReq>,
+async_handler!(write AddPapersToDump, "add_papers_to_dump", "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha. (REST: POST /api/v1/questions/{question_id}/papers)", CREATED, QuestionOf<crate::collab::AddPapersReq>,
     |s, c, i| s.add_papers_to_dump(&i.question_id, i.req, c));
-async_handler!(ListNotableResults, "list_notable_results", "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller.", OK, crate::collab::ListNotableResultsReq,
+async_handler!(ListNotableResults, "list_notable_results", "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller. (REST: GET /api/v1/notable-results)", OK, crate::collab::ListNotableResultsReq,
     |s, c, i| s.list_notable_results(&i, c));
 async_handler!(ContributorLeaderboard, "contributor_leaderboard", "Rank contributors on a question by certified_wins, winning_theories_owned, reproductions_contributed, and runs_submitted.", OK, QuestionIdIn,
     |s, i| s.contributor_leaderboard(&i.question_id));
@@ -1781,8 +1357,8 @@ pub struct ForgejoPushToken(pub Shared);
 impl Handler for ForgejoPushToken {
     type Input = crate::forgejo_push::ForgejoPushTokenReq;
     type Output = crate::forgejo_push::ForgejoPushTokenResp;
-    const NAME: &'static str = "forgejo_push_token";
-    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories.";
+    const NAME: &'static str = "get_repo_push_token";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1804,7 +1380,7 @@ impl Handler for ListRepoPullRequests {
     type Input = crate::forgejo_push::ListRepoPullRequestsReq;
     type Output = crate::forgejo_push::ListRepoPullRequestsResp;
     const NAME: &'static str = "list_repo_pull_requests";
-    const DESCRIPTION: &'static str = "List open Forgejo pull requests awaiting review across question and benchmark repositories owned by the authenticated caller. Excludes draft PRs by default (from both pull_requests and count) unless include_drafts=true is passed; accepts optional repo filter (\"<owner>/<repo>\" or bare \"<repo>\").";
+    const DESCRIPTION: &'static str = "List open Forgejo pull requests awaiting review across question and benchmark repositories owned by the authenticated caller. Excludes draft PRs by default (from both pull_requests and count) unless include_drafts=true is passed; accepts optional repo filter (\"<owner>/<repo>\" or bare \"<repo>\"). (REST: GET /api/v1/profile/pull-requests)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1843,7 +1419,7 @@ impl Handler for GetPullRequest {
     type Input = crate::forgejo_push::GetPullRequestReq;
     type Output = crate::forgejo_push::PullRequestDetailResp;
     const NAME: &'static str = "get_pull_request";
-    const DESCRIPTION: &'static str = "Fetch Forgejo pull request metadata (title, body, author, state, draft, mergeable, head/base branches, additions, deletions, changed_files) and the changed file list for {owner}/{repo}#{number}. Requires an authenticated caller.";
+    const DESCRIPTION: &'static str = "Fetch Forgejo pull request metadata (title, body, author, state, draft, mergeable, head/base branches, additions, deletions, changed_files) and the changed file list for {owner}/{repo}#{number}. Requires an authenticated caller. (REST: GET /api/v1/forgejo/pulls/{owner}/{repo}/{number})";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1864,7 +1440,7 @@ impl Handler for MergePullRequest {
     type Input = crate::forgejo_push::MergePullRequestReq;
     type Output = crate::forgejo_push::MergePullRequestResp;
     const NAME: &'static str = "merge_pull_request";
-    const DESCRIPTION: &'static str = "Merge a Forgejo pull request ({owner}/{repo}#{number}) on behalf of the authenticated repository owner via Forgejo Sudo. Strictly gated to the owner of the question or benchmark repository (403 FORBIDDEN otherwise). Supports method ('merge' | 'squash' | 'rebase', default 'merge') and optional delete_branch_after_merge. IMPORTANT: merging a PR does NOT certify any runs — certification is a separate ledger flag set via certify_run.";
+    const DESCRIPTION: &'static str = "Merge a Forgejo pull request ({owner}/{repo}#{number}) on behalf of the authenticated repository owner via Forgejo Sudo. Strictly gated to the owner of the question or benchmark repository (403 FORBIDDEN otherwise). Supports method ('merge' | 'squash' | 'rebase', default 'merge') and optional delete_branch_after_merge. IMPORTANT: merging a PR does NOT certify any runs — certification is a separate ledger flag set via certify_run. (REST: POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1906,7 +1482,7 @@ impl Handler for ListIssues {
     type Input = crate::forgejo_push::ListIssuesReq;
     type Output = crate::forgejo_push::ListIssuesResp;
     const NAME: &'static str = "list_issues";
-    const DESCRIPTION: &'static str = "Search and list issues on the public Theorycraft Forgejo issue tracker (default theorycraft/theorycraft, configurable via THEORYCRAFT_FORGEJO_ISSUES_REPO). Public read — use before report_issue to check for duplicates. Accepts optional q search query, state ('open' | 'closed' | 'all', default 'open'), and limit (1..=50, default 20).";
+    const DESCRIPTION: &'static str = "Search and list issues on the public Theorycraft Forgejo issue tracker (default theorycraft/theorycraft, configurable via THEORYCRAFT_FORGEJO_ISSUES_REPO). Public read — use before report_issue to check for duplicates. Accepts optional q search query, state ('open' | 'closed' | 'all', default 'open'), and limit (1..=50, default 20). (REST: GET /api/v1/issues)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = false;
@@ -1925,7 +1501,7 @@ impl Handler for ReportIssue {
     type Input = crate::forgejo_push::ReportIssueReq;
     type Output = crate::forgejo_push::ReportIssueResp;
     const NAME: &'static str = "report_issue";
-    const DESCRIPTION: &'static str = "File a bug report or feature request on the Theorycraft Forgejo issue tracker (default theorycraft/theorycraft) under the authenticated caller's linked Forgejo account via Sudo. Requires a signed-in caller (OAuth JWT; runner tokens are refused) linked to a Forgejo account (422 FORGEJO_ACCOUNT_NOT_LINKED otherwise). Appends a safe diagnostics footer and redacts any accidentally included tokens; never include credentials in title or body. Check list_issues first to avoid duplicates.";
+    const DESCRIPTION: &'static str = "File a bug report or feature request on the Theorycraft Forgejo issue tracker (default theorycraft/theorycraft) under the authenticated caller's linked Forgejo account via Sudo. Requires a signed-in caller (OAuth JWT; runner tokens are refused) linked to a Forgejo account (422 FORGEJO_ACCOUNT_NOT_LINKED otherwise). Appends a safe diagnostics footer and redacts any accidentally included tokens; never include credentials in title or body. Check list_issues first to avoid duplicates. (REST: POST /api/v1/issues)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -1957,9 +1533,9 @@ impl Handler for ReportIssue {
     }
 }
 
-async_handler!(write RecordReanalysis, "record_reanalysis", "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as submit_run and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift.", CREATED, QuestionOf<RecordReanalysisReq>,
+async_handler!(write RecordReanalysis, "record_reanalysis", "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as a run's and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift. (REST: POST /api/v1/questions/{question_id}/reanalyses)", CREATED, QuestionOf<RecordReanalysisReq>,
     |s, c, i| s.record_reanalysis_as(&i.question_id, i.req, c));
-sync_handler!(ListReanalyses, "list_reanalyses", "List retrospective re-analyses recorded on a question, ordered newest-first (public read). Includes source_run_ids, resolved code_ref.url, cost_usd, submitted_by, and created_at.", OK, QuestionIdIn,
+sync_handler!(ListReanalyses, "list_reanalyses", "List retrospective re-analyses recorded on a question, ordered newest-first (public read). Includes source_run_ids, resolved code_ref.url, cost_usd, submitted_by, and created_at. (REST: GET /api/v1/questions/{question_id}/reanalyses)", OK, QuestionIdIn,
     |s, i| s.list_reanalyses(&i.question_id));
 
 // ---- skills ----
@@ -1973,7 +1549,7 @@ impl Handler for GetSkill {
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;
-        Ok(json!({"name": i.name, "uri": format!("skill://{}/SKILL.md", i.name), "summary": summary, "body": body}))
+        Ok(json!({"name": i.name, "uri": format!("skill://{}/SKILL.md", i.name), "summary": summary, "body": body, "skills": crate::skills::SKILL_NAMES}))
     }
 }
 
@@ -1983,112 +1559,80 @@ impl Handler for OpenApi {
     type Input = Empty;
     type Output = Value;
     const NAME: &'static str = "openapi";
-    const DESCRIPTION: &'static str = "An OpenAPI 3.1 document of the REST handlers this ledger serves, with each operation naming its MCP tool (x-mcp-tool) when one exists. Read it instead of guessing a path.";
+    const DESCRIPTION: &'static str = "An OpenAPI 3.1 document of the REST handlers this ledger serves, with each operation naming its MCP tool (x-mcp-tool) when one exists. Read it instead of guessing a path. (REST: GET /api/v1/openapi)";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, _i: Empty) -> AppResult<Value> {
         Ok(self.0.openapi())
     }
 }
 
-/// Registers every handler on the builder: the REST path and verb for each, and an MCP tool for every read
-/// (including question_pooled_lift and compare_benchmarks; also health, list_questions, list_scorers, get_run, list_gates, theory_rule_advice, get_controls_by_model) and
-/// the 19 that were tools before plus the multi-user ones (create_question, create_benchmark, set_question_links,
-/// configure_question, submit_theory, submit_run, certify_run, question_leaderboard, whoami). The create routes answer 201 for an applied result and 200 for a refusal (`rest_status`).
+/// Registers every handler on the builder. The MCP tools are the sim's 66 and no others (tests/sim_tool_list.rs); each has
+/// its REST path and verb too, except `get_skill`. What the sim has no tool for is REST only (`Reg::rest`): the web app reads
+/// the leaderboards, the pooled lift, the controls and a theory's results and rule advice there, and the one-field
+/// benchmark writes, a run's status and evidence and the scorer previews serve the viewer and scripts. The create routes
+/// answer 201 for an applied result and 200 for a refusal (`rest_status`).
 /// Every mutating call is a `write` (`REQUIRES_AUTH`): with auth on (`auth.mode: optional`) an anonymous caller gets
 /// 401 and the protected-resource challenge on its REST route and MCP tool; reads, whoami, tools/list, SSE and the
-/// static UI stay open. With auth off the flag is a no-op.
-/// set_delta_min (PATCH .../delta-min) and set_inference_engine (PATCH .../inference-engine) are tools too: a
-/// signed-in owner MCP client needs them without pulling a raw token for REST; one handler, the same owner check,
-/// on both (never open to runner tokens).
-/// REST-only by decision: the writes create_theory (submit_theory is the tool), update_run_status, set_run_evidence,
-/// set_measurement_class and set_control_type (benchmark settings corrected
-/// from the viewer or a REST call, not part of an agent's research loop; create_benchmark already takes
-/// measurement_class and control_type), and try_scorer (a scorer-author dev aid that runs a plugin
-/// subprocess on caller-supplied input; score_runs already previews a scorer over MCP). The events SSE stream stays a
-/// hand route.
+/// static UI stay open. With auth off the flag is a no-op. The events SSE stream stays a hand route.
 pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'static str>) {
     let s = || sh.clone();
     let b = Reg { b, writes: Vec::new(), routes: Vec::new() }.both(Health(s()), Method::GET, "/api/v1/health")
         .both(Whoami(s()), Method::GET, "/api/v1/whoami")
-        .both(StatusGuard(s()), Method::GET, "/api/v1/health/status-guard")
         // benchmarks
-        .both(ListBenchmarks(s()), Method::GET, "/api/v1/benchmarks")
-        .both(GetBenchmark(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}")
-        .both(CreateBenchmark(s()), Method::POST, "/api/v1/benchmarks")
-        .both(SetBenchmarkStatus(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/status")
-        .both(CreateBenchmarkVersion(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/versions")
-        .both(ListRerunCandidates(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/rerun-candidates")
-        .both(RegisterScorer(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/scorers")
-        .both(ScoreRuns(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/score")
-        .both(SetOfficialScorer(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/official-scorer")
-        .both(SetBenchmarkDeltaMin(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/delta-min")
+        .rest(SetBenchmarkStatus(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/status")
+        .rest(ListRerunCandidates(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/rerun-candidates")
+        .rest(ScoreRuns(s()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/score")
+        .rest(SetOfficialScorer(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/official-scorer")
+        .rest(SetBenchmarkDeltaMin(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/delta-min")
         .rest(SetMeasurementClass(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/class")
-        .both(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
+        .rest(SetInferenceEngine(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/inference-engine")
         .rest(SetControlType(s()), Method::PATCH, "/api/v1/benchmarks/{benchmark_id}/control-type")
-        .both(GetControlsSummary(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/controls")
-        .both(CompareBenchmarks(s()), Method::GET, "/api/v1/benchmarks/compare")
-        .both(GetControlsByModel(s()), Method::GET, "/api/v1/controls")
-        .both(ListScorers(s()), Method::GET, "/api/v1/scorers")
+        .rest(GetControlsSummary(s()), Method::GET, "/api/v1/benchmarks/{benchmark_id}/controls")
+        .rest(GetControlsByModel(s()), Method::GET, "/api/v1/controls")
         .rest(TryScorer(s()), Method::POST, "/api/v1/scorers/{scorer_id}/try")
         // runs
-        .both(GetRun(s()), Method::GET, "/api/v1/runs/{run_id}")
         .both(ListRuns(s()), Method::GET, "/api/v1/runs")
         .both(RecordGate(s()), Method::POST, "/api/v1/gates")
-        .both(ListGates(s()), Method::GET, "/api/v1/gates")
+        .rest(ListGates(s()), Method::GET, "/api/v1/gates")
         .both(RecordRun(s()), Method::POST, "/api/v1/runs")
-        .both(SubmitRun(s()), Method::POST, "/api/v1/runs/submit")
+        .rest(SubmitRun(s()), Method::POST, "/api/v1/runs/submit")
         .both(CertifyRun(s()), Method::POST, "/api/v1/runs/{run_id}/certify")
         .both(InvalidateRuns(s()), Method::POST, "/api/v1/runs/invalidate")
         .both(RescoreRun(s()), Method::POST, "/api/v1/runs/{run_id}/rescore")
-        .both(QueryRunOutcomes(s()), Method::GET, "/api/v1/runs/{run_id}/outcomes")
+        .rest(QueryRunOutcomes(s()), Method::GET, "/api/v1/runs/{run_id}/outcomes")
         .both(AppendRunOutcomes(s()), Method::POST, "/api/v1/runs/{run_id}/outcomes")
-        .both(CompleteRun(s()), Method::PATCH, "/api/v1/runs/{run_id}/complete")
         .rest(UpdateRunStatus(s()), Method::PATCH, "/api/v1/runs/{run_id}/status")
         .rest(SetRunEvidence(s()), Method::PATCH, "/api/v1/runs/{run_id}/evidence")
         .rest(PatchRun(s()), Method::PATCH, "/api/v1/runs/{run_id}")
         .both(SetRunTheory(s()), Method::POST, "/api/v1/runs/attribute-theory")
         // leaderboard, questions, theories
-        .both(TopTheories(s()), Method::GET, "/api/v1/leaderboard/top")
-        .both(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
-        .both(ListQuestions(s()), Method::GET, "/api/v1/questions")
-        .both(SearchQuestions(s()), Method::GET, "/api/v1/questions/search")
-        .both(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
+        .rest(TopTheories(s()), Method::GET, "/api/v1/leaderboard/top")
+        .rest(QuestionLeaderboard(s()), Method::GET, "/api/v1/questions/{question_id}/leaderboard")
+        .rest(SearchQuestions(s()), Method::GET, "/api/v1/questions/search")
+        .rest(QuestionAnswer(s()), Method::GET, "/api/v1/questions/answer")
         .rest(GetQuestionAnswer(s()), Method::GET, "/api/v1/questions/{question_id}/answer")
         .rest(ShareQuestion(s()), Method::GET, "/api/v1/share/questions/{question_id}")
         .rest(ShareTheory(s()), Method::GET, "/api/v1/share/theories/{theory_id}")
         .rest(ShareQuestionTheory(s()), Method::GET, "/api/v1/share/questions/{question_id}/theories/{theory_id}")
-        .both(GetQuestion(s()), Method::GET, "/api/v1/questions/{question_id}")
-        .both(UpdateQuestion(s()), Method::PATCH, "/api/v1/questions/{question_id}")
-        .both(DeleteQuestion(s()), Method::DELETE, "/api/v1/questions/{question_id}")
-        .both(QuestionPooledLift(s()), Method::GET, "/api/v1/questions/{question_id}/pooled-lift")
+        .rest(QuestionPooledLift(s()), Method::GET, "/api/v1/questions/{question_id}/pooled-lift")
         .both(GetQuestionRepo(s()), Method::GET, "/api/v1/questions/{question_id}/repo")
-        .both(SearchQuestionPapers(s()), Method::GET, "/api/v1/questions/{question_id}/papers/search")
+        .rest(SearchQuestionPapers(s()), Method::GET, "/api/v1/questions/{question_id}/papers/search")
+        .mcp_named(SearchQuestionPapersTool(s()), SearchQuestionPapers::NAME)
         .both(FetchPaper(s()), Method::GET, "/api/v1/questions/{question_id}/papers/{paper_id}")
         .both(AddPapersToDump(s()), Method::POST, "/api/v1/questions/{question_id}/papers")
         .both(ListNotableResults(s()), Method::GET, "/api/v1/notable-results")
-        .both(ContributorLeaderboard(s()), Method::GET, "/api/v1/contributors/leaderboard")
-        .both(CreateQuestion(s()), Method::POST, "/api/v1/questions")
-        .both(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
-        .both(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")
+        .rest(ContributorLeaderboard(s()), Method::GET, "/api/v1/contributors/leaderboard")
+        .rest(SetQuestionLinks(s()), Method::PUT, "/api/v1/questions/{question_id}/links")
+        .rest(ConfigureQuestion(s()), Method::PUT, "/api/v1/questions/{question_id}/config")
         .both(ListReanalyses(s()), Method::GET, "/api/v1/questions/{question_id}/reanalyses")
         .both(RecordReanalysis(s()), Method::POST, "/api/v1/questions/{question_id}/reanalyses")
-        // experiment planner
-        .both(CreateExperimentPlan(s()), Method::POST, "/api/v1/questions/{question_id}/plan")
-        .both(ReadExperimentPlan(s()), Method::GET, "/api/v1/questions/{question_id}/plan")
-        .both(NextExperimentSteps(s()), Method::GET, "/api/v1/questions/{question_id}/plan/next")
-        .both(UpdateExperimentStep(s()), Method::PATCH, "/api/v1/questions/{question_id}/plan/nodes/{node_id}")
-        .both(CompleteExperimentStep(s()), Method::POST, "/api/v1/questions/{question_id}/plan/nodes/{node_id}/complete")
-        .both(AmendExperimentPlan(s()), Method::POST, "/api/v1/questions/{question_id}/plan/amend")
-        .both(RaisePlanDecision(s()), Method::POST, "/api/v1/questions/{question_id}/plan/decisions")
-        .both(AnswerPlanDecision(s()), Method::POST, "/api/v1/questions/{question_id}/plan/decisions/{decision_id}/answer")
-        .both(ListTheories(s()), Method::GET, "/api/v1/theories")
         .rest(CreateTheory(s()), Method::POST, "/api/v1/theories")
         .both(SubmitTheory(s()), Method::POST, "/api/v1/theories/submit")
         .rest(SetTheoryBenchmarks(s()), Method::PUT, "/api/v1/theories/{theory_id}/benchmarks")
-        .both(CheckTheoryConfidence(s()), Method::GET, "/api/v1/theories/{theory_id}/confidence")
+        .rest(CheckTheoryConfidence(s()), Method::GET, "/api/v1/theories/{theory_id}/confidence")
         .both(AttachTheoryLog(s()), Method::POST, "/api/v1/theories/{theory_id}/logs")
-        .both(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
-        .both(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
+        .rest(TheoryRuleAdvice(s()), Method::GET, "/api/v1/theories/{theory_id}/rule-advice")
+        .rest(GetTheoryResults(s()), Method::GET, "/api/v1/theories/{theory_id}/results")
         .both(GetTokenUsage(s()), Method::GET, "/api/v1/token-usage")
         .both(ForgejoPushToken(s()), Method::POST, "/api/v1/forgejo/push-token")
         .both(ListRepoPullRequests(s()), Method::GET, "/api/v1/profile/pull-requests")
@@ -2098,6 +1642,12 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
         .both(ReportIssue(s()), Method::POST, "/api/v1/issues")
         .both(OpenApi(s()), Method::GET, "/api/v1/openapi")
         .mcp(GetSkill);
+    let b = super::build::register(b, sh);
+    let b = super::review::register(b, sh);
+    let b = super::benchmark::register(b, sh);
+    let b = super::question::register(b, sh);
+    let b = super::plan::register(b, sh);
+    let b = super::runs::register(b, sh);
     let mut routes = b.routes;
     routes.extend(super::routes::hand_routes());
     sh.set_route_index(super::routes::route_index(&routes));
@@ -2106,7 +1656,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
 
 /// The builder during registration: records each write (for the runner-token policy) and each REST route (for the
 /// route index) as it registers the handler.
-struct Reg {
+pub(super) struct Reg {
     b: emcp::AppBuilder,
     /// The writes (REQUIRES_AUTH handlers) by name, for `runner_token_policy`.
     writes: Vec<&'static str>,
@@ -2122,26 +1672,32 @@ impl Reg {
             self.routes.push(super::routes::RouteInfo::of::<H>(m, p, tool));
         }
     }
-    fn both<H: Handler>(mut self, h: H, m: Method, p: &'static str) -> Self {
+    pub(super) fn both<H: Handler>(mut self, h: H, m: Method, p: &'static str) -> Self {
         self.note::<H>(Some((&m, p)), true);
         self.b = self.b.tool_with_rest(h, m, p);
         self
     }
-    fn rest<H: Handler>(mut self, h: H, m: Method, p: &'static str) -> Self {
+    pub(super) fn rest<H: Handler>(mut self, h: H, m: Method, p: &'static str) -> Self {
         self.note::<H>(Some((&m, p)), false);
         self.b = self.b.rest_only(h, m, p);
         self
     }
-    fn mcp<H: Handler>(mut self, h: H) -> Self {
+    pub(super) fn mcp<H: Handler>(mut self, h: H) -> Self {
         self.note::<H>(None, true);
         self.b = self.b.mcp_only(h);
+        self
+    }
+    /// A tool whose REST route is a handler of its own.
+    pub(super) fn mcp_named<H: Handler>(mut self, h: H, tool: &'static str) -> Self {
+        self.note::<H>(None, true);
+        self.b = self.b.mcp_only_named(h, tool);
         self
     }
 }
 
 /// The writes an API-token (runner) caller may make (Duane 2026-12-11): submitting runs and recording retrospective re-analyses. Every read is open to it too.
 pub const RUNNER_WRITES: &[&str] =
-    &["record_run", "submit_run", "append_run_outcomes", "complete_run", "set_run_evidence", "update_run_status", "record_reanalysis"];
+    &["record_run", "submit_run", "append_run_outcomes", "complete_run", "report_run_progress", "set_run_evidence", "update_run_status", "record_reanalysis"];
 
 /// The writes a runner token may make on its minter's own work only (allow-owned):
 /// the authorizer lets them through and the handler refuses `RUNNER_TOKEN_FORBIDDEN` unless the minter owns the

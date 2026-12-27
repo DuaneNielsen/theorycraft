@@ -39,11 +39,11 @@ One row per question (created on demand or via the built-in playbook).
 | `created_at` / `updated_at` | TEXT NOT NULL | RFC 3339 UTC |
 
 #### `plan_nodes`
-The vertices of the question's research DAG.
+The vertices of the question's research DAG. Primary key (`question_id`, `node_id`): two questions may use the same step ids.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `node_id` | TEXT PK | Scoped ID, e.g. `Q5-CALIB`, `Q5W2-PREREG`, `Q5W2-SMOKE`, `Q5W2-BATCH` |
+| `node_id` | TEXT NOT NULL | Unique in the question's plan, e.g. `Q5-CALIB`, `Q5W2-PREREG`, `Q5W2-SMOKE`, `Q5W2-BATCH` |
 | `question_id` | TEXT NOT NULL (FK) | Owning question |
 | `wave` | TEXT | Nullable for question-level steps (lit discovery, calibration); wave ID (`q5w2`) for wave steps |
 | `kind` | TEXT NOT NULL | Enum: `lit_discovery`, `theory_gen`, `calibration`, `prereg`, `prep`, `review`, `smoke`, `pilot_gate`, `scored_wave`, `analysis`, `verdict`, `decision`, `custom` |
@@ -67,11 +67,12 @@ Directed acyclic dependencies (`from_node_id` must be `done` or `skipped` before
 | `edge_kind` | TEXT NOT NULL DEFAULT `blocks` | `blocks` (hard dependency) or `recalibrates` (optional loop-back branch recorded as a new wave/revision, never a cycle) |
 
 #### `plan_run_targets`
-Scheduled run quotas attached to a `calibration`, `smoke`, `pilot_gate`, or `scored_wave` node — directly expressing *"N runs of TH-153, M runs of CONTROL on benchmark X with model Y"*.
+Scheduled run quotas attached to a `calibration`, `smoke`, `pilot_gate`, or `scored_wave` node — directly expressing *"N runs of TH-153, M runs of CONTROL on benchmark X with model Y"*. Primary key (`question_id`, `target_id`).
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `target_id` | TEXT PK | Unique ID |
+| `target_id` | TEXT NOT NULL | Unique in the question's plan |
+| `question_id` | TEXT NOT NULL | Owning question |
 | `node_id` | TEXT NOT NULL (FK `plan_nodes`) | Owning plan node |
 | `benchmark_id` | TEXT NOT NULL | Target benchmark |
 | `benchmark_rev` | TEXT | Optional pinned revision |
@@ -86,11 +87,11 @@ Scheduled run quotas attached to a `calibration`, `smoke`, `pilot_gate`, or `sco
 | `requires_canary_gate` | INTEGER NOT NULL DEFAULT 0 | Required when theory is `tool_mediated` |
 
 #### `plan_decisions`
-Human-or-agent decision checkpoints attached to a node (analogous to Frontier asks, scoped strictly to experiment choices like wave launch approval, recalibration ruling, or stop-rule override).
+Human-or-agent decision checkpoints attached to a node (analogous to Frontier asks, scoped strictly to experiment choices like wave launch approval, recalibration ruling, or stop-rule override). Primary key (`question_id`, `decision_id`).
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `decision_id` | TEXT PK | e.g. `Q5W2-APPROVE` |
+| `decision_id` | TEXT NOT NULL | Unique in the question's plan, e.g. `Q5W2-APPROVE` |
 | `question_id` | TEXT NOT NULL | Owning question |
 | `node_id` | TEXT NOT NULL | Node gated by this decision (`status = 'blocked'` while open) |
 | `question_text` | TEXT NOT NULL | Plain-language choice + smoke/review/calibration summary |
@@ -103,7 +104,7 @@ Human-or-agent decision checkpoints attached to a node (analogous to Frontier as
 
 ### 2.2 Live Ledger Reconciliation (Computed on Read)
 
-Whenever `read_experiment_plan` or `next_experiment_steps` is called, Theorycraft joins every `plan_run_targets` row against the live `runs`, `gates`, and `controls` tables — **zero manual bookkeeping**:
+Whenever the plan is read, Theorycraft joins every `plan_run_targets` row against the live `runs`, `gates`, and `controls` tables — **zero manual bookkeeping**:
 
 ```json
 {
@@ -135,24 +136,25 @@ For `calibration` nodes, Theorycraft also attaches the live `control_profile` sn
 ### 2.3 Ownership & Authorization
 
 Reuses Theorycraft's existing multi-user ownership model:
-- **Reads** (`read_experiment_plan`, `next_experiment_steps`, `list_plan_decisions`) are public (matching public ledger reads).
-- **Plan mutations** (`create_experiment_plan`, `update_experiment_step`, `complete_experiment_step`, `amend_experiment_plan`, `raise_plan_decision`) require authentication; runner tokens (`emcp_pat_`) are allowed on questions owned by the token's minter (same `RUNNER_OWNED_WRITES` policy as `record_gate` and `submit_theory`).
+- **Reads** (`read_experiment_plan`) are public (matching public ledger reads).
+- **Plan mutations** (`create_experiment_plan`, `update_experiment_step`, `complete_experiment_step`, `amend_experiment_plan`, `raise_plan_decision`) require authentication; runner tokens (`emcp_pat_`) are allowed on questions owned by the token's minter (same `RUNNER_OWNED_WRITES` policy as `record_gate` and `submit_theory`). The question's owner makes the plan; any signed-in contributor adds steps; a step is updated by its contributor, and closed or put to the owner by its contributor or the question's owner. Only the owner declares `evidence.benchmark_updates`.
 - **Answering human decisions** (`answer_plan_decision`) requires a signed-in user session (JWT, not a runner token) owning the question, matching `certify_run`.
 
 ---
 
 ## 3. MCP Tools & REST Routes
 
-A compact, Frontier-inspired surface — 8 tools total (all exposed over both MCP and `/api/v1/questions/{question_id}/plan...` REST):
+A compact, Frontier-inspired surface — 7 tools, each also a route under `/api/v1/questions/{question_id}/plan...`. `GET .../plan/next` (the ready frontier) is REST only.
+
+Every write answers with where the plan is now, whose turn it is (`agent`, `owner` or `nobody`) and the next task: what to know, how to tell it is done, and the calls to make with their arguments filled in. The task texts are in `src/plan_tasks.json`.
 
 | MCP Tool | REST Route | Purpose |
 | --- | --- | --- |
 | `create_experiment_plan` | `POST /api/v1/questions/{question_id}/plan` | Create a question's plan from a built-in playbook (`standard-research-loop-v1`, `calibration-only`, `wave-only`) or custom DAG nodes/edges/run targets. |
-| `read_experiment_plan` | `GET /api/v1/questions/{question_id}/plan` | Return the full DAG, live run-target progress (`ok`/`running`/`failed`/`remaining`), gate status, calibration health, open decisions, and overall loop position. Supports `?wave=` filter. |
-| `next_experiment_steps` | `GET /api/v1/questions/{question_id}/plan/next` | Return the **ready frontier**: nodes whose prerequisites are `done`/`skipped` and have no open blocking decision, plus nodes currently `in_progress` whose run targets just reached `ok >= target_n` (`ready_to_complete: true`). |
+| `read_experiment_plan` | `GET /api/v1/questions/{question_id}/plan` | Return the caller's steps, whose turn it is and the one task in hand. With `detail: "full"`, and always over REST: the full DAG, live run-target progress (`ok`/`running`/`failed`/`remaining`), gate status, calibration health, open decisions, and overall loop position. Supports `?wave=` filter. |
 | `update_experiment_step` | `PATCH /api/v1/questions/{question_id}/plan/nodes/{node_id}` | Transition a node (`in_progress`, `blocked`, `skipped`, `failed`), update `spec_json`, add/adjust `run_targets`, or attach a progress note. |
 | `complete_experiment_step` | `POST /api/v1/questions/{question_id}/plan/nodes/{node_id}/complete` | Agent marks a step `done` with `outcome_note` and optional `evidence_refs` (`prereg_commit`, `run_ids`, `theory_log_ids`, `gate_ids`). Warns (or refuses unless `force: true` with rationale) if `run_targets` are short or required `smoke`/`canary` gates are missing. |
-| `amend_experiment_plan` | `POST /api/v1/questions/{question_id}/plan/amend` | Append a new wave (instantiating the wave sub-playbook), insert a recalibration branch, or add/retire arms with an audit note (`amendment_reason`) that increments `plan.revision`. |
+| `amend_experiment_plan` | `POST /api/v1/questions/{question_id}/plan/amend` | Add the caller's four steps for testing one theory (`add_wave` with `theory_id`), add other `nodes`, edges and run targets, or bind arms to theories. |
 | `raise_plan_decision` | `POST /api/v1/questions/{question_id}/plan/decisions` | Open a decision checkpoint on a node (e.g. wave approval with smoke/review summary, or recalibration ruling). Blocks the node until answered. |
 | `answer_plan_decision` | `POST /api/v1/questions/{question_id}/plan/decisions/{decision_id}/answer` | Record the human's ruling (`answer_key`, `answer_note`), unblocking the node and emitting a wake event. |
 
@@ -254,7 +256,7 @@ flowchart TD
 | **6. Prep & Review** | `prep` + `review` | Runner, arms, `bwrap` sandbox, ground-truth isolation; parity + zero-leakage review with no open fatal/severe/major findings. |
 | **7. Smoke & Canary** | `smoke` | `N=1` interleaved per arm per cell (`stage=smoke`) + dedicated canary for every `tool_mediated` theory. Fails on unclean harness, fatal timeout, floor/ceiling saturation, leak, or missing cell. Records `POST /api/v1/gates` (`kind: smoke` and `kind: canary`). |
 | **8. Pilot / Launch Gate** | `pilot_gate` + `decision` | Summarizes review findings, smoke/canary results, measured per-run tokens/cost, and CONTROL band check. Raises `plan_decisions` approval (or triggers `amend_experiment_plan` to recalibrate/retire a broken arm before spending batch budget). |
-| **9. Scored Wave** | `scored_wave` | Interleaved `CONTROL` + treatment runs to target `N` (`plan_run_targets`), every run carrying `code_ref`, `tags.question`, `tags.instrument`, `tags.task_subset`, `tags.stage=scored`. Clean smoke counts toward `N` unless `scope.smoke_counts=false`. |
+| **9. Scored Wave** | `scored_wave` | Interleaved `CONTROL` + treatment runs to target `N` (`plan_run_targets`), every run carrying `code_ref`, `tags.question`, `tags.instrument`, `tags.task_subset`, `tags.stage=scored`. Clean smoke counts toward `N` only when the step's spec sets `credit_smoke_to_scored: true`. |
 | **10. Analysis & Verdicts** | `analysis` | Inspect `pooled-lift`, `rule-advice`, `confidence`, and median cost multiple vs `CONTROL`. Verify any treatment spending `>= 1.5x` `CONTROL` also beats compute-matched `BoN-k`. |
 | **11. Write-Up** | `verdict` | Write `RESULTS.md`, update question doc & theory cards, attach `POST /api/v1/theories/{theory_id}/logs` citing exact `run_ids` (including `kind: mechanism` for any significant harm). |
 
@@ -273,7 +275,7 @@ Add a compact **Experiment Plan** drawer/section inside each Question card on th
 
 ### What Changes in the `theorycraft` Plugin (`plugins/theorycraft/` → `0.3.0`)
 - **Adds `scripts/theorycraft-monitor.py`:** Portable SSE + plan watcher CLI bundled inside the plugin (travels in Claude Code, Codex, and Antigravity archives via EMCP's marketplace).
-- **Updates `question` skill (`SKILL.md`):** Switches from prose-only instructions to driving the native planner tools (`create_experiment_plan`, `next_experiment_steps`, `complete_experiment_step`, `amend_experiment_plan`, `raise_plan_decision`) and running `theorycraft-monitor`.
+- **Updates `question` skill (`SKILL.md`):** Switches from prose-only instructions to driving the native planner tools (`create_experiment_plan`, `read_experiment_plan`, `complete_experiment_step`, `amend_experiment_plan`, `raise_plan_decision`) and running `theorycraft-monitor`.
 - **Updates `benchmark-calibration` skill (`SKILL.md`):** Ties directly into `calibration` nodes, `control_profile` band checks, and `amend_experiment_plan` recalibration branches.
 - **Keeps unchanged:** `integrate-runner`, `build-scorer`, `configure-benchmark`, and `submitting-runs` stay as focused reference skills (still served via both marketplace plugin and SEP-2640 / `get_skill`).
 

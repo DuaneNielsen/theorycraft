@@ -1,0 +1,2322 @@
+{
+  "sim_sha256": "9902ea250d79638f87bf0d1544e3d4926d39d29a1983c6f20b7b12ca623bc5d8",
+  "tools": [
+    {
+      "name": "whoami",
+      "doc": "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in). (REST: GET /api/v1/whoami)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "create_research_question",
+      "doc": "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. (REST: POST /api/v1/questions)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "benchmark_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "theory_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "create_benchmark",
+      "doc": "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Its code can come later: a benchmark that starts from an idea has no repo yet, and update_benchmark (code_ref) attaches it once there is one. When code is cited, as code_ref {repo, commit, path?} (any repo; path when not the root) or github_repo naming the repo alone, it is checked on its code host (code_not_found). items lists what is in the version, when it is known; update_benchmark (items) sends it later. (REST: POST /api/v1/benchmarks)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "(alias: bench_type)"
+          },
+          "version": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "(alias: status_reason)"
+          },
+          "description": {
+            "type": "string"
+          },
+          "official_scorer": {
+            "type": "string",
+            "description": "Official scorer plugin id; must fit `measurement_class`; list_scorers says which scorers each class allows."
+          },
+          "official_scorer_direction": {
+            "type": "string"
+          },
+          "official_scorer_unit": {
+            "type": "string"
+          },
+          "official_scorer_description": {
+            "type": "string"
+          },
+          "delta_min": {
+            "type": "number",
+            "description": "Pre-registered minimum practically significant effect, in official-scorer units (null = unset)."
+          },
+          "delta_min_mode": {
+            "type": "string",
+            "description": "\"absolute\" (scorer units, default) or \"relative\" (a fraction of each cell's CONTROL median)."
+          },
+          "delta_min_note": {
+            "type": "string"
+          },
+          "measurement_class": {
+            "type": "string",
+            "description": "binary_battery | continuous | judge_rubric. Decides which scorers may be official; list_scorers says which."
+          },
+          "control_type": {
+            "type": "string",
+            "description": "stochastic (default) | deterministic: the benchmark's control type (as set_control_type)."
+          },
+          "items": {
+            "type": "array",
+            "description": "Every item of this version. Can be sent later with update_benchmark.",
+            "items": {
+              "type": "object",
+              "required": [
+                "item_id",
+                "split"
+              ],
+              "properties": {
+                "item_id": {
+                  "type": "string",
+                  "description": "The item's id, the one every run's outcomes use."
+                },
+                "split": {
+                  "type": "string",
+                  "description": "hidden (held back; the score is computed on these) or visible.",
+                  "enum": [
+                    "hidden",
+                    "visible"
+                  ]
+                },
+                "task": {
+                  "type": "string",
+                  "description": "What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."
+                },
+                "rubric": {
+                  "type": "string",
+                  "description": "What the judge grades by. For a judge-scored benchmark."
+                }
+              }
+            }
+          },
+          "code_ref": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "description": "The benchmark's code {repo, commit, path?, host?}, like a run's: any repo (one monorepo with a path per benchmark, or a repo of its own), the commit, and the folder or file in it when that is not the root. A signed-in caller gives this or github_repo; it is checked to exist on its host (code_not_found), the path at that commit."
+          },
+          "github_repo": {
+            "type": "string",
+            "description": "The repo alone (the older form of code_ref, no commit or path): \"owner/name\" on GitHub, or a repo on a configured GitLab by URL (\"git@forge:group/name\"). Checked to exist (code_not_found). Ignored when code_ref is given."
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "official_scorer"
+        ]
+      }
+    },
+    {
+      "name": "submit_theory",
+      "doc": "Submit a new theory (status 'testing', overwrite=false) against a question (its first link). The caller is recorded as its submitter. A runner token may submit only against a question its minter owns (else RUNNER_TOKEN_FORBIDDEN). An existing theory_id is refused with already_exists, a missing question with unknown_question, and overwrite=true or any status other than 'testing' is refused. (REST: POST /api/v1/theories/submit)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "theory_id": {
+            "type": "string",
+            "description": "Omit (or \"auto\") to allocate one; an existing id is refused with already_exists."
+          },
+          "name": {
+            "type": "string"
+          },
+          "question_id": {
+            "type": "string",
+            "description": "The question the theory is submitted against: its first link (unknown_question if there is none)."
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "reference_url": {
+            "type": "string"
+          },
+          "reference_citation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Only \"testing\" (or omitted) is allowed on submit_theory; any other status is refused."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Overwriting an existing theory is never allowed on submit_theory; overwrite=true is refused."
+          }
+        },
+        "required": [
+          "name",
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "certify_run",
+      "doc": "Benchmark owner only (not_owner): certify a run on your benchmark, with an optional note on how you checked it (reran the commit, read the code, trust the submitter). A run is certified once (already_certified). The answer names the research questions the certification counts in, each with the call for its certified-only leaderboard. (REST: POST /api/v1/runs/{run_id}/certify)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "description": "How the benchmark owner satisfied themselves (reran the commit, read the code, trusts the submitter)."
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "get_question_repo",
+      "doc": "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). (REST: GET /api/v1/questions/{question_id}/repo)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "search_question_papers",
+      "doc": "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id. (REST: GET /api/v1/questions/{question_id}/papers/search)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "Keyword/topic query for `hybrid` search mode."
+          },
+          "mode": {
+            "type": "string",
+            "description": "Search mode: `hybrid` (default, BM25/TF-IDF keyword scoring) or `genealogy` (BFS citation graph walk)."
+          },
+          "seed_paper_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Seed paper IDs for `genealogy` mode (comma-separated string on REST or string array on MCP, e.g. `[\"arxiv:2405.01102\"]`)."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "fetch_paper",
+      "doc": "Fetch full paper metadata, summary, methods, full text, provenance (main or fork), and citation graph (cites / cited_by) from a question's Forgejo paper dump or its unmerged forks. (REST: GET /api/v1/questions/{question_id}/papers/{paper_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "paper_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "paper_id"
+        ]
+      }
+    },
+    {
+      "name": "add_papers_to_dump",
+      "doc": "Add papers to a question's Forgejo paper dump with paper_id deduplication, updating indexed_at and commit_sha. (REST: POST /api/v1/questions/{question_id}/papers)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "papers": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "question_id",
+          "papers"
+        ]
+      }
+    },
+    {
+      "name": "read_experiment_plan",
+      "doc": "Use this for \"what do I do next on this question's experiment?\", \"who is already running what?\" and \"how do I test a theory here?\". A question has one experiment plan. By default the answer is yours to act on: your own steps on it, whose turn it is, and the one task in hand with what you need to know and the calls to make; beside it, who else is at work on the question and how long since they last moved, and how to add steps of your own to test a theory. detail: \"full\" is the whole record for the app and for audit: every step of every contributor with its run targets, counted live from the ledger, its gates and decisions, beside everything the default answer has. (REST: GET /api/v1/questions/{question_id}/plan)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "\"full\" for the whole record: every step, run target, gate and decision, beside everything the default answer has. Default: your steps and your task."
+          },
+          "wave": {
+            "type": "string",
+            "description": "With detail full: only the steps of this wave."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "amend_experiment_plan",
+      "doc": "Amend an active experiment plan: append a new wave sub-playbook, bind arms to registered theories via arm_theories (object mapping arm name -> theory_id, e.g. {\"H1\": \"TH-167\"}), or add nodes, edges, and run targets with an audit reason. Increments plan revision. Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan/amend)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the plan is being amended (recorded in history/events). Optional when appending contributor `nodes`."
+          },
+          "add_wave": {
+            "type": "string",
+            "description": "Optional: append a fresh wave sub-playbook (`wave-only`) with this wave id (e.g. `q6w2`)."
+          },
+          "after_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional prerequisite node id(s) the new wave depends on (defaults to the current terminal nodes)."
+          },
+          "benchmarks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "arms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "arm_theories": {
+            "type": "object",
+            "description": "Optional mapping from arm name to registered theory_id (e.g. `{\"H1\": \"TH-167\"}`). Applied to newly added waves and also updates matching arms on existing plan targets."
+          },
+          "n": {
+            "type": "integer"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "task_subset": {
+            "type": "string"
+          },
+          "add_nodes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Arbitrary additional nodes, edges, or run targets to insert (`nodes` is accepted as an alias for `add_nodes`). (alias: nodes)"
+          },
+          "add_edges": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "add_run_targets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "update_experiment_step",
+      "doc": "Update an experiment plan step's status (in_progress, blocked, skipped, failed), spec, instructions, or run targets. Runner tokens allowed on owned questions. (REST: PATCH /api/v1/questions/{question_id}/plan/nodes/{node_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "spec": {
+            "type": "object"
+          },
+          "outcome_note": {
+            "type": "string"
+          },
+          "add_run_targets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Optional run targets to add to this step."
+          }
+        },
+        "required": [
+          "question_id",
+          "node_id"
+        ]
+      }
+    },
+    {
+      "name": "list_notable_results",
+      "doc": "List uncertified SIGNIFICANT_GAIN theories (Notable Results) on active benchmarks; owned_only=true filters to benchmarks owned by the caller. (REST: GET /api/v1/notable-results)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owned_only": {
+            "type": "boolean",
+            "description": "When true, restrict results to benchmarks owned by the signed-in caller."
+          },
+          "benchmark_id": {
+            "type": "string",
+            "description": "Optional filter to a single benchmark."
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional filter to a single model."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_benchmarks",
+      "doc": "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer and how many runs each has. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many benchmarks. Default 10."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_theories",
+      "doc": "Use this for \"what theories are there?\" and \"what theories are on question Q?\". Theories ten at a time, newest first: what each claims, who put it forward, its status and the benchmarks it has runs on. Each row's more is the call that opens that theory. (REST: GET /api/v1/theories)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Only this question's theories: linked to it, proposed for it, or with a run recorded for it."
+          },
+          "status": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many theories. Default 10."
+          }
+        }
+      }
+    },
+    {
+      "name": "record_run",
+      "doc": "Use this to put a run on the ledger: a baseline (control) run, or a run of a theory, yours or someone else's (a run of someone else's theory is labelled reproduced_by you). Send the benchmark, theory_id (leave it out for a control run), the model, and outcomes[], one {item_id, status: passed or failed} per test. Record only outcomes from a run that happened; if there are none, say so and stop. arm defaults to the theory_id, or to CONTROL when there is no theory. code_ref {repo, commit, path?} is the exact code the run ran: push it first, then cite the commit. Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed). Refusals FIELD_REQUIRED, code_not_found, code_host_unsupported and code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\"). The run counts at once and starts uncertified; the benchmark's owner may certify it later (certify_run). Set tags.question (or question) to the question it is for. status \"running\" records a run that is still going: report_run_progress and append_run_outcomes add to it and complete_run finishes it. Omit run_id (or pass 'auto') to have one allocated. The answer says who it was recorded as, and when a theory's result is a clear gain that nobody has certified yet it says so (notable_result) and names the benchmark owner who can certify it. When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way. (REST: POST /api/v1/runs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "benchmark_id": {
+            "type": "string"
+          },
+          "benchmark_rev": {
+            "type": "string"
+          },
+          "arm": {
+            "type": "string",
+            "description": "Default: the theory_id, or CONTROL when there is no theory."
+          },
+          "theory_id": {
+            "type": "string",
+            "description": "The theory the run tests. Leave it out for a control run."
+          },
+          "model": {
+            "type": "string"
+          },
+          "wave": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "failure_category": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "analysis_ref": {
+            "type": "string",
+            "description": "Reference to the analysis supporting an instrument defect."
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "agent_time_s": {
+            "type": "number"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "paired_control_run_id": {
+            "type": "string"
+          },
+          "evidence_path": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "object"
+          },
+          "question": {
+            "type": "string",
+            "description": "Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "code_ref": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "description": "The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is not the whole repo (a monorepo's \"theories/TH-201\"). Push it first, then cite the commit. Required for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md)."
+          }
+        },
+        "required": [
+          "benchmark_id"
+        ]
+      }
+    },
+    {
+      "name": "append_run_outcomes",
+      "doc": "Stream/append chunked per-test outcomes to a run for 600+ test suites. On a judge-scored benchmark each outcome also carries output, the text the judge graded: the build's judge check samples these. (REST: POST /api/v1/runs/{run_id}/outcomes)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "run_id",
+          "outcomes"
+        ]
+      }
+    },
+    {
+      "name": "register_scorer",
+      "doc": "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). For a scorer the ledger already has, list_scorers gives its direction, unit and code_ref: pass them as listed. Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like a run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found). (REST: POST /api/v1/benchmarks/{benchmark_id}/scorers)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "scorer_id": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "plugin_path": {
+            "type": "string"
+          },
+          "code_ref": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "description": "The plugin's code {repo, commit, path?, host?}: any repo, the commit, and the plugin's file or folder in it when that is not the root. Required (with unit) for a signed-in caller; the repo, commit and path are checked to exist on their host, GitHub or a configured GitLab (code_not_found)."
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "scorer_id"
+        ]
+      }
+    },
+    {
+      "name": "update_benchmark",
+      "doc": "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active, quarantined, invalidated or saturated. Needs reason."
+          },
+          "official_scorer": {
+            "type": "string",
+            "description": "The scorer_id to rank the benchmark by."
+          },
+          "inference_engine": {
+            "type": "string",
+            "description": "welch_t | hodges_lehmann | cluster_bootstrap | hodges_lehmann_1sample | cluster_bootstrap_1sample"
+          },
+          "delta_min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The smallest effect worth reporting. null clears it."
+          },
+          "delta_min_mode": {
+            "type": "string",
+            "description": "absolute (default) or relative: delta_min is then a fraction (0.10 = 10%) of the control median."
+          },
+          "items": {
+            "type": "array",
+            "description": "Every item of this version: the whole list, not only what changed.",
+            "items": {
+              "type": "object",
+              "required": [
+                "item_id",
+                "split"
+              ],
+              "properties": {
+                "item_id": {
+                  "type": "string",
+                  "description": "The item's id, the one every run's outcomes use."
+                },
+                "split": {
+                  "type": "string",
+                  "description": "hidden (held back; the score is computed on these) or visible.",
+                  "enum": [
+                    "hidden",
+                    "visible"
+                  ]
+                },
+                "task": {
+                  "type": "string",
+                  "description": "What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."
+                },
+                "rubric": {
+                  "type": "string",
+                  "description": "What the judge grades by. For a judge-scored benchmark."
+                }
+              }
+            }
+          },
+          "code_ref": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "description": "The benchmark's code {repo, commit, path?}."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why. Required with status."
+          },
+          "model": {
+            "type": "string",
+            "description": "With official_scorer: re-rank this model's runs in the answer. Default: the baseline model."
+          }
+        }
+      }
+    },
+    {
+      "name": "create_benchmark_version",
+      "doc": "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "description": "Every item of the new version. Leave out to keep the items of the version before.",
+            "items": {
+              "type": "object",
+              "required": [
+                "item_id",
+                "split"
+              ],
+              "properties": {
+                "item_id": {
+                  "type": "string",
+                  "description": "The item's id, the one every run's outcomes use."
+                },
+                "split": {
+                  "type": "string",
+                  "description": "hidden (held back; the score is computed on these) or visible.",
+                  "enum": [
+                    "hidden",
+                    "visible"
+                  ]
+                },
+                "task": {
+                  "type": "string",
+                  "description": "What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."
+                },
+                "rubric": {
+                  "type": "string",
+                  "description": "What the judge grades by. For a judge-scored benchmark."
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "version"
+        ]
+      }
+    },
+    {
+      "name": "create_benchmark_build",
+      "doc": "Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Say what it is for when it is built to test something: question_id, and theory_id when one theory prompted it; the build keeps them as its purpose, and when you also own the question the benchmark is linked to it (purpose.linked). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps. (REST: POST /api/v1/benchmarks/{benchmark_id}/build)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "measures": {
+            "type": "string",
+            "description": "The owner's one line on what the benchmark should measure. The agent writes the write-up from it."
+          },
+          "pilot_model": {
+            "type": "string",
+            "description": "The model the trial runs use. Can be set later."
+          },
+          "standard": {
+            "type": "string",
+            "description": "The build standard. Default mvb-v1."
+          },
+          "question_id": {
+            "type": "string",
+            "description": "The research question this benchmark is being built to answer, when there is one."
+          },
+          "theory_id": {
+            "type": "string",
+            "description": "The theory that prompted it, when there is one."
+          }
+        }
+      }
+    },
+    {
+      "name": "configure_benchmark_build",
+      "doc": "Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark's own configuration and is set with the existing tools: update_benchmark (official_scorer), update_benchmark (inference_engine), update_benchmark (delta_min), and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type. (REST: PATCH /api/v1/benchmarks/{benchmark_id}/build)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "pilot_model": {
+            "type": "string",
+            "description": "The model the trial runs use."
+          },
+          "measures": {
+            "type": "string",
+            "description": "The owner's one line on what the benchmark should measure."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_benchmark_build",
+      "doc": "Read a build and get the task to do now. Three things come back: steps (the seven step titles, marked done or now), turn (agent or owner) and task, for the step in hand only. task has what_you_need_to_know (the goal and why it matters, what to do, what every field means with examples, what a bad one looks like), success (what done looks like) and calls_to_make (the calls expected, filled in with a worked example). Calls that record work answer with a short receipt and no task: call this again for the next one. Optional: criterion_id for one check with its evidence; detail: \"full\" for everything the app's screen shows (who is on the build, the write-up's history, readiness and every check). (REST: GET /api/v1/benchmarks/{benchmark_id}/build)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Leave out for the task in hand. \"full\" adds who is on the build, the write-up's history, readiness and every check.",
+            "enum": [
+              "full"
+            ]
+          },
+          "criterion_id": {
+            "type": "string",
+            "description": "Add one check with its evidence to the answer."
+          }
+        }
+      }
+    },
+    {
+      "name": "set_build_activity",
+      "doc": "Say in a few words what you are doing on the current step. The app shows it in the agent-working box. (REST: PUT /api/v1/benchmarks/{benchmark_id}/build/activity)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "note": {
+            "type": "string",
+            "description": "One line on what you are doing now. Shown to the owner in the app."
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_writeup",
+      "doc": "File the benchmark's write-up: the markdown file in its repo that says what the benchmark measures. Required: benchmark_id and markdown (the whole file). commit (the commit of the benchmark's repo that holds this file, so each revision of the write-up points at one exact version of it) is required once the benchmark has a repo; a benchmark with no code yet files the text alone. Optional: path (where it lives in the repo; default BENCHMARK.md). A commit the benchmark's repo does not have is refused. The file is linted before it is accepted: a title, then five sections in order (What it measures, What it does not measure, How far the claim goes, How to read a score, Sources), none empty, no placeholders, exclusions and sources as lists, and a \"Generality:\" line naming one of distribution, task, domain, general. A file that fails is refused with every problem and its line number; nothing is stored. A file that passes becomes the next revision of the write-up and goes to the owner, and the app shows it as written. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "markdown"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "The whole file."
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit of the benchmark's repo that holds this file. Leave out when the benchmark has no repo yet."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path in the benchmark repo. Default BENCHMARK.md."
+          }
+        }
+      }
+    },
+    {
+      "name": "record_build_evidence",
+      "doc": "Record the evidence for one attested or measured criterion against the current benchmark version. Measured evidence is checked against the bar. Recording the write-up (CONSTRUCT) again makes a new draft for the owner to accept. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/evidence)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "criterion_id",
+          "evidence"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "criterion_id": {
+            "type": "string",
+            "description": "The check this is evidence for.",
+            "enum": [
+              "REFERENCE-SOLUTIONS",
+              "ISOLATION",
+              "GRADER-CONTROLS"
+            ]
+          },
+          "evidence": {
+            "type": "object",
+            "description": "The fields the check asks for; the task for that check lists them with an example. Always includes ref: where the artifact is, as a repo path and commit."
+          }
+        }
+      }
+    },
+    {
+      "name": "request_writeup_change",
+      "doc": "Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/change-request)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "text"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "text": {
+            "type": "string",
+            "description": "What to change, in the owner's own words."
+          },
+          "as": {
+            "type": "string",
+            "description": "Who is asking. Default agent; the app sends human.",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "accept_writeup",
+      "doc": "Owner only: accept the current draft write-up. The write-up step is then done. Call it only when the owner has read the draft and said it is right, in their own words (\"looks right\", \"accept it\"). \"Go ahead\" or silence is not an acceptance, and an agent never accepts a draft on its own judgment: after submit_writeup, stop and show the owner the draft. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/accept)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_review_queue",
+      "doc": "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "queue"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "queue": {
+            "type": "string",
+            "description": "Which review.",
+            "enum": [
+              "item_review",
+              "pilot_audit",
+              "dead_items",
+              "judge_labels"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "submit_review",
+      "doc": "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "queue",
+          "reviews"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "queue": {
+            "type": "string",
+            "description": "Which review.",
+            "enum": [
+              "item_review",
+              "pilot_audit",
+              "dead_items",
+              "judge_labels"
+            ]
+          },
+          "reviews": {
+            "type": "array",
+            "description": "One per entry reviewed.",
+            "items": {
+              "type": "object",
+              "required": [
+                "entry_id",
+                "verdict"
+              ],
+              "properties": {
+                "entry_id": {
+                  "type": "string",
+                  "description": "The entry, as read_review_queue names it."
+                },
+                "verdict": {
+                  "type": "string",
+                  "description": "item_review: fair, unfair. pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Why. Required for unfair, grader_error, infra_error, hard_but_valid and broken."
+                }
+              }
+            }
+          },
+          "as": {
+            "type": "string",
+            "description": "Who is reviewing. Default agent; the app sends human.",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "hand_review_to_agent",
+      "doc": "Owner only: hand one review queue to an agent (\"Hand to an agent\" in the app). That review is then the agent's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "queue"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "queue": {
+            "type": "string",
+            "description": "The review to hand over.",
+            "enum": [
+              "item_review",
+              "pilot_audit",
+              "dead_items",
+              "judge_labels"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "waive_build_criterion",
+      "doc": "Owner only: waive one criterion with a reason. It stops blocking and reads as waived. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/waive)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "criterion_id",
+          "reason"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "criterion_id": {
+            "type": "string",
+            "description": "The check to waive."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why this benchmark can do without it. Shown wherever its readiness is shown."
+          }
+        }
+      }
+    },
+    {
+      "name": "report_run_progress",
+      "doc": "A running run reports where it is: phase, items_done and the outcomes graded so far. Sent every so often and whenever something changes; it is also the run's heartbeat, and the ledger emits it on the SSE feed as run.progress. Outcomes reported this way count towards nothing: the run counts once its outcomes are appended (append_run_outcomes) and it is completed (complete_run). Not the same as PATCH /api/v1/runs/{run_id}/status, which marks a run invalid or timed out. (REST: POST /api/v1/runs/{run_id}/progress)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "The running run."
+          },
+          "phase": {
+            "type": "string",
+            "description": "Where the run is, in a few words."
+          },
+          "items_done": {
+            "type": "integer",
+            "description": "Items finished so far."
+          },
+          "outcomes": {
+            "type": "array",
+            "description": "Outcomes graded since the last report: {item_id, split, status}.",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "get_benchmark",
+      "doc": "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Rank the theories on this model's runs. Default: the baseline model."
+          },
+          "scorer_id": {
+            "type": "string",
+            "description": "Rank the theories as this scorer would, on the saved outcomes. Changes nothing. Default: the official scorer."
+          },
+          "certified_only": {
+            "type": "boolean",
+            "description": "Count only the runs and controls the owner certified."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page of theories starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many theories. Default 10."
+          }
+        },
+        "required": [
+          "benchmark_id"
+        ]
+      }
+    },
+    {
+      "name": "list_scorers",
+      "doc": "List every scorer plugin in use with how its score is calculated (explanation), direction, unit, where its code is (code_ref {repo, commit, path}), meaningful zero and the benchmarks using it, and which scorers each measurement_class allows as official (measurement_classes). To see what a listed scorer would do to a benchmark's ranking, call get_benchmark with scorer_id; the owner makes it official with update_benchmark (official_scorer). register_scorer is for a scorer you wrote yourself. Read this before choosing a scorer: the lists change without the tool descriptions changing. (REST: GET /api/v1/scorers)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "complete_run",
+      "doc": "Mark a running experiment complete and emit run.completed (and benchmark.notable_result if an uncertified theory hits SIGNIFICANT_GAIN). (REST: PATCH /api/v1/runs/{run_id}/complete)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "agent_time_s": {
+            "type": "number"
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "failure_category": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "analysis_ref": {
+            "type": "string",
+            "description": "Reference to the analysis supporting an instrument defect."
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "evidence_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "health",
+      "doc": "Service health: {ok, service, storage}. (REST: GET /api/v1/health)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "openapi",
+      "doc": "An OpenAPI 3.1 document of the REST handlers this ledger serves, with each operation naming its MCP tool (x-mcp-tool) when one exists. Read it instead of guessing a path. (REST: GET /api/v1/openapi)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_skill",
+      "doc": "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate or issue).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "list_theories_without_evidence",
+      "doc": "List accepted or rejected theories without a backing evidence cell. (REST: GET /api/v1/health/status-guard)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "compare_benchmarks",
+      "doc": "Use this for \"which benchmark is hardest?\" and \"which benchmark is most sensitive?\": every benchmark compared in one call. hardest.bounded ranks by the lowest CONTROL median as a share of saturation (the official scorer's progress scale, 0 floor to 1 ceiling; a benchmark takes its hardest model); benchmarks whose scorer has no floor and ceiling are ranked separately in hardest.unbounded on the raw control median within each scorer, never mixed with the bounded ones. most_sensitive.ranked ranks by the median |pooled logit lift| across the benchmark's theories (the lift get_research_question reports, on log_gap_score) divided by the control run-to-run spread (logit SD, floored at 0.2). A benchmark that is not active, has fewer than 2 control runs on any one model or (sensitivity) fewer than 2 theories with a lift or no log_gap_score scorer is listed under not_rankable with its reasons. model narrows to one model's runs. (REST: GET /api/v1/benchmarks/compare)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "One model's runs only. Omitted: every model, each benchmark taking its hardest model."
+          }
+        }
+      }
+    },
+    {
+      "name": "record_gate",
+      "doc": "Record a smoke or canary validity gate for a benchmark wave or cited runs. A runner token may record one only on a benchmark its minter owns or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/gates)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gate_id": {
+            "type": "string"
+          },
+          "wave": {
+            "type": "string"
+          },
+          "benchmark_id": {
+            "type": "string"
+          },
+          "theory_id": {
+            "type": "string"
+          },
+          "instrument": {
+            "type": "string"
+          },
+          "task_subset": {
+            "type": "string"
+          },
+          "benchmark_rev": {
+            "type": "string"
+          },
+          "model_family": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence_path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate_id",
+          "benchmark_id",
+          "kind",
+          "passed",
+          "run_ids",
+          "evidence_path",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "get_run",
+      "doc": "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Which outcomes to list: failed (default), passed or all."
+          },
+          "split": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ]
+      }
+    },
+    {
+      "name": "list_runs",
+      "doc": "Use this for the runs themselves: which runs exist for a benchmark, theory, question, model or wave. For a benchmark's baseline or ranking, or a theory's result, read get_benchmark or get_theory instead: they have already added the runs up. get_benchmark also scores the saved outcomes by another scorer (scorer_id) and ranks the theories by it, so the runs need not be read for that. get_run opens one run with its failed tests. List runs one page at a time. Start filtered (benchmark_id, theory_id, question / question_id, model, arm, status, wave, benchmark_rev), then page with next: pass it back as offset until next is null. Unknown query parameters are rejected with 400. question / question_id filters strictly by tags.question (case-insensitive) without inferring from shared benchmarks. Answers {runs, total, limit, offset, next, fields}; total counts every match. Default 50 runs per page (limit, at most 500) in a compact field set (run_id, benchmark_id, theory_id, model, arm, status, score, wave, created_at, completed_at, submitted_by_name; score is the official scorer's last cached value). fields=all, or fields=a,b,c, returns more (tokens, agent_time_s, tags, failure_reason, ...). order=desc lists newest first. For one run's detail use GET /api/v1/runs/{run_id}. (REST: GET /api/v1/runs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "benchmark_rev": {
+            "type": "string",
+            "description": "Benchmark version (v1, v2, ...)."
+          },
+          "model": {
+            "type": "string"
+          },
+          "arm": {
+            "type": "string",
+            "description": "CONTROL or a theory id."
+          },
+          "theory_id": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string",
+            "description": "Filter strictly by `tags.question` (case-insensitive, e.g. `Q6` or `q6`). Does not infer from shared benchmarks."
+          },
+          "question_id": {
+            "type": "string",
+            "description": "Alias for `question`."
+          },
+          "status": {
+            "type": "string",
+            "description": "running, ok, invalid or timeout."
+          },
+          "wave": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "fields": {
+            "type": "string"
+          },
+          "order": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalidate_runs",
+      "doc": "Mark bad experiment runs invalid by id or wave, with reason and cause (instrument_defect, infra_failure, leak, protocol_violation). An instrument defect also requires analysis_ref. (REST: POST /api/v1/runs/invalidate)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "wave": {
+            "type": "string"
+          },
+          "benchmark_id": {
+            "type": "string"
+          },
+          "arm": {
+            "type": "string"
+          },
+          "theory_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Only runs currently in this status (e.g. \"running\" to clear stale runs)."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "failure_category": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "analysis_ref": {
+            "type": "string",
+            "description": "Reference to the analysis supporting an instrument defect."
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "rescore_run",
+      "doc": "Record a rescore in place on the same run row instead of duplicating it: snapshots the prior score, status, benchmark_rev and outcome count into rescore_history, replaces outcomes[], updates scorer_revision, invalidates cached scores, and recomputes the official score. Opt-in restore_valid restores an invalid run to ok; opt-in align_benchmark_rev aligns an older benchmark_rev to current_version. Allowed for the benchmark owner, an owner of a question linking it, or a runner token minted by either (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/runs/{run_id}/rescore)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Replacement per-item outcomes produced by the updated scorer or answer key."
+          },
+          "scorer_revision": {
+            "type": "string",
+            "description": "Scorer or answer-key revision that produced these outcomes (e.g. \"pool-v4\" or a commit SHA)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Plain-language note explaining why the run was rescored."
+          },
+          "restore_valid": {
+            "type": "boolean",
+            "description": "When true on an invalid run, restores status to \"ok\" and clears failure_reason/cause/analysis_ref on the active row (their prior values remain in rescore_history). Defaults to false so invalid runs stay invalid."
+          },
+          "align_benchmark_rev": {
+            "type": "boolean",
+            "description": "When true, aligns benchmark_rev to the benchmark's current_version (recording previous_benchmark_rev in rescore_history) so a run from a retired version counts again without bumping the benchmark version."
+          }
+        },
+        "required": [
+          "run_id",
+          "outcomes",
+          "scorer_revision",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "set_run_theory",
+      "doc": "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Target a single run by ID. Mutually exclusive with bulk selector (`question_id` + `arm`)."
+          },
+          "question_id": {
+            "type": "string",
+            "description": "Bulk selector: target non-CONTROL runs tagged with this question_id."
+          },
+          "arm": {
+            "type": "string",
+            "description": "Bulk selector: arm name to match (must not be CONTROL). Required when `run_id` is omitted."
+          },
+          "benchmark_id": {
+            "type": "string",
+            "description": "Optional bulk filter: narrow to one benchmark_id."
+          },
+          "wave": {
+            "type": "string",
+            "description": "Optional bulk filter: narrow to one wave."
+          },
+          "theory_id": {
+            "type": "string",
+            "description": "Registered theory_id to attribute to the matching run(s)."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent)."
+          }
+        },
+        "required": [
+          "theory_id"
+        ]
+      }
+    },
+    {
+      "name": "list_research_questions",
+      "doc": "Use this for \"what questions are there?\", \"has anyone researched X?\" (query: the topic, in a few words; look here before starting a question of your own), \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words to look for, such as a topic. Only questions that match are listed, best match first."
+          },
+          "status": {
+            "type": "string",
+            "description": "Only questions in this status (`open`, `answered`, `closed`, `archived`)."
+          },
+          "include_archived": {
+            "type": "boolean",
+            "description": "Include `archived` questions when `status` is omitted (default: false)."
+          },
+          "certified_only": {
+            "type": "boolean",
+            "description": "Count only the runs and controls a benchmark's owner certified."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many questions. Default 10."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_research_question",
+      "doc": "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "certified_only": {
+            "type": "boolean",
+            "description": "Count only the runs and controls a benchmark's owner certified."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page of theories starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many theories. Default 10."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "update_research_question",
+      "doc": "Question owner only (not_owner): change a question. Send only what changes: title, question (the statement), status (open, answered, closed, archived), benchmark_ids (the benchmarks in the question; the list replaces the old one, and every benchmark must exist: unknown_benchmark), theory_ids, baseline {arm, model} (what every theory is compared against), and scoring, which says which metric a benchmark is ranked by in this question, as {\"<benchmark_id>\": \"<scorer_id>\"}. The benchmark must be in the question (unknown_benchmark) and the metric registered on that benchmark by the benchmark's owner (scorer_not_registered). Nothing is changed unless everything sent is valid. The answer is the question as it now stands. (REST: PATCH /api/v1/questions/{question_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string",
+            "description": "The question statement."
+          },
+          "status": {
+            "type": "string",
+            "description": "open, answered, closed or archived."
+          },
+          "benchmark_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The benchmarks in the question. Replaces the list."
+          },
+          "theory_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "baseline": {
+            "type": "object",
+            "properties": {
+              "arm": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "description": "What every theory is compared against, such as {arm: \"CONTROL\", model: \"<model>\"}."
+          },
+          "scoring": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Which metric each benchmark is ranked by in this question: {\"<benchmark_id>\": \"<scorer_id>\"}."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "delete_research_question",
+      "doc": "Question owner only (403 not_owner; 403 RUNNER_TOKEN_FORBIDDEN for runner tokens): permanently delete a question and its plan, papers, and DB links while preserving runs (detached in place with tags.question removed and tags.former_question set), reanalyses, theories (owner_question_id cleared), benchmarks, and remote repos. When runs or reanalyses exist, requires confirm=<question_id> (case-insensitive); otherwise returns 409 DELETE_CONFIRM_REQUIRED with counts and a hint. Records a tombstone so the question_id cannot be reused. Answers 404 if unknown. (REST: DELETE /api/v1/questions/{question_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "string",
+            "description": "Required when the question has runs or reanalyses: must match `question_id` (case-insensitive) to confirm permanent deletion while preserving runs (detached with `tags.former_question`), reanalyses, theories, and benchmarks."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "get_token_usage",
+      "doc": "Read-only token usage analytics computed from the run ledger: totals per question (with decided vs inconclusive efficiency), per theory ranked by tokens, per benchmark (with tokens/run and control noise), per model/pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other), and over time (by day and by wave). Supports question, benchmark, model, pool, since, until, and include_invalid filters. (REST: GET /api/v1/token-usage)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "Filter by question ID (e.g. Q1, Q2, Q3, Q4)."
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "Filter by benchmark ID."
+          },
+          "model": {
+            "type": "string",
+            "description": "Filter by exact model ID."
+          },
+          "pool": {
+            "type": "string",
+            "description": "Filter by capacity pool (Hydrogen, Neon, Sonnet, Opus, Codex, Other)."
+          },
+          "since": {
+            "type": "string",
+            "description": "Inclusive start UTC date (YYYY-MM-DD)."
+          },
+          "until": {
+            "type": "string",
+            "description": "Inclusive end UTC date (YYYY-MM-DD)."
+          },
+          "include_invalid": {
+            "type": "boolean",
+            "description": "Include invalidated runs (default false)."
+          }
+        }
+      }
+    },
+    {
+      "name": "record_reanalysis",
+      "doc": "Record a retrospective re-analysis of existing runs on a question (RA-001, RA-002, ...). Verifies code_ref {repo, commit, path?} on its code host via the same check as a run's and requires every source_run_id to exist in runs. Allowed for signed-in users and runner tokens (additive-only). Strictly isolated from controlled-wave verdicts, leaderboards, and pooled lift. (REST: POST /api/v1/questions/{question_id}/reanalyses)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "Short descriptive title for the retrospective re-analysis."
+          },
+          "method": {
+            "type": "string",
+            "description": "Analysis methodology applied to the existing source runs."
+          },
+          "findings": {
+            "type": "string",
+            "description": "Summary of findings from the re-analysis (kept separate from controlled-wave verdicts)."
+          },
+          "source_run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Existing ledger `run_id`s analyzed (must be non-empty; every ID must exist in `runs`)."
+          },
+          "code_ref": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "description": "Analysis code reference `{repo, commit, path?, host?}`, verified on its code host via the same check as a run's."
+          },
+          "cost_usd": {
+            "type": "number",
+            "description": "Optional compute/API cost in USD incurred by the re-analysis (must be >= 0)."
+          },
+          "theory_id": {
+            "type": "string",
+            "description": "Optional registered `theory_id` this re-analysis examines (never feeds theory verdicts or pooled lift)."
+          }
+        },
+        "required": [
+          "question_id",
+          "title",
+          "method",
+          "findings",
+          "source_run_ids"
+        ]
+      }
+    },
+    {
+      "name": "list_reanalyses",
+      "doc": "List retrospective re-analyses recorded on a question, ordered newest-first (public read). Includes source_run_ids, resolved code_ref.url, cost_usd, submitted_by, and created_at. (REST: GET /api/v1/questions/{question_id}/reanalyses)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "get_theory",
+      "doc": "Use this for \"how is theory X doing?\", \"where does it still need runs?\" and \"show me its runs\". One theory in full: what it claims and who put it forward, its result on every active benchmark (verdict, change against the control, 90% interval, how many runs), the benchmarks where it is settled and the ones where it needs more runs with the next step for each, the status the results imply (advice only: nothing changes the theory's status by itself), the questions it shows on, its logs, and its runs ten at a time. model narrows to one model. certified_only counts only runs and controls a benchmark's owner certified. Answers 404 if unknown. (REST: GET /api/v1/theories/{theory_id})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "theory_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Only this model's runs. Default: the baseline model."
+          },
+          "certified_only": {
+            "type": "boolean",
+            "description": "Count only the runs and controls a benchmark's owner certified."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page of runs starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many runs. Default 10."
+          }
+        },
+        "required": [
+          "theory_id"
+        ]
+      }
+    },
+    {
+      "name": "attach_theory_log",
+      "doc": "Attach a timestamped experiment log, autopsy, or decision to a theory. A runner token may attach a log only on a theory its minter submitted or that a question its minter owns links (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/theories/{theory_id}/logs)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "theory_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theory_id",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "create_experiment_plan",
+      "doc": "Create a question's experiment plan from a built-in playbook (standard-research-loop-v1, calibration-only, wave-only) or custom DAG. Pass arm_theories (object mapping arm name -> registered theory_id, e.g. {\"H1\": \"TH-167\"}) to bind wave arms to theories. Pass replace=true to replace an existing plan (adding force=true with override_reason if completed steps exist). Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "playbook": {
+            "type": "string",
+            "description": "Leave this out unless the person asked for something narrower. The default, `standard-research-loop-v1`, is the whole experiment: frame the question, measure a fresh baseline, then run the wave. `wave-only` skips the baseline and leans on control runs already in the ledger: choose it only when the person says to reuse the existing baseline. `calibration-only` measures the baseline and stops. `custom` takes your own nodes."
+          },
+          "wave": {
+            "type": "string",
+            "description": "The wave's id. When the person named the wave, pass the name as they gave it: for \"wave w2\", `w2`. Left out, it is `<question_id_lower>w1`, e.g. `q6w1`."
+          },
+          "benchmarks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Benchmarks to schedule run targets on (optional; defaults to the question's linked benchmarks)."
+          },
+          "model": {
+            "type": "string",
+            "description": "Target model (optional; defaults to `question.baseline_model`)."
+          },
+          "arms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Arms to schedule (e.g. `[\"CONTROL\", \"TH-001\"]`). In the standard playbook `CONTROL`, the baseline, is always an arm: when the list leaves it out, it is added first. `wave-only` takes the list as sent. Defaults to `[\"CONTROL\"]`."
+          },
+          "arm_theories": {
+            "type": "object",
+            "description": "Optional mapping from arm name to registered theory_id (e.g. `{\"H1\": \"TH-167\"}`)."
+          },
+          "n": {
+            "type": "integer",
+            "description": "Scored runs of each arm in the wave. Pass the number the person gave: for \"three runs each\", 3. Left out, it is 6."
+          },
+          "calibration_n": {
+            "type": "integer",
+            "description": "Runs of the fresh baseline in the calibration step. When the person gave a number of runs, pass that number here too: for \"three runs each\", 3. Left out, it is 10."
+          },
+          "instrument": {
+            "type": "string",
+            "description": "Optional instrument tag to pin on run targets."
+          },
+          "task_subset": {
+            "type": "string",
+            "description": "Optional task subset (default `all`)."
+          },
+          "retrospective_calibration": {
+            "type": "boolean",
+            "description": "Mark the built-in calibration node as retrospective (uses prior runs/benchmarks instead of scheduling new CONTROL run targets)."
+          },
+          "source_benchmarks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional source benchmark IDs for retrospective calibration (stored on the calibration node's `spec.source_benchmarks`)."
+          },
+          "source_run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional source run IDs for retrospective calibration (stored on the calibration node's `spec.source_run_ids`)."
+          },
+          "subjects_tbd": {
+            "type": "boolean",
+            "description": "Mark the built-in framing node with `subjects_tbd: true` (allows `baseline_model: null` and no linked benchmarks yet)."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Custom nodes (used when `playbook == \"custom\"` or to append extra nodes)."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Custom edges (used when `playbook == \"custom\"` or to append extra edges)."
+          },
+          "run_targets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Custom run targets (used when `playbook == \"custom\"` or to append extra targets)."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Replace an existing plan for this question if true; otherwise refuse `already_exists`."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Required with `replace: true` when the existing plan has completed (`done`/`failed`) steps."
+          },
+          "override_reason": {
+            "type": "string",
+            "description": "Required when `force: true`."
+          }
+        },
+        "required": [
+          "question_id"
+        ]
+      }
+    },
+    {
+      "name": "complete_experiment_step",
+      "doc": "Complete an experiment plan step with outcome_note, structured outcome (passed/failed/inconclusive/imported), and optional verified evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids, benchmark_updates). Checks live run targets, derived calibration band, and guardrails unless force=true with override_reason. Runner tokens allowed on owned questions (runner-closed PREREG steps still require an owner-answered plan_decision before benchmark_updates are authorized). (REST: POST /api/v1/questions/{question_id}/plan/nodes/{node_id}/complete)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "outcome_note": {
+            "type": "string",
+            "description": "Summary of what was done and evidence (commit SHA, PREREG/RESULTS paths, theory log IDs)."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Structured step outcome: `\"passed\"` (default), `\"failed\"`, `\"inconclusive\"`, or `\"imported\"` (pre-batch gate steps only, with verified `source_run_ids`, `approval_ref`, and `reason`/`note`)."
+          },
+          "evidence": {
+            "type": "object",
+            "description": "Optional verified structured evidence (run_ids, source_run_ids, approval_ref, reason, code_ref, gate_ids, theory_log_ids, n, band_ok)."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Optional override when run targets or gates are intentionally incomplete (e.g. stop-rule triggered)."
+          },
+          "override_reason": {
+            "type": "string",
+            "description": "Required when `force: true`."
+          }
+        },
+        "required": [
+          "question_id",
+          "node_id",
+          "outcome_note"
+        ]
+      }
+    },
+    {
+      "name": "raise_plan_decision",
+      "doc": "Open a human decision checkpoint on an experiment plan node, blocking the node until answered. The answer refuses the step when the chosen option's key starts with the word no, reject, decline, deny, abort, stop, hold or cancel, or its label is one of those words or starts with reject, decline, deny, abort or do not; any other answer approves it, so use plain keys such as launch and hold. Runner tokens allowed on owned questions. (REST: POST /api/v1/questions/{question_id}/plan/decisions)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "question_text": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "recommended": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "decision_id",
+          "node_id",
+          "question_text",
+          "options"
+        ]
+      }
+    },
+    {
+      "name": "answer_plan_decision",
+      "doc": "Question owner (JWT session only, not runner tokens): answer an open plan decision checkpoint, unblocking the node and emitting plan.decision_answered. (REST: POST /api/v1/questions/{question_id}/plan/decisions/{decision_id}/answer)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "answer_key": {
+            "type": "string"
+          },
+          "answer_note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "decision_id",
+          "answer_key"
+        ]
+      }
+    },
+    {
+      "name": "get_repo_push_token",
+      "doc": "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttl_hours": {
+            "type": "integer",
+            "description": "Requested token lifetime in hours (default 4, clamped to 1..=12)."
+          },
+          "upstream_repo": {
+            "type": "string",
+            "description": "Optional upstream Forgejo repository to fork into the caller's personal namespace (`\"<owner>/<repo>\"` or bare `\"<repo>\"`, which defaults owner to `THEORYCRAFT_FORGEJO_ORG`, default `\"theorycraft\"`). Defaults to `{org}/{default_repo}` (`theorycraft/research`). Never grants write access to the upstream repository."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_repo_pull_requests",
+      "doc": "List open Forgejo pull requests awaiting review across question and benchmark repositories owned by the authenticated caller. Excludes draft PRs by default (from both pull_requests and count) unless include_drafts=true is passed; accepts optional repo filter (\"<owner>/<repo>\" or bare \"<repo>\"). (REST: GET /api/v1/profile/pull-requests)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Optional repository filter (`\"<owner>/<repo>\"` or bare `\"<repo>\"`, which defaults owner to `THEORYCRAFT_FORGEJO_ORG`). Must be a repo owned by the authenticated caller."
+          },
+          "include_drafts": {
+            "type": "boolean",
+            "description": "Include draft pull requests (`draft == true`). Defaults to `false` (drafts excluded from both `pull_requests` and `count`)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_pull_request",
+      "doc": "Fetch Forgejo pull request metadata (title, body, author, state, draft, mergeable, head/base branches, additions, deletions, changed_files) and the changed file list for {owner}/{repo}#{number}. Requires an authenticated caller. (REST: GET /api/v1/forgejo/pulls/{owner}/{repo}/{number})",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Forgejo repository owner/org (e.g. `\"theorycraft\"` or `\"duane\"`)."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Forgejo repository name (e.g. `\"Q4\"` or `\"theory-yield-q4\"`)."
+          },
+          "number": {
+            "type": "integer",
+            "description": "Pull request number (>= 1)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "number"
+        ]
+      }
+    },
+    {
+      "name": "merge_pull_request",
+      "doc": "Merge a Forgejo pull request ({owner}/{repo}#{number}) on behalf of the authenticated repository owner via Forgejo Sudo. Strictly gated to the owner of the question or benchmark repository (403 FORBIDDEN otherwise). Supports method ('merge' | 'squash' | 'rebase', default 'merge') and optional delete_branch_after_merge. IMPORTANT: merging a PR does NOT certify any runs — certification is a separate ledger flag set via certify_run. (REST: POST /api/v1/forgejo/pulls/{owner}/{repo}/{number}/merge)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Forgejo repository owner/org (e.g. `\"theorycraft\"` or `\"duane\"`)."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Forgejo repository name (e.g. `\"Q4\"` or `\"theory-yield-q4\"`)."
+          },
+          "number": {
+            "type": "integer",
+            "description": "Pull request number (>= 1)."
+          },
+          "method": {
+            "type": "string",
+            "description": "Merge strategy: `\"merge\"` (default), `\"squash\"`, or `\"rebase\"`."
+          },
+          "delete_branch_after_merge": {
+            "type": "boolean",
+            "description": "Delete the head branch after merge (default `false`)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "number"
+        ]
+      }
+    },
+    {
+      "name": "list_issues",
+      "doc": "Search and list issues on the public Theorycraft Forgejo issue tracker (default theorycraft/theorycraft, configurable via THEORYCRAFT_FORGEJO_ISSUES_REPO). Public read — use before report_issue to check for duplicates. Accepts optional q search query, state ('open' | 'closed' | 'all', default 'open'), and limit (1..=50, default 20). (REST: GET /api/v1/issues)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Optional search query to filter issues (useful for duplicate checks before filing)."
+          },
+          "state": {
+            "type": "string",
+            "description": "Issue state filter: `\"open\"` (default), `\"closed\"`, or `\"all\"`."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of issues to return (default 20, clamped to 1..=50)."
+          }
+        }
+      }
+    },
+    {
+      "name": "report_issue",
+      "doc": "File a bug report or feature request on the Theorycraft Forgejo issue tracker (default theorycraft/theorycraft) under the authenticated caller's linked Forgejo account via Sudo. Requires a signed-in caller (OAuth JWT; runner tokens are refused) linked to a Forgejo account (422 FORGEJO_ACCOUNT_NOT_LINKED otherwise). Appends a safe diagnostics footer and redacts any accidentally included tokens; never include credentials in title or body. Check list_issues first to avoid duplicates. (REST: POST /api/v1/issues)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Concise issue title (required, non-empty)."
+          },
+          "body": {
+            "type": "string",
+            "description": "Issue description and reproduction details (required, non-empty; never include tokens or secrets)."
+          },
+          "tool_or_route": {
+            "type": "string",
+            "description": "Optional MCP tool name or REST route related to this issue (e.g. `\"record_run\"` or `\"POST /api/v1/runs\"`)."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Optional server `request_id` associated with a failure."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional label names (e.g. `[\"bug\"]` or `[\"enhancement\"]`)."
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ]
+      }
+    }
+  ]
+}

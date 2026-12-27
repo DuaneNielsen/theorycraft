@@ -4,7 +4,7 @@
   "benchmark_id": "frontier-spec-ab",
   "code_ref": {
     "repo": "kim/ctrl",
-    "commit": "c0ffee"
+    "commit": "7d3a91e"
   },
   "outcomes": [
     {
@@ -13,7 +13,7 @@
       "category": "spec",
       "status": "failed",
       "duration_ms": 93.7,
-      "error": "rerun failed here"
+      "error": "ParseError: unexpected token \"->\" at line 4, column 9"
     },
     {
       "item_id": "vis_02_lint",
@@ -29,7 +29,7 @@
       "category": "spec",
       "status": "failed",
       "duration_ms": 78.3,
-      "error": "rerun failed here"
+      "error": "AssertionError: expected 5 edges, got 4 (missing b -> d)"
     },
     {
       "item_id": "hid_02_fmt",
@@ -37,7 +37,7 @@
       "category": "spec",
       "status": "failed",
       "duration_ms": 115.6,
-      "error": "rerun failed here"
+      "error": "AssertionError: output differs from the canonical form at line 12"
     },
     {
       "item_id": "hid_03_r_before_h",

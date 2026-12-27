@@ -83,7 +83,12 @@ impl Server {
         self.dir.path().join("ledger.sqlite")
     }
 
-    fn token(&self, subject: &str) -> String {
+    /// The server's address with a path.
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    pub fn token(&self, subject: &str) -> String {
         sim_server::token(&self.issuer, subject, 30 * 24 * 3600)
     }
 
@@ -97,6 +102,26 @@ impl Server {
             request = request.bearer_auth(t);
         }
         request.send().await.unwrap()
+    }
+
+    /// The names of the server's MCP tools.
+    pub async fn tools(&self) -> std::collections::BTreeSet<String> {
+        self.tool_list().await.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// The server's answer to tools/list.
+    pub async fn tool_list(&self) -> Vec<Value> {
+        let response = reqwest::Client::new()
+            .post(format!("{}/mcp", self.base))
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
+            .send()
+            .await
+            .unwrap();
+        let message = message_of(&response.text().await.unwrap());
+        assert!(message["result"].get("nextCursor").is_none_or(Value::is_null), "the tool list has more pages");
+        message["result"]["tools"].as_array().unwrap_or_else(|| panic!("tools/list: {message}")).clone()
     }
 
     /// A tool's JSON answer to a caller signed in as `subject`.
@@ -113,9 +138,7 @@ impl Server {
         if !status.is_success() {
             return Err(format!("{status}: {body}"));
         }
-        // one JSON body, or a stream whose last data line is the answer
-        let message = body.lines().rev().find_map(|l| l.strip_prefix("data:")).unwrap_or(&body);
-        let message: Value = serde_json::from_str(message).unwrap_or_else(|e| panic!("{tool}: {e}: {body}"));
+        let message = message_of(&body);
         let text = message["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{tool}: {message}"));
         if message["result"]["isError"] == json!(true) {
             return Err(text.to_string());
@@ -126,4 +149,10 @@ impl Server {
     pub async fn run(&self, run_id: &str) -> Value {
         reqwest::get(format!("{}/api/v1/runs/{run_id}", self.base)).await.unwrap().json().await.unwrap()
     }
+}
+
+/// The JSON-RPC message of an MCP answer: one JSON body, or a stream whose last data line is the message.
+fn message_of(body: &str) -> Value {
+    let message = body.lines().rev().find_map(|l| l.strip_prefix("data:")).unwrap_or(body);
+    serde_json::from_str(message).unwrap_or_else(|e| panic!("{e}: {body}"))
 }

@@ -5,3 +5,6 @@ target/
 __pycache__/
 # rehearsal test: the runs of real agents, kept beside the sim
 *.runs/
+
+# What the crucible harness writes beside a test run
+/artifacts/

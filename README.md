@@ -36,8 +36,8 @@ framework's errors, event stream, configuration, auth and storage.
   - `POST /api/v1/benchmarks/:id/score` — evaluates raw `outcomes[]` through any registered scorer, returning `control_values[]`, `treatment_values[]`, `n_failed`, per-run `points[]`, and CI90 rankings
   - `GET /api/v1/controls` — per-model baseline distributions (`values[]`, `min`, `median`, `max`, `cv_pct`, `variance_band`)
   - `PUT /api/v1/questions/:id/links` — links benchmarks and theories to a question; the question's `benchmark_ids` are the only source of benchmark relevance
-  - `GET /api/v1/questions/:id/pooled-lift` (MCP `question_pooled_lift`, `?certified_only=true`) — the Questions view's pooled logit lift (`src/pooled_lift.rs`): per linked theory, in lead order, the DerSimonian-Laird random-effects lift vs same-model CONTROL over (benchmark x model) studies on active `log_gap_score` benchmarks (delta, CI90, tau², I², verdict, study weights). The viewer renders it and computes none of it; `question_answer` reports the same lead and `lift`
-  - `GET /api/v1/benchmarks/compare` (MCP `compare_benchmarks`, `?model=`) — which benchmark is hardest and which most sensitive, in one call (`src/compare_benchmarks.rs`): hardest = lowest control median as a share of saturation (the scorer's progress scale; scorers without a floor and ceiling ranked separately on the raw median), most sensitive = median |pooled logit lift| across theories over the control logit SD; benchmarks that are not active, have fewer than 2 control runs or (sensitivity) fewer than 2 theories with a lift are listed under `not_rankable` with reasons. `question_answer` ranks its own benchmarks with it (`benchmarks[].comparison`, `benchmark_comparison`)
+  - `GET /api/v1/questions/:id/pooled-lift` (REST only, `?certified_only=true`) — the Questions view's pooled logit lift (`src/pooled_lift.rs`): per linked theory, in lead order, the DerSimonian-Laird random-effects lift vs same-model CONTROL over (benchmark x model) studies on active `log_gap_score` benchmarks (delta, CI90, tau², I², verdict, study weights). The viewer renders it and computes none of it; `GET /api/v1/questions/answer` reports the same lead and `lift`
+  - `GET /api/v1/benchmarks/compare` (MCP `compare_benchmarks`, `?model=`) — which benchmark is hardest and which most sensitive, in one call (`src/compare_benchmarks.rs`): hardest = lowest control median as a share of saturation (the scorer's progress scale; scorers without a floor and ceiling ranked separately on the raw median), most sensitive = median |pooled logit lift| across theories over the control logit SD; benchmarks that are not active, have fewer than 2 control runs or (sensitivity) fewer than 2 theories with a lift are listed under `not_rankable` with reasons. `GET /api/v1/questions/answer` ranks its own benchmarks with it (`benchmarks[].comparison`, `benchmark_comparison`)
   - `PUT /api/v1/theories/:id/benchmarks` — deprecated no-op (returns the derived relevance, `applied: false`)
 - **MCP Streamable HTTP (`POST /mcp`):** Full MCP tool surface for querying benchmarks, theories, runs, controls, and scoring, plus built-in skill resources (`emcp://openapi`, an OpenAPI 3.1 document generated from Efficient MCP's registered handler schemas, also `GET /api/v1/openapi` and the `openapi` tool; `emcp://skills/integrate-runner`, `emcp://skills/build-scorer`, `emcp://skills/configure-benchmark`).
 - **Read-Only PWA Viewer (`ui/`):** Zero-build static Progressive Web App (`index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `sw.js`, and app icons) served by the server itself (`src/ui.rs`):
@@ -55,15 +55,18 @@ framework's errors, event stream, configuration, auth and storage.
 
 Benchmarks belong to a question; a theory competes on a question by posting results on that question's benchmarks.
 
+- A question ranks, counts and is answered by its own theories only: those linked to it, those proposed for it and those with an
+  ok run recorded for it (`tags.question`). All of such a theory's runs on the question's benchmarks count, whichever question
+  they were recorded for; another question's theory on a shared benchmark does not appear.
 - A theory's questions are its `owner_question_id` plus every question listing it in `theory_ids`. Its benchmarks on a question
   are exactly that question's current `benchmark_ids`; a theory on several questions is scored per question
-  (`check_theory_confidence` reports `by_question`; `top_theories`, `check_theory_confidence` and `get_theory_results` take
+  (`GET /theories/:id/confidence` reports `by_question`; it, `GET /leaderboard/top` and `GET /theories/:id/results` take
   `question_id`).
-- Ranking (`top_theories`, `score_runs`), confidence, theory results (`counted_run_ids`), rule advice, the status hygiene and
+- Ranking (`GET /leaderboard/top`, `GET /benchmarks/:id`), confidence, theory results (`counted_run_ids`), rule advice, the status hygiene and
   status guard count only ok runs on linked benchmarks. Runs on an unlinked benchmark stay as history (`benchmarks_tested`,
   `runs`, rule advice `unlinked_benchmarks`); invalid runs never count.
 - Unlinking a benchmark from a question (`PUT /api/v1/questions/:id/links`) drops it from every theory on that question at once.
-- The per-theory list is retired: `relevant_benchmarks` on create is ignored with a warning, `set_theory_benchmarks` is a
+- The per-theory list is retired: `relevant_benchmarks` on create is ignored with a warning, `PUT /api/v1/theories/:id/benchmarks` is a
   no-op, and the old `theory_benchmarks` table is kept unread as `theory_benchmarks_retired`.
 - A theory that belongs to no question on record is unassigned (`/health/status-guard` lists it) and keeps the unscoped reading.
 
@@ -123,7 +126,7 @@ never in the file.
 - **Scorers and viewer.** `app.scorers_dir` (default `./scorers`) and `app.ui_dir` (default `./ui`).
 - **Ledger rules.** `app.require_run_question` (default on), `app.require_benchmark_class`, `app.legacy_owner` (owner of
   rows written before multi-user), `app.run_code_hosts` (narrows the hosts a run's `code_ref` may name).
-- **Citing code.** Signed in, every run (`record_run` and `submit_run`, a runner token included) cites its pushed commit
+- **Citing code.** Signed in, every run (`record_run`, a runner token included) cites its pushed commit
   as `code_ref {repo, commit, path?}` (any repo: one monorepo with a path per theory, or a repo of its own; benchmarks and
   scorers cite theirs the same way); [docs/submitting-runs.md](docs/submitting-runs.md) is the standard and lists the
   code refusals.
@@ -134,7 +137,7 @@ never in the file.
 cargo test                                                          # unit tests and the library-level suites
 cargo nextest run --test wire --test ledger_integration --test v2_protocol --test v2_auth \
   --test v2_mcp_read_tools --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens \
-  --test v2_run_code
+  --test v2_run_code --test v2_run_tools
 cargo nextest run --profile pg --lib --bins --tests                 # the suites on PostgreSQL 16 (needs podman)
 node --test 'tests/*.cjs'                                           # viewer and scorer tests
 python3 -m unittest tests/test_ledger_client.py                     # Python runner client
@@ -148,11 +151,12 @@ server use emcp-testkit, which needs one process per test, so they run under nex
 
 ## Runner tokens (multi-user)
 
-With auth on, a research runner authenticates with a personal API token. A Claude session signed in over MCP mints it
-with `create_api_token {label: "research runners <host>"}` and writes it to `$XDG_CONFIG_HOME/theorycraft/token`
+With auth on, a research runner authenticates with a personal API token. A signed-in session mints it
+with `POST /v1/create_api_token` (`{label: "research runners <host>"}`) and writes it to `$XDG_CONFIG_HOME/theorycraft/token`
 (else `~/.config/theorycraft/token`; `%APPDATA%\theorycraft\token` on Windows) with mode 600, without echoing it. Then
 the session verifies the token with `whoami`. A token acts as its minter but can only read and submit runs
-(`record_run`, `submit_run`, `append_run_outcomes`, `complete_run`, `set_run_evidence`, `update_run_status`),
+(`record_run`, `append_run_outcomes`, `complete_run`, `report_run_progress`, and the REST routes `PATCH /api/v1/runs/:id/evidence` and
+`PATCH /api/v1/runs/:id/status`),
 and record gates (`record_gate`) on a benchmark its minter owns or that a question its minter owns links.
 Every other write answers 403 `RUNNER_TOKEN_FORBIDDEN`. The full agent recipe and policy are in
 [`docs/runner-tokens.md`](docs/runner-tokens.md).
@@ -185,6 +189,21 @@ MCP tools, SSE events, and skills. With a rehearsal checkout beside this one:
 ```bash
 node ../rehearsal/bin/rehearsal.mjs check emcp-results.sim.js
 ```
+
+`tests/crucible/test_sim_scenes.py` plays every scene of that file against the real server, one test per scene. The tests are
+read from the sim, so a new scene is a new test. A scene that must be refused is made directly; any other is given to a real
+agent, message by message, which passes when it makes every scripted call and the scene's own checks hold on the ledger.
+
+```bash
+# the refusals: free
+uv run --with pytest pytest tests/crucible/test_sim_scenes.py -k negative -rA
+# one agent scene (costs money; without -k, all of them); CRUCIBLE is a checkout of the crucible harness
+CRUCIBLE_MODEL=claude-sonnet-5 uv run --with-editable $CRUCIBLE --with pytest pytest tests/crucible/test_sim_scenes.py -k agent-1-see-what-you-own -rA
+# what the server still lacks, scene by scene: the scripted calls with no agent (a word narrows it)
+python3 tests/crucible/test_sim_scenes.py
+```
+
+What it needs, and where a run is kept, is at the top of the file.
 
 ## License
 

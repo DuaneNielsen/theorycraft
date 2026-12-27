@@ -19,6 +19,33 @@ pub trait CodeHost: Send + Sync {
     fn path_exists<'a>(&'a self, _repo: &'a str, _commit: &'a str, _path: &'a str) -> BoxFuture<'a, LedgerResult<bool>> {
         Box::pin(async { Ok(true) })
     }
+
+    /// The text of the file `path` in `repo` at `commit`. None when there is no such file, or nothing here can read it.
+    fn read_file<'a>(&'a self, _repo: &'a str, _commit: &'a str, _path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The largest file `read_file` reads: a scorer plugin is far smaller.
+const MAX_FILE_BYTES: usize = 1 << 20;
+
+/// The text a file request answers with; None when the file is not there, is too large or is not text.
+async fn read_text(rq: reqwest::RequestBuilder, what: String) -> LedgerResult<Option<String>> {
+    let failed = |e: reqwest::Error| LedgerError::Internal(format!("{what} failed: {}", e.without_url()));
+    let mut resp = rq.send().await.map_err(failed)?;
+    match resp.status().as_u16() {
+        200 => {}
+        404 | 422 => return Ok(None),
+        s => return Err(LedgerError::Internal(format!("{what} answered HTTP {s}"))),
+    }
+    let mut bytes = Vec::new();
+    while let Some(part) = resp.chunk().await.map_err(failed)? {
+        bytes.extend_from_slice(&part);
+        if bytes.len() > MAX_FILE_BYTES {
+            return Ok(None);
+        }
+    }
+    Ok(String::from_utf8(bytes).ok())
 }
 
 /// A code path as recorded: trimmed, no leading "./", no leading or trailing slash; None for the repo root (absent,
@@ -399,6 +426,15 @@ impl CodeHost for GitHub {
             }
         })
     }
+
+    fn read_file<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        let url = format!("{}/repos/{repo}/contents/{}?ref={}", self.api, encode_code_path(path), encode_project_path(commit));
+        let mut rq = self.client.get(url).header("Accept", "application/vnd.github.raw+json").header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(t) = &self.token {
+            rq = rq.bearer_auth(t);
+        }
+        Box::pin(read_text(rq, format!("GitHub read of {repo}/{path}")))
+    }
 }
 
 /// A code host whose answers are remembered for the life of the value: each (repo, commit) and (repo, commit, path) is
@@ -439,6 +475,10 @@ impl CodeHost for CachedCodeHost {
             self.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(key, found);
             Ok(found)
         })
+    }
+
+    fn read_file<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        self.inner.read_file(repo, commit, path)
     }
 }
 
@@ -525,6 +565,15 @@ impl CodeHost for GitLab {
             }
             Ok(false)
         })
+    }
+
+    fn read_file<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        let project = format!("{}/api/v4/projects/{}/repository", self.url, encode_project_path(repo));
+        let mut rq = self.client.get(format!("{project}/files/{}/raw?ref={}", encode_project_path(path), encode_project_path(commit)));
+        if let Some(t) = &self.token {
+            rq = rq.header("PRIVATE-TOKEN", t);
+        }
+        Box::pin(read_text(rq, format!("{} read of {repo}/{path}", self.label)))
     }
 }
 
@@ -666,6 +715,11 @@ impl CodeHost for Forgejo {
                 }
             }
         })
+    }
+
+    fn read_file<'a>(&'a self, repo: &'a str, commit: &'a str, path: &'a str) -> BoxFuture<'a, LedgerResult<Option<String>>> {
+        let url = format!("{}/api/v1/repos/{repo}/raw/{}?ref={}", self.url, encode_code_path(path), encode_project_path(commit));
+        Box::pin(read_text(self.apply_auth(self.client.get(url)), format!("{} read of {repo}/{path}", self.label)))
     }
 }
 

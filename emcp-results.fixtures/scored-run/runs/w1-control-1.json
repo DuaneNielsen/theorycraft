@@ -8,7 +8,7 @@
   },
   "code_ref": {
     "repo": "rae/promql-fix",
-    "commit": "a1b2c3d"
+    "commit": "6a9a0e2"
   },
   "tokens": 61200,
   "agent_time_s": 94,
@@ -21,7 +21,7 @@
     {
       "item_id": "vis_02",
       "split": "visible",
-      "status": "failed"
+      "status": "passed"
     },
     {
       "item_id": "hid_01",
@@ -36,7 +36,7 @@
     {
       "item_id": "hid_03",
       "split": "hidden",
-      "status": "passed"
+      "status": "failed"
     },
     {
       "item_id": "hid_04",

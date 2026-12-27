@@ -6,7 +6,7 @@
       "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it",
       "session": "kim",
       "principal": "kim",
-      "now": "2026-11-25T09:04:00.000Z",
+      "now": "2026-11-25T09:05:00.000Z",
       "setup": [],
       "args": {
         "benchmark_id": "lit-recall",
@@ -85,9 +85,10 @@
       ],
       "requirements": [
         "OWNERSHIP",
-        "BENCHMARK-REGISTRATION"
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS"
       ],
-      "review": "approved",
+      "review": "changed since approval",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -122,7 +123,8 @@
       "changes": [],
       "requirements": [
         "OWNERSHIP",
-        "BENCHMARK-REGISTRATION"
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS"
       ],
       "review": "changed since approval",
       "world": "2. Creating a benchmark and its controls",
@@ -153,26 +155,127 @@
       "changes": [],
       "requirements": [
         "OWNERSHIP",
-        "BENCHMARK-REGISTRATION"
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS"
       ],
       "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
     {
+      "id": "create_benchmark-03bddeed-1",
+      "scene": "8. Building a benchmark: starting the build::From a theory on a question to the benchmark that tests it > The owner agrees: the benchmark is created for that question and its build starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "sql-tune",
+        "type": "speedup",
+        "description": "Speed-up of a slow SQL query with its result unchanged",
+        "measurement_class": "continuous",
+        "official_scorer": "speedup_eval",
+        "official_scorer_direction": "higher",
+        "official_scorer_unit": "x"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "sql-tune",
+        "version": "v1",
+        "owner": "rae",
+        "github_repo": null,
+        "code_ref": null,
+        "measurement_class": "continuous",
+        "official_scorer": "speedup_eval",
+        "control_type": "stochastic"
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/sql-tune",
+          "value": {
+            "benchmark_id": "sql-tune",
+            "type": "speedup",
+            "benchmark_rev": "v1",
+            "description": "Speed-up of a slow SQL query with its result unchanged",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "continuous",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "speedup_eval",
+            "scorers": [
+              {
+                "scorer_id": "speedup_eval",
+                "direction": "higher",
+                "unit": "x",
+                "description": "speedup_eval",
+                "floor_kind": "none",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": null,
+            "code_ref": null
+          }
+        }
+      ],
+      "requirements": [
+        "OWNERSHIP",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
       "id": "create_benchmark-c70bb34a-1",
       "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > A scorer that does not fit the measurement type is refused",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:18:00.000Z",
+      "now": "2026-11-25T09:24:00.000Z",
       "setup": [
         {
           "op": "add",
           "path": "/builds/promql-fix",
           "value": {
             "standard": "mvb-v1",
-            "evidence": {},
-            "history": [],
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "aaa1110",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              }
+            ],
             "waivers": {},
             "reviews": {},
             "handed": {},
@@ -218,7 +321,8 @@
       "changes": [],
       "requirements": [
         "OWNERSHIP",
-        "BENCHMARK-REGISTRATION"
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS"
       ],
       "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",

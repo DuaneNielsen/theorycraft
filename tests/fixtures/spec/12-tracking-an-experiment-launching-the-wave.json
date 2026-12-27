@@ -19,12 +19,24 @@
         {
           "scorer_id": "overall_pass_rate",
           "direction": "higher",
-          "description": "Unweighted pass rate across all outcomes[]"
+          "unit": "ratio",
+          "description": "Unweighted pass rate across all outcomes[]",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "overall_pass_rate.mjs"
+          }
         },
         {
           "scorer_id": "hidden_s_test",
           "direction": "higher",
-          "description": "Hidden split pass rate (s_test)"
+          "unit": "ratio",
+          "description": "Hidden split pass rate (s_test)",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "hidden_s_test.mjs"
+          }
         }
       ],
       "owner": "rae",
@@ -48,7 +60,13 @@
         {
           "scorer_id": "bpb_weighted_eval",
           "direction": "lower",
-          "description": "Base-weighted held-out bits per base across eval files"
+          "unit": "bits/base",
+          "description": "Base-weighted held-out bits per base across eval files",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "bpb_weighted_eval.py"
+          }
         }
       ],
       "owner": "rae",
@@ -72,7 +90,13 @@
         {
           "scorer_id": "oracle_pass_rate",
           "direction": "higher",
-          "description": "Prometheus v3.13.5 conformance pass rate"
+          "unit": "ratio",
+          "description": "Prometheus v3.13.5 conformance pass rate",
+          "code_ref": {
+            "repo": "acme/scorers",
+            "commit": "9c8d7e6",
+            "path": "oracle_pass_rate.mjs"
+          }
         }
       ],
       "owner": "rae",
@@ -2027,7 +2051,7 @@
           "category": "spec",
           "status": "failed",
           "duration_ms": 1.5,
-          "error": "rerun failed here"
+          "error": "AssertionError: hid_03_r_before_h: output does not match the reference"
         },
         {
           "item_id": "hid_18_fr202_cycle",
@@ -2035,7 +2059,7 @@
           "category": "spec",
           "status": "failed",
           "duration_ms": 1.5,
-          "error": "rerun failed here"
+          "error": "AssertionError: hid_18_fr202_cycle: output does not match the reference"
         }
       ],
       "submitted_by": "kim",
@@ -2433,7 +2457,6 @@
   ],
   "multiUser": true,
   "builds": {},
-  "judgeSamples": {},
   "pluginMeta": {},
   "now": 642,
   "identities": {
@@ -2476,6 +2499,12 @@
       "scoring": {
         "frontier-spec-ab": "overall_pass_rate"
       },
+      "theory_ids": [
+        "TH-093",
+        "TH-094",
+        "TH-104",
+        "TH-300"
+      ],
       "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC"
     },
     "Q-REASON": {
@@ -2574,43 +2603,6 @@
       ],
       "papers": []
     }
-  },
-  "experimentPlans": {},
-  "github": {
-    "kim/bench-lit-recall": [
-      "main"
-    ],
-    "kim/th-201": [
-      "a1b2c3d"
-    ],
-    "kim/ctrl": [
-      "c0ffee",
-      "b4d1e5f"
-    ],
-    "ana/th-300": [
-      "b4d1e5f"
-    ],
-    "acme/scorers": [
-      "9c8d7e6"
-    ],
-    "kim/scorers": [
-      "e5f6a7b"
-    ],
-    "acme/bench-frontier-spec-ab": [
-      "main",
-      "seed"
-    ],
-    "acme/bench-lossy-dna": [
-      "main",
-      "seed"
-    ],
-    "acme/bench-promql": [
-      "main",
-      "seed"
-    ],
-    "rae/q-spec-runs": [
-      "c0ffee1"
-    ]
   },
   "plans": {
     "Q-SPEC": {
@@ -2795,7 +2787,7 @@
           "wave": "w2",
           "kind": "analysis",
           "title": "w2: Analysis, pooled lift & cost multiple",
-          "instructions": "Inspect question_pooled_lift, theory_rule_advice, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
+          "instructions": "Inspect get_research_question, get_theory, confidence, and median cost multiple vs CONTROL (plus BoN-k when >= 1.5x spend).",
           "status": "pending",
           "spec": {},
           "outcome": null,
@@ -2942,6 +2934,46 @@
       ],
       "decisions": []
     }
+  },
+  "github": {
+    "rae/q-spec-runs": [
+      "c0ffee1"
+    ],
+    "ana/q-spec-runs": [
+      "c0ffee1"
+    ],
+    "kim/bench-lit-recall": [
+      "main"
+    ],
+    "kim/th-201": [
+      "a1b2c3d"
+    ],
+    "kim/ctrl": [
+      "7d3a91e",
+      "b4d1e5f"
+    ],
+    "ana/th-300": [
+      "b4d1e5f"
+    ],
+    "acme/scorers": [
+      "9c8d7e6"
+    ],
+    "kim/scorers": [
+      "e5f6a7b"
+    ],
+    "acme/bench-frontier-spec-ab": [
+      "main",
+      "seed"
+    ],
+    "acme/bench-lossy-dna": [
+      "main",
+      "seed"
+    ],
+    "acme/bench-promql": [
+      "main",
+      "seed",
+      "5d2e8f1"
+    ]
   },
   "gates": [
     {

@@ -1,0 +1,1195 @@
+{
+  "tool": "update_benchmark",
+  "cases": [
+    {
+      "id": "update_benchmark-3afb92e7-1",
+      "scene": "2. Creating a benchmark and its controls::Only the owner of a benchmark can change it",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "status": "quarantined",
+        "reason": "I dislike it"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "frontier-spec-ab is owned by rae; only the owner may change it",
+        "details": {
+          "benchmark_id": "frontier-spec-ab",
+          "owner": "rae",
+          "caller": "ana"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "changed since approval",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
+      "id": "update_benchmark-8cde9004-1",
+      "scene": "4. Adding a theory to a question and tracking progress::Try the Jeffreys surprisal scorer on frontier-spec-ab > Make the Jeffreys surprisal scorer official on frontier-spec-ab",
+      "session": "s1b",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "official_scorer": "jeffreys_net_bits",
+        "reason": "Information-theoretic weighting of hard flips and regressions."
+      },
+      "result": {
+        "previous_official_scorer": "overall_pass_rate",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_rev": "v1",
+        "status": "active",
+        "scorer_id": "jeffreys_net_bits",
+        "is_official_scorer": true,
+        "direction": "higher",
+        "control_n": 4,
+        "control_mean": 0.1037,
+        "rankings": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": 7.6144,
+            "delta_signed": 7.5107,
+            "ci90": [
+              6.186,
+              8.8354
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.1037,
+            "treatment_mean": 7.6144,
+            "delta_signed": 7.5107,
+            "ci90": [
+              6.186,
+              8.8354
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ]
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": 6.1133,
+            "delta_signed": 6.0096,
+            "ci90": [
+              4.0096,
+              8.0096
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.1037,
+            "treatment_mean": -5.0589,
+            "delta_signed": -5.1626,
+            "ci90": [
+              -6.4873,
+              -3.8379
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ]
+          }
+        ],
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "changed": [
+          "official_scorer"
+        ],
+        "official_scorer": "jeffreys_net_bits",
+        "inference_engine": "welch_t",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": null
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/frontier-spec-ab/official_scorer",
+          "value": "jeffreys_net_bits",
+          "was": "overall_pass_rate"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/frontier-spec-ab/scorers/2",
+          "value": {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "code_ref": null,
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "changed since approval",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
+      "id": "update_benchmark-1f6fe4a3-1",
+      "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why > Quarantine promql v1, fix the spec, publish v2 and list what to rerun",
+      "session": "s4",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "status": "quarantined",
+        "reason": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time."
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "version": "v1",
+        "status": "quarantined",
+        "status_reason": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "changed": [
+          "status"
+        ],
+        "official_scorer": "oracle_pass_rate",
+        "inference_engine": "welch_t",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": null
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/versions/0/reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status",
+          "value": "quarantined",
+          "was": "active"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "spec.md L180 contradicts Prometheus v3.13.5 on last_over_time.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "changed since approval",
+      "world": "5. Reviewing a benchmark",
+      "fixture": "fixtures/5-reviewing-a-benchmark.json"
+    },
+    {
+      "id": "update_benchmark-d26b5fdb-1",
+      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > The owner designs their own scorer with the agent and it is selected automatically",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:27:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/scorers/1",
+          "value": {
+            "scorer_id": "promql_repair_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "Credit for a repaired query, a penalty when the fix changes the labels",
+            "code_ref": {
+              "repo": "rae/promql-fix",
+              "commit": "bbb2220",
+              "path": "scorers/promql_repair_bits.mjs"
+            },
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Repairing a broken PromQL query so it returns the intended series",
+                "exclusions": "Writing queries from scratch; dashboard design",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
+                "repo": "rae/promql-fix",
+                "commit": "aaa1110",
+                "path": "BENCHMARK.md",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [
+              {
+                "criterion_id": "CONSTRUCT",
+                "revision": 1,
+                "by": "rae",
+                "at": 642
+              }
+            ],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "writeup": {
+              "accepted": false,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": null
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "official_scorer": "promql_repair_bits",
+        "reason": "The owner's own scorer for this benchmark",
+        "model": "claude-sonnet-5"
+      },
+      "result": {
+        "previous_official_scorer": "jeffreys_net_bits",
+        "benchmark_id": "promql-fix",
+        "benchmark_rev": "v1",
+        "status": "active",
+        "scorer_id": "promql_repair_bits",
+        "is_official_scorer": true,
+        "direction": "higher",
+        "control_n": 0,
+        "control_mean": null,
+        "rankings": [],
+        "build": {
+          "now_at": "Step 1 of 7: Write-up",
+          "turn": "owner",
+          "next": "The next task is the owner's; it is in next_task. Tell them, or do it if they ask you to.",
+          "next_task": {
+            "step": "Step 1 of 7: Write-up",
+            "title": "Read the draft write-up",
+            "what_you_need_to_know": "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the exclusions name what people will wrongly assume a high score shows?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.",
+            "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
+            "calls_to_make": [
+              {
+                "tool": "accept_writeup",
+                "args": {
+                  "benchmark_id": "promql-fix"
+                }
+              },
+              {
+                "tool": "request_writeup_change",
+                "args": {
+                  "benchmark_id": "promql-fix",
+                  "text": "Alerting rules should be out of scope too."
+                },
+                "note": "Instead of accepting."
+              }
+            ]
+          }
+        },
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "changed": [
+          "official_scorer"
+        ],
+        "official_scorer": "promql_repair_bits",
+        "inference_engine": "welch_t",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/official_scorer",
+          "value": "promql_repair_bits",
+          "was": "jeffreys_net_bits"
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "changed since approval",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "update_benchmark-04154ba0-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:23:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann",
+        "delta_min": 0.9,
+        "delta_min_mode": "absolute",
+        "reason": "Pre-registered after the pilot, before any scored wave"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann",
+        "delta_min": 0.9,
+        "delta_min_mode": "absolute",
+        "delta_min_note": "Pre-registered after the pilot, before any scored wave",
+        "build": {
+          "now_at": "All 7 steps are done.",
+          "turn": "nobody",
+          "next": "Nothing left to do on this build."
+        },
+        "as": "rae",
+        "changed": [
+          "inference_engine",
+          "delta_min"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "update_benchmark-bd1d13b5-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann",
+        "build": {
+          "now_at": "Step 7 of 7: Sensitivity, task 3 of 3",
+          "turn": "owner",
+          "next": "The next task is the owner's; it is in next_task. Tell them, or do it if they ask you to.",
+          "next_task": {
+            "step": "Step 7 of 7: Sensitivity, task 3 of 3",
+            "title": "Set the smallest effect worth reporting",
+            "what_you_need_to_know": "**Goal.** Decide, before any scored run, how big a difference has to be to matter. Without it, any gap that clears the noise gets reported as a win, however small, and with enough runs every gap clears the noise.\n\n**How to choose.**\n1. Look at the run-to-run spread of the pilot (get_benchmark). A difference smaller than that spread is not worth chasing on this benchmark.\n2. Ask what difference would change a decision: adopt the method, publish it, spend more on it.\n3. Take the larger of the two.\n\n**Set it** with update_benchmark (delta_min):\n- `delta_min`: the number.\n- `delta_min_mode`: `absolute` (in the scorer's own units, such as 0.05 of pass rate) or `relative` (a fraction of the baseline, such as 0.1 for ten per cent better than baseline).\n\nA result is then read one of three ways: a gain or a harm at least this big, with confidence; a difference confidently smaller than this, which is \"no meaningful effect\"; or not enough runs yet to say. The ledger also uses it to work out how many runs a comparison needs.",
+            "so_far": "delta_min is not set",
+            "success": "delta_min is set.",
+            "calls_to_make": [
+              {
+                "tool": "get_benchmark",
+                "args": {
+                  "benchmark_id": "promql-fix"
+                }
+              },
+              {
+                "tool": "update_benchmark",
+                "args": {
+                  "benchmark_id": "promql-fix",
+                  "delta_min": "<number>",
+                  "delta_min_mode": "absolute",
+                  "reason": "EXAMPLE: Pilot spread is 0.03; a 0.05 gain is the least that would change which method we adopt."
+                }
+              }
+            ],
+            "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+          }
+        },
+        "as": "rae",
+        "changed": [
+          "inference_engine"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "update_benchmark-bd1d13b5-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "delta_min": 0.9,
+        "delta_min_mode": "absolute",
+        "reason": "Pre-registered after the pilot, before any scored wave"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "delta_min": 0.9,
+        "delta_min_mode": "absolute",
+        "delta_min_note": "Pre-registered after the pilot, before any scored wave",
+        "build": {
+          "now_at": "All 7 steps are done.",
+          "turn": "nobody",
+          "next": "Nothing left to do on this build."
+        },
+        "as": "rae",
+        "changed": [
+          "delta_min"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "inference_engine": "hodges_lehmann",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/delta_min",
+          "value": 0.9,
+          "was": null
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/delta_min_note",
+          "value": "Pre-registered after the pilot, before any scored wave"
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "update_benchmark-86487d95-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > With only the engine set, the next task is the smallest effect worth reporting",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:15:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "benchmark_id": "promql-fix",
+        "inference_engine": "hodges_lehmann",
+        "build": {
+          "now_at": "Step 7 of 7: Sensitivity, task 3 of 3",
+          "turn": "owner",
+          "next": "The next task is the owner's; it is in next_task. Tell them, or do it if they ask you to.",
+          "next_task": {
+            "step": "Step 7 of 7: Sensitivity, task 3 of 3",
+            "title": "Set the smallest effect worth reporting",
+            "what_you_need_to_know": "**Goal.** Decide, before any scored run, how big a difference has to be to matter. Without it, any gap that clears the noise gets reported as a win, however small, and with enough runs every gap clears the noise.\n\n**How to choose.**\n1. Look at the run-to-run spread of the pilot (get_benchmark). A difference smaller than that spread is not worth chasing on this benchmark.\n2. Ask what difference would change a decision: adopt the method, publish it, spend more on it.\n3. Take the larger of the two.\n\n**Set it** with update_benchmark (delta_min):\n- `delta_min`: the number.\n- `delta_min_mode`: `absolute` (in the scorer's own units, such as 0.05 of pass rate) or `relative` (a fraction of the baseline, such as 0.1 for ten per cent better than baseline).\n\nA result is then read one of three ways: a gain or a harm at least this big, with confidence; a difference confidently smaller than this, which is \"no meaningful effect\"; or not enough runs yet to say. The ledger also uses it to work out how many runs a comparison needs.",
+            "so_far": "delta_min is not set",
+            "success": "delta_min is set.",
+            "calls_to_make": [
+              {
+                "tool": "get_benchmark",
+                "args": {
+                  "benchmark_id": "promql-fix"
+                }
+              },
+              {
+                "tool": "update_benchmark",
+                "args": {
+                  "benchmark_id": "promql-fix",
+                  "delta_min": "<number>",
+                  "delta_min_mode": "absolute",
+                  "reason": "EXAMPLE: Pilot spread is 0.03; a 0.05 gain is the least that would change which method we adopt."
+                }
+              }
+            ],
+            "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+          }
+        },
+        "as": "rae",
+        "changed": [
+          "inference_engine"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql-fix/inference_engine",
+          "value": "hodges_lehmann",
+          "was": "welch_t"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/inference_engine_chosen",
+          "value": true
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "update_benchmark-5eb1133f-1",
+      "scene": "10. Building a benchmark: when the agent is not there::The agent went quiet mid-step: the build says so, and a pasted line resumes it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:08:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/agent/since",
+          "value": 693,
+          "was": 665
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/agent/last_seen",
+          "value": 693,
+          "was": 679
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/agent/note",
+          "value": "",
+          "was": "Reading the items in the repo"
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "items": [
+          {
+            "item_id": "vis_01",
+            "split": "visible"
+          },
+          {
+            "item_id": "vis_02",
+            "split": "visible"
+          },
+          {
+            "item_id": "hid_01",
+            "split": "hidden"
+          },
+          {
+            "item_id": "hid_02",
+            "split": "hidden"
+          },
+          {
+            "item_id": "hid_03",
+            "split": "hidden"
+          },
+          {
+            "item_id": "hid_04",
+            "split": "hidden"
+          }
+        ]
+      },
+      "result": {
+        "items": {
+          "total": 6,
+          "hidden": 4
+        },
+        "build": {
+          "now_at": "Step 3 of 7: Tasks, task 2 of 6",
+          "turn": "agent",
+          "next": "Your next task is in next_task.",
+          "next_task": {
+            "step": "Step 3 of 7: Tasks, task 2 of 6",
+            "title": "Write a reference solution for every item",
+            "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+            "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+            "calls_to_make": [
+              {
+                "tool": "record_build_evidence",
+                "args": {
+                  "benchmark_id": "promql-fix",
+                  "criterion_id": "REFERENCE-SOLUTIONS",
+                  "evidence": {
+                    "solutions_written": "<number>",
+                    "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                  }
+                }
+              }
+            ],
+            "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+          }
+        },
+        "ok": true,
+        "applied": true,
+        "as": "rae",
+        "benchmark_id": "promql-fix",
+        "changed": [
+          "items"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "inference_engine": "welch_t",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": {
+          "repo": "rae/promql-fix",
+          "commit": "a1b2c3d",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-fix/items",
+          "value": [
+            {
+              "item_id": "vis_01",
+              "split": "visible"
+            },
+            {
+              "item_id": "vis_02",
+              "split": "visible"
+            },
+            {
+              "item_id": "hid_01",
+              "split": "hidden"
+            },
+            {
+              "item_id": "hid_02",
+              "split": "hidden"
+            },
+            {
+              "item_id": "hid_03",
+              "split": "hidden"
+            },
+            {
+              "item_id": "hid_04",
+              "split": "hidden"
+            }
+          ]
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "10. Building a benchmark: when the agent is not there",
+      "fixture": "fixtures/10-building-a-benchmark-when-the-agent-is-not-there.json"
+    }
+  ]
+}
