@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -99,9 +100,23 @@ struct PluginScoreEntry {
 /// The kinds of file a plugin can be, besides one with no extension.
 pub const PLUGIN_EXTENSIONS: &[&str] = &["mjs", "js", "py", "sh"];
 
+/// What plugins have already printed, so that the same question does not start the plugin again. A describe is asked of
+/// a file with the same content; a scoring run also with the same input. Only answers that parsed are kept.
+#[derive(Default)]
+pub struct PluginAnswers {
+    /// By plugin path and content hash.
+    describes: Mutex<HashMap<(PathBuf, String), PluginMetadata>>,
+    /// By plugin path, and content hash with input hash: what the scoring run printed.
+    batches: Mutex<HashMap<(PathBuf, String), Vec<u8>>>,
+}
+
 pub struct ScorerEngine {
     scorers_dir: PathBuf,
     plugin_spawns: AtomicUsize,
+    /// This engine's own unless shared.
+    answers: Arc<PluginAnswers>,
+    /// Whether scoring runs are answered from `answers` too. Saved scores are otherwise the ledger's business.
+    reuse_batches: bool,
 }
 
 impl ScorerEngine {
@@ -109,7 +124,17 @@ impl ScorerEngine {
         Self {
             scorers_dir: scorers_dir.as_ref().to_path_buf(),
             plugin_spawns: AtomicUsize::new(0),
+            answers: Arc::default(),
+            reuse_batches: false,
         }
+    }
+
+    /// Shares `answers` with other engines, scoring runs included. For a caller that seeds many ledgers with the same
+    /// runs, whose plugins are pure functions of their input (the sim world tests).
+    pub fn sharing(mut self, answers: Arc<PluginAnswers>) -> Self {
+        self.answers = answers;
+        self.reuse_batches = true;
+        self
     }
 
     pub fn scorers_dir(&self) -> &Path {
@@ -208,7 +233,12 @@ impl ScorerEngine {
         serde_json::from_slice(&output.stdout).map_err(|e| LedgerError::BadRequest(format!("the scorer printed invalid JSON: {e}")))
     }
 
+    /// The plugin's `--describe`. A file is asked once for each content it has had.
     pub async fn describe_plugin(&self, path: &Path) -> LedgerResult<PluginMetadata> {
+        let key = (path.to_path_buf(), Self::hash_file(path)?);
+        if let Some(meta) = self.answers.describes.lock().unwrap().get(&key) {
+            return Ok(meta.clone());
+        }
         let output = Command::new(path)
             .arg("--describe")
             .stdout(Stdio::piped())
@@ -236,6 +266,7 @@ impl ScorerEngine {
                 path.display()
             ))
         })?;
+        self.answers.describes.lock().unwrap().insert(key, meta.clone());
         Ok(meta)
     }
 
@@ -335,8 +366,6 @@ impl ScorerEngine {
             return Ok(scores);
         }
 
-        // Spawn plugin ONCE for all uncached runs
-        self.plugin_spawns.fetch_add(1, Ordering::SeqCst);
         let payload = json!({
             "benchmark": {
                 "benchmark_id": benchmark.benchmark_id,
@@ -351,47 +380,63 @@ impl ScorerEngine {
         });
         let input_bytes = serde_json::to_vec(&payload)?;
 
-        let mut child = Command::new(&plugin_path)
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                LedgerError::Internal(format!(
-                    "failed to spawn scorer plugin {}: {e}",
-                    plugin_path.display()
-                ))
-            })?;
+        let key = self.reuse_batches.then(|| {
+            (plugin_path.clone(), format!("{plugin_sha256}:{}", hex::encode(Sha256::digest(&input_bytes))))
+        });
+        let saved = key.as_ref().and_then(|k| self.answers.batches.lock().unwrap().get(k).cloned());
+        let stdout = match saved {
+            Some(stdout) => stdout,
+            None => {
+                // Spawn plugin ONCE for all uncached runs
+                self.plugin_spawns.fetch_add(1, Ordering::SeqCst);
+                let mut child = Command::new(&plugin_path)
+                    .kill_on_drop(true)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| {
+                        LedgerError::Internal(format!(
+                            "failed to spawn scorer plugin {}: {e}",
+                            plugin_path.display()
+                        ))
+                    })?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(&input_bytes).await.map_err(|e| {
-                LedgerError::Internal(format!("failed writing stdin to plugin: {e}"))
-            })?;
-            drop(stdin);
-        }
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(&input_bytes).await.map_err(|e| {
+                        LedgerError::Internal(format!("failed writing stdin to plugin: {e}"))
+                    })?;
+                    drop(stdin);
+                }
 
-        let output = child.wait_with_output().await.map_err(|e| {
-            LedgerError::Internal(format!("failed waiting on scorer plugin: {e}"))
-        })?;
+                let output = child.wait_with_output().await.map_err(|e| {
+                    LedgerError::Internal(format!("failed waiting on scorer plugin: {e}"))
+                })?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(LedgerError::Internal(format!(
-                "scorer plugin {} exited with {}: {}",
-                plugin_path.display(),
-                output.status,
-                stderr
-            )));
-        }
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    return Err(LedgerError::Internal(format!(
+                        "scorer plugin {} exited with {}: {}",
+                        plugin_path.display(),
+                        output.status,
+                        stderr
+                    )));
+                }
 
-        let parsed: PluginBatchOutput = serde_json::from_slice(&output.stdout).map_err(|e| {
-            let stdout = String::from_utf8_lossy(&output.stdout);
+                output.stdout
+            }
+        };
+
+        let parsed: PluginBatchOutput = serde_json::from_slice(&stdout).map_err(|e| {
+            let stdout = String::from_utf8_lossy(&stdout);
             LedgerError::Internal(format!(
                 "invalid JSON from scorer plugin {}: {e} (stdout={stdout})",
                 plugin_path.display()
             ))
         })?;
+        if let Some(key) = key {
+            self.answers.batches.lock().unwrap().insert(key, stdout);
+        }
 
         let now = now_iso8601();
         let mut to_cache = Vec::with_capacity(parsed.scores.len());
@@ -427,5 +472,43 @@ impl ScorerEngine {
 
         if let Some(db) = cache { db.put_cached_scores(&to_cache)?; }
         Ok(scores)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// A plugin that notes every start in `starts` beside it, and says `unit` when asked to describe itself.
+    fn write_plugin(dir: &Path, unit: &str) -> PathBuf {
+        let path = dir.join("counted.sh");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> \"$0.starts\"\nif [ \"$1\" = --describe ]; then\n\
+             echo '{{\"id\": \"counted\", \"direction\": \"higher\", \"unit\": \"{unit}\", \"floor_kind\": \"none\"}}'\n\
+             else\ncat > /dev/null\necho '{{\"scores\": {{}}}}'\nfi\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn starts(plugin: &Path) -> usize {
+        std::fs::read_to_string(format!("{}.starts", plugin.display())).unwrap().lines().count()
+    }
+
+    #[tokio::test]
+    async fn a_plugin_is_asked_to_describe_itself_once_for_each_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = ScorerEngine::new(dir.path());
+        let plugin = write_plugin(dir.path(), "first");
+        for _ in 0..2 {
+            assert_eq!(engine.describe_plugin(&plugin).await.unwrap().unit, "first");
+        }
+        assert_eq!(starts(&plugin), 1);
+        write_plugin(dir.path(), "second");
+        assert_eq!(engine.describe_plugin(&plugin).await.unwrap().unit, "second");
+        assert_eq!(starts(&plugin), 2);
     }
 }
