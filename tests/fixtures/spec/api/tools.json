@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "a3d6793c2807fb5b7ba7e206dd64547a51eb28a9081827d1ab5c3915d82881a7",
+  "sim_sha256": "e511154628030ace3e11257c1ffd8abebe19d3a024a2d97111660695594e99f3",
   "tools": [
     {
       "name": "whoami",
@@ -56,7 +56,7 @@
           },
           "type": {
             "type": "string",
-            "description": "(alias: bench_type)"
+            "description": "What kind of work the benchmark tests; the app groups benchmarks by it. Values in use: \"spec_fidelity\" (the default: pass/fail tests of whether the work does what a written spec says), \"continuous_opt\" (a number to push up or down, such as a speed-up or bits per base), \"oracle_conformance\" (checks against a reference implementation, scored as the share that pass), \"literature_discovery\" (finding the papers on a topic, scored on recall, lineage and precision) and \"eval\". Any other text is accepted. (alias: bench_type)"
           },
           "version": {
             "type": "string"
