@@ -146,6 +146,9 @@ pub struct MockState {
     pub user_lookup_delay: Option<std::time::Duration>,
     pub label_lookup_delay: Option<std::time::Duration>,
     pub create_issue_delay: Option<std::time::Duration>,
+    pub create_org_repo_delay: Option<std::time::Duration>,
+    pub create_org_repo_status: Option<u16>, // answer this instead of making the repo
+    pub not_seen_yet: BTreeMap<String, usize>, // "owner/name" -> how many more looks miss a repo that is there
 }
 
 impl MockState {
@@ -187,8 +190,9 @@ impl ForgejoMock {
             .route("/api/v1/repos/{owner}/{repo}/labels", get(list_labels))
             .route("/api/v1/repos/{org}/{repo}/forks", get(list_forks).post(fork_repo))
             .route("/api/v1/repos/{owner}/{repo}/git/trees/{sha}", get(get_git_tree))
-            .route("/api/v1/repos/{owner}/{repo}/contents/{*path}", get(get_file_contents))
+            .route("/api/v1/repos/{owner}/{repo}/contents/{*path}", get(get_file_contents).put(update_file))
             .route("/api/v1/user/repos", post(create_personal_repo))
+            .route("/api/v1/orgs/{org}/repos", post(create_org_repo))
             .route("/api/v1/users/{username}/tokens", get(list_tokens).post(create_token))
             .route("/api/v1/users/{username}/tokens/{id}", delete(delete_token))
             .with_state(state.clone());
@@ -412,6 +416,10 @@ async fn get_repo(
     let mut s = st.lock().unwrap();
     check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}"))?;
     let full = format!("{owner}/{repo}");
+    if let Some(left) = s.not_seen_yet.get_mut(&full).filter(|left| **left > 0) {
+        *left -= 1;
+        return Err(StatusCode::NOT_FOUND);
+    }
     if s.repos.contains(&full) {
         Ok(Json(json!({"full_name": full, "private": s.private_repos.contains(&full)})))
     } else {
@@ -526,6 +534,11 @@ async fn fork_repo(
     if !s.upstream_exists || !s.repos.contains(&format!("{org}/{repo}")) {
         return Err(StatusCode::NOT_FOUND);
     }
+    // a private repo is there only for those a team lets read it
+    let upstream = format!("{org}/{repo}");
+    if s.private_repos.contains(&upstream) && !s.teams.iter().any(|t| t.repos.contains(&upstream) && t.members.contains(&username)) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     let name = body["name"].as_str().unwrap_or(&repo);
     let full = format!("{username}/{name}");
     s.repos.insert(full.clone());
@@ -550,6 +563,66 @@ async fn create_personal_repo(
         s.private_repos.insert(full.clone());
     }
     Ok((StatusCode::CREATED, Json(json!({"full_name": full, "fork": false, "private": private}))))
+}
+
+/// A repo in an organization. With `auto_init` it has a first commit, whose README holds the name and the description.
+async fn create_org_repo(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    let (delay, status) = {
+        let mut s = st.lock().unwrap();
+        check_auth(&mut s, &headers, "POST", &format!("/api/v1/orgs/{org}/repos"))?;
+        (s.create_org_repo_delay, s.create_org_repo_status)
+    };
+    if let Some(d) = delay {
+        tokio::time::sleep(d).await;
+    }
+    if let Some(status) = status {
+        return Err(StatusCode::from_u16(status).unwrap());
+    }
+    let mut s = st.lock().unwrap();
+    let name = body["name"].as_str().ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let full = format!("{org}/{name}");
+    if !s.repos.insert(full.clone()) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let private = body["private"].as_bool() == Some(true);
+    if private {
+        s.private_repos.insert(full.clone());
+    }
+    if body["auto_init"].as_bool() == Some(true) {
+        let content = format!("# {name}\n\n{}", body["description"].as_str().unwrap_or_default());
+        let readme = MockFile { sha: "blob-first".into(), content };
+        s.repo_trees.insert(full.clone(), MockTree { commit_sha: "commit-first".into(), files: BTreeMap::from([("README.md".into(), readme)]) });
+    }
+    let branch = body["default_branch"].as_str().unwrap_or("main");
+    Ok((StatusCode::CREATED, Json(json!({"full_name": full, "private": private, "default_branch": branch}))))
+}
+
+/// Changes a file that is there, when `sha` is the one it has now.
+async fn update_file(
+    State(st): State<Arc<Mutex<MockState>>>,
+    headers: HeaderMap,
+    Path((owner, repo, path)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut s = st.lock().unwrap();
+    check_auth(&mut s, &headers, "PUT", &format!("/api/v1/repos/{owner}/{repo}/contents/{path}"))?;
+    let content = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body["content"].as_str().unwrap_or_default())
+        .ok()
+        .and_then(|c| String::from_utf8(c).ok())
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let tree = s.repo_trees.get_mut(&format!("{owner}/{repo}")).ok_or(StatusCode::NOT_FOUND)?;
+    let file = tree.files.get_mut(&path).ok_or(StatusCode::NOT_FOUND)?;
+    if body["sha"].as_str() != Some(file.sha.as_str()) {
+        return Err(StatusCode::CONFLICT);
+    }
+    *file = MockFile { sha: format!("{}-changed", file.sha), content };
+    tree.commit_sha = "commit-second".into();
+    Ok(Json(json!({"commit": {"sha": "commit-second"}})))
 }
 
 async fn list_tokens(
