@@ -52,6 +52,11 @@ pub struct ForgejoPushTokenReq {
     /// Never grants write access to the upstream repository.
     #[serde(default)]
     pub upstream_repo: Option<String>,
+    /// Optional name of a new private repository to make in the caller's own account (a bare name such as `"my-bench"`,
+    /// with no owner). A private repository of that name already there is used as it is; a public one is refused. Hidden
+    /// benchmark items belong in a private repository. Do not send it with `upstream_repo`.
+    #[serde(default)]
+    pub new_private_repo: Option<String>,
 }
 
 /// Output of `get_repo_push_token` / `POST /api/v1/forgejo/push-token`.
@@ -67,13 +72,14 @@ pub struct ForgejoPushTokenResp {
     pub expires_in_seconds: u64,
     /// Token lifetime in hours.
     pub expires_in_hours: u64,
-    /// The caller's own copy of the upstream repository (`{username}/{repo}`), where it pushes.
+    /// The caller's own repository (`{username}/{repo}`), where it pushes: its copy of the upstream one, or the private one.
     pub fork: String,
     /// Forgejo host (authority, e.g. `git.theorycraft.gigamind.io`).
     pub host: String,
     /// User's personal push repository URL (`{base}/{username}/{repo}.git`).
     pub repo_url: String,
-    /// Read-only upstream repository URL (`{base}/{org}/{repo}.git`).
+    /// Read-only upstream repository URL (`{base}/{org}/{repo}.git`). Left out for a private repository, which has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub upstream_url: String,
     /// Scopes granted to the minted token (`["write:repository"]`).
     pub scopes: Vec<String>,
@@ -277,6 +283,30 @@ fn valid_repo_segment(s: &str) -> bool {
         && !s.starts_with('.')
         && !s.ends_with('.')
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The name in `new_private_repo`: a repository name alone, so that it can only be one of the caller's own.
+fn parse_private_repo_name(raw: &str) -> Result<String, ForgejoPushError> {
+    let name = raw.trim();
+    if !valid_repo_segment(name) {
+        return Err(ForgejoPushError::InvalidInput(format!(
+            "invalid new_private_repo {name:?}: a repository name alone (no owner), with alphanumeric, '-', '_', '.' only"
+        )));
+    }
+    Ok(name.to_string())
+}
+
+/// Whether what Forgejo answered is `{username}/{name}` itself (not where a renamed or moved repository now leads) and
+/// is private. Anything it does not say counts as no.
+fn require_own_private(repo: &serde_json::Value, username: &str, name: &str) -> Result<(), ForgejoPushError> {
+    let want = format!("{username}/{name}");
+    if !repo["full_name"].as_str().is_some_and(|full| full.eq_ignore_ascii_case(&want)) {
+        return Err(ForgejoPushError::Conflict(format!("{want} leads to another repository; choose another name")));
+    }
+    if repo["private"].as_bool() != Some(true) {
+        return Err(ForgejoPushError::Conflict(format!("{want} already exists and is not private; choose another name")));
+    }
+    Ok(())
 }
 
 /// Parses and strictly validates optional `upstream_repo` (`"<owner>/<repo>"` or bare `"<repo>"`).
@@ -864,6 +894,10 @@ impl ForgejoPushProvisioner {
             return Err(ForgejoPushError::InvalidIdentity("authenticated caller has an empty subject".into()));
         }
 
+        let private_repo = req.new_private_repo.as_deref().map(parse_private_repo_name).transpose()?;
+        if private_repo.is_some() && req.upstream_repo.is_some() {
+            return Err(ForgejoPushError::InvalidInput("send upstream_repo or new_private_repo, not both".into()));
+        }
         let (upstream_owner, upstream_repo, explicit_upstream) =
             parse_upstream_repo(req.upstream_repo.as_deref(), &self.cfg.org, &self.cfg.repo)?;
 
@@ -872,14 +906,18 @@ impl ForgejoPushProvisioner {
 
         // 2. Optional read-only team membership on `{org}/{repo}` (NEVER write).
         if let Some(read_team) = self.cfg.read_team.as_deref()
+            && private_repo.is_none()
             && upstream_owner.eq_ignore_ascii_case(&self.cfg.org)
         {
             self.ensure_read_team_member(read_team, &upstream_repo, &username).await?;
         }
 
-        // 3. Ensure personal repo `{username}/{upstream_repo}` exists (fork from `{upstream_owner}/{upstream_repo}`).
-        self.ensure_personal_repo(&username, &upstream_owner, &upstream_repo, explicit_upstream)
-            .await?;
+        // 3. Ensure the repository to push to: the private one asked for, else `{username}/{upstream_repo}` (forked from
+        //    `{upstream_owner}/{upstream_repo}`).
+        match private_repo.as_deref() {
+            Some(name) => self.ensure_private_repo(&username, name).await?,
+            None => self.ensure_personal_repo(&username, &upstream_owner, &upstream_repo, explicit_upstream).await?,
+        }
 
         // 4. Revoke all previous `tc-push-*` tokens for this user (at most 1 active push token per user).
         self.revoke_existing_push_tokens(&username).await?;
@@ -895,8 +933,12 @@ impl ForgejoPushProvisioner {
 
         let minted = self.create_user_token(&username, &token_name).await?;
 
-        let personal_repo = format!("{username}/{upstream_repo}");
-        let upstream_full = format!("{upstream_owner}/{upstream_repo}");
+        let repo = private_repo.clone().unwrap_or_else(|| upstream_repo.clone());
+        let personal_repo = format!("{username}/{repo}");
+        let upstream_full = match private_repo {
+            Some(_) => String::new(),
+            None => format!("{upstream_owner}/{upstream_repo}"),
+        };
         // Exactly one audit log line per mint — NEVER logs the token value.
         tracing::info!(
             user = %username,
@@ -913,10 +955,13 @@ impl ForgejoPushProvisioner {
             expires_at,
             expires_in_seconds,
             expires_in_hours: expires_in_seconds / 3600,
-            fork: format!("{username}/{upstream_repo}"),
+            fork: personal_repo,
             host: self.cfg.host(),
-            repo_url: format!("{}/{}/{}.git", self.cfg.base_url, username, upstream_repo),
-            upstream_url: format!("{}/{}/{}.git", self.cfg.base_url, upstream_owner, upstream_repo),
+            repo_url: format!("{}/{}/{}.git", self.cfg.base_url, username, repo),
+            upstream_url: match private_repo {
+                Some(_) => String::new(),
+                None => format!("{}/{}/{}.git", self.cfg.base_url, upstream_owner, upstream_repo),
+            },
             scopes: vec!["write:repository".to_string()],
         })
     }
@@ -1184,6 +1229,54 @@ impl ForgejoPushProvisioner {
                 }
             }
             s => Err(Self::forgejo_status_err("Forgejo fork upstream repo", s)),
+        }
+    }
+
+    /// Ensures `{username}/{name}` is a private repository of the caller's: makes it in their account when nothing of that
+    /// name is there, uses a private one as it is, and refuses anything else.
+    async fn ensure_private_repo(&self, username: &str, name: &str) -> Result<(), ForgejoPushError> {
+        if let Some(found) = self.find_repo(username, name).await? {
+            return require_own_private(&found, username, name);
+        }
+        let create_url = format!("{}/api/v1/user/repos", self.cfg.base_url);
+        let resp = self
+            .apply_sudo_auth(
+                self.client.post(create_url).json(&serde_json::json!({
+                    "name": name,
+                    "description": "Private Theorycraft repository",
+                    "private": true,
+                    "auto_init": true,
+                })),
+                username,
+            )
+            .send()
+            .await
+            .map_err(|e| Self::forgejo_send_err("Forgejo create private repo", e))?;
+        match resp.status().as_u16() {
+            200 | 201 => {
+                let made = resp.json().await.map_err(|e| Self::forgejo_decode_err("Forgejo create private repo", e))?;
+                require_own_private(&made, username, name)
+            }
+            // made by someone else's call since the check: look again, and trust only what is there
+            409 => match self.find_repo(username, name).await? {
+                Some(found) => require_own_private(&found, username, name),
+                None => Err(Self::forgejo_status_err("Forgejo create private repo", 409)),
+            },
+            s => Err(Self::forgejo_status_err("Forgejo create private repo", s)),
+        }
+    }
+
+    async fn find_repo(&self, username: &str, name: &str) -> Result<Option<serde_json::Value>, ForgejoPushError> {
+        let url = format!("{}/api/v1/repos/{}/{}", self.cfg.base_url, encode_project_path(username), encode_project_path(name));
+        let resp = self
+            .apply_sudo_auth(self.client.get(url), username)
+            .send()
+            .await
+            .map_err(|e| Self::forgejo_send_err("Forgejo check private repo", e))?;
+        match resp.status().as_u16() {
+            200 => resp.json().await.map(Some).map_err(|e| Self::forgejo_decode_err("Forgejo check private repo", e)),
+            404 => Ok(None),
+            s => Err(Self::forgejo_status_err("Forgejo check private repo", s)),
         }
     }
 

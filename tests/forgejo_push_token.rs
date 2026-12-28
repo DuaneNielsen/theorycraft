@@ -109,7 +109,7 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
     let logs = init_test_logs();
 
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(6), upstream_repo: None, new_private_repo: None })
         .await
         .unwrap();
 
@@ -185,7 +185,7 @@ async fn resolves_caller_with_no_email_via_oidc_sub_adds_read_only_team_forks_up
 
     // Request ttl_hours=99 -> clamped to 12
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(99), upstream_repo: None })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(99), upstream_repo: None, new_private_repo: None })
         .await
         .unwrap();
 
@@ -315,7 +315,7 @@ async fn falls_back_to_creating_personal_repo_when_upstream_missing() {
 
     // Request ttl_hours=0 -> clamped to 1
     let resp = prov
-        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(0), upstream_repo: None })
+        .mint_push_token(&caller, &ForgejoPushTokenReq { ttl_hours: Some(0), upstream_repo: None, new_private_repo: None })
         .await
         .unwrap();
 
@@ -374,6 +374,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
             &ForgejoPushTokenReq {
                 ttl_hours: Some(2),
                 upstream_repo: Some("theorycraft/Q4".into()),
+                new_private_repo: None,
             },
         )
         .await
@@ -392,6 +393,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
             &ForgejoPushTokenReq {
                 ttl_hours: Some(2),
                 upstream_repo: Some("duane/theory-yield-q4".into()),
+                new_private_repo: None,
             },
         )
         .await
@@ -407,6 +409,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
                 &ForgejoPushTokenReq {
                     ttl_hours: None,
                     upstream_repo: Some(bad.into()),
+                    new_private_repo: None,
                 },
             )
             .await
@@ -421,6 +424,7 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
             &ForgejoPushTokenReq {
                 ttl_hours: None,
                 upstream_repo: Some("theorycraft/missing-repo".into()),
+                new_private_repo: None,
             },
         )
         .await
@@ -432,4 +436,66 @@ async fn forks_explicit_question_and_benchmark_upstream_repos_and_validates_erro
     assert!(st.repos.contains("dave/theory-yield-q4"));
     assert!(!st.repos.contains("dave/missing-repo"), "must not silently create empty repo for explicit missing upstream");
     assert!(st.teams.is_empty(), "must never create write teams on upstream");
+}
+
+#[tokio::test]
+async fn makes_a_private_repo_in_the_callers_own_account_and_refuses_a_public_one() {
+    let mock = ForgejoMock::start(Some("token admin-tok".into()), true).await;
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.users.push(MockUser {
+            id: 9,
+            login: "erin".into(),
+            login_name: "kc-erin-sub".into(),
+            email: "erin@example.com".into(),
+            full_name: "Erin".into(),
+            source_id: 1,
+        });
+        st.repos.insert("erin/open-bench".into());
+    }
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: Some(1),
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let caller = CallerIdentity {
+        subject: "user_01ERIN".into(),
+        oidc_sub: Some("kc-erin-sub".into()),
+        email: None,
+        email_verified: false,
+    };
+    let ask = |name: &str, upstream: Option<&str>| ForgejoPushTokenReq {
+        ttl_hours: None,
+        upstream_repo: upstream.map(str::to_owned),
+        new_private_repo: Some(name.into()),
+    };
+    let creations = || mock.state.lock().unwrap().requests.iter().filter(|r| r.method == "POST" && r.path == "/api/v1/user/repos").count();
+
+    let made = prov.mint_push_token(&caller, &ask("my-bench", None)).await.unwrap();
+    assert_eq!((made.fork.as_str(), made.upstream_url.as_str()), ("erin/my-bench", ""));
+    assert_eq!(made.repo_url, format!("{}/erin/my-bench.git", mock.url));
+    assert!(mock.state.lock().unwrap().private_repos.contains("erin/my-bench"));
+    assert!(mock.state.lock().unwrap().requests.iter().any(|r| r.path == "/api/v1/user/repos" && r.sudo.as_deref() == Some("erin")));
+
+    // the private one that is there is used again, not made again
+    let again = prov.mint_push_token(&caller, &ask("my-bench", None)).await.unwrap();
+    assert_eq!((again.fork.as_str(), creations()), ("erin/my-bench", 1));
+    let tokens = || mock.state.lock().unwrap().tokens["erin"].iter().map(|t| t.id).collect::<Vec<_>>();
+    let held = tokens();
+
+    // a public one is refused, and nothing is minted or revoked
+    let err = prov.mint_push_token(&caller, &ask("open-bench", None)).await.unwrap_err();
+    assert!(matches!(&err, ForgejoPushError::Conflict(m) if m.contains("erin/open-bench") && m.contains("not private")), "{err}");
+
+    // a name alone: nothing that could reach another account, and not together with a fork
+    for (name, upstream) in [("theorycraft/my-bench", None), ("../my-bench", None), ("", None), ("a b", None), ("other", Some("theorycraft/Q4"))] {
+        let err = prov.mint_push_token(&caller, &ask(name, upstream)).await.unwrap_err();
+        assert!(matches!(err, ForgejoPushError::InvalidInput(_)), "{name:?} {upstream:?}: {err}");
+    }
+    assert_eq!((tokens(), creations()), (held, 1));
 }

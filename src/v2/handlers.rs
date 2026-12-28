@@ -1358,7 +1358,7 @@ impl Handler for ForgejoPushToken {
     type Input = crate::forgejo_push::ForgejoPushTokenReq;
     type Output = crate::forgejo_push::ForgejoPushTokenResp;
     const NAME: &'static str = "get_repo_push_token";
-    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;

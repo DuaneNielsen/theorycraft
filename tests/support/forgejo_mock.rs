@@ -134,6 +134,7 @@ pub struct MockState {
     pub users: Vec<MockUser>,
     pub teams: Vec<MockTeam>,
     pub repos: BTreeSet<String>, // "owner/name"
+    pub private_repos: BTreeSet<String>, // those of `repos` that are private
     pub tokens: BTreeMap<String, Vec<MockToken>>, // username -> tokens
     pub prs: BTreeMap<String, Vec<MockPr>>, // "owner/name" -> PRs
     pub merges: Vec<MockMergeRecord>,
@@ -412,7 +413,7 @@ async fn get_repo(
     check_auth(&mut s, &headers, "GET", &format!("/api/v1/repos/{owner}/{repo}"))?;
     let full = format!("{owner}/{repo}");
     if s.repos.contains(&full) {
-        Ok(Json(json!({"full_name": full})))
+        Ok(Json(json!({"full_name": full, "private": s.private_repos.contains(&full)})))
     } else {
         Err(StatusCode::NOT_FOUND)
     }
@@ -541,8 +542,14 @@ async fn create_personal_repo(
     let username = sudo.ok_or(StatusCode::BAD_REQUEST)?;
     let name = body["name"].as_str().ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     let full = format!("{username}/{name}");
-    s.repos.insert(full.clone());
-    Ok((StatusCode::CREATED, Json(json!({"full_name": full, "fork": false}))))
+    if !s.repos.insert(full.clone()) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let private = body["private"].as_bool() == Some(true);
+    if private {
+        s.private_repos.insert(full.clone());
+    }
+    Ok((StatusCode::CREATED, Json(json!({"full_name": full, "fork": false, "private": private}))))
 }
 
 async fn list_tokens(

@@ -205,6 +205,15 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     assert_eq!(bm_body["repo_url"], format!("{}/alice-jones/theory-yield-q4.git", mock.url));
     assert_eq!(bm_body["upstream_url"], format!("{}/duane/theory-yield-q4.git", mock.url));
 
+    // 2d. A new private repo of her own, over MCP; it has no upstream
+    let (own_st, own_body) = mcp_call(&s, "get_repo_push_token", json!({"new_private_repo": "my-bench"}), Some(&alice_jwt)).await;
+    assert_eq!(own_st, 200, "{own_body}");
+    assert_ne!(own_body["result"]["isError"], json!(true), "{own_body}");
+    let own = &own_body["result"]["structuredContent"];
+    assert_eq!(own["repo_url"], format!("{}/alice-jones/my-bench.git", mock.url));
+    assert_eq!(own.get("upstream_url"), None, "{own}");
+    assert!(mock.state.lock().unwrap().private_repos.contains("alice-jones/my-bench"));
+
     // 3. Unlinked identity (including unverified email) is REFUSED with 422 FORGEJO_ACCOUNT_NOT_LINKED and 0 users created
     let unverified_jwt = iss.token_with(
         "unlinked-sub-999",
