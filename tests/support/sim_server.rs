@@ -72,7 +72,7 @@ pub fn server_config(db_file: &Path, bind: &str, outside: &str, root: &Path) -> 
     format!(
         "server: {{rest: {{bind: \"{bind}\"}}, mcp: {{session_mode: stateless}}}}\n\
          auth: {{enabled: true, mode: optional, issuer: \"{outside}\", audience: \"{RESOURCE}\", resource: \"{RESOURCE}\"}}\n\
-         app: {{db_file: \"{}\", github_api: \"{outside}\", scorers_dir: \"{}\", ui_dir: \"{}\", require_run_question: false}}\n",
+         app: {{db_file: \"{}\", github_api: \"{outside}\", scorers_dir: \"{}\", ui_dir: \"{}\", require_run_question: false, person_clients: [\"theorycraft-studio\"]}}\n",
         db_file.display(),
         root.join("scorers").display(),
         root.join("ui").display(),

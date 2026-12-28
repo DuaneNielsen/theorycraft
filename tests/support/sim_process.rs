@@ -92,6 +92,11 @@ impl Server {
         sim_server::token(&self.issuer, subject, 30 * 24 * 3600)
     }
 
+    /// A token for `subject` issued to the OAuth client `client`.
+    pub fn token_of(&self, subject: &str, client: &str) -> String {
+        self.issuer.token_with(subject, json!({"azp": client}))
+    }
+
     pub async fn post(&self, tool: &str, args: Value, token: Option<&str>) -> reqwest::Response {
         let mut request = reqwest::Client::new()
             .post(format!("{}/mcp", self.base))

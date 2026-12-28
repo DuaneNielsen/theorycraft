@@ -97,6 +97,11 @@ pub struct LedgerConfig {
     /// Optional OAuth scope required for HTTP PUT plugin publishing (disabled when unset).
     #[serde(default)]
     pub marketplace_publish_scope: Option<String>,
+    /// OAuth client ids (a token's `azp` claim) of web apps a person clicks in, e.g. ["theorycraft-studio"]. A REST call
+    /// with such a token is that person's on a benchmark build, as one from the ledger's own web app is, and not an
+    /// agent's. Never list a client that agents sign in with. Default: none.
+    #[serde(default)]
+    pub person_clients: Vec<String>,
 }
 
 /// One code host besides GitHub (`app.code_hosts[]`).
@@ -263,6 +268,8 @@ struct SharedInner {
     onboarding_metrics: crate::onboarding::OnboardingMetrics,
     /// Configured canonical HTTPS origin (`app.public_origin`), trimmed of trailing slashes.
     public_origin: OnceLock<String>,
+    /// `app.person_clients`.
+    person_clients: OnceLock<Vec<String>>,
 }
 
 impl Shared {
@@ -336,6 +343,12 @@ impl Shared {
             .get()
             .map(String::as_str)
             .filter(|s| !s.is_empty())
+    }
+
+    /// Whether `claims` are of a token issued to one of `app.person_clients`.
+    pub(crate) fn is_person_client(&self, claims: &serde_json::Value) -> bool {
+        let azp = claims.get("azp").and_then(serde_json::Value::as_str);
+        azp.is_some_and(|c| self.0.person_clients.get().is_some_and(|known| known.iter().any(|k| k == c)))
     }
 
     pub(crate) fn set_public_origin(&self, origin: Option<&str>) {
@@ -422,6 +435,7 @@ impl AppLifecycle for Lifecycle {
             .0
             .clarity_rate_limiter
             .set(Arc::new(crate::clarity::ClarityRateLimiter::from_env()));
+        let _ = self.shared.0.person_clients.set(cfg.person_clients.clone());
         let _ = self.shared.0.svc.set(svc);
         self.shared.set_public_origin(cfg.public_origin.as_deref());
         self.shared.onboarding_metrics().attach_metrics(sc.context().metrics().clone());
