@@ -73,7 +73,9 @@
         "ok": true,
         "applied": true,
         "question_id": "Q-LIT",
-        "owner": "ana"
+        "owner": "ana",
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-LIT",
+        "repo_exists": true
       },
       "changes": [
         {
@@ -86,6 +88,21 @@
             "benchmark_ids": [],
             "baseline": null,
             "scoring": {}
+          }
+        },
+        {
+          "op": "add",
+          "path": "/questionRepos/Q-LIT",
+          "value": {
+            "question_id": "Q-LIT",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-LIT",
+            "sso_provider": "https://login.theorycraft.example",
+            "indexed_at": "2026-12-16T19:00:00Z",
+            "branches": [
+              "main"
+            ],
+            "commits": [],
+            "papers": []
           }
         }
       ],

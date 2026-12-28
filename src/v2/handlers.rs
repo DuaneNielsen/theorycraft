@@ -1098,7 +1098,7 @@ async_handler!(GetTheoryResults, "get_theory_results", "Get full theory details,
 
 async_handler!(SearchQuestions, "search_questions", "Search open research questions, linked benchmarks, and theories by topic or keywords before starting duplicate research.", OK, crate::collab::SearchQuestionsReq,
     |s, i| s.search_questions(i.query.as_deref()));
-async_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). (REST: GET /api/v1/questions/{question_id}/repo)", OK, QuestionIdIn,
+async_handler!(GetQuestionRepo, "get_question_repo", "Return the public Forgejo repository metadata for a question: repo_url, repo_exists (whether the repo is there; null when that cannot be told), repo_note (how to have a missing repo made), sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). It only reads and never makes the repo. (REST: GET /api/v1/questions/{question_id}/repo)", OK, QuestionIdIn,
     |s, i| s.get_question_repo(&i.question_id));
 async_handler!(SearchQuestionPapers, "search_question_papers", "Search a question's Forgejo paper dump and unmerged Forgejo forks in hybrid (BM25/TF-IDF keyword) or genealogy (BFS citation walk from seed_paper_ids) mode, tagging main vs fork provenance and showing linked_theory_id. (REST: GET /api/v1/questions/{question_id}/papers/search)", OK, crate::collab::SearchPapersReq,
     |s, i| s.search_question_papers(&i));
@@ -1359,7 +1359,7 @@ impl Handler for ForgejoPushToken {
     type Input = crate::forgejo_push::ForgejoPushTokenReq;
     type Output = crate::forgejo_push::ForgejoPushTokenResp;
     const NAME: &'static str = "get_repo_push_token";
-    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)";
+    const DESCRIPTION: &'static str = "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. When upstream_repo is a research question's repo that does not exist yet, it is made first. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = StatusCode::OK;
     const REQUIRES_AUTH: bool = true;
@@ -1369,9 +1369,13 @@ impl Handler for ForgejoPushToken {
         let caller = resolve_forgejo_caller(ctx, &svc, Self::NAME).await?;
 
         let cfg = crate::forgejo_push::ForgejoPushConfig::from_env().map_err(map_forgejo_err)?;
+        let question = match input.upstream_repo.as_deref() {
+            Some(upstream) => crate::question_repo::named(&svc, &cfg, upstream).map_err(AppError::internal)?,
+            None => None,
+        };
         let provisioner = crate::forgejo_push::ForgejoPushProvisioner::new(cfg).map_err(map_forgejo_err)?;
 
-        provisioner.mint_push_token(&caller, &input).await.map_err(map_forgejo_err)
+        provisioner.mint_push_token_for(&caller, &input, question.as_ref()).await.map_err(map_forgejo_err)
     }
 }
 
