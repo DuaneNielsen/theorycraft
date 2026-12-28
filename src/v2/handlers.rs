@@ -773,6 +773,7 @@ impl Handler for PatchRun {
                 &input.run_id,
                 &input.req.theory_id,
                 input.req.force,
+                input.req.reason.as_deref(),
                 caller.as_deref(),
                 is_runner_token,
             )
@@ -790,7 +791,7 @@ impl Handler for SetRunTheory {
     type Input = SetRunTheoryReq;
     type Output = Value;
     const NAME: &'static str = "set_run_theory";
-    const DESCRIPTION: &'static str = "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)";
+    const DESCRIPTION: &'static str = "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). Each change is kept on the run, with who made it, when, the theory before it and the reason if you give one: get_run shows it as theory_history. (REST: POST /api/v1/runs/attribute-theory)";
     const SESSION: SessionUse = SessionUse::None;
     const REQUIRES_AUTH: bool = true;
 

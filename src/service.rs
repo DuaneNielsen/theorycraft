@@ -1597,6 +1597,20 @@ impl LedgerService {
         }))
     }
 
+    /// Corrects a benchmark's description and keeps the old text. Nothing else about the benchmark changes. None when the
+    /// benchmark says this already.
+    pub(crate) fn set_benchmark_description(&self, id: &str, description: &str, reason: Option<&str>, caller: Option<&str>) -> LedgerResult<Option<Value>> {
+        let description = description.trim();
+        if description.is_empty() {
+            return Ok(Some(refused("FIELD_REQUIRED", "description must not be empty", json!({"field": "description"}))));
+        }
+        let Some(reason) = reason.map(str::trim).filter(|r| !r.is_empty()) else {
+            return Ok(Some(refused("FIELD_REQUIRED", "reason is required with description", json!({"field": "reason"}))));
+        };
+        let previous = self.db.set_benchmark_description(id, description, reason, caller.unwrap_or(LOCAL_USER))?;
+        Ok(previous.map(|previous| json!({"description": description, "previous_description": previous})))
+    }
+
     pub fn create_benchmark_version(
         &self,
         benchmark_id: &str,
@@ -4535,12 +4549,14 @@ impl LedgerService {
         Ok(qids.iter().any(|q| q.eq_ignore_ascii_case(&qnorm)))
     }
 
-    /// Attribute a single existing run's `theory_id` in place without mutating outcomes, scores, or gates.
+    /// Attribute a single existing run's `theory_id` in place without mutating outcomes, scores, or gates. The run keeps
+    /// who changed it, when, the theory before and `reason`.
     pub fn attribute_single_run(
         &self,
         run_id: &str,
         theory_id: &str,
         force: bool,
+        reason: Option<&str>,
         caller: Option<&str>,
         is_runner_token: bool,
     ) -> Result<Value, AttributionError> {
@@ -4666,7 +4682,7 @@ impl LedgerService {
         let previous = run.theory_id.clone();
         let updated = self
             .db
-            .set_run_theory(&run.run_id, &theory.theory_id)
+            .set_run_theory(&run.run_id, &theory.theory_id, reason.map(str::trim).filter(|r| !r.is_empty()), caller.unwrap_or(LOCAL_USER))
             .map_err(AttributionError::Internal)?;
         self.emit(
             "run.attributed",
@@ -4703,7 +4719,7 @@ impl LedgerService {
     ) -> Result<Value, AttributionError> {
         let single_id = req.run_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(rid) = single_id {
-            return self.attribute_single_run(rid, &req.theory_id, req.force, caller, is_runner_token);
+            return self.attribute_single_run(rid, &req.theory_id, req.force, req.reason.as_deref(), caller, is_runner_token);
         }
 
         let qid_raw = req
@@ -4769,6 +4785,7 @@ impl LedgerService {
 
         let bench_filter = req.benchmark_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let wave_filter = req.wave.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let reason = req.reason.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let candidates: Vec<RunRecord> = self
             .db
             .list_runs(bench_filter, None, None, Some(arm_raw), None, None, wave_filter)
@@ -4854,7 +4871,7 @@ impl LedgerService {
             let previous = r.theory_id.clone();
             let updated = self
                 .db
-                .set_run_theory(&r.run_id, &theory.theory_id)
+                .set_run_theory(&r.run_id, &theory.theory_id, reason, caller.unwrap_or(LOCAL_USER))
                 .map_err(AttributionError::Internal)?;
             self.emit(
                 "run.attributed",
@@ -5260,11 +5277,15 @@ impl LedgerService {
     pub fn get_run(&self, run_id: &str) -> LedgerResult<Value> {
         let run = self.db.get_run(run_id)?
             .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))?;
-        // The same object as the run's fields=all list row, score included, plus rescore history.
+        // The same object as the run's fields=all list row, score included, plus the history of its scores and of its theory.
         let mut out = serde_json::to_value(run)?;
         out["score"] = json!(self.db.cached_official_score(run_id)?);
         out["code_ref"] = self.run_code_ref(run_id)?;
         out["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(run_id)?)?;
+        let theories = self.db.list_run_theory_changes(run_id)?;
+        if !theories.is_empty() {
+            out["theory_history"] = json!(theories);
+        }
         let cert = self.db.run_certification(run_id)?;
         out["certification"] = json!(if cert.is_some() { "certified" } else { "uncertified" });
         out["certified_by"] = json!(cert.as_ref().map(|(by, _, _)| by));

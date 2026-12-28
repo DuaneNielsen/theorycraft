@@ -2,6 +2,92 @@
   "tool": "get_run",
   "cases": [
     {
+      "id": "get_run-c337fe23-1",
+      "scene": "4. Adding a theory to a question and tracking progress::A run recorded under the wrong theory is moved, and says so",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/runs/8/theory_id",
+          "value": "TH-094",
+          "was": "TH-104"
+        },
+        {
+          "op": "add",
+          "path": "/runs/8/theory_history",
+          "value": [
+            {
+              "previous_theory_id": "TH-104",
+              "theory_id": "TH-094",
+              "reason": "It ran the prompt of TH-094",
+              "changed_by": "rae",
+              "changed_at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        }
+      ],
+      "args": {
+        "run_id": "fs-th104-s3"
+      },
+      "result": {
+        "run_id": "fs-th104-s3",
+        "benchmark_id": "frontier-spec-ab",
+        "benchmark_rev": "v1",
+        "arm": "TH-104",
+        "theory_id": "TH-094",
+        "model": "gemini-4-hydrogen-medium",
+        "status": "ok",
+        "failure_reason": null,
+        "tokens": 102000,
+        "agent_time_s": 149,
+        "paired_control_run_id": null,
+        "outcomes": [
+          {
+            "item_id": "hid_02_fmt",
+            "split": "hidden",
+            "category": "fmt",
+            "status": "failed",
+            "duration_ms": 1.5,
+            "error": "Minor trailing space in fmt"
+          }
+        ],
+        "submitted_by": "rae",
+        "code_ref": {
+          "repo": "acme/bench-frontier-spec-ab",
+          "commit": "seed"
+        },
+        "certification": "certified",
+        "certified_by": "rae",
+        "certified_commit": "seed",
+        "theory_history": [
+          {
+            "previous_theory_id": "TH-104",
+            "theory_id": "TH-094",
+            "reason": "It ran the prompt of TH-094",
+            "changed_by": "rae",
+            "changed_at": "2026-12-16T19:00:00Z"
+          }
+        ],
+        "certified": true,
+        "outcome_count": 6,
+        "passed": 5,
+        "failed": 1,
+        "outcomes_listed": "failed",
+        "total_matching": 1
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "HIGH-RES-OUTCOMES",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    },
+    {
       "id": "get_run-51b093ed-1",
       "scene": "5. Reviewing a benchmark::None of the theories move promql: find out why",
       "session": "s4",

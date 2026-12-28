@@ -6,8 +6,8 @@ use emcp::db::{Db, DbError, DbResult, DbTx, Migration, MigrationTx, Row, Value};
 use serde_json::Value as Json;
 
 use crate::models::{
-    BenchmarkRecord, BenchmarkVersionRecord, CachedScore, LedgerError, LedgerResult, OutcomeRecord,
-    RunRecord, RunWithOutcomes, ScorerRecord, TheoryLogRecord, TheoryRecord,
+    BenchmarkRecord, BenchmarkVersionRecord, CachedScore, DescriptionChange, LedgerError, LedgerResult, OutcomeRecord,
+    RunRecord, RunTheoryChange, RunWithOutcomes, ScorerRecord, TheoryLogRecord, TheoryRecord,
 };
 
 /// Bind values for one statement, in placeholder order (bare `?`, repeated per use).
@@ -48,7 +48,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 28] = [
+pub static MIGRATIONS: [Migration; 30] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -77,7 +77,46 @@ pub static MIGRATIONS: [Migration; 28] = [
     Migration::new(29, "plan_positions", crate::planner::plan_positions),
     Migration::new(39, "plan_ids_per_question", plan_ids_per_question),
     Migration::new(40, "outcome_output", crate::builds::outcome_output),
+    Migration::new(41, "benchmark_description_changes", benchmark_description_changes_table),
+    Migration::new(42, "run_theory_changes", run_theory_changes_table),
 ];
+
+/// Migration 42: an append-only history of the changes to a run's theory, each with the theory before it. Expand-only: a
+/// table of its own, which a server from before it neither reads nor writes.
+fn run_theory_changes_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS run_theory_changes (
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        previous_theory_id TEXT,
+        theory_id TEXT NOT NULL,
+        reason TEXT,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, seq)
+    )",
+        &[],
+    )?;
+    Ok(())
+}
+
+/// Migration 41: an append-only history of the corrections to a benchmark's description, each with the text it replaced.
+/// Expand-only: a table of its own, which a server from before it neither reads nor writes.
+fn benchmark_description_changes_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS benchmark_description_changes (
+        benchmark_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        previous_description TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        PRIMARY KEY (benchmark_id, seq)
+    )",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 39: a plan's step, target and decision ids belong to its question, so `plan_nodes`, `plan_run_targets` and
 /// `plan_decisions` are keyed by question and id. SQLite cannot change a key in place, so each table is made again with
@@ -2362,6 +2401,42 @@ impl LedgerDb {
             .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))
     }
 
+    /// Replaces a benchmark's description and keeps the old text with who changed it, when and why. Answers with the old
+    /// text; None when the benchmark says this already, and then nothing is stored.
+    pub fn set_benchmark_description(&self, benchmark_id: &str, description: &str, reason: &str, changed_by: &str) -> LedgerResult<Option<String>> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let previous: Option<String> =
+                opt(tx, "SELECT description FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
+            let Some(previous) = previous else {
+                return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")).into());
+            };
+            if previous == description {
+                return Ok(None);
+            }
+            tx.execute(
+                "INSERT INTO benchmark_description_changes (benchmark_id, seq, previous_description, reason, changed_by, changed_at)
+                 SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM benchmark_description_changes WHERE benchmark_id = ?",
+                args![benchmark_id, &previous, reason, changed_by, &now, benchmark_id],
+            )?;
+            tx.execute(
+                "UPDATE benchmarks SET description = ?, updated_at = ? WHERE benchmark_id = ?",
+                args![description, &now, benchmark_id],
+            )?;
+            Ok(Some(previous))
+        })
+    }
+
+    /// The corrections to a benchmark's description, oldest first.
+    pub fn list_description_changes(&self, benchmark_id: &str) -> LedgerResult<Vec<DescriptionChange>> {
+        self.all(
+            "SELECT previous_description, reason, changed_by, changed_at
+             FROM benchmark_description_changes WHERE benchmark_id = ? ORDER BY seq ASC",
+            args![benchmark_id],
+            |r| Ok(DescriptionChange { previous_description: r.get(0)?, reason: r.get(1)?, changed_by: r.get(2)?, changed_at: r.get(3)? }),
+        )
+    }
+
     pub fn create_benchmark_version(
         &self,
         benchmark_id: &str,
@@ -3592,14 +3667,46 @@ impl LedgerDb {
             .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
     }
 
-    /// Updates `runs.theory_id` in place without mutating outcomes, cached scores, status, or gates.
-    pub fn set_run_theory(&self, run_id: &str, theory_id: &str) -> LedgerResult<RunRecord> {
-        let n = self.db.execute("UPDATE runs SET theory_id = ? WHERE run_id = ?", args![theory_id, run_id])?;
-        if n == 0 {
-            return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")));
-        }
+    /// Updates `runs.theory_id` in place without mutating outcomes, cached scores, status, or gates, and keeps the theory
+    /// before it with who changed it, when and why. The theory the run has already changes and stores nothing.
+    pub fn set_run_theory(&self, run_id: &str, theory_id: &str, reason: Option<&str>, changed_by: &str) -> LedgerResult<RunRecord> {
+        let now = now_iso8601();
+        self.tx(|tx| {
+            let previous: Option<Option<String>> = opt(tx, "SELECT theory_id FROM runs WHERE run_id = ?", args![run_id], |r| r.get(0))?;
+            let Some(previous) = previous else {
+                return Err(LedgerError::NotFound(format!("unknown run_id: {run_id}")).into());
+            };
+            if previous.as_deref() == Some(theory_id) {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT INTO run_theory_changes (run_id, seq, previous_theory_id, theory_id, reason, changed_by, changed_at)
+                 SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ? FROM run_theory_changes WHERE run_id = ?",
+                args![run_id, previous.as_deref(), theory_id, reason, changed_by, &now, run_id],
+            )?;
+            tx.execute("UPDATE runs SET theory_id = ? WHERE run_id = ?", args![theory_id, run_id])?;
+            Ok(())
+        })?;
         self.get_run(run_id)?
             .ok_or_else(|| LedgerError::NotFound(format!("unknown run_id: {run_id}")))
+    }
+
+    /// The changes to a run's theory since it was recorded, oldest first.
+    pub fn list_run_theory_changes(&self, run_id: &str) -> LedgerResult<Vec<RunTheoryChange>> {
+        self.all(
+            "SELECT previous_theory_id, theory_id, reason, changed_by, changed_at
+             FROM run_theory_changes WHERE run_id = ? ORDER BY seq ASC",
+            args![run_id],
+            |r| {
+                Ok(RunTheoryChange {
+                    previous_theory_id: r.get(0)?,
+                    theory_id: r.get(1)?,
+                    reason: r.get(2)?,
+                    changed_by: r.get(3)?,
+                    changed_at: r.get(4)?,
+                })
+            },
+        )
     }
 
     /// Marks the given runs invalid (skipping ones already invalid) and drops cached control scores of

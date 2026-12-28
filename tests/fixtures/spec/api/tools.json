@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "8bf5fc497580b59a75d53fc0de50c83ca81306854b0947479eee02692f5129d9",
+  "sim_sha256": "cf8183475b686015c5255f76d65b567edb214e59e930f0985b1e02257b0cc08b",
   "tools": [
     {
       "name": "whoami",
@@ -696,7 +696,7 @@
     },
     {
       "name": "update_benchmark",
-      "doc": "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
+      "doc": "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. description corrects the text that says what the benchmark tests: it needs a reason and changes nothing else, and get_benchmark keeps the old text (description_history). official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -705,6 +705,10 @@
         "properties": {
           "benchmark_id": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "What the benchmark tests: the whole new text, in place of the old one. Needs reason."
           },
           "status": {
             "type": "string",
@@ -782,7 +786,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why. Required with status."
+            "description": "Why. Required with status and description."
           },
           "model": {
             "type": "string",
@@ -1231,7 +1235,7 @@
     },
     {
       "name": "get_benchmark",
-      "doc": "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      "doc": "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1429,7 +1433,7 @@
     },
     {
       "name": "get_run",
-      "doc": "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
+      "doc": "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. If the run was moved to another theory, theory_history says who did it, when, from which theory and why. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1595,7 +1599,7 @@
     },
     {
       "name": "set_run_theory",
-      "doc": "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)",
+      "doc": "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). Each change is kept on the run, with who made it, when, the theory before it and the reason if you give one: get_run shows it as theory_history. (REST: POST /api/v1/runs/attribute-theory)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1626,6 +1630,10 @@
           "force": {
             "type": "boolean",
             "description": "When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the theory changes. Kept with the change."
           }
         },
         "required": [

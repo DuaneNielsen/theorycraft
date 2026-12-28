@@ -13,7 +13,7 @@ and GitHub, so the ordinary server can serve it. `tests/sim_world_server.rs` pro
 | --- | --- |
 | `<number>-<title>.json` | the starting state of that sim world, 1 to 14 (worlds 1 to 7 start from the same state) |
 | `api/tools.json` | the sim's MCP tools: name, description and parameters of each, and the hash of the sim they come from |
-| `tools/<tool>.json` | the unit cases of every tool of the sim, 179 in all; a tool with none has an empty list |
+| `tools/<tool>.json` | the unit cases of every tool of the sim, 183 in all; a tool with none has an empty list |
 
 `tests/sim_unit_cases.rs` runs every case against the ordinary server. Every place the two disagree is listed in
 `tests/support/sim_differences`, a file per area. `tests/sim_tool_list.rs` holds the server's tools/list against `api/tools.json`. Each case carries its `review` state: only `approved` cases are agreed

@@ -143,6 +143,60 @@ async fn a_running_run_reports_where_it_is_until_it_is_completed() {
     assert!(unknown.contains("unknown run_id: nope"), "{unknown}");
 }
 
+/// Moving a finished run to another theory leaves a record on the run: who, when, the theory before and why.
+#[tokio::test]
+async fn a_run_keeps_who_changed_its_theory_when_and_from_what() {
+    let s = world(2).await;
+    let run = async |id: &str| s.call("rae", "get_run", json!({"run_id": id})).await;
+    let history = async |id: &str| -> Vec<Value> {
+        let r = run(id).await;
+        for h in r["theory_history"].as_array().into_iter().flatten() {
+            assert!(h["changed_at"].as_str().unwrap().ends_with('Z'), "{h}");
+        }
+        r["theory_history"].as_array().into_iter().flatten().map(|h| json!([h["previous_theory_id"], h["theory_id"], h["changed_by"], h["reason"]])).collect()
+    };
+    let set = async |args: Value| s.ask(Some("rae"), "set_run_theory", args).await;
+
+    let before = run("fs-th104-s3").await;
+    assert_eq!((&before["theory_id"], before.get("theory_history")), (&json!("TH-104"), None), "{before}");
+    let same = set(json!({"run_id": "fs-th104-s3", "theory_id": "TH-104", "reason": "no change"})).await.unwrap();
+    assert_eq!(same["unchanged"], true, "{same}");
+    assert!(set(json!({"run_id": "fs-th104-s3", "theory_id": "TH-094"})).await.is_err(), "another theory needs force");
+    assert_eq!(run("fs-th104-s3").await, before, "neither call stores anything");
+
+    set(json!({"run_id": "fs-th104-s3", "theory_id": "TH-094", "force": true, "reason": " It ran the prompt of TH-094 "})).await.unwrap();
+    set(json!({"run_id": "fs-th104-s3", "theory_id": "TH-104", "force": true})).await.unwrap();
+    assert_eq!(history("fs-th104-s3").await, [
+        json!(["TH-104", "TH-094", "rae", "It ran the prompt of TH-094"]),
+        json!(["TH-094", "TH-104", "rae", null]),
+    ], "oldest first");
+    let mut after = run("fs-th104-s3").await;
+    after.as_object_mut().unwrap().remove("theory_history");
+    assert_eq!(after, before, "nothing else about the run changed");
+
+    // many runs at once: each run that changed keeps its own record, the others none
+    for (id, theory) in [("loose-1", "TH-093"), ("loose-2", "TH-093"), ("settled", "TH-094")] {
+        let made = s.call("rae", "record_run", json!({"run_id": id, "benchmark_id": "frontier-spec-ab", "arm": "LOOSE", "theory_id": theory, "model": "m-1",
+            "status": "ok", "tags": {"question": "Q-SPEC"}, "code_ref": {"repo": "kim/ctrl", "commit": "7d3a91e"}, "outcomes": outcomes()})).await;
+        assert_ne!(made["ok"], false, "{made}");
+    }
+    // as older runs are: recorded before a theory was required
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    assert_eq!(db.db().execute("UPDATE runs SET theory_id = NULL WHERE run_id LIKE 'loose-%'", &[]).unwrap(), 2);
+    let many = set(json!({"question_id": "Q-SPEC", "arm": "LOOSE", "theory_id": "TH-094", "reason": "They ran TH-094"})).await.unwrap();
+    assert_eq!((&many["updated_count"], &many["unchanged_run_ids"]), (&json!(2), &json!(["settled"])), "{many}");
+    for id in ["loose-1", "loose-2"] {
+        assert_eq!(history(id).await, [json!([null, "TH-094", "rae", "They ran TH-094"])], "{id}");
+    }
+    assert!(run("settled").await.get("theory_history").is_none());
+
+    // the older REST route for one run keeps the same record
+    let patched: Value = reqwest::Client::new().patch(s.url("/api/v1/runs/loose-1")).bearer_auth(s.token("rae"))
+        .json(&json!({"theory_id": "TH-104", "force": true, "reason": "It was TH-104 after all"})).send().await.unwrap().json().await.unwrap();
+    assert_eq!(patched["applied"], true, "{patched}");
+    assert_eq!(history("loose-1").await[1], json!(["TH-094", "TH-104", "rae", "It was TH-104 after all"]));
+}
+
 #[tokio::test]
 async fn a_run_opens_with_its_failed_tests_and_other_outcomes_on_request() {
     let s = world(2).await;
