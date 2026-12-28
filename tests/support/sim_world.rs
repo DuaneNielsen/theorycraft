@@ -60,7 +60,7 @@ use emcp_ledger::clock;
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::github::CodeHost;
 use emcp_ledger::models::LedgerResult;
-use emcp_ledger::scorers::ScorerEngine;
+use emcp_ledger::scorers::{PluginAnswers, ScorerEngine};
 use emcp_ledger::service::LedgerService;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -320,6 +320,10 @@ pub async fn load(fixture: &Value) -> SimWorld {
     load_into(fixture, crate::backend::ledger_in_memory()).await
 }
 
+/// Every case seeds nearly the same runs, and most of a seed's time would be starting node for the same scorer on the
+/// same input: the loads of a test process share what the plugins printed.
+static PLUGIN_ANSWERS: LazyLock<Arc<PluginAnswers>> = LazyLock::new(Arc::default);
+
 /// [`load`] into `ledger`, which must be empty.
 pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     let top = object(fixture, "the fixture");
@@ -333,7 +337,8 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
 
     let code_host = FixtureCodeHost::of(fixture);
     let scorers = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scorers");
-    let service = LedgerService::new(Arc::new(ledger), Arc::new(ScorerEngine::new(scorers))).with_code_host(code_host.clone());
+    let engine = ScorerEngine::new(scorers).sharing(PLUGIN_ANSWERS.clone());
+    let service = LedgerService::new(Arc::new(ledger), Arc::new(engine)).with_code_host(code_host.clone());
     let mut world = SimWorld { service, code_host, seeded_certifications: BTreeSet::new(), direct_writes: Vec::new() };
     let clock = clock::fixed(seed_epoch());
 
