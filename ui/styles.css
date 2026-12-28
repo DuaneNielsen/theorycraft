@@ -1370,10 +1370,6 @@ table.data-table tbody tr.selected {
   .split-layout.with-detail {
     grid-template-columns: minmax(0, 1fr);
   }
-  .detail-pane {
-    position: static;
-    max-height: none;
-  }
   .kpi-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
