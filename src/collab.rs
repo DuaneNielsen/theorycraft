@@ -361,7 +361,7 @@ fn encode_url_path(path: &str) -> String {
     path.split('/').map(encode_url_segment).collect::<Vec<_>>().join("/")
 }
 
-fn configured_forgejo_base() -> Option<String> {
+pub(crate) fn configured_forgejo_base() -> Option<String> {
     std::env::var("THEORYCRAFT_FORGEJO_URL")
         .or_else(|_| std::env::var("FORGEJO_BASE_URL"))
         .ok()
@@ -841,8 +841,8 @@ async fn discover_forks_for_question_repo(rec: &QuestionRepoRecord) -> ForkDisco
 }
 
 impl LedgerService {
-    /// Ensure a `question_repos` row exists for `qid` (auto-initializing the default public Forgejo metadata).
-    pub fn ensure_question_repo(&self, qid: &str) -> LedgerResult<QuestionRepoRecord> {
+    /// The question's repo as recorded, or as it would be recorded now. Writes nothing: `indexed_at` is none when no row is there.
+    pub fn question_repo_record(&self, qid: &str) -> LedgerResult<QuestionRepoRecord> {
         let qid = crate::db::normalize_id_case(qid.trim(), "Q");
         if self.db.get_question(&qid)?.is_none() {
             return Err(LedgerError::NotFound(format!("unknown question: {qid}")));
@@ -862,22 +862,31 @@ impl LedgerService {
                 indexed_at: row.get("indexed_at")?,
             });
         }
-        let repo_url = default_question_repo_url(&qid);
-        let sso = default_sso_provider();
-        let now = now_iso();
-        db.execute(
-            "INSERT INTO question_repos (question_id, repo_url, sso_provider, default_branch, last_commit, indexed_at)
-             VALUES (?, ?, ?, 'main', NULL, ?)",
-            args![qid.clone(), repo_url.clone(), sso.clone(), now.clone()],
-        )?;
         Ok(QuestionRepoRecord {
+            repo_url: default_question_repo_url(&qid),
             question_id: qid,
-            repo_url,
-            sso_provider: sso,
+            sso_provider: default_sso_provider(),
             default_branch: "main".into(),
             last_commit: None,
-            indexed_at: Some(now),
+            indexed_at: None,
         })
+    }
+
+    /// Ensure a `question_repos` row exists for `qid` (auto-initializing the default public Forgejo metadata).
+    pub fn ensure_question_repo(&self, qid: &str) -> LedgerResult<QuestionRepoRecord> {
+        let mut rec = self.question_repo_record(qid)?;
+        // a row always has its time
+        if rec.indexed_at.is_none() {
+            let now = now_iso();
+            self.db.raw_db().execute(
+                "INSERT INTO question_repos (question_id, repo_url, sso_provider, default_branch, last_commit, indexed_at)
+                 VALUES (?, ?, ?, 'main', NULL, ?)
+                 ON CONFLICT (question_id) DO NOTHING",
+                args![rec.question_id.clone(), rec.repo_url.clone(), rec.sso_provider.clone(), now.clone()],
+            )?;
+            rec.indexed_at = Some(now);
+        }
+        Ok(rec)
     }
 
     /// Returns the Forgejo repository URL for a question (auto-initializing if needed).
@@ -1072,13 +1081,14 @@ impl LedgerService {
 
     /// `get_question_repo` (`GET /api/v1/questions/{question_id}/repo`)
     pub async fn get_question_repo(&self, question_id: &str) -> LedgerResult<Value> {
-        let rec = self.ensure_question_repo(question_id)?;
+        let rec = self.question_repo_record(question_id)?;
         let papers = self.load_question_papers(&rec)?;
-        let discovery = discover_forks_for_question_repo(&rec).await;
+        let (discovery, (exists, note)) = tokio::join!(discover_forks_for_question_repo(&rec), crate::question_repo::look(&rec));
         let fork_papers_count = discovery.fork_papers.len();
-        Ok(json!({
+        let mut out = json!({
             "question_id": rec.question_id,
             "repo_url": rec.repo_url,
+            "repo_exists": exists,
             "sso_provider": rec.sso_provider,
             "default_branch": rec.default_branch,
             "last_commit": rec.last_commit,
@@ -1088,7 +1098,11 @@ impl LedgerService {
             "forks": discovery.forks,
             "fork_files": discovery.fork_files,
             "fork_papers_count": fork_papers_count,
-        }))
+        });
+        if let Some(note) = note {
+            out["repo_note"] = json!(note);
+        }
+        Ok(out)
     }
 
     /// `search_question_papers` (`GET /api/v1/questions/{question_id}/papers/search`)

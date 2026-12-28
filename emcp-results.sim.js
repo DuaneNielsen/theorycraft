@@ -612,6 +612,14 @@ const codeNotFound = (what, repo, commit) => refuse('code_not_found', `${what} n
 const SIM_NOW_ISO = '2026-12-16T19:00:00Z';
 const SIM_NOW_MS = Date.parse(SIM_NOW_ISO);
 
+// A question's public repo: empty but for its README. One that is there stays as it is.
+const questionRepoUrl = (id) => 'https://git.theorycraft.gigamind.io/questions/' + id;
+function makeQuestionRepo(s, id) {
+  s.questionRepos = s.questionRepos || {};
+  if (!s.questionRepos[id]) s.questionRepos[id] = { question_id: id, repo_url: questionRepoUrl(id), sso_provider: SIM_ISS, indexed_at: SIM_NOW_ISO, branches: ['main'], commits: [], papers: [] };
+  return s.questionRepos[id];
+}
+
 function computePlanFreshness(lastActivityAt) {
   const hours = Math.max(0, Math.round(((SIM_NOW_MS - Date.parse(lastActivityAt)) / 3600000) * 10) / 10);
   const freshness = hours < 12 ? 'active' : hours <= 48 ? 'stale' : 'abandoned';
@@ -2260,7 +2268,7 @@ AgentSim.define({
     create_research_question: {
       auth: true,
       implements: ['OWNERSHIP'],
-      doc: "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. (REST: POST /api/v1/questions)",
+      doc: "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. The question's public Forgejo repo is made with it: repo_exists says whether it is there, and repo_note what to do when it is not. (REST: POST /api/v1/questions)",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"title":{"type":"string"},"question":{"type":"string"},"status":{"type":"string"},"benchmark_ids":{"type":"array","items":{"type":"string"}},"theory_ids":{"type":"array","items":{"type":"string"}},"overwrite":{"type":"boolean"}}},
       example: { question_id: 'Q-LIT', title: 'Can an agent find the relevant literature?' },
       run(s, a, ctx) {
@@ -2268,7 +2276,7 @@ AgentSim.define({
         const have = s.questions[a.question_id];
         if (have) return refuse('already_owned', `${a.question_id} already exists and is owned by ${have.owner}`, { question_id: a.question_id, owner: have.owner });
         s.questions[a.question_id] = { question_id: a.question_id, title: String(a.title || a.question_id), ...(a.question ? { question: String(a.question) } : {}), owner: who, benchmark_ids: [], baseline: null, scoring: {}, ...(Array.isArray(a.theory_ids) && a.theory_ids.length ? { theory_ids: a.theory_ids } : {}) };
-        return { ok: true, applied: true, question_id: a.question_id, owner: who };
+        return { ok: true, applied: true, question_id: a.question_id, owner: who, repo_url: makeQuestionRepo(s, a.question_id).repo_url, repo_exists: true };
       },
     },
 
@@ -2355,15 +2363,24 @@ AgentSim.define({
 
     get_question_repo: {
       implements: ['QUESTION-REPO-PAPERS'],
-      doc: "Return the public Forgejo repository metadata for a question (auto-initializing default repo metadata if not yet created): repo_url, sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). (REST: GET /api/v1/questions/{question_id}/repo)",
+      doc: "Return the public Forgejo repository metadata for a question: repo_url, repo_exists (whether the repo is there; null when that cannot be told), repo_note (how to have a missing repo made), sso_provider, paper_count, indexed_at, branches, and fork-aware metadata (forks, fork_files, fork_papers_count). It only reads and never makes the repo. (REST: GET /api/v1/questions/{question_id}/repo)",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
       run(s, a) {
         const qr = s.questionRepos && s.questionRepos[a.question_id];
+        // a question from before repos were made with the question
+        if (!qr && s.questions[a.question_id]) {
+          return {
+            question_id: a.question_id, repo_url: s.questions[a.question_id].repo_url || questionRepoUrl(a.question_id), repo_exists: false,
+            repo_note: `This repo does not exist yet. To have it made, call get_repo_push_token { upstream_repo: "questions/${a.question_id}" }, signed in with a Forgejo account.`,
+            paper_count: 0, indexed_at: null, branches: ['main'],
+          };
+        }
         if (!qr) throw new Error(`404 unknown question repo: ${a.question_id}`);
         return {
           question_id: qr.question_id,
           repo_url: qr.repo_url,
+          repo_exists: true,
           sso_provider: qr.sso_provider,
           paper_count: qr.papers.length,
           indexed_at: qr.indexed_at,
@@ -3612,11 +3629,17 @@ const model = a.model || 'gemini-4-hydrogen-medium';
     get_repo_push_token: {
       auth: true,
       implements: ["SERVER-TOOLS","QUESTION-REPO-PAPERS"],
-      doc: "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
+      doc: "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. When upstream_repo is a research question's repo that does not exist yet, it is made first. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
       inputSchema: {"type":"object","properties":{"ttl_hours":{"type":"integer","description":"Requested token lifetime in hours (default 4, clamped to 1..=12)."},"upstream_repo":{"type":"string","description":"Optional upstream Forgejo repository to fork into the caller's personal namespace (`\"<owner>/<repo>\"` or bare `\"<repo>\"`, which defaults owner to `THEORYCRAFT_FORGEJO_ORG`, default `\"theorycraft\"`). Defaults to `{org}/{default_repo}` (`theorycraft/research`). Never grants write access to the upstream repository."},"new_private_repo":{"type":"string","description":"Optional name of a new private repository to make in the caller's own account (a bare name such as `\"my-bench\"`, with no owner). A private repository of that name already there is used as it is; a public one is refused. Hidden benchmark items belong in a private repository. Do not send it with `upstream_repo`."}}},
       example: { ttl_hours: 8, upstream_repo: 'questions/Q-SPEC' },
       run(s, a = {}, ctx) {
         const who = me(s, ctx);
+        // an upstream in the questions' organization is a question's repo, made now if it is missing; no other name is
+        const [owner, id] = String(a.upstream_repo || '').split('/');
+        if (owner === 'questions' && !(s.questionRepos && s.questionRepos[id])) {
+          if (!s.questions[id]) throw new Error('404 upstream repository ' + a.upstream_repo + ' was not found on Forgejo');
+          makeQuestionRepo(s, id);
+        }
         return { username: who, token: '(a short-lived Forgejo push token, shown once)', expires_in_hours: Number(a.ttl_hours || 8), fork: a.new_private_repo ? who + '/' + a.new_private_repo : a.upstream_repo ? who + '/' + String(a.upstream_repo).split('/').pop() : null };
       },
     },

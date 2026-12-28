@@ -97,6 +97,11 @@ test = false
 
 # Owner-gated Forgejo PR review & merge over REST & MCP (JWT + mock Forgejo); one process per test.
 [[test]]
+name = "v2_question_repo"
+path = "tests/v2_question_repo.rs"
+test = false
+
+[[test]]
 name = "v2_pr_review"
 path = "tests/v2_pr_review.rs"
 test = false
