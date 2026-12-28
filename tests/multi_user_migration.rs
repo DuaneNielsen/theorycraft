@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use emcp_ledger::db::LedgerDb;
+use emcp_ledger::db::{LedgerDb, MIGRATIONS};
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
 use rusqlite::Connection;
@@ -76,6 +76,31 @@ fn a_fresh_ledger_gets_every_column_and_the_backfill_runs_once() {
     let key: i64 = db.db()
         .query_one("SELECT COUNT(*) FROM ledger_migrations WHERE name = 'multi_user_owners'", &[]).unwrap().get(0).unwrap();
     assert_eq!(key, 1);
+}
+
+/// The newest migrations only add tables. A ledger with data takes them and reads as before, and the server from before
+/// them still opens, reads and writes the ledger they made: two servers are updated one at a time.
+#[test]
+fn the_server_before_the_correction_histories_runs_on_a_ledger_that_has_them() {
+    let before = MIGRATIONS.iter().position(|m| m.identity().1 == "benchmark_description_changes").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("rolling.sqlite");
+    let old = backend::empty_database(&path);
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("INSERT INTO benchmarks (benchmark_id, type, current_version, status, description, official_scorer, created_at, updated_at)
+        VALUES ('bm', 'spec_fidelity', 'v1', 'active', 'As created', 'overall_pass_rate', '2026-12-01', '2026-12-01')", &[]).unwrap();
+
+    let new = LedgerDb::from_db(backend::empty_database(&path)).unwrap();
+    assert_eq!(new.get_benchmark("bm").unwrap().unwrap().description, "As created");
+    assert!(new.list_description_changes("bm").unwrap().is_empty());
+    assert_eq!(new.set_benchmark_description("bm", "Corrected", "It was wrong", "rae").unwrap().as_deref(), Some("As created"));
+
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    let read: String = old.query_one("SELECT description FROM benchmarks WHERE benchmark_id = 'bm'", &[]).unwrap().get(0).unwrap();
+    assert_eq!(read, "Corrected");
+    old.execute("UPDATE benchmarks SET status = 'quarantined' WHERE benchmark_id = 'bm'", &[]).unwrap();
+    assert_eq!(new.get_benchmark("bm").unwrap().unwrap().status, "quarantined");
+    assert_eq!(new.list_description_changes("bm").unwrap().len(), 1);
 }
 
 /// Builds a ledger in the schema before multi-user: today's tables with the new columns dropped, holding a question,

@@ -107,6 +107,15 @@ pub struct BenchmarkVersionRecord {
     pub created_at: String,
 }
 
+/// One correction of a benchmark's description: the text it replaced, and who changed it, when and why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DescriptionChange {
+    pub previous_description: String,
+    pub reason: String,
+    pub changed_by: String,
+    pub changed_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScorerRecord {
     pub benchmark_id: String,

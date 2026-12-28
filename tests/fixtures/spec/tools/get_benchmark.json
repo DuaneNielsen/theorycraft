@@ -2,6 +2,156 @@
   "tool": "get_benchmark",
   "cases": [
     {
+      "id": "get_benchmark-20877b5e-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it > The benchmark owner corrects its description and the old text is kept",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall",
+          "value": {
+            "benchmark_id": "lit-recall",
+            "type": "recall",
+            "benchmark_rev": "v1",
+            "description": "Pass/fail battery: find the paper that makes a given claim",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "kim",
+            "github_repo": "kim/bench-lit-recall",
+            "code_ref": {
+              "repo": "kim/bench-lit-recall",
+              "commit": "main",
+              "path": null
+            },
+            "description_history": [
+              {
+                "previous_description": "Pass/fail battery of literature lookups",
+                "reason": "It tests finding the source of a claim, not any literature lookup",
+                "changed_by": "kim",
+                "changed_at": "2026-12-16T19:00:00Z"
+              }
+            ]
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lit-recall"
+      },
+      "result": {
+        "benchmark_id": "lit-recall",
+        "type": "recall",
+        "benchmark_rev": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "created"
+          }
+        ],
+        "status": "active",
+        "status_reason": "created",
+        "official_scorer": "jeffreys_net_bits",
+        "measurement_class": "binary_battery",
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "direction": "higher",
+            "unit": "bits",
+            "description": "jeffreys_net_bits",
+            "floor_kind": "data_dependent",
+            "floor": null,
+            "ceiling": null
+          }
+        ],
+        "owner": "kim",
+        "code_ref": {
+          "repo": "kim/bench-lit-recall",
+          "commit": "main",
+          "path": null
+        },
+        "run_count": 0,
+        "description": "Pass/fail battery: find the paper that makes a given claim",
+        "description_history": [
+          {
+            "previous_description": "Pass/fail battery of literature lookups",
+            "reason": "It tests finding the source of a claim, not any literature lookup",
+            "changed_by": "kim",
+            "changed_at": "2026-12-16T19:00:00Z"
+          }
+        ],
+        "scorer_id": "jeffreys_net_bits",
+        "is_official_scorer": true,
+        "other_scorers": [],
+        "questions": [],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ],
+        "gates": [],
+        "model": null,
+        "certified_only": false,
+        "control_n": 0,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 0,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": []
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING"
+      ],
+      "review": "not reviewed",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
       "id": "get_benchmark-3851002e-1",
       "scene": "4. Adding a theory to a question and tracking progress::Try the Jeffreys surprisal scorer on frontier-spec-ab",
       "session": "s1b",

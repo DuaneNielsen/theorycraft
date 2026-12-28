@@ -187,6 +187,54 @@ async fn one_update_changes_several_settings_and_a_refusal_names_what_was_done_b
     assert_eq!(get(&s, &format!("/api/v1/benchmarks/{SPEC}")).await["code_ref"]["commit"], "main");
 }
 
+/// The owner puts a wrong description right. The old text stays readable, and nothing the benchmark measures moves.
+#[tokio::test]
+async fn the_owner_corrects_the_description_and_the_old_text_is_kept() {
+    let s = world().await;
+    let read = async || get(&s, &format!("/api/v1/benchmarks/{SPEC}")).await;
+    let without = |mut b: Value| {
+        for key in ["description", "description_history"] {
+            b.as_object_mut().unwrap().remove(key);
+        }
+        b
+    };
+    let before = read().await;
+    let old = before["description"].clone();
+    assert!(before.get("description_history").is_none(), "never corrected: {before}");
+    let change = |args: Value| {
+        let mut all = json!({"benchmark_id": SPEC});
+        all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        all
+    };
+
+    let text = "Parsers written from a spec, graded on hidden cases.";
+    let no_reason = s.call("rae", "update_benchmark", change(json!({"description": text}))).await;
+    assert_eq!(refused(&no_reason, "FIELD_REQUIRED")["field"], "reason", "{no_reason}");
+    // a refused description stops the change after it
+    let empty = s.call("rae", "update_benchmark", change(json!({"description": "  ", "reason": "wrong", "status": "quarantined"}))).await;
+    assert_eq!(refused(&empty, "FIELD_REQUIRED")["field"], "description", "{empty}");
+    refused(&s.call("kim", "update_benchmark", change(json!({"description": text, "reason": "wrong"}))).await, "not_owner");
+    assert_eq!(read().await, before, "a refused change stores nothing");
+
+    let done = s.call("rae", "update_benchmark", change(json!({"description": text, "reason": "It named the wrong split"}))).await;
+    assert_eq!((&done["ok"], &done["changed"], &done["description"]), (&json!(true), &json!(["description"]), &json!(text)), "{done}");
+    let after = read().await;
+    assert_eq!(after["description"], text);
+    let first = &after["description_history"][0];
+    assert_eq!((&first["previous_description"], &first["changed_by"], &first["reason"]), (&old, &json!("rae"), &json!("It named the wrong split")), "{first}");
+    assert!(first["changed_at"].as_str().unwrap().ends_with('Z'), "{first}");
+    assert_eq!(without(after), without(before), "version, status, scorer, items, runs and scores stay");
+
+    // the same text again is no change
+    let same = s.call("rae", "update_benchmark", change(json!({"description": text, "reason": "again"}))).await;
+    assert_eq!((&same["ok"], &same["applied"], &same["changed"]), (&json!(true), &json!(false), &json!([])), "{same}");
+    s.call("rae", "update_benchmark", change(json!({"description": "Shorter.", "reason": "too long"}))).await;
+    let tool = s.call("kim", "get_benchmark", json!({"benchmark_id": SPEC})).await;
+    assert_eq!(tool["description"], "Shorter.");
+    let kept: Vec<_> = tool["description_history"].as_array().unwrap().iter().map(|h| h["previous_description"].clone()).collect();
+    assert_eq!(kept, [old, json!(text)], "oldest first: {tool}");
+}
+
 #[tokio::test]
 async fn a_scorer_from_the_owners_repo_is_made_official_and_says_it_scores_nothing_until_installed() {
     let s = world().await;

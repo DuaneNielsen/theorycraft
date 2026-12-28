@@ -40,7 +40,7 @@ use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, s
 
 /// How many cases each world has, by the number in front of its name.
 const WORLDS: &[(&str, usize)] =
-    &[("1", 11), ("2", 12), ("3", 8), ("4", 20), ("5", 5), ("6", 2), ("7", 22), ("8", 39), ("9", 28), ("10", 4), ("11", 6), ("12", 5), ("13", 3), ("14", 14)];
+    &[("1", 11), ("2", 14), ("3", 8), ("4", 20), ("5", 5), ("6", 2), ("7", 22), ("8", 39), ("9", 28), ("10", 4), ("11", 6), ("12", 5), ("13", 3), ("14", 14)];
 /// Cases run at once, each on a server of its own.
 const WORKERS: usize = 6;
 
@@ -165,11 +165,7 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     // The server runs on the real clock and says how long ago a step was touched: seed the sim's times as seen from now.
     let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds());
     let mut seed = world.clone();
-    for part in sim_plans::TIMED {
-        if let Some(v) = seed.get_mut(*part) {
-            sim_plans::move_times(v, since);
-        }
-    }
+    sim_plans::move_state_times(&mut seed, since);
     // The build's clock is another: minutes since the sim's midnight, and the world says what minute it is.
     let now = world["now"].as_i64().unwrap();
     let midnight = clock::now() - chrono::Duration::minutes(now);
@@ -188,7 +184,7 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
         before["certifications"].as_array().unwrap().iter().filter(|c| !logged.as_array().unwrap().contains(c)).cloned().collect();
     let without_seeded = |mut state: Value| {
         state["certifications"].as_array_mut().unwrap().retain(|c| !seeded.contains(c));
-        sim_plans::TIMED.iter().for_each(|part| sim_plans::move_times(&mut state[*part], -since));
+        sim_plans::move_state_times(&mut state, -since);
         sim_builds::to_minutes(&mut state, midnight, Some(now));
         covered(&state, &world)
     };

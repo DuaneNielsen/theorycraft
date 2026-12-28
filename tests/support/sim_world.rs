@@ -293,7 +293,7 @@ fn accepted(r: LedgerResult<Value>, what: &str) -> Value {
 const BENCHMARK_KEYS: &[&str] = &[
     "benchmark_id", "type", "benchmark_rev", "description", "versions", "status", "status_reason", "measurement_class",
     "control_type", "inference_engine", "delta_min", "delta_min_mode", "official_scorer", "scorers", "owner", "github_repo",
-    "code_ref", "prior_flawed_rev", "delta_min_note",
+    "code_ref", "prior_flawed_rev", "delta_min_note", "description_history",
     // the benchmark build's own, loaded by sim_builds.rs
     "items", "inference_engine_chosen",
 ];
@@ -521,6 +521,16 @@ async fn seed_benchmark(world: &mut SimWorld, clock: &clock::FixedClock, id: &st
         assert_eq!(n, 1, "{what}: official_scorer");
         world.direct_writes.push(format!("{what}/official_scorer = {final_official} (its measurement class lists shipped scorers only, and update_benchmark is not a call of the service: UPDATE benchmarks)"));
     }
+    for (i, h) in b.get("description_history").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let hwhat = format!("{what}/description_history/{i}");
+        known_keys(h, &["previous_description", "reason", "changed_by", "changed_at"], &hwhat);
+        let field = |key: &str| text(h, key, &hwhat).into();
+        world.service.db.db().execute(
+            "INSERT INTO benchmark_description_changes (benchmark_id, seq, previous_description, reason, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?)",
+            &[id.into(), (i as i64 + 1).into(), field("previous_description"), field("reason"), field("changed_by"), field("changed_at")],
+        ).unwrap();
+        world.direct_writes.push(format!("{hwhat} (a past correction, with its own time: INSERT INTO benchmark_description_changes)"));
+    }
     if let Some(engine) = opt_text(b, "inference_engine") {
         let ereq = json!({"inference_engine": engine});
         accepted(world.service.set_inference_engine_as(id, from(&ereq, &what), Some(owner)), &what);
@@ -686,6 +696,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
                 "type": b.bench_type,
                 "benchmark_rev": b.current_version,
                 "description": Some(b.description.as_str()).filter(|d| !d.is_empty()),
+                "description_history": Some(db.list_description_changes(id).unwrap()).filter(|h| !h.is_empty()),
                 "versions": versions,
                 "status": b.status,
                 "status_reason": b.status_reason,

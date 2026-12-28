@@ -1597,6 +1597,20 @@ impl LedgerService {
         }))
     }
 
+    /// Corrects a benchmark's description and keeps the old text. Nothing else about the benchmark changes. None when the
+    /// benchmark says this already.
+    pub(crate) fn set_benchmark_description(&self, id: &str, description: &str, reason: Option<&str>, caller: Option<&str>) -> LedgerResult<Option<Value>> {
+        let description = description.trim();
+        if description.is_empty() {
+            return Ok(Some(refused("FIELD_REQUIRED", "description must not be empty", json!({"field": "description"}))));
+        }
+        let Some(reason) = reason.map(str::trim).filter(|r| !r.is_empty()) else {
+            return Ok(Some(refused("FIELD_REQUIRED", "reason is required with description", json!({"field": "reason"}))));
+        };
+        let previous = self.db.set_benchmark_description(id, description, reason, caller.unwrap_or(LOCAL_USER))?;
+        Ok(previous.map(|previous| json!({"description": description, "previous_description": previous})))
+    }
+
     pub fn create_benchmark_version(
         &self,
         benchmark_id: &str,

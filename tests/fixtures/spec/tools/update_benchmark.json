@@ -2,6 +2,116 @@
   "tool": "update_benchmark",
   "cases": [
     {
+      "id": "update_benchmark-20877b5e-1",
+      "scene": "2. Creating a benchmark and its controls::Anyone adds a benchmark of their own and owns it > The benchmark owner corrects its description and the old text is kept",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall",
+          "value": {
+            "benchmark_id": "lit-recall",
+            "type": "recall",
+            "benchmark_rev": "v1",
+            "description": "Pass/fail battery of literature lookups",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "kim",
+            "github_repo": "kim/bench-lit-recall",
+            "code_ref": {
+              "repo": "kim/bench-lit-recall",
+              "commit": "main",
+              "path": null
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lit-recall",
+        "description": "Pass/fail battery: find the paper that makes a given claim",
+        "reason": "It tests finding the source of a claim, not any literature lookup"
+      },
+      "result": {
+        "description": "Pass/fail battery: find the paper that makes a given claim",
+        "previous_description": "Pass/fail battery of literature lookups",
+        "ok": true,
+        "applied": true,
+        "as": "kim",
+        "benchmark_id": "lit-recall",
+        "changed": [
+          "description"
+        ],
+        "status": "active",
+        "official_scorer": "jeffreys_net_bits",
+        "inference_engine": "welch_t",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "code_ref": {
+          "repo": "kim/bench-lit-recall",
+          "commit": "main",
+          "path": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/lit-recall/description",
+          "value": "Pass/fail battery: find the paper that makes a given claim",
+          "was": "Pass/fail battery of literature lookups"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/lit-recall/description_history",
+          "value": [
+            {
+              "previous_description": "Pass/fail battery of literature lookups",
+              "reason": "It tests finding the source of a claim, not any literature lookup",
+              "changed_by": "kim",
+              "changed_at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        }
+      ],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "BENCH-VERSIONING",
+        "PLUGGABLE-SCORERS",
+        "BUILD-PURPOSE",
+        "BENCHMARK-REGISTRATION",
+        "BUILD-ITEMS",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "2. Creating a benchmark and its controls",
+      "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
+    },
+    {
       "id": "update_benchmark-3afb92e7-1",
       "scene": "2. Creating a benchmark and its controls::Only the owner of a benchmark can change it",
       "session": "ana",

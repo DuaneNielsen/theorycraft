@@ -51,6 +51,8 @@ pub struct GetBenchmarkIn {
 #[derive(Deserialize, JsonSchema)]
 pub struct UpdateBenchmarkIn {
     benchmark_id: String,
+    /// What the benchmark tests: the whole new text, in place of the old one. Needs reason.
+    description: Option<String>,
     /// active, quarantined, invalidated or saturated. Needs reason.
     status: Option<String>,
     /// The scorer_id to rank the benchmark by.
@@ -66,7 +68,7 @@ pub struct UpdateBenchmarkIn {
     items: Option<Vec<BenchmarkItem>>,
     /// The benchmark's code {repo, commit, path?}.
     code_ref: Option<CodeRef>,
-    /// Why. Required with status.
+    /// Why. Required with status and description.
     reason: Option<String>,
     /// With official_scorer: re-rank this model's runs in the answer. Default: the baseline model.
     model: Option<String>,
@@ -183,6 +185,10 @@ async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<V
     out["has_build"] = json!(s.db.benchmarks_with_build()?.contains(id));
     if let Some(note) = s.still_being_built(id)? {
         out["still_being_built"] = json!(note);
+    }
+    let corrections = s.db.list_description_changes(id)?;
+    if !corrections.is_empty() {
+        out["description_history"] = json!(corrections);
     }
     out["scorer_id"] = json!(scorer_id);
     out["is_official_scorer"] = json!(scorer_id == b.official_scorer);
@@ -308,9 +314,20 @@ async fn update(s: &LedgerService, c: &BuildCaller, i: UpdateBenchmarkIn) -> Led
     if let Some(r) = s.benchmark_guard(id, caller)? {
         return Ok(r);
     }
-    let (mut changed, mut out) = (Vec::new(), Map::new());
-    for field in ["code_ref", "items", "official_scorer", "inference_engine", "delta_min", "status"] {
+    let (mut changed, mut same, mut out) = (Vec::new(), false, Map::new());
+    for field in ["description", "code_ref", "items", "official_scorer", "inference_engine", "delta_min", "status"] {
         let answer = match field {
+            "description" => match &i.description {
+                Some(text) => match s.set_benchmark_description(id, text, i.reason.as_deref(), caller)? {
+                    Some(set) => set,
+                    None => {
+                        same = true;
+                        out.insert("description_note".into(), json!("The benchmark says this already. Nothing was stored."));
+                        continue;
+                    }
+                },
+                None => continue,
+            },
             "code_ref" => match &i.code_ref {
                 Some(code) => s.set_benchmark_code(id, code, caller).await?,
                 None => continue,
@@ -368,21 +385,23 @@ async fn update(s: &LedgerService, c: &BuildCaller, i: UpdateBenchmarkIn) -> Led
             out.extend(answer);
         }
     }
-    if changed.is_empty() {
+    if changed.is_empty() && !same {
         return Ok(refused(
             "FIELD_REQUIRED",
-            "say what to change: status, official_scorer, inference_engine, delta_min, items or code_ref",
+            "say what to change: description, status, official_scorer, inference_engine, delta_min, items or code_ref",
             json!({"field": "status"}),
         ));
     }
-    s.benchmark_changed(id);
+    if !changed.is_empty() {
+        s.benchmark_changed(id);
+    }
     if let Some(build) = s.build_receipt(id)? {
         out.insert("build".into(), json!(build));
     }
     let b = known(s, id)?;
     let now = json!({
         "ok": true,
-        "applied": true,
+        "applied": !changed.is_empty(),
         "as": caller,
         "benchmark_id": id,
         "changed": changed,
@@ -483,11 +502,11 @@ impl Handler for ListBenchmarks {
     }
 }
 
-list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
+list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
     |s, i, page| get(&s, i, page).await);
 async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Its code can come later: a benchmark that starts from an idea has no repo yet, and update_benchmark (code_ref) attaches it once there is one. When code is cited, as code_ref {repo, commit, path?} (any repo; path when not the root) or github_repo naming the repo alone, it is checked on its code host (code_not_found). items lists what is in the version, when it is known; update_benchmark (items) sends it later. (REST: POST /api/v1/benchmarks)", CREATED, CreateBenchmarkReq,
     |s, c, i| create(s, i, c));
-build_handler!(true, UpdateBenchmark, "update_benchmark", "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})", OK, UpdateBenchmarkIn,
+build_handler!(true, UpdateBenchmark, "update_benchmark", "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. description corrects the text that says what the benchmark tests: it needs a reason and changes nothing else, and get_benchmark keeps the old text (description_history). official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})", OK, UpdateBenchmarkIn,
     async |s, c, i| update(&s, &c, i));
 async_handler!(write RegisterScorer, "register_scorer", "Register an alternate pluggable scorer plugin on a benchmark. Benchmark owner only (not_owner). For a scorer the ledger already has, list_scorers gives its direction, unit and code_ref: pass them as listed. Signed in, unit and code_ref {repo, commit, path?} are required and checked on their code host like a run's (GitHub, or a configured GitLab via URL or code_ref.host; the path, a folder or file in the repo, at that commit; code_not_found). (REST: POST /api/v1/benchmarks/{benchmark_id}/scorers)", CREATED, Bench<RegisterScorerReq>,
     |s, c, i| s.register_scorer_as(&i.benchmark_id, i.req, c));
