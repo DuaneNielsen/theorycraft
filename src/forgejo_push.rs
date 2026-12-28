@@ -9,6 +9,8 @@
 //!   a Forgejo user from a bare WorkOS ID (`user_*`) or synthetic `@users.theorycraft.local` email.
 //! - Optionally adds `<username>` to a read-only team (`THEORYCRAFT_FORGEJO_READ_TEAM`, `permission: "read"`)
 //!   on `{org}/{repo}` when configured so they can fork a private upstream repo.
+//! - Makes the upstream repo first when it is a research question's and is missing (`ensure_question_repo`): public, in
+//!   `{org}`, by the service itself. No other name is ever made there, and one that exists is never changed.
 //! - Ensures personal repo `<username>/{repo}` exists by forking `{upstream_owner}/{upstream_repo}` into
 //!   `<username>`'s namespace.
 //! - Revokes all previous `tc-push-*` tokens for `<username>` so at most one push token is active per user.
@@ -19,6 +21,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use base64::Engine;
 use chrono::{SecondsFormat, Utc};
 use reqwest::RequestBuilder;
 use schemars::JsonSchema;
@@ -835,6 +838,34 @@ pub fn format_issue_body(
     formatted
 }
 
+/// A research question's repo: where the ledger says it is, and the first README it gets if it has to be made.
+#[derive(Debug, Clone)]
+pub struct QuestionRepo {
+    pub owner: String,
+    pub repo: String,
+    pub default_branch: String,
+    pub title: String,
+    pub readme: String,
+}
+
+impl QuestionRepo {
+    /// What `upstream_repo` takes to name it.
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+}
+
+/// A repo that is on Forgejo, by who can read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundRepo {
+    Public,
+    Private,
+}
+
+/// How often to look again for a repo that Forgejo says is taken: while another caller's is being made, it is not shown.
+const LOOKS_AFTER_CONFLICT: usize = 10;
+const BETWEEN_LOOKS: Duration = Duration::from_millis(200);
+
 pub struct ForgejoPushProvisioner {
     client: reqwest::Client,
     cfg: ForgejoPushConfig,
@@ -890,6 +921,17 @@ impl ForgejoPushProvisioner {
         caller: &CallerIdentity,
         req: &ForgejoPushTokenReq,
     ) -> Result<ForgejoPushTokenResp, ForgejoPushError> {
+        self.mint_push_token_for(caller, req, None).await
+    }
+
+    /// [`Self::mint_push_token`], where `question` is the question's repo that `req.upstream_repo` names, if it names one.
+    /// That repo is made first when it is missing.
+    pub async fn mint_push_token_for(
+        &self,
+        caller: &CallerIdentity,
+        req: &ForgejoPushTokenReq,
+        question: Option<&QuestionRepo>,
+    ) -> Result<ForgejoPushTokenResp, ForgejoPushError> {
         if caller.subject.trim().is_empty() {
             return Err(ForgejoPushError::InvalidIdentity("authenticated caller has an empty subject".into()));
         }
@@ -900,9 +942,20 @@ impl ForgejoPushProvisioner {
         }
         let (upstream_owner, upstream_repo, explicit_upstream) =
             parse_upstream_repo(req.upstream_repo.as_deref(), &self.cfg.org, &self.cfg.repo)?;
+        // Forgejo names are the same in any case: go by the one the ledger records.
+        let (upstream_owner, upstream_repo) = match question {
+            Some(q) => (q.owner.clone(), q.repo.clone()),
+            None => (upstream_owner, upstream_repo),
+        };
 
         // 1. Strictly resolve existing Forgejo user (OIDC link first, then verified email; never auto-create).
         let username = self.resolve_user(caller).await?;
+
+        // 1a. A question's repo that is not there yet is made now, for a caller who can fork it.
+        let found = match question {
+            Some(q) => Some(self.ensure_question_repo(q).await?),
+            None => None,
+        };
 
         // 2. Optional read-only team membership on `{org}/{repo}` (NEVER write).
         if let Some(read_team) = self.cfg.read_team.as_deref()
@@ -916,7 +969,15 @@ impl ForgejoPushProvisioner {
         //    `{upstream_owner}/{upstream_repo}`).
         match private_repo.as_deref() {
             Some(name) => self.ensure_private_repo(&username, name).await?,
-            None => self.ensure_personal_repo(&username, &upstream_owner, &upstream_repo, explicit_upstream).await?,
+            None => match self.ensure_personal_repo(&username, &upstream_owner, &upstream_repo, explicit_upstream).await {
+                Err(ForgejoPushError::NotFound(_)) if found == Some(FoundRepo::Private) => {
+                    return Err(ForgejoPushError::Conflict(format!(
+                        "{upstream_owner}/{upstream_repo} is a private repo that you cannot read, so it cannot be forked. It was left as it is; \
+                         whoever runs this Forgejo can make it public"
+                    )));
+                }
+                done => done?,
+            },
         }
 
         // 4. Revoke all previous `tc-push-*` tokens for this user (at most 1 active push token per user).
@@ -1264,6 +1325,104 @@ impl ForgejoPushProvisioner {
             },
             s => Err(Self::forgejo_status_err("Forgejo create private repo", s)),
         }
+    }
+
+    /// Whether `{owner}/{repo}` is on Forgejo, as the service sees it.
+    pub async fn look_up_repo(&self, owner: &str, repo: &str) -> Result<Option<FoundRepo>, ForgejoPushError> {
+        const STEP: &str = "question_repo_lookup";
+        const OP: &str = "Forgejo look up question repo";
+        let url = format!("{}/api/v1/repos/{}/{}", self.cfg.base_url, encode_project_path(owner), encode_project_path(repo));
+        let resp = self.apply_admin_auth(self.client.get(url)).send().await.map_err(|e| Self::forgejo_step_send_err(STEP, OP, e))?;
+        match resp.status().as_u16() {
+            200 => {
+                let found: serde_json::Value = resp.json().await.map_err(|e| Self::forgejo_step_send_err(STEP, OP, e))?;
+                Ok(Some(if found["private"].as_bool() == Some(true) { FoundRepo::Private } else { FoundRepo::Public }))
+            }
+            404 => Ok(None),
+            s => Err(Self::step_status_err(STEP, OP, s)),
+        }
+    }
+
+    /// Makes a question's repo when nothing of that name is there: public, in the configured organization, with a first
+    /// commit. One that is there, public or private, is left as it is. Nobody gets any access to it.
+    pub async fn ensure_question_repo(&self, q: &QuestionRepo) -> Result<FoundRepo, ForgejoPushError> {
+        const STEP: &str = "create_question_repo";
+        const OP: &str = "Forgejo create question repo";
+        let full_name = q.full_name();
+        if !q.owner.eq_ignore_ascii_case(&self.cfg.org) {
+            return Err(ForgejoPushError::NotFound(format!("{full_name} is not in the {} organization", self.cfg.org)));
+        }
+        if let Some(found) = self.look_up_repo(&q.owner, &q.repo).await? {
+            return Ok(found);
+        }
+        let url = format!("{}/api/v1/orgs/{}/repos", self.cfg.base_url, encode_project_path(&self.cfg.org));
+        let resp = self
+            .apply_admin_auth(self.client.post(url).json(&serde_json::json!({
+                "name": q.repo,
+                "description": q.title.chars().take(250).collect::<String>(),
+                "private": false,
+                "auto_init": true,
+                "readme": "Default",
+                "default_branch": q.default_branch,
+            })))
+            .send()
+            .await
+            .map_err(|e| Self::forgejo_step_send_err(STEP, OP, e))?;
+        match resp.status().as_u16() {
+            200 | 201 => {
+                tracing::info!(repo = %full_name, "made a question's forgejo repo");
+                let made: serde_json::Value = resp.json().await.map_err(|e| Self::forgejo_step_send_err(STEP, OP, e))?;
+                // The repo can be forked as it is: a README that could not be written is no reason to fail.
+                if let Err(e) = self.write_first_readme(q).await {
+                    tracing::warn!(repo = %full_name, error = %e, "the new question repo keeps Forgejo's own README");
+                }
+                Ok(if made["private"].as_bool() == Some(true) { FoundRepo::Private } else { FoundRepo::Public })
+            }
+            // made by someone else since the look above: use theirs
+            409 => {
+                for _ in 0..LOOKS_AFTER_CONFLICT {
+                    if let Some(found) = self.look_up_repo(&q.owner, &q.repo).await? {
+                        return Ok(found);
+                    }
+                    tokio::time::sleep(BETWEEN_LOOKS).await;
+                }
+                Err(ForgejoPushError::Conflict(format!("Forgejo says the name {full_name} is taken, but shows no repo there")))
+            }
+            s => Err(Self::step_status_err(STEP, OP, s)),
+        }
+    }
+
+    /// Puts the question's README in place of the one Forgejo wrote into the repo this call has just made. It names the file
+    /// it replaces, so a change someone else made since then stays.
+    async fn write_first_readme(&self, q: &QuestionRepo) -> Result<(), ForgejoPushError> {
+        const OP: &str = "Forgejo write question README";
+        let url = format!(
+            "{}/api/v1/repos/{}/{}/contents/README.md",
+            self.cfg.base_url,
+            encode_project_path(&q.owner),
+            encode_project_path(&q.repo)
+        );
+        let resp = self.apply_admin_auth(self.client.get(&url)).send().await.map_err(|e| Self::forgejo_send_err(OP, e))?;
+        if resp.status().as_u16() != 200 {
+            return Err(Self::forgejo_status_err(OP, resp.status().as_u16()));
+        }
+        let first: serde_json::Value = resp.json().await.map_err(|e| Self::forgejo_decode_err(OP, e))?;
+        let body = serde_json::json!({
+            "content": base64::engine::general_purpose::STANDARD.encode(&q.readme),
+            "sha": first["sha"],
+            "message": "Add the question to the README",
+            "branch": q.default_branch,
+        });
+        let resp = self.apply_admin_auth(self.client.put(&url).json(&body)).send().await.map_err(|e| Self::forgejo_send_err(OP, e))?;
+        match resp.status().as_u16() {
+            200 | 201 => Ok(()),
+            s => Err(Self::forgejo_status_err(OP, s)),
+        }
+    }
+
+    fn step_status_err(step: &'static str, op: &str, status: u16) -> ForgejoPushError {
+        crate::metrics::record_upstream_error(crate::metrics::UpstreamService::Forgejo, crate::metrics::classify_http_status(status));
+        ForgejoPushError::UpstreamStep { step, message: format!("{op} answered HTTP {status}") }
     }
 
     async fn find_repo(&self, username: &str, name: &str) -> Result<Option<serde_json::Value>, ForgejoPushError> {

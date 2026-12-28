@@ -5,6 +5,10 @@ use crate::sim_world::DifferenceKind::{Differs, OnlyActual, OnlyExpected};
 pub const DIFFERENCES: &[Entry] = &[
     ("create_research_question", "result/error/message", Differs, "stays: accident of the test: the sim's own runner words the refusal of an anonymous call; on the server the framework answers it (UNAUTHORIZED) before any tool, the same for every tool"),
     ("create_research_question", "state/questions/*/status", OnlyActual, "stays: extra: the server gives every question a status (open)"),
+    ("create_research_question", "result/repo_exists", Differs, "stays: accident of the test: its server has no credentials to make a repo with; tests/v2_question_repo.rs has a Forgejo that makes them"),
+    ("create_research_question", "result/repo_url", Differs, "stays: accident of the test: its git server has another address"),
+    ("create_research_question", "state/questionRepos/*/repo_url", Differs, "stays: accident of the test: its git server has another address"),
+    ("create_research_question", "state/questionRepos/*/sso_provider", Differs, "stays: the server records its own sign-in setting (oidc); the sim names its issuer"),
     ("get_research_question", "result/keywords", OnlyExpected, "stays: accident of the test: only the sim's seed has keywords; no tool sets them, so a question on the server has none"),
     ("get_research_question", "result/repo_url", Differs, "stays: accident of the test: its git server has another address"),
     ("get_research_question", "result/contributors/*/reproductions_contributed", Differs, "stays: accident of the test: the seeded runs of world 13 leave out who reproduced them; the server works it out"),

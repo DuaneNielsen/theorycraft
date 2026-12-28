@@ -679,7 +679,7 @@ impl Handler for CreateQuestion {
     type Input = CreateQuestionReq;
     type Output = Value;
     const NAME: &'static str = "create_research_question";
-    const DESCRIPTION: &'static str = "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. (REST: POST /api/v1/questions)";
+    const DESCRIPTION: &'static str = "Create a research question. The caller owns it; an existing question_id is refused with already_owned, and a previously deleted (tombstoned) question_id is refused with 409 QUESTION_ID_TOMBSTONED. The question's public Forgejo repo is made with it: repo_exists says whether it is there, and repo_note what to do when it is not. (REST: POST /api/v1/questions)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = CREATED;
     const REQUIRES_AUTH: bool = true;
@@ -692,7 +692,8 @@ impl Handler for CreateQuestion {
         let svc = self.0.svc()?;
         let caller = caller_of(ctx);
         let named = signed_in_name(ctx);
-        tokio::task::spawn_blocking(move || {
+        let ledger = svc.clone();
+        let mut made = tokio::task::spawn_blocking(move || {
             remember_caller(&svc, named);
             let req_id = crate::db::normalize_id_case(input.question_id.trim(), "Q");
             if !req_id.is_empty()
@@ -727,7 +728,11 @@ impl Handler for CreateQuestion {
             lift(svc.create_question_as(input, caller.as_deref()))
         })
         .await
-        .map_err(AppError::internal)?
+        .map_err(AppError::internal)??;
+        if made["ok"] != json!(false) {
+            crate::question_repo::add_to_new_question(ledger, &mut made).await;
+        }
+        Ok(made)
     }
 }
 
