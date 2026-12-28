@@ -95,12 +95,13 @@ name = "v2_forgejo_push_token"
 path = "tests/v2_forgejo_push_token.rs"
 test = false
 
-# Owner-gated Forgejo PR review & merge over REST & MCP (JWT + mock Forgejo); one process per test.
+# A question's Forgejo repo is made with it, or with the first push token (mock Forgejo); one process per test.
 [[test]]
 name = "v2_question_repo"
 path = "tests/v2_question_repo.rs"
 test = false
 
+# Owner-gated Forgejo PR review & merge over REST & MCP (JWT + mock Forgejo); one process per test.
 [[test]]
 name = "v2_pr_review"
 path = "tests/v2_pr_review.rs"
