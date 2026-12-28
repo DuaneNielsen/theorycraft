@@ -146,6 +146,13 @@ mod tests {
             (&json!("Time zones; Other calendars"), &json!("task"), &json!("README.md at aaa1110")));
     }
 
+    /// What the write-up task asks for under the claim: the nearest published benchmarks, with links.
+    #[test]
+    fn related_benchmarks_with_links_pass_under_how_far_the_claim_goes() {
+        let related = "Many sources. The closest is [Spider](https://arxiv.org/abs/1809.08887), which asks for a new query; this one repairs one.";
+        lint(&GOOD.replace("Many sources.", related), "dates").unwrap();
+    }
+
     #[test]
     fn each_problem_is_named_with_its_line() {
         assert_eq!(rules(&GOOD.replace("# dates\n", "dates\n")), one(1, "title"));
