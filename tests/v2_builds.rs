@@ -384,10 +384,21 @@ async fn build_from_nothing(s: &Server, id: &str, judged: bool) -> Vec<String> {
         json!({"criterion_id": criterion, "evidence": fields})
     };
     let mut trail = Vec::new();
+    // what the list and the benchmark itself say of the build, beside the status
+    let said = async || {
+        let list = s.call("rae", "list_benchmarks", json!({"limit": 100})).await;
+        let row = list["benchmarks"].as_array().unwrap().iter().find(|b| b["benchmark_id"] == id).unwrap().clone();
+        let one = s.call("rae", "get_benchmark", json!({"benchmark_id": id})).await;
+        assert_eq!((&row["status"], &row["still_being_built"]), (&one["status"], &one["still_being_built"]), "{row} {one}");
+        assert_eq!(one["status"], "active", "{one}");
+        one["still_being_built"].clone()
+    };
 
     let (class, scorer) = if judged { ("judge_rubric", "lit_discovery_eval") } else { ("binary_battery", "jeffreys_net_bits") };
     call("create_benchmark", json!({"measurement_class": class, "official_scorer": scorer})).await;
+    assert_eq!(said().await, Value::Null, "no build yet");
     trail.push(task_after(&call("create_benchmark_build", json!({})).await));
+    assert_eq!(said().await, "Still being built: not ready for scored runs. Now at Step 1 of 7: Write-up. Call read_benchmark_build for what is left.");
     let markdown = format!("# {id}\n\n## What it measures\n\nRewrite a slow SQL query so it runs faster and still returns the same rows.\n\n\
         ## What it does not measure\n\n- Writing queries from scratch\n- Schema design\n\n## How far the claim goes\n\nGenerality: task\n\n\
         ## How to read a score\n\nThe share of hidden items passed.\n\n## Sources\n\n- README.md\n");
@@ -458,6 +469,7 @@ async fn build_from_nothing(s: &Server, id: &str, judged: bool) -> Vec<String> {
     let full = call("read_benchmark_build", json!({"detail": "full"})).await;
     assert_eq!((&full["readiness"], &full["blocking"], &full["benchmark_rev"], &full["now"]["state"]),
         (&json!("scored_ready"), &json!([]), &json!("v1"), &json!("done")), "{full}");
+    assert_eq!(said().await, Value::Null, "a finished build reads as it did before");
     trail
 }
 

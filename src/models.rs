@@ -427,7 +427,11 @@ pub struct BenchmarkRanking {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct CreateBenchmarkReq {
     pub benchmark_id: String,
-    /// (alias: bench_type)
+    /// What kind of work the benchmark tests; the app groups benchmarks by it. Values in use: "spec_fidelity" (the default:
+    /// pass/fail tests of whether the work does what a written spec says), "continuous_opt" (a number to push up or down,
+    /// such as a speed-up or bits per base), "oracle_conformance" (checks against a reference implementation, scored as the
+    /// share that pass), "literature_discovery" (finding the papers on a topic, scored on recall, lineage and precision) and
+    /// "eval". Any other text is accepted. (alias: bench_type)
     #[serde(rename = "type", alias = "bench_type", default = "default_bench_type")]
     pub bench_type: String,
     #[serde(default = "default_version")]

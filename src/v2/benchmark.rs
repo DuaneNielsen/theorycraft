@@ -134,13 +134,19 @@ fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> Ledg
     let all = s.db.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref())?;
     let total = all.len();
     let mut rows = s.benchmark_views(page.cut(all))?;
-    let built = if whole { s.db.benchmarks_with_build()? } else { Default::default() };
+    let built = s.db.benchmarks_with_build()?;
     for row in &mut rows {
+        let id = row["benchmark_id"].as_str().unwrap_or_default().to_owned();
         if whole {
-            row["has_build"] = json!(built.contains(row["benchmark_id"].as_str().unwrap_or_default()));
+            row["has_build"] = json!(built.contains(&id));
         } else {
             let keep = ["benchmark_id", "owner", "type", "benchmark_rev", "status", "official_scorer", "ok_runs"];
             row.as_object_mut().unwrap().retain(|k, _| keep.contains(&k.as_str()));
+        }
+        if built.contains(&id)
+            && let Some(note) = s.still_being_built(&id)?
+        {
+            row["still_being_built"] = json!(note);
         }
         row["more"] = json!(format!(
             "Call get_benchmark {{ benchmark_id: \"{}\" }} for its baseline, the theories ranked on it and how it is scored.",
@@ -175,6 +181,9 @@ async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<V
     let mut out = s.get_benchmark(id)?;
     out["run_count"] = json!(s.db.list_runs(Some(id), None, None, None, None, None, None)?.len());
     out["has_build"] = json!(s.db.benchmarks_with_build()?.contains(id));
+    if let Some(note) = s.still_being_built(id)? {
+        out["still_being_built"] = json!(note);
+    }
     out["scorer_id"] = json!(scorer_id);
     out["is_official_scorer"] = json!(scorer_id == b.official_scorer);
     if scorer_id != b.official_scorer {

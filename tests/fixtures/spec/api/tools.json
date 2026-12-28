@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "2e266473779098991eb8bbef3a0aca3916e5f5cf72b8b9dfaedc0517f4831064",
+  "sim_sha256": "646c9a6db187350c58ab9a63b841b9e62845c70ce51528106548c60ab8d479a2",
   "tools": [
     {
       "name": "whoami",
@@ -56,7 +56,7 @@
           },
           "type": {
             "type": "string",
-            "description": "(alias: bench_type)"
+            "description": "What kind of work the benchmark tests; the app groups benchmarks by it. Values in use: \"spec_fidelity\" (the default: pass/fail tests of whether the work does what a written spec says), \"continuous_opt\" (a number to push up or down, such as a speed-up or bits per base), \"oracle_conformance\" (checks against a reference implementation, scored as the share that pass), \"literature_discovery\" (finding the papers on a topic, scored on recall, lineage and precision) and \"eval\". Any other text is accepted. (alias: bench_type)"
           },
           "version": {
             "type": "string"
@@ -2189,7 +2189,7 @@
     },
     {
       "name": "get_repo_push_token",
-      "doc": "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\"). Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
+      "doc": "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2200,6 +2200,10 @@
           "upstream_repo": {
             "type": "string",
             "description": "Optional upstream Forgejo repository to fork into the caller's personal namespace (`\"<owner>/<repo>\"` or bare `\"<repo>\"`, which defaults owner to `THEORYCRAFT_FORGEJO_ORG`, default `\"theorycraft\"`). Defaults to `{org}/{default_repo}` (`theorycraft/research`). Never grants write access to the upstream repository."
+          },
+          "new_private_repo": {
+            "type": "string",
+            "description": "Optional name of a new private repository to make in the caller's own account (a bare name such as `\"my-bench\"`, with no owner). A private repository of that name already there is used as it is; a public one is refused. Hidden benchmark items belong in a private repository. Do not send it with `upstream_repo`."
           }
         }
       }

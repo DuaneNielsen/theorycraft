@@ -452,6 +452,14 @@ async function loadMetadata() {
   populateFilterSelects();
 }
 
+// A benchmark whose build is unfinished says so: "active" alone reads as ready to use, so it gives way to that.
+function benchStatusHtml(b) {
+  const status = `<span class="status-pill ${statusClass(b.status)}">${esc(b.status)}</span>`;
+  if (!b.still_being_built) return status;
+  const building = `<span class="status-pill status-testing" title="${esc(b.still_being_built)}">still being built</span>`;
+  return b.status === 'active' ? building : status + building;
+}
+
 function formatCategoryLabel(cat) {
   if (!cat) return 'Uncategorized';
   const labels = {
@@ -949,7 +957,7 @@ function buildLeaderboardCardHtml(bench, ranking, error, ctrlStat = null, opts =
       <div class="bench-title-group">
         <span class="bench-id" ${showAll ? '' : `style="cursor:pointer;text-decoration:underline dotted;" data-open-benchmark-view="${esc(bench.benchmark_id)}" title="Open dedicated Benchmark View with Score vs. Cost scatter plot"`}>${esc(bench.benchmark_id)}${showAll ? '' : ' <span style="font-size:11px;opacity:0.7;">↗</span>'}</span>
         <span class="mini-chip">${esc(bench.version)}</span>
-        <span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span>
+        ${benchStatusHtml(bench)}
         <span class="mini-chip">${esc(bench.type)}</span>
         ${dirLabel ? `<span class="dir-pill">${esc(dirLabel)}</span>` : ''}
         ${personHtml(bench.owner, bench.owner_name, 'owner')}
@@ -2962,7 +2970,7 @@ async function renderBenchmarksView() {
             <div class="bm-ctrl-head-left">
               <span class="bench-id" style="font-size:14px;">${esc(b.benchmark_id)}</span>
               <span class="mini-chip mono">${esc(b.version)}</span>
-              <span class="status-pill ${statusClass(b.status)}">${esc(b.status)}</span>
+              ${benchStatusHtml(b)}
               ${classPillHtml(b.measurement_class)}
               <span class="mini-chip muted">${esc(formatCategoryLabel(b.type))}</span>
               <span style="font-size:12px;">${scorerLinkHtml(b.official_scorer)}</span>
@@ -3251,7 +3259,7 @@ async function renderBenchmarkDetailPane(benchId) {
       <div>
         <h3>${esc(bench.benchmark_id)}</h3>
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
-          <span class="status-pill ${statusClass(bench.status)}">${esc(bench.status)}</span>
+          ${benchStatusHtml(bench)}
           <span class="mini-chip">${esc(bench.version)}</span>
           <span class="mini-chip">${esc(bench.type)}</span>
           ${classPillHtml(bench.measurement_class)}
@@ -3261,6 +3269,7 @@ async function renderBenchmarkDetailPane(benchId) {
       </div>
       <button class="icon-btn" type="button" data-close-bench-detail aria-label="Close">✕</button>
     </div>
+    ${bench.still_being_built ? `<div class="detail-section"><div class="detail-box">${esc(bench.still_being_built)}</div></div>` : ''}
     ${measurementSection}
     ${modelsControlSection}
 

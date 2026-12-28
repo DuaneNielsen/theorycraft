@@ -1184,6 +1184,17 @@ impl LedgerService {
         Ok(receipt)
     }
 
+    /// What `list_benchmarks` and `get_benchmark` say of a benchmark whose build is not finished: its status alone reads
+    /// as ready to use. None once nothing blocks, and for a benchmark without a build.
+    pub fn still_being_built(&self, benchmark_id: &str) -> LedgerResult<Option<String>> {
+        let Some(state) = self.build_state(self.build_bench(benchmark_id, None)?)? else { return Ok(None) };
+        let receipt = state.receipt();
+        Ok((readiness(&state.rows()) != "scored_ready").then(|| {
+            let place = receipt["now_at"].as_str().unwrap_or_default();
+            format!("Still being built: not ready for scored runs. Now at {place}. Call read_benchmark_build for what is left.")
+        }))
+    }
+
     /// draft, pilot_ready or scored_ready; None for a benchmark without a build.
     pub fn build_readiness(&self, benchmark_id: &str) -> LedgerResult<Option<&'static str>> {
         Ok(self.build_state(self.build_bench(benchmark_id, None)?)?.map(|s| readiness(&s.rows())))
