@@ -1669,6 +1669,11 @@ function view(s, b, opts = {}) {
 const crit = (s, last) => rowsOf(s, last.benchmark_id).find((r) => r.criterion_id === QUEUES[last.queue].criterion);
 const full = (s, last) => view(s, s.benchmarks[last.benchmark_id || last], { detail: 'full' });
 const rowsOf = (s, id) => evaluate(s, s.benchmarks[id], s.builds[id]);
+// What the benchmark list and get_benchmark say of an unfinished build: its status alone reads as ready to use.
+function stillBeingBuilt(s, b) {
+  if (!(s.builds || {})[b.benchmark_id] || readiness(rowsOf(s, b.benchmark_id)).readiness === 'scored_ready') return {};
+  return { still_being_built: 'Still being built: not ready for scored runs. Now at ' + view(s, b, { receipt: true }).now_at + '. Call read_benchmark_build for what is left.' };
+}
 const turnState = (s, id) => full(s, id).now;
 
 function need(s, a) {
@@ -2618,6 +2623,7 @@ AgentSim.define({
           status: b.status,
           official_scorer: b.official_scorer,
           ok_runs: s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.status === 'ok').length,
+          ...stillBeingBuilt(s, b),
           more: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '" } for its baseline, the theories ranked on it and how it is scored.',
         })) };
       },
@@ -3114,7 +3120,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
         const order = (v) => { const i = VERDICT_ORDER.indexOf(v); return i < 0 ? VERDICT_ORDER.length : i; };
         // A clear gain first; within a verdict the ranking keeps the scorer's own order.
         const p = pageOf(ranked.rankings.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x.verdict) - order(y.verdict) || i - j).map(([x]) => x), a);
-        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length };
+        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length, ...stillBeingBuilt(s, b) };
         return { ...core, scorer_id: scorerId, is_official_scorer: scorerId === b.official_scorer, ...(scorerId !== b.official_scorer ? { preview: 'This is how ' + scorerId + ' would rank the theories on the saved outcomes. Nothing has changed: ' + b.official_scorer + ' is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: "' + b.benchmark_id + '", official_scorer: "' + scorerId + '", reason: "<why>" }.' } : {}), other_scorers: others.map((id) => { const k = b.scorers.find((x) => x.scorer_id === id) || knownScorer(s, id) || {}; return { scorer_id: id, ...(k.description || k.explanation ? { what_it_does: k.description || k.explanation } : {}), try: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", scorer_id: "' + id + '" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes.' }; }), questions: Object.values(s.questions).filter((q) => (q.benchmark_ids || []).includes(b.benchmark_id)).map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for that question\'s leaderboard and whether it is answered. The ranking below is this one benchmark only.' })), baseline: controlsSummary(s, { benchmark_id: b.benchmark_id, scorer_id: scorerId, certified_only: a.certified_only }).models, gates: (s.gates || []).filter((g) => g.benchmark_id === b.benchmark_id), ...(b.prior_flawed_rev ? { rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id, model: a.model }).rerun_candidates } : {}), model, certified_only: a.certified_only === true, control_n: ranked.control_n, theories_sorted_by: 'a clear gain first, then the size of the change against the control', theories_total: p.total, theories_offset: p.offset, theories_next: p.next,
           theories: p.rows.map((r, i) => ({ ...r, rank: p.offset + i + 1, more: 'Call get_theory { theory_id: "' + r.theory_id + '" } for what it claims and its runs.' })),
           ...(p.next != null ? { more: 'Showing theories ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };

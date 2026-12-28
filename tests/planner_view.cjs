@@ -118,7 +118,7 @@ const run = (code) => vm.runInContext(code, ctx);
 
 (async () => {
   // 1. Service worker and index.html cache versions bumped to v52; Runs toolbar has new controls.
-  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v53';/);
+  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v54';/);
   assert.match(html, /\/styles\.css\?v=52/);
   assert.match(html, /\/app\.js\?v=52/);
   assert.ok(html.includes('id="runs-question"'), 'Runs toolbar has question filter');

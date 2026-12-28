@@ -15,6 +15,13 @@ assert.equal(browser.tierPillHtml(null), '<span class="muted">—</span>');
 assert.match(browser.kvRow('Class', '<b>x</b>'), /kv-key">Class<.*kv-val"><b>x<\/b>/);
 assert.match(browser.kvRow('<script>', 'v'), /&lt;script&gt;/);
 
+// status: an unfinished build takes the place of "active", sits beside any other status, and a finished one reads as before
+const building = { status: 'active', still_being_built: 'Still being built: "step 1"' };
+assert.match(browser.benchStatusHtml(building), /title="Still being built: &quot;step 1&quot;">still being built</);
+assert.doesNotMatch(browser.benchStatusHtml(building), />active</);
+assert.match(browser.benchStatusHtml({ ...building, status: 'quarantined' }), />quarantined<.*>still being built</);
+assert.equal(browser.benchStatusHtml({ status: 'active' }), '<span class="status-pill status-active">active</span>');
+
 // progress bar: control spread, control tick, method dot with its interval, all on the 0..1 floor-to-ceiling scale
 const bar = browser.progressBarHtml({ floor: -40, ceiling: 60, control: 0.4, treatment: 0.5, gain: 0.1, gain_ci90: [0.05, 0.15], delta_min: 0.02 });
 assert.match(bar, /pb-tick" style="left:40%/);
