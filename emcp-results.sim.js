@@ -3247,7 +3247,7 @@ AgentSim.define({
     },
     get_run: {
       implements: ["SERVER-TOOLS","HIGH-RES-OUTCOMES","REST-API"],
-      doc: "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
+      doc: "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. If the run was moved to another theory, theory_history says who did it, when, from which theory and why. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"status":{"type":"string","description":"Which outcomes to list: failed (default), passed or all."},"split":{"type":"string"},"category":{"type":"string"}},"required":["run_id"]},
       example: { run_id: 'fs-ctrl-s1' },
       run(s, a = {}, ctx) {
@@ -3313,14 +3313,17 @@ AgentSim.define({
     set_run_theory: {
       auth: true,
       implements: ["SERVER-TOOLS"],
-      doc: "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)",
-      inputSchema: {"type":"object","properties":{"run_id":{"type":"string","description":"Target a single run by ID. Mutually exclusive with bulk selector (`question_id` + `arm`)."},"question_id":{"type":"string","description":"Bulk selector: target non-CONTROL runs tagged with this question_id."},"arm":{"type":"string","description":"Bulk selector: arm name to match (must not be CONTROL). Required when `run_id` is omitted."},"benchmark_id":{"type":"string","description":"Optional bulk filter: narrow to one benchmark_id."},"wave":{"type":"string","description":"Optional bulk filter: narrow to one wave."},"theory_id":{"type":"string","description":"Registered theory_id to attribute to the matching run(s)."},"force":{"type":"boolean","description":"When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent)."}},"required":["theory_id"]},
+      doc: "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). Each change is kept on the run, with who made it, when, the theory before it and the reason if you give one: get_run shows it as theory_history. (REST: POST /api/v1/runs/attribute-theory)",
+      inputSchema: {"type":"object","properties":{"run_id":{"type":"string","description":"Target a single run by ID. Mutually exclusive with bulk selector (`question_id` + `arm`)."},"question_id":{"type":"string","description":"Bulk selector: target non-CONTROL runs tagged with this question_id."},"arm":{"type":"string","description":"Bulk selector: arm name to match (must not be CONTROL). Required when `run_id` is omitted."},"benchmark_id":{"type":"string","description":"Optional bulk filter: narrow to one benchmark_id."},"wave":{"type":"string","description":"Optional bulk filter: narrow to one wave."},"theory_id":{"type":"string","description":"Registered theory_id to attribute to the matching run(s)."},"force":{"type":"boolean","description":"When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent)."},"reason":{"type":"string","description":"Why the theory changes. Kept with the change."}},"required":["theory_id"]},
       example: { run_id: 'ana-1', theory_id: 'TH-300' },
       run(s, a = {}, ctx) {
-        me(s, ctx);
+        const who = me(s, ctx);
         if (!s.theories[a.theory_id]) throw new Error('404 unknown theory: ' + a.theory_id);
-        const hit = s.runs.filter((r) => (a.run_id ? r.run_id === a.run_id : a.arm && r.arm === a.arm && (!a.benchmark_id || r.benchmark_id === a.benchmark_id) && (!a.wave || r.wave === a.wave)) && r.arm !== 'CONTROL' && (a.force || !r.theory_id));
-        for (const r of hit) r.theory_id = a.theory_id;
+        const hit = s.runs.filter((r) => (a.run_id ? r.run_id === a.run_id : a.arm && r.arm === a.arm && (!a.benchmark_id || r.benchmark_id === a.benchmark_id) && (!a.wave || r.wave === a.wave)) && r.arm !== 'CONTROL' && r.theory_id !== a.theory_id && (a.force || !r.theory_id));
+        for (const r of hit) {
+          r.theory_history = [...(r.theory_history || []), { previous_theory_id: r.theory_id || null, theory_id: a.theory_id, reason: String(a.reason || '').trim() || null, changed_by: who, changed_at: SIM_NOW_ISO }];
+          r.theory_id = a.theory_id;
+        }
         return { ok: true, applied: hit.length > 0, attributed: hit.map((r) => r.run_id), theory_id: a.theory_id };
       },
     },
@@ -4347,6 +4350,20 @@ AgentSim.define({
             ],
           ),
         ], { needs: 'none' },
+      ),
+      scene(
+        'A run recorded under the wrong theory is moved, and says so',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Run fs-th104-s3 was recorded under TH-104, but it ran the prompt of TH-094. Move it to TH-094.'),
+          call('set_run_theory', { run_id: 'fs-th104-s3', theory_id: 'TH-094', force: true, reason: 'It ran the prompt of TH-094' }),
+          expect('SERVER-TOOLS', 'the run now counts for TH-094, and nothing else about it changed: same status, outcomes and certification', (s, last) => { const r = s.runs.find((x) => x.run_id === 'fs-th104-s3'); return last.applied && last.attributed.join() === 'fs-th104-s3' && r.theory_id === 'TH-094' && r.status === 'ok' && r.outcomes.length > 0 && r.certification === 'certified'; }),
+          call('get_run', { run_id: 'fs-th104-s3' }),
+          expect('SERVER-TOOLS', 'the run itself says who moved it, when, from which theory and why', (_s, last) => { const h = last.theory_history; return h.length === 1 && h[0].previous_theory_id === 'TH-104' && h[0].theory_id === 'TH-094' && h[0].changed_by === 'rae' && Boolean(h[0].changed_at) && h[0].reason === 'It ran the prompt of TH-094'; }),
+          say('fs-th104-s3 now counts for TH-094. The run keeps a record that you moved it from TH-104, when, and why.'),
+          stop(),
+        ], [], { needs: 'none' },
       ),
       scene(
         "Anyone can rerun someone else's theory; the run is labelled as a reproduction",

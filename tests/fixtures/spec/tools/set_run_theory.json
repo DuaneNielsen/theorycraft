@@ -1,4 +1,54 @@
 {
   "tool": "set_run_theory",
-  "cases": []
+  "cases": [
+    {
+      "id": "set_run_theory-c337fe23-1",
+      "scene": "4. Adding a theory to a question and tracking progress::A run recorded under the wrong theory is moved, and says so",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "run_id": "fs-th104-s3",
+        "theory_id": "TH-094",
+        "force": true,
+        "reason": "It ran the prompt of TH-094"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "attributed": [
+          "fs-th104-s3"
+        ],
+        "theory_id": "TH-094"
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/runs/8/theory_id",
+          "value": "TH-094",
+          "was": "TH-104"
+        },
+        {
+          "op": "add",
+          "path": "/runs/8/theory_history",
+          "value": [
+            {
+              "previous_theory_id": "TH-104",
+              "theory_id": "TH-094",
+              "reason": "It ran the prompt of TH-094",
+              "changed_by": "rae",
+              "changed_at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        }
+      ],
+      "requirements": [
+        "SERVER-TOOLS"
+      ],
+      "review": "not reviewed",
+      "world": "4. Adding a theory to a question and tracking progress",
+      "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
+    }
+  ]
 }

@@ -37,7 +37,8 @@ pub fn move_times(v: &mut Value, by: Duration) {
     }
 }
 
-/// [`move_times`] on every timed part of a state: [`TIMED`], and the history a benchmark keeps of its description.
+/// [`move_times`] on every timed part of a state: [`TIMED`], and the histories a benchmark keeps of its
+/// description and a run of its theory.
 pub fn move_state_times(state: &mut Value, by: Duration) {
     for part in TIMED {
         if let Some(v) = state.get_mut(*part) {
@@ -46,6 +47,8 @@ pub fn move_state_times(state: &mut Value, by: Duration) {
     }
     let benchmarks = state.get_mut("benchmarks").and_then(Value::as_object_mut).into_iter().flat_map(|b| b.values_mut());
     benchmarks.filter_map(|b| b.get_mut("description_history")).for_each(|h| move_times(h, by));
+    let runs = state.get_mut("runs").and_then(Value::as_array_mut).into_iter().flatten();
+    runs.filter_map(|r| r.get_mut("theory_history")).for_each(|h| move_times(h, by));
 }
 
 /// A string or null.

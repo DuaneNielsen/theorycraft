@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "fcdcaa94d772457c30ffcc3874febde4357f205502c3288301f732e9bf86bd39",
+  "sim_sha256": "44636766bde08b7c3e30324323deb1316a994bc0a000dfac88eec40cea54124a",
   "tools": [
     {
       "name": "whoami",
@@ -1433,7 +1433,7 @@
     },
     {
       "name": "get_run",
-      "doc": "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
+      "doc": "Use this for \"what happened in run R?\", \"which tests failed, and with what error?\" and \"why does nothing move this benchmark?\" (read a control run: tests that fail there too cannot be moved by any theory). One run: its benchmark and version, arm, theory, model, who recorded it and from what code, whether it is certified, how many tests passed and failed, and the failed tests, each with its id and error text. If the run was moved to another theory, theory_history says who did it, when, from which theory and why. status \"passed\" or \"all\" lists other outcomes; split and category narrow them. (REST: GET /api/v1/runs/{run_id})",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1599,7 +1599,7 @@
     },
     {
       "name": "set_run_theory",
-      "doc": "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). (REST: POST /api/v1/runs/attribute-theory)",
+      "doc": "Attribute a registered theory_id to an existing unattributed non-CONTROL run (pass run_id) or to all matching non-CONTROL runs on a question (pass question_id + arm, with optional benchmark_id and wave filters) without mutating outcomes, scores, or gates. Idempotent when already attributed to the same theory_id; rejects CONTROL runs (400), unknown theories (404), question mismatches (400), and conflicting existing theory_id (409 on single run unless force: true; skipped in bulk unless force: true). Each change is kept on the run, with who made it, when, the theory before it and the reason if you give one: get_run shows it as theory_history. (REST: POST /api/v1/runs/attribute-theory)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1630,6 +1630,10 @@
           "force": {
             "type": "boolean",
             "description": "When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the theory changes. Kept with the change."
           }
         },
         "required": [

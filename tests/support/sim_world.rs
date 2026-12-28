@@ -305,7 +305,7 @@ const THEORY_LOG_KEYS: &[&str] = &["log_id", "theory_id", "kind", "author", "run
 const RUN_KEYS: &[&str] = &[
     "run_id", "benchmark_id", "benchmark_rev", "arm", "theory_id", "model", "status", "failure_reason", "tokens",
     "agent_time_s", "paired_control_run_id", "outcomes", "submitted_by", "code_ref", "certification", "certified_by",
-    "certified_commit", "certification_note", "reproduced_by",
+    "certified_commit", "certification_note", "reproduced_by", "theory_history",
     "wave", "tags", "submitter",
     // the benchmark build's own: stage is loaded as the tag of that name, the rest by sim_builds.rs
     "stage", "partial", "phase", "items_done", "last_update", "below_standard",
@@ -639,6 +639,16 @@ async fn seed_run(world: &mut SimWorld, what: &str, r: &Value, logged: &BTreeSet
             "outcomes": r["outcomes"], "code_ref": code, "wave": r.get("wave"), "tags": tags});
         accepted(world.service.record_run_as(from(&req, what), Some(who)).await, what);
     }
+    for (i, h) in r.get("theory_history").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let hwhat = format!("{what}/theory_history/{i}");
+        known_keys(h, &["previous_theory_id", "theory_id", "reason", "changed_by", "changed_at"], &hwhat);
+        let field = |key: &str| opt_text(h, key).into();
+        world.service.db.db().execute(
+            "INSERT INTO run_theory_changes (run_id, seq, previous_theory_id, theory_id, reason, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            &[run_id.into(), (i as i64 + 1).into(), field("previous_theory_id"), field("theory_id"), field("reason"), field("changed_by"), field("changed_at")],
+        ).unwrap();
+        world.direct_writes.push(format!("{hwhat} (a past change, with its own time: INSERT INTO run_theory_changes)"));
+    }
     match text(r, "certification", what) {
         "uncertified" => assert!(r.get("certified_by").is_none_or(Value::is_null), "{what}: uncertified yet certified_by is set"),
         "certified" => {
@@ -772,6 +782,7 @@ pub fn snapshot(service: &LedgerService) -> Value {
             "benchmark_rev": r.benchmark_rev,
             "arm": r.arm,
             "theory_id": r.theory_id,
+            "theory_history": Some(db.list_run_theory_changes(&r.run_id).unwrap()).filter(|h| !h.is_empty()),
             "model": r.model,
             "status": r.status,
             "failure_reason": r.failure_reason,

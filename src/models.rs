@@ -277,6 +277,16 @@ pub struct RunRescoreRecord {
     pub new_benchmark_rev: String,
 }
 
+/// One change of a run's theory: the theory before and after it, and who made it, when and (when given) why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunTheoryChange {
+    pub previous_theory_id: Option<String>,
+    pub theory_id: String,
+    pub reason: Option<String>,
+    pub changed_by: String,
+    pub changed_at: String,
+}
+
 /// A user as the viewer shows one: the id and a readable name (the recorded display name, else the id).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Person {
@@ -1095,6 +1105,9 @@ pub struct PatchRunReq {
     /// When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent).
     #[serde(default)]
     pub force: bool,
+    /// Why the theory changes. Kept with the change.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 // Attribute a registered `theory_id` to one run (`run_id`) or a bulk selection of unattributed treatment runs
@@ -1121,6 +1134,9 @@ pub struct SetRunTheoryReq {
     /// When true, allow overwriting an existing different theory_id (default: false; same theory_id is always idempotent).
     #[serde(default)]
     pub force: bool,
+    /// Why the theory changes. Kept with the change.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Run statuses: "failed" is an alias for "invalid" (a failed run is a bad experiment).

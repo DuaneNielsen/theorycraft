@@ -89,10 +89,14 @@ fn the_server_before_the_correction_histories_runs_on_a_ledger_that_has_them() {
     old.migrate(&MIGRATIONS[..before]).unwrap();
     old.execute("INSERT INTO benchmarks (benchmark_id, type, current_version, status, description, official_scorer, created_at, updated_at)
         VALUES ('bm', 'spec_fidelity', 'v1', 'active', 'As created', 'overall_pass_rate', '2026-12-01', '2026-12-01')", &[]).unwrap();
+    old.execute("INSERT INTO runs (run_id, benchmark_id, benchmark_rev, arm, theory_id, model, status, created_at)
+        VALUES ('r', 'bm', 'v1', 'TH-1', 'TH-1', 'm', 'ok', '2026-12-01')", &[]).unwrap();
 
     let new = LedgerDb::from_db(backend::empty_database(&path)).unwrap();
     assert_eq!(new.get_benchmark("bm").unwrap().unwrap().description, "As created");
     assert!(new.list_description_changes("bm").unwrap().is_empty());
+    assert!(new.list_run_theory_changes("r").unwrap().is_empty());
+    new.set_run_theory("r", "TH-2", None, "rae").unwrap();
     assert_eq!(new.set_benchmark_description("bm", "Corrected", "It was wrong", "rae").unwrap().as_deref(), Some("As created"));
 
     old.migrate(&MIGRATIONS[..before]).unwrap();
@@ -101,6 +105,12 @@ fn the_server_before_the_correction_histories_runs_on_a_ledger_that_has_them() {
     old.execute("UPDATE benchmarks SET status = 'quarantined' WHERE benchmark_id = 'bm'", &[]).unwrap();
     assert_eq!(new.get_benchmark("bm").unwrap().unwrap().status, "quarantined");
     assert_eq!(new.list_description_changes("bm").unwrap().len(), 1);
+
+    let read: String = old.query_one("SELECT theory_id FROM runs WHERE run_id = 'r'", &[]).unwrap().get(0).unwrap();
+    assert_eq!(read, "TH-2");
+    old.execute("UPDATE runs SET theory_id = 'TH-1' WHERE run_id = 'r'", &[]).unwrap();
+    assert_eq!(new.get_run("r").unwrap().unwrap().theory_id.as_deref(), Some("TH-1"));
+    assert_eq!(new.list_run_theory_changes("r").unwrap().len(), 1);
 }
 
 /// Builds a ledger in the schema before multi-user: today's tables with the new columns dropped, holding a question,
