@@ -62,7 +62,7 @@ impl Server {
     /// Waits for the server's own "ready" log line and takes its address from it: the server picks the port, so servers
     /// started at the same time cannot be given one port, nor one be taken for another.
     async fn wait_ready(&mut self) {
-        for _ in 0..300 {
+        for _ in 0..3000 {
             let addr = self.log().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find_map(|l| {
                 (l["fields"]["event"] == json!("ready")).then(|| l["fields"]["addr"].as_str().unwrap().to_string())
             });
@@ -73,7 +73,7 @@ impl Server {
             if let Some(status) = self.child.try_wait().unwrap() {
                 panic!("the server exited with {status}:\n{}", self.log());
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the server was not ready in 30 s:\n{}", self.log());
     }
