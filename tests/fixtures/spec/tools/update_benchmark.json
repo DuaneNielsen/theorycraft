@@ -550,7 +550,7 @@
         "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
