@@ -100,6 +100,7 @@
       "requirements": [
         "BENCH-VERSIONING",
         "BUILD-ITEMS",
+        "CHALLENGE-FIX",
         "REST-API"
       ],
       "review": "changed since approval",
@@ -399,11 +400,129 @@
       "requirements": [
         "BENCH-VERSIONING",
         "BUILD-ITEMS",
+        "CHALLENGE-FIX",
         "REST-API"
       ],
       "review": "not reviewed",
       "world": "9. Building a benchmark: from pilot to version 1",
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "create_benchmark_version-3a921d6e-1",
+      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner > The owner accepts a challenge > A new version names the challenge it fixes and credits the person",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:18:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/challenges/0/status",
+          "value": "accepted",
+          "was": "open"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answer",
+          "value": "You are right. I will correct line 180 of the spec and publish a new version.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_by",
+          "value": "rae",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql",
+        "version": "v2",
+        "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
+        "fixes_challenges": [
+          "CH-1"
+        ]
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "current_version": "v2",
+        "prior_version": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+          },
+          {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
+          }
+        ],
+        "fixes_challenges": [
+          {
+            "challenge_id": "CH-1",
+            "title": "The spec asks for the wrong answer on last_over_time",
+            "raised_by": "kim",
+            "raised_by_name": "kim"
+          }
+        ],
+        "rerun_candidates": [
+          {
+            "theory_id": "TH-098",
+            "old_verdict": "NOISE"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/benchmark_rev",
+          "value": "v2",
+          "was": "v1"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/versions/1",
+          "value": {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/prior_flawed_rev",
+          "value": "v1"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/fixed_in_rev",
+          "value": "v2",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "BENCH-VERSIONING",
+        "BUILD-ITEMS",
+        "CHALLENGE-FIX",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
     }
   ]
 }

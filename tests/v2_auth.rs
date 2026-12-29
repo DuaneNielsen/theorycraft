@@ -63,6 +63,9 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("PATCH", "/api/v1/benchmarks/bm/status", "set_benchmark_status"),
     ("POST", "/api/v1/benchmarks/bm/versions", "create_benchmark_version"),
     ("POST", "/api/v1/benchmarks/bm/scorers", "register_scorer"),
+    ("POST", "/api/v1/benchmarks/bm/challenges", "challenge_benchmark"),
+    ("POST", "/api/v1/challenges/CH-1/answer", "answer_challenge"),
+    ("POST", "/api/v1/challenges/CH-1/withdraw", "withdraw_challenge"),
     ("PATCH", "/api/v1/benchmarks/bm/official-scorer", "set_official_scorer"),
     ("PATCH", "/api/v1/benchmarks/bm/delta-min", "set_delta_min"),
     ("PATCH", "/api/v1/benchmarks/bm/class", "set_measurement_class"),
@@ -128,6 +131,7 @@ const WRITE_TOOLS: &[&str] = &[
     "create_benchmark_build", "configure_benchmark_build", "set_build_activity", "submit_writeup",
     "record_build_evidence", "request_writeup_change", "accept_writeup", "waive_build_criterion",
     "submit_review", "hand_review_to_agent", "ask_build_question", "answer_build_question",
+    "challenge_benchmark", "answer_challenge", "withdraw_challenge",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).

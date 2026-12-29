@@ -221,6 +221,7 @@ impl LedgerService {
         // Difficulty and sensitivity of the question's benchmarks, ranked among themselves (compare_benchmarks).
         let bids: Vec<String> = q["benchmark_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
         let cmp = self.compare_benchmarks_of(Some(&bids), None).await?;
+        let open = self.db.open_challenges()?;
         for bid in q["benchmark_ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             let b = self.get_benchmark(bid)?;
             let sid = b["official_scorer"].as_str().unwrap_or_default();
@@ -228,6 +229,7 @@ impl LedgerService {
             benchmarks.push(json!({
                 "benchmark_id": bid,
                 "status": b["status"],
+                "open_challenges": open.get(bid).copied().unwrap_or(0),
                 "scorer_id": sid,
                 "scorer_description": sc.map(|s| s["description"].clone()),
                 "direction": sc.map(|s| s["direction"].clone()),

@@ -40,7 +40,7 @@ pub fn hand_routes() -> Vec<RouteInfo> {
         path: "/api/v1/events".into(),
         name: "events".into(),
         tool: None,
-        description: "Live SSE stream of ledger events (run.started, run.completed, benchmark.notable_result, build.owner_acted, plan.updated, question.deleted, ledger.updated). Everything by default; benchmark_id, question_id and experiment (a plan's wave or step) each take a comma-separated list and select events about any of those named, and event keeps only those types (run.completed, or plan.* for all plan events). limit=1 ends the stream after the next event, so a plain HTTP call can wait for it. Last-Event-ID resumes.".into(),
+        description: "Live SSE stream of ledger events (run.started, run.completed, benchmark.notable_result, benchmark.challenge_raised, benchmark.challenge_answered, build.owner_acted, plan.updated, question.deleted, ledger.updated). Everything by default; benchmark_id, question_id and experiment (a plan's wave or step) each take a comma-separated list and select events about any of those named, and event keeps only those types (run.completed, or plan.* for all plan events). limit=1 ends the stream after the next event, so a plain HTTP call can wait for it. Last-Event-ID resumes.".into(),
         write: false,
         input: json!({"type": "object", "properties": {
             "benchmark_id": {"type": ["string", "null"]},

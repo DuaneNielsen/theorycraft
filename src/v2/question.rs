@@ -311,7 +311,11 @@ async fn get_question(s: &LedgerService, i: GetQuestionIn, page: Page) -> Ledger
     out["contributors"] = json!(contributors(s, id, people).await?);
     out["certified_only"] = json!(certified_only);
     out["answer"] = json!(answer(id, &at.theories));
+    let open = s.db.open_challenges()?;
     out["baselines"] = json!(at.baselines);
+    for row in out["baselines"].as_array_mut().into_iter().flatten() {
+        row["open_challenges"] = json!(row["benchmark_id"].as_str().and_then(|id| open.get(id)).copied().unwrap_or(0));
+    }
     if let Some(steps) = at_work(s, id)? {
         out["at_work"] = json!(steps);
         out["experiment_plan"] = json!(format!(
@@ -498,7 +502,7 @@ async fn get_theory(s: &LedgerService, i: GetTheoryIn, page: Page) -> LedgerResu
         Some(m) => Some(m),
         None => theory_model(s, &t, &active.iter().map(|b| b.benchmark_id.clone()).collect::<Vec<_>>())?,
     };
-    let gates = s.db.list_gates()?;
+    let (gates, open) = (s.db.list_gates()?, s.db.open_challenges()?);
     let (mut results, mut settled_on, mut needs_runs_on) = (Vec::new(), Vec::new(), Vec::new());
     for b in &active {
         let bid = &b.benchmark_id;
@@ -533,6 +537,7 @@ async fn get_theory(s: &LedgerService, i: GetTheoryIn, page: Page) -> LedgerResu
         let mut row = serde_json::to_value(&ci)?;
         row["benchmark_id"] = json!(bid);
         row["version"] = json!(b.current_version);
+        row["open_challenges"] = json!(open.get(bid).copied().unwrap_or(0));
         row["official_scorer"] = json!(b.official_scorer);
         row["model"] = json!(model);
         row["gated"] = json!(gates.iter().any(|g| g.benchmark_id == *bid && g.kind == "smoke" && g.passed));

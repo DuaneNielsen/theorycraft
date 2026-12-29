@@ -558,6 +558,9 @@ pub struct CreateBenchmarkVersionReq {
     /// Every item of the new version. Leave out to keep the items of the version before.
     #[serde(default)]
     pub items: Option<Vec<BenchmarkItem>>,
+    /// The ids of the challenges to this benchmark that the new version fixes.
+    #[serde(default)]
+    pub fixes_challenges: Option<Vec<String>>,
 }
 
 /// A hand-made batch for a scorer's "try it" widget: lightweight runs ({run_id, outcomes: [...]}) and the control runs that

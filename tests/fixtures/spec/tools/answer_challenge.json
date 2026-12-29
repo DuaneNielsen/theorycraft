@@ -1,0 +1,173 @@
+{
+  "tool": "answer_challenge",
+  "cases": [
+    {
+      "id": "answer_challenge-9ebdd2b9-1",
+      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner > The owner accepts a challenge",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:10:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-1",
+        "accepted": true,
+        "answer": "You are right. I will correct line 180 of the spec and publish a new version."
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "challenge": {
+          "challenge_id": "CH-1",
+          "benchmark_rev": "v1",
+          "item_id": "pql_last_over_time_1m",
+          "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
+          "status": "accepted",
+          "raised_by": "kim",
+          "raised_at": "2026-12-14T09:30:00Z",
+          "answer": "You are right. I will correct line 180 of the spec and publish a new version.",
+          "answered_at": "2026-12-16T19:00:00Z",
+          "fixed_in_rev": null,
+          "benchmark_id": "promql",
+          "about": "item",
+          "title": "The spec asks for the wrong answer on last_over_time",
+          "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
+          "raised_by_name": "kim",
+          "answered_by_name": "rae"
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/challenges/0/status",
+          "value": "accepted",
+          "was": "open"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answer",
+          "value": "You are right. I will correct line 180 of the spec and publish a new version.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_by",
+          "value": "rae",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "CHALLENGE-ANSWER",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "answer_challenge-355885e8-1",
+      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner > The owner says why not",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:10:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-2",
+        "accepted": false,
+        "answer": "Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer."
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "challenge": {
+          "challenge_id": "CH-2",
+          "benchmark_rev": "v1",
+          "item_id": null,
+          "evidence_url": null,
+          "status": "not_accepted",
+          "raised_by": "ana",
+          "raised_at": "2026-12-15T16:05:00Z",
+          "answer": "Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer.",
+          "answered_at": "2026-12-16T19:00:00Z",
+          "fixed_in_rev": null,
+          "benchmark_id": "frontier-spec-ab",
+          "about": "grader",
+          "title": "The grader fails a right answer over a trailing space",
+          "text": "The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces.",
+          "raised_by_name": "ana",
+          "answered_by_name": "rae"
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/challenges/1/status",
+          "value": "not_accepted",
+          "was": "open"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/1/answer",
+          "value": "Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/1/answered_by",
+          "value": "rae",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/1/answered_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": null
+        }
+      ],
+      "requirements": [
+        "CHALLENGE-ANSWER",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "answer_challenge-cf16b2d1-1",
+      "scene": "16. Challenging a benchmark::Someone who is not the owner cannot answer",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-1",
+        "accepted": true,
+        "answer": "Kim is right."
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_owner",
+        "reason": "promql is owned by rae; only the owner may answer a challenge to it",
+        "details": {
+          "benchmark_id": "promql",
+          "owner": "rae",
+          "caller": "ana"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-ANSWER",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    }
+  ]
+}

@@ -113,6 +113,28 @@ fn the_server_before_the_correction_histories_runs_on_a_ledger_that_has_them() {
     assert_eq!(new.list_run_theory_changes("r").unwrap().len(), 1);
 }
 
+/// The same for the challenges to a benchmark, a table of its own: the server from before it goes on publishing versions.
+#[test]
+fn the_server_before_challenges_runs_on_a_ledger_that_has_them() {
+    let before = MIGRATIONS.iter().position(|m| m.identity().1 == "benchmark_challenges").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("rolling.sqlite");
+    let old = backend::empty_database(&path);
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("INSERT INTO benchmarks (benchmark_id, type, current_version, status, official_scorer, created_at, updated_at)
+        VALUES ('bm', 'spec_fidelity', 'v1', 'active', 'overall_pass_rate', '2026-12-01', '2026-12-01')", &[]).unwrap();
+
+    let new = LedgerDb::from_db(backend::empty_database(&path)).unwrap();
+    assert!(new.list_challenges(Some("bm"), None).unwrap().is_empty());
+    let raise = json!({"benchmark_id": "bm", "title": "Wrong", "text": "It is wrong.", "about": "benchmark"});
+    let raised = new.add_challenge("v1", &serde_json::from_value(raise).unwrap(), "kim").unwrap();
+
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("UPDATE benchmarks SET current_version = 'v2' WHERE benchmark_id = 'bm'", &[]).unwrap();
+    assert_eq!(new.get_benchmark("bm").unwrap().unwrap().current_version, "v2");
+    assert_eq!(new.list_challenges(Some("bm"), None).unwrap(), [raised]);
+}
+
 /// Builds a ledger in the schema before multi-user: today's tables with the new columns dropped, holding a question,
 /// a benchmark with a scorer, a theory and three runs (ok, timeout, invalid). SQLite only: such a ledger is a file
 /// from before the migration journal, so the journal is dropped too.

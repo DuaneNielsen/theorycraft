@@ -1,0 +1,197 @@
+{
+  "tool": "withdraw_challenge",
+  "cases": [
+    {
+      "id": "withdraw_challenge-b0f1ae4a-1",
+      "scene": "16. Challenging a benchmark::The person who raised it withdraws it",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-1"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "challenge": {
+          "challenge_id": "CH-1",
+          "benchmark_rev": "v1",
+          "item_id": "pql_last_over_time_1m",
+          "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
+          "status": "withdrawn",
+          "raised_by": "kim",
+          "raised_at": "2026-12-14T09:30:00Z",
+          "answer": null,
+          "answered_at": null,
+          "fixed_in_rev": null,
+          "benchmark_id": "promql",
+          "about": "item",
+          "title": "The spec asks for the wrong answer on last_over_time",
+          "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
+          "raised_by_name": "kim",
+          "answered_by_name": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/challenges/0/status",
+          "value": "withdrawn",
+          "was": "open"
+        }
+      ],
+      "requirements": [
+        "CHALLENGE-WITHDRAW"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "withdraw_challenge-90f16ce9-1",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:09:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-1"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "not_challenger",
+        "reason": "CH-1 was raised by kim; only they may withdraw it",
+        "details": {
+          "challenge_id": "CH-1",
+          "raised_by": "kim",
+          "caller": "ana"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-WITHDRAW"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "withdraw_challenge-90f16ce9-2",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:11:00.000Z",
+      "setup": [],
+      "args": {
+        "challenge_id": "CH-2"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "challenge": {
+          "challenge_id": "CH-2",
+          "benchmark_rev": "v1",
+          "item_id": null,
+          "evidence_url": null,
+          "status": "withdrawn",
+          "raised_by": "ana",
+          "raised_at": "2026-12-15T16:05:00Z",
+          "answer": null,
+          "answered_at": null,
+          "fixed_in_rev": null,
+          "benchmark_id": "frontier-spec-ab",
+          "about": "grader",
+          "title": "The grader fails a right answer over a trailing space",
+          "text": "The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces.",
+          "raised_by_name": "ana",
+          "answered_by_name": null
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/challenges/1/status",
+          "value": "withdrawn",
+          "was": "open"
+        }
+      ],
+      "requirements": [
+        "CHALLENGE-WITHDRAW"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "withdraw_challenge-90f16ce9-3",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/challenges/1/status",
+          "value": "withdrawn",
+          "was": "open"
+        }
+      ],
+      "args": {
+        "challenge_id": "CH-2"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "challenge_closed",
+        "reason": "CH-2 is withdrawn: only an open challenge can be answered or withdrawn",
+        "details": {
+          "challenge_id": "CH-2",
+          "status": "withdrawn"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-WITHDRAW"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "withdraw_challenge-90f16ce9-4",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:14:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/challenges/1/status",
+          "value": "withdrawn",
+          "was": "open"
+        }
+      ],
+      "args": {
+        "challenge_id": "CH-99"
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "unknown_challenge",
+        "reason": "unknown challenge: CH-99",
+        "details": {
+          "challenge_id": "CH-99"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-WITHDRAW"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    }
+  ]
+}

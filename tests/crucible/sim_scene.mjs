@@ -68,7 +68,7 @@ function list() {
 // The server runs on the real clock and says how long ago a step was touched, so the sim's times are moved to the present
 // before the world is loaded, and what the server says is moved back (as tests/sim_unit_cases.rs does).
 const SIM_NOW = Date.parse('2026-12-16T19:00:00Z');
-const TIMED = ['questionRepos', 'plans'];
+const TIMED = ['questionRepos', 'plans', 'challenges'];
 function moveTimes(v, by) {
   if (Array.isArray(v)) return v.map((x) => moveTimes(x, by));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, moveTimes(x, by)]));
