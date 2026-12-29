@@ -20,7 +20,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use emcp::CustomHttpContext;
 use emcp::axum::Router;
+use emcp::axum::extract::{Query, State};
+use emcp::axum::http::HeaderMap;
 use emcp::axum::routing::get;
 use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, JsonSchema, Marketplace, Skill, StartContext, Visibility};
 use serde::Deserialize;
@@ -652,8 +655,12 @@ pub fn build_app_with(shared: Shared) -> App {
             let idx_v1_slash = flags.clone();
             let oapi_alias = flags.clone();
             let auth_shared = flags.clone();
+            let listened = flags.clone();
             Router::new()
-                .route("/api/v1/events", get(events::events_sse))
+                .route("/api/v1/events", get(move |State(ctx): State<CustomHttpContext>, headers: HeaderMap, Query(q): Query<events::EventsQuery>| {
+                    let svc = listened.svc().ok();
+                    events::events_sse(ctx, svc, headers, q)
+                }))
                 .with_state(ctx)
                 .route("/api/v1", get(move || {
                     let body = idx_v1.route_index();

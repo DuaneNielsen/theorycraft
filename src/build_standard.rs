@@ -395,7 +395,7 @@ pub struct BuildState {
     /// Empty when no judge scores the benchmark.
     outputs: Vec<JudgeSample>,
     running: Vec<Value>,
-    now: DateTime<Utc>,
+    pub(crate) now: DateTime<Utc>,
 }
 
 /// A criterion and how the build stands on it.
@@ -500,9 +500,9 @@ fn instant(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s).ok().map(|t| t.to_utc())
 }
 
-/// Whether nothing has been heard since `at` for longer than an agent may be quiet.
-fn quiet(at: &str, now: DateTime<Utc>) -> bool {
-    instant(at).is_none_or(|t| now - t > Duration::minutes(QUIET_AFTER))
+/// Whether nothing has been heard since `at` for longer than this many minutes.
+pub(crate) fn quiet(at: &str, now: DateTime<Utc>, minutes: i64) -> bool {
+    instant(at).is_none_or(|t| now - t > Duration::minutes(minutes))
 }
 
 /// Chance-corrected agreement of (judge, person) verdicts.
@@ -526,7 +526,7 @@ struct Profile<'a> {
 /// Records that an agent called: it is the agent on the build, and it is signed in. True when it was not there before.
 fn touch(build: &mut Build, who: &str) -> bool {
     let now = now_iso8601();
-    let still = build.agent.take().filter(|a| build.signed_out.is_none() && !quiet(&a.last_seen, crate::clock::now()));
+    let still = build.agent.take().filter(|a| build.signed_out.is_none() && !quiet(&a.last_seen, crate::clock::now(), QUIET_AFTER));
     let fresh = still.is_none();
     let (since, note) = still.map_or_else(|| (now.clone(), String::new()), |a| (a.since, a.note));
     build.agent = Some(BuildAgent { by: who.to_string(), since, last_seen: now, note });
@@ -879,7 +879,7 @@ impl BuildState {
                 (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "paste": resume}),
                 (None, None) => json!({"state": "no_agent", "reason": "never",
                     "paste": format!("Work on the Theorycraft benchmark build for {id}: read the build and do the next step.")}),
-                (None, Some(a)) if quiet(&a.last_seen, self.now) => {
+                (None, Some(a)) if quiet(&a.last_seen, self.now, QUIET_AFTER) => {
                     json!({"state": "no_agent", "reason": "quiet", "last_seen": a.last_seen, "was_doing": a.note, "paste": resume})
                 }
                 (None, Some(a)) => json!({"state": "agent_working", "by": a.by, "since": a.since, "note": a.note, "doing": action}),
@@ -887,6 +887,11 @@ impl BuildState {
         };
         out.as_object_mut().unwrap().extend(object(more));
         out
+    }
+
+    /// Whether the step in hand is the owner's.
+    pub fn waits_for_owner(&self) -> bool {
+        self.now(self.rows().iter().find(|r| r.blocks()))["state"] == "your_turn"
     }
 
     /// The agent's last question to the owner, while the check it was asked about is still the one in hand.
@@ -1166,7 +1171,7 @@ impl LedgerService {
                     "items_total": bench.items.len(),
                     "passed_so_far": p.partial.iter().filter(|o| o["status"] == "passed").count(),
                     "last_update": p.last_update,
-                    "stalled": quiet(&p.last_update, now),
+                    "stalled": quiet(&p.last_update, now, QUIET_AFTER),
                 }));
             }
         }
@@ -1193,6 +1198,7 @@ impl LedgerService {
             && answer["ok"] != false
             && let Some(state) = self.build_state(self.build_bench(benchmark_id, None)?)?
         {
+            self.note_turn(&state)?;
             self.owner_acted(&state);
         }
         Ok(())
@@ -1213,11 +1219,11 @@ impl LedgerService {
 
     /// Where the benchmark's build is and its next task, for the `build` field of an answer; None without a build.
     pub fn build_receipt(&self, benchmark_id: &str) -> LedgerResult<Option<Map<String, Value>>> {
-        let mut receipt = self.build_state(self.build_bench(benchmark_id, None)?)?.map(|s| s.receipt());
-        if let Some(r) = &mut receipt {
-            r.remove("benchmark_id");
-        }
-        Ok(receipt)
+        let Some(state) = self.build_state(self.build_bench(benchmark_id, None)?)? else { return Ok(None) };
+        self.note_turn(&state)?;
+        let mut receipt = state.receipt();
+        receipt.remove("benchmark_id");
+        Ok(Some(receipt))
     }
 
     /// What `list_benchmarks` and `get_benchmark` say of a benchmark whose build is not finished: its status alone reads
