@@ -352,7 +352,7 @@ process.exit(fs.readFileSync(${JSON.stringify(log)}, 'utf8').trim().split('\\n')
 `, { mode: 0o755 });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-  return { calls, env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, CODEX_THREAD_ID: 'thread-1' } };
+  return { calls, env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, CODEX_THREAD_ID: 'thread-1', CODEX_HOME: dir } };
 }
 
 test('--wake-codex sends the session one fixed message when the event has come, and never what the event says', LIMIT, async (t) => {
@@ -398,4 +398,15 @@ test('--wake-codex needs a Codex session, and a watch that ends', LIMIT, async (
   const endless = await start(t, ['watch', '--wake-codex'], { CODEX_THREAD_ID: 'thread-1' }).done;
   assert.strictEqual(endless.code, 2);
   assert.match(endless.err, /--max-events/);
+});
+
+test('--wake-codex does not start where it could not reach Codex, and says what to do', LIMIT, async (t) => {
+  const codex = fakeCodex(t);
+  const srv = await fake(t, [(res) => { open(res).write(event(1, 'run.completed', { run_id: 'R' })); }]);
+  const env = { ...codex.env, CODEX_HOME: path.join(codex.env.CODEX_HOME, 'not-there') };
+  const r = await start(t, ['watch', '--max-events', '1', '--wake-codex', '--url', srv.url], env).done;
+  assert.strictEqual(r.code, 2);
+  assert.match(r.err, /outside the sandbox/);
+  assert.deepStrictEqual(srv.seen, []);
+  assert.deepStrictEqual(codex.calls(), []);
 });

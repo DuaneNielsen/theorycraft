@@ -12,7 +12,7 @@
 // watch and wait retry for ever while the server is down. They stop when the server refuses the token (401 or 403).
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -272,6 +272,17 @@ function wait(args) {
   });
 }
 
+// Inside Codex's sandbox the wait would hear its event and never deliver the message, while the web app shows the agent as
+// listening. The sandbox cannot write to Codex's own folder, so that tells.
+function canReachCodex() {
+  try {
+    accessSync(process.env.CODEX_HOME || join(homedir(), '.codex'), constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Codex does not wake when a background command ends, but a message queued for an idle session starts a turn. The message
 // reads as the person's own words, so it is a fixed text and never what the event said.
 async function wakeCodex(args) {
@@ -336,6 +347,11 @@ function readArgs({ options, about }, argv) {
   if (values['wake-codex']) {
     if (!process.env.CODEX_THREAD_ID) throw new UsageError('argument --wake-codex: works only inside Codex');
     if (options['max-events'] && maxEvents === '0') throw new UsageError('argument --wake-codex: needs --max-events, so that the watch ends');
+    if (!canReachCodex()) {
+      throw new UsageError('argument --wake-codex: not started, because this command is inside the sandbox and could not wake you. '
+        + 'Start it again outside the sandbox (sandbox_permissions "require_escalated"). If that is refused, run it in the '
+        + 'foreground without --wake-codex and keep waiting for it.');
+    }
   }
   return {
     question: values.question,
