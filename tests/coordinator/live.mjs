@@ -62,7 +62,7 @@ const SCENARIOS = {
   experiment: {
     world: '11.',
     steps: [
-      ['the agent is connected', (_s, live) => live.waiting, 'writes what to test on the page of Q-SPEC', write('question:Q-SPEC', "Plan the next experiment on this question: TH-093 against the baseline on frontier-spec-ab with gemini-4-hydrogen-medium, three runs each, as wave w2, with a fresh baseline. Our lab's runner makes the runs and records them itself, so do not record any.")],
+      ['the agent is connected', (_s, live) => live.waiting, 'writes what to test on the page of Q-SPEC', write('question:Q-SPEC', "Plan the next experiment on Q-SPEC: TH-093 against the baseline on frontier-spec-ab, three runs each, as wave w2. Do the full thing, with a fresh baseline: I don't want to lean on the old control runs. Our lab's runner makes the runs and records them itself, so do not record any.")],
       ['the plan exists and its first step is done', (s) => node(s, 'Q-SPEC-FRAME') && node(s, 'Q-SPEC-FRAME').status === 'done', 'does nothing; the lab records the three baseline runs', (s) => { for (const i of [1, 2, 3]) click('record_run', { run_id: 'calib-' + i, benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: { repo: 'rae/q-spec-runs', commit: 'c0ffee1' }, tokens: 90000, agent_time_s: 140, outcomes: s.runs.find((r) => r.benchmark_id === 'frontier-spec-ab' && r.arm === 'CONTROL').outcomes })(s); }],
       ['calibration is closed on those runs', (s) => node(s, 'Q-SPEC-CALIB').status === 'done'],
     ],
