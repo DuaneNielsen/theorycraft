@@ -66,14 +66,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
