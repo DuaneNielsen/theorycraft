@@ -168,7 +168,9 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     sim_plans::move_state_times(&mut seed, since);
     // The build's clock is another: minutes since the sim's midnight, and the world says what minute it is.
     let now = world["now"].as_i64().unwrap();
-    let midnight = clock::now() - chrono::Duration::minutes(now);
+    // In whole seconds, as the server writes its times: with a fraction, a write in the same second would be before "now".
+    let started = chrono::DateTime::from_timestamp(clock::now().timestamp(), 0).unwrap();
+    let midnight = started - chrono::Duration::minutes(now);
     sim_builds::to_instants(&mut seed, midnight);
     let server = Server::start(&seed).await;
     if !server.tools().await.contains(tool) {

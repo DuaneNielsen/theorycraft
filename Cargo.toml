@@ -200,3 +200,8 @@ base64 = "0.22"
 # In-memory OTel exporter for verifying startup counter priming (`src/onboarding.rs`, `tests/v2_onboarding_funnel.rs`).
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
+
+# Dependencies are optimised in dev and test builds too. They are compiled once and cached, and the suites spend most of
+# their time in them (SQLite, JSON, TLS): the test runs take about half as long.
+[profile.dev.package."*"]
+opt-level = 2
