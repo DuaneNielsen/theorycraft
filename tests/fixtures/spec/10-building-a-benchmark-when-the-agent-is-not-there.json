@@ -2201,7 +2201,7 @@
       "evidence": {
         "CONSTRUCT": {
           "definition": "Repairing a broken PromQL query so it returns the intended series",
-          "exclusions": "Writing queries from scratch; dashboard design",
+          "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
           "claimed_generality": "task",
           "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
           "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",

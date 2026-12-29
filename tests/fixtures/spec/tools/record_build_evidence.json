@@ -16,14 +16,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -141,14 +141,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -290,14 +290,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -372,7 +372,7 @@
         "next_task": {
           "step": "Step 3 of 7: Tasks, task 6 of 6",
           "title": "Review every item",
-          "what_you_need_to_know": "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution and run it through the grader; the repo may already hold second solutions you can use. Fail it only if a valid answer really is rejected. A doubt you have not tested is not a finding: test it before you give a verdict.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something listed in the exclusions.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and what you saw that shows it. An unfair item is fixed or dropped, and a new version published. It cannot stay, so do not give this verdict on a hunch.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "what_you_need_to_know": "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution and run it through the grader; the repo may already hold second solutions you can use. Fail it only if a valid answer really is rejected. A doubt you have not tested is not a finding: test it before you give a verdict.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something else, or is a different kind of task from the write-up's two examples.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and what you saw that shows it. An unfair item is fixed or dropped, and a new version published. It cannot stay, so do not give this verdict on a hunch.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
           "so_far": "0 of 6 items reviewed",
           "success": "Every item in this version is reviewed and none is still marked unfair.",
           "calls_to_make": [
@@ -454,14 +454,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -661,14 +661,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -878,14 +878,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -1094,14 +1094,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design; alerting rules",
+                "examples": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "bbb2220",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n- alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 2
@@ -1385,14 +1385,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "aaa1110",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 1
@@ -1470,14 +1470,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "aaa1110",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 1

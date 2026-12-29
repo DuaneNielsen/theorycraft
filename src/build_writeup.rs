@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 const GENERALITY: [&str; 4] = ["distribution", "task", "domain", "general"];
 const SECTIONS: [&str; 5] =
-    ["What it measures", "What it does not measure", "How far the claim goes", "How to read a score", "Sources"];
+    ["What it measures", "Two examples", "How far the claim goes", "How to read a score", "Sources"];
 
 /// A section's heading line, counted from 1, and the text under it.
 struct Section {
@@ -53,8 +53,8 @@ pub fn lint(markdown: &str, benchmark_id: &str) -> Result<Map<String, Value>, Ve
         let text = format!("Say what skill is tested and under what conditions, in a sentence or two. \"{}\" could describe many benchmarks.", s.body);
         add(s.line, "definition-too-thin", text);
     }
-    if let Some(s) = written(1).filter(|s| bullets(&s.body).is_empty()) {
-        add(s.line, "exclusions-not-a-list", "List each thing a high score does not show as its own \"- \" line.".into());
+    if let Some(s) = written(1).filter(|s| !two_examples(&s.body)) {
+        add(s.line, "not-two-examples", "Give exactly two examples, each under its own \"### \" heading with text below it.".into());
     }
     let mut generality = None;
     if let Some(s) = written(2) {
@@ -68,17 +68,24 @@ pub fn lint(markdown: &str, benchmark_id: &str) -> Result<Map<String, Value>, Ve
     if let Some(s) = written(4).filter(|s| bullets(&s.body).is_empty()) {
         add(s.line, "sources-not-a-list", "List each file you read as its own \"- \" line, with the commit.".into());
     }
-    let (true, [Some(measures), Some(excluded), _, Some(reading), Some(sources)]) = (problems.is_empty(), &sections) else {
+    let (true, [Some(measures), Some(examples), _, Some(reading), Some(sources)]) = (problems.is_empty(), &sections) else {
         return Err(problems);
     };
     let fields = json!({
         "definition": measures.body,
-        "exclusions": bullets(&excluded.body).join("; "),
+        "examples": examples.body,
         "claimed_generality": generality,
         "interpretation": reading.body,
         "ref": bullets(&sources.body).join("; "),
     });
     Ok(fields.as_object().cloned().unwrap_or_default())
+}
+
+/// Whether the text is two "### " headings, each with something said under it.
+fn two_examples(body: &str) -> bool {
+    let body = format!("\n{body}");
+    let examples: Vec<&str> = body.split("\n### ").skip(1).collect();
+    examples.len() == 2 && examples.iter().all(|e| e.split_once('\n').is_some_and(|(title, text)| !title.trim().is_empty() && !text.trim().is_empty()))
 }
 
 /// The "- " lines of a section, without the dash.
@@ -127,7 +134,7 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "# dates\n\n## What it measures\n\nTurn a date written any way a person types it into ISO 8601.\n\n\
-        ## What it does not measure\n\n- Time zones\n- Other calendars\n\n## How far the claim goes\n\nGenerality: task\n\nMany sources.\n\n\
+        ## Two examples\n\n### Plain\n\n3 March 2024.\n\n### By country\n\n03/04/24, typed in Ireland.\n\n## How far the claim goes\n\nGenerality: task\n\nMany sources.\n\n\
         ## How to read a score\n\nThe share converted, for `<country>` too.\n\n## Sources\n\n- README.md at aaa1110\n";
 
     fn rules(markdown: &str) -> Vec<(i64, String)> {
@@ -142,8 +149,8 @@ mod tests {
     #[test]
     fn a_whole_write_up_passes_and_gives_its_fields() {
         let fields = lint(GOOD, "dates").unwrap();
-        assert_eq!((&fields["exclusions"], &fields["claimed_generality"], &fields["ref"]),
-            (&json!("Time zones; Other calendars"), &json!("task"), &json!("README.md at aaa1110")));
+        assert_eq!((&fields["examples"], &fields["claimed_generality"], &fields["ref"]),
+            (&json!("### Plain\n\n3 March 2024.\n\n### By country\n\n03/04/24, typed in Ireland."), &json!("task"), &json!("README.md at aaa1110")));
     }
 
     /// What the write-up task asks for under the claim: the nearest published benchmarks, with links.
@@ -156,15 +163,17 @@ mod tests {
     #[test]
     fn each_problem_is_named_with_its_line() {
         assert_eq!(rules(&GOOD.replace("# dates\n", "dates\n")), one(1, "title"));
-        assert_eq!(rules(&GOOD.replace("## Sources", "## Notes")), [(22, "unknown-section".into()), (25, "missing-section".into())]);
-        assert_eq!(rules(&GOOD.replace("Many sources.", "TBD")), one(12, "placeholder"));
-        assert_eq!(rules(&GOOD.replace("Many sources.", "From <where>.")), one(12, "placeholder"));
-        assert_eq!(rules(&GOOD.replace("Many sources.", "...")), one(12, "placeholder"));
-        assert_eq!(rules(&GOOD.replace("Many sources.", "EXAMPLE: many.")), one(12, "example-text"));
-        assert_eq!(rules(&GOOD.replace("Generality: task", "It is wide.")), one(12, "generality-missing"));
-        assert_eq!(rules(&GOOD.replace("Generality: task", "Generality: all")), one(12, "generality-unknown"));
-        assert_eq!(rules(&GOOD.replace("- Time zones\n- Other calendars", "Time zones")), one(7, "exclusions-not-a-list"));
-        assert_eq!(rules(&GOOD.replace("- README.md", "README.md")), one(22, "sources-not-a-list"));
+        assert_eq!(rules(&GOOD.replace("## Sources", "## Notes")), [(27, "unknown-section".into()), (30, "missing-section".into())]);
+        assert_eq!(rules(&GOOD.replace("Many sources.", "TBD")), one(17, "placeholder"));
+        assert_eq!(rules(&GOOD.replace("Many sources.", "From <where>.")), one(17, "placeholder"));
+        assert_eq!(rules(&GOOD.replace("Many sources.", "...")), one(17, "placeholder"));
+        assert_eq!(rules(&GOOD.replace("Many sources.", "EXAMPLE: many.")), one(17, "example-text"));
+        assert_eq!(rules(&GOOD.replace("Generality: task", "It is wide.")), one(17, "generality-missing"));
+        assert_eq!(rules(&GOOD.replace("Generality: task", "Generality: all")), one(17, "generality-unknown"));
+        for (from, to) in [("### Plain", "Plain"), ("### Plain", "### Another\n\nMore.\n\n### Plain"), ("03/04/24, typed in Ireland.\n", "")] {
+            assert!(rules(&GOOD.replace(from, to)).iter().any(|r| *r == (7, "not-two-examples".into())), "{to}");
+        }
+        assert_eq!(rules(&GOOD.replace("- README.md", "README.md")), one(27, "sources-not-a-list"));
         assert_eq!(rules(&GOOD.replace("Turn a date written any way a person types it into ISO 8601.", "Dates.")), one(3, "definition-too-thin"));
         assert_eq!(rules(&GOOD.replace("Turn a date written any way a person types it into ISO 8601.", "")), one(3, "empty-section"));
     }
