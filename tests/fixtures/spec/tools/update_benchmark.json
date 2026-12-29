@@ -322,14 +322,14 @@
             "evidence": {
               "CONSTRUCT": {
                 "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "exclusions": "Writing queries from scratch; dashboard design",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
                 "claimed_generality": "task",
                 "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
                 "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
                 "repo": "rae/promql-fix",
                 "commit": "aaa1110",
                 "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## What it does not measure\n\n- Writing queries from scratch\n- dashboard design\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
+                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
                 "benchmark_rev": "v1",
                 "recorded_by": "rae",
                 "revision": 1
@@ -386,7 +386,7 @@
           "next_task": {
             "step": "Step 1 of 7: Write-up",
             "title": "Read the draft write-up",
-            "what_you_need_to_know": "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the exclusions name what people will wrongly assume a high score shows?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.",
+            "what_you_need_to_know": "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.",
             "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
             "calls_to_make": [
               {
@@ -399,7 +399,7 @@
                 "tool": "request_writeup_change",
                 "args": {
                   "benchmark_id": "promql-fix",
-                  "text": "Alerting rules should be out of scope too."
+                  "text": "Use an alerting rule for one of the examples."
                 },
                 "note": "Instead of accepting."
               }

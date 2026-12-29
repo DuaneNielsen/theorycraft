@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "646c9a6db187350c58ab9a63b841b9e62845c70ce51528106548c60ab8d479a2",
+  "sim_sha256": "d2462a1854ee0dcfa3e67a4e578a22890b69cbd7bf0f38b72645732283e988da",
   "tools": [
     {
       "name": "whoami",
@@ -955,7 +955,7 @@
     },
     {
       "name": "submit_writeup",
-      "doc": "File the benchmark's write-up: the markdown file in its repo that says what the benchmark measures. Required: benchmark_id and markdown (the whole file). commit (the commit of the benchmark's repo that holds this file, so each revision of the write-up points at one exact version of it) is required once the benchmark has a repo; a benchmark with no code yet files the text alone. Optional: path (where it lives in the repo; default BENCHMARK.md). A commit the benchmark's repo does not have is refused. The file is linted before it is accepted: a title, then five sections in order (What it measures, What it does not measure, How far the claim goes, How to read a score, Sources), none empty, no placeholders, exclusions and sources as lists, and a \"Generality:\" line naming one of distribution, task, domain, general. A file that fails is refused with every problem and its line number; nothing is stored. A file that passes becomes the next revision of the write-up and goes to the owner, and the app shows it as written. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup)",
+      "doc": "File the benchmark's write-up: the markdown file in its repo that says what the benchmark measures. Required: benchmark_id and markdown (the whole file). commit (the commit of the benchmark's repo that holds this file, so each revision of the write-up points at one exact version of it) is required once the benchmark has a repo; a benchmark with no code yet files the text alone. Optional: path (where it lives in the repo; default BENCHMARK.md). A commit the benchmark's repo does not have is refused. The file is linted before it is accepted: a title, then five sections in order (What it measures, Two examples, How far the claim goes, How to read a score, Sources), none empty, no placeholders, exactly two examples each under its own \"### \" heading, sources as a list, and a \"Generality:\" line naming one of distribution, task, domain, general. A file that fails is refused with every problem and its line number; nothing is stored. A file that passes becomes the next revision of the write-up and goes to the owner, and the app shows it as written. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup)",
       "inputSchema": {
         "type": "object",
         "required": [

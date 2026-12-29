@@ -100,7 +100,7 @@ async fn a_person_in_the_web_app_is_no_sign_of_an_agent() {
     assert_eq!(accepted["applied"], true, "{accepted}");
     assert_eq!(now(&s, B).await, quiet, "the owner's clicks and reads left the agent as quiet as it was");
     // the app says so itself when it asks for a change
-    let change = json!({"benchmark_id": B, "text": "Alerting rules are out of scope too.", "as": "human"});
+    let change = json!({"benchmark_id": B, "text": "Make one of the examples an alerting rule.", "as": "human"});
     assert_eq!(s.call("rae", "request_writeup_change", change).await["applied"], true);
     assert_eq!(now(&s, B).await["reason"], "quiet");
 
@@ -161,13 +161,13 @@ async fn a_write_up_goes_back_and_forth_until_the_owner_accepts_it() {
     let not_hers = s.call("ana", "request_writeup_change", ask("Shorter.")).await;
     assert_eq!((&not_hers["code"], &not_hers["reason"]), (&json!("not_owner"), &json!("only rae asks for changes to this write-up")));
     assert_eq!(s.call("rae", "request_writeup_change", ask(" ")).await["code"], "missing_text");
-    let asked = s.call("rae", "request_writeup_change", ask("Alerting rules are out of scope too.")).await;
+    let asked = s.call("rae", "request_writeup_change", ask("Make one of the examples an alerting rule.")).await;
     assert_eq!((&asked["turn"], &asked["next_task"]["title"]), (&json!("agent"), &json!("Apply the owner's change to the write-up")), "{asked}");
     let too_soon = s.call("rae", "accept_writeup", b.clone()).await;
     assert_eq!((&too_soon["code"], &too_soon["details"]["pending"]["by"]), (&json!("change_pending"), &json!("rae")), "{too_soon}");
 
     let markdown = "# promql-fix\n\n## What it measures\n\nRepair a broken PromQL query so it returns the intended series, given the error.\n\n\
-        ## What it does not measure\n\n- Writing queries from scratch\n- Alerting rules\n\n## How far the claim goes\n\nGenerality: task\n\n\
+        ## Two examples\n\n### Wrong label\n\nA query sums over a label the metric does not have.\n\n### An alerting rule\n\nAn alert never fires.\n\n## How far the claim goes\n\nGenerality: task\n\n\
         ## How to read a score\n\nThe share of hidden items repaired.\n\n## Sources\n\n- README.md\n";
     let filed = s.call("rae", "submit_writeup", json!({"benchmark_id": B, "commit": "ccc3330", "markdown": markdown})).await;
     assert_eq!((&filed["lint"], &filed["revision"], &filed["turn"]), (&json!("passed"), &json!(2), &json!("owner")), "{filed}");
@@ -430,7 +430,7 @@ async fn build_from_nothing(s: &Server, id: &str, judged: bool) -> Vec<String> {
     trail.push(task_after(&call("create_benchmark_build", json!({})).await));
     assert_eq!(said().await, "Still being built: not ready for scored runs. Now at Step 1 of 7: Write-up. Call read_benchmark_build for what is left.");
     let markdown = format!("# {id}\n\n## What it measures\n\nRewrite a slow SQL query so it runs faster and still returns the same rows.\n\n\
-        ## What it does not measure\n\n- Writing queries from scratch\n- Schema design\n\n## How far the claim goes\n\nGenerality: task\n\n\
+        ## Two examples\n\n### A missing index hint\n\nThe rewrite is faster.\n\n### A repeated subquery\n\nThe rows stay the same.\n\n## How far the claim goes\n\nGenerality: task\n\n\
         ## How to read a score\n\nThe share of hidden items passed.\n\n## Sources\n\n- README.md\n");
     trail.push(task_after(&call("submit_writeup", json!({"markdown": markdown})).await));
     trail.push(task_after(&call("accept_writeup", json!({})).await));
