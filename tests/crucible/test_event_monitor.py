@@ -14,6 +14,7 @@ The server is a throwaway one on the sim's world 15 (examples/sim_world.rs). Fro
         pytest tests/crucible/test_event_monitor.py -k claude -rA
 
 MONITOR_AGY_MODEL and MONITOR_CODEX_MODEL name the models of the other two; without one the app uses its own default.
+MONITOR_CODEX_HOME is the CODEX_HOME of the Codex account to use, if not the usual one.
 What each run did is kept in tests/crucible/event_monitor.runs/<app>-<case>/, which git ignores.
 """
 
@@ -120,6 +121,8 @@ def _harness(app: str, work: Path, home: Path, monkeypatch):
     harness = crucible.Harness(executor=app, plugin_dirs=[], cwd=work)
     if app == "codex":
         shutil.copytree(PLUGIN_DIR, work / ".agents")
+        if account := os.environ.get("MONITOR_CODEX_HOME"):
+            monkeypatch.setenv("CODEX_HOME", str(Path(account).expanduser()))
         return harness, {"model": os.environ.get("MONITOR_CODEX_MODEL"), "codex_network_access": True}
     login = Path(".gemini/antigravity-cli/antigravity-oauth-token")
     (home / login).parent.mkdir(parents=True)
@@ -148,7 +151,7 @@ def _agent(app: str, prompt: str, ledger: Ledger, folder: Path, monkeypatch):
     else:
         config = folder / "mcp.json"
         server = {"type": "http", **mcp} if app == "claude" else {"url": mcp["url"], "http_headers": mcp["headers"]}
-        config.write_text(json.dumps({"mcpServers": {"theorycraft": server}}))
+        config.write_text(json.dumps({"mcpServers" if app == "claude" else "mcp_servers": {"theorycraft": server}}))
         options["mcp_config"] = config
     done = {}
 
