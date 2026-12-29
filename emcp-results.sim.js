@@ -2143,7 +2143,8 @@ const post = (s, who, topic, text) => {
 };
 const writes = (topic, text) => meanwhile('On the page of ' + topicId(topic) + ' the person writes to their agent: "' + text + '"', (w) => { post(w.state, 'rae', topic, text); });
 const answer = (name, topic, text) => workerCall(name, 'reply_in_app', (_last, s) => { const m = openMessages(s, 'rae', topic)[0]; return { topic, text, ...(m ? { answers: m.message_id } : {}) }; });
-const reports = (name, text) => [workerReport(name, text), stop()];
+// A report wakes the coordinator, and it reads the inbox once more: a click may have landed while the worker was finishing.
+const reports = (name, text) => [workerReport(name, text), call('read_my_inbox'), stop()];
 // A scene's steps, played through the app: what the person says is written in the message box, noticed(kind) stands for something
 // Theorycraft saw happen, the topic's worker makes the calls, and what it has to say is written on the page.
 const noticed = (kind) => ({ kind: 'noticed', what: kind });
@@ -2488,10 +2489,10 @@ AgentSim.define({
     'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and, when the person's agent is not connected, the one line to paste. The next agent call makes it agent_working again; recorded work is kept.",
     'CONNECT-ONCE': { owner: 'server', text: "NEW. A person connects their agent once, by pasting one line. From then on anything on Theorycraft that needs their agent wakes it, and nobody has to carry news from the app to a terminal. The app says whether the agent is connected. When it is not, clicks and messages wait on the server and the app gives that same one line, whatever the topic." },
     'AGENT-INBOX': { owner: 'server', text: "NEW. read_my_inbox says what waits for the caller's agent, by topic: steps that are the agent's on their builds and experiment plans, messages they wrote, and challenges nobody has looked at yet. It is worked out from the record each time, so nothing is ticked off and nothing is lost. A person sees only what is theirs, and without a sign-in it is refused." },
-    'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits." },
+    'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits. When something has waited a minute and no worker has taken its topic since, the event is sent again." },
     'APP-MESSAGES': { owner: 'server', text: "NEW. A person can write to their agent on any page, about the benchmark or question it shows. The message is kept with its topic, waits until an agent answers it, and the answer appears on the same page." },
     'TOPIC-WORKER': { owner: 'server', text: "NEW. One worker holds a topic at a time. take_topic gives it the messages nobody has answered and the call that reads its task; a second worker is refused with topic_held and told who has it. replace: true takes the topic over from a worker that is gone, with everything recorded so far." },
-    'COORDINATOR-SKILL': { owner: 'client', text: "NEW. A coordinator skill tells the agent a person connected how to look after all their work: keep one waiting command running, read the inbox when it ends, give each topic to one worker, start a new worker when one is gone, and stay free in between. It never asks in the terminal what belongs on a page, and never makes a decision for the person." },
+    'COORDINATOR-SKILL': { owner: 'client', text: "NEW. A coordinator skill tells the agent a person connected how to look after all their work: keep one waiting command running, read the inbox when it ends, give each topic to one worker, read it once more when a worker reports, start a new worker when one is gone, and stay free in between. It never asks in the terminal what belongs on a page, and never makes a decision for the person." },
     'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, items and hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
     'BUILD-ITEMS': "NEW. A benchmark's version has a list of items, each with an id and a split (hidden or visible), and for a judge-scored benchmark the task and the rubric. The owner sends it with create_benchmark, update_benchmark or create_benchmark_version; a new version keeps the list unless it brings its own. Once runs, evidence or item reviews rest on the list it changes only with a new version.",
     'BUILD-EVIDENCE': "NEW. An attested or measured criterion is met only by recorded evidence carrying every field it names, including an artifact ref. Measured evidence is checked against the bar; evidence that fails it, or lacks a field, is refused with HTTP 200 {ok:false, applied:false} and nothing changes.",
@@ -2538,7 +2539,7 @@ AgentSim.define({
       example: {},
       run(s, _a, ctx) {
         const topics = inboxOf(s, me(s, ctx));
-        return { topics, next: topics.length ? 'Give each topic to its worker: a new one when worker is null, a message to it when you started it, a new one with replace: true when it is gone.' : 'Nothing waits for you. Keep your waiting command running.' };
+        return { topics, next: topics.length ? 'Give each topic to its worker: a new one when worker is null, a message to it when you started it, also when you think it is still at work, a new one with replace: true when it is gone.' : 'Nothing waits for you. Keep your waiting command running.' };
       },
     },
     take_topic: {
@@ -4201,8 +4202,10 @@ AgentSim.define({
         '## Each time the command ends',
         '1. Call `read_my_inbox`. Act on what it says, not on the event line. An empty inbox means nothing to do.',
         '2. Start the waiting command again, before anything else that takes time.',
-        '3. For each topic: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on."; the worker it names is gone or not yours, start a new one under a new name with `replace: true`.',
-        '4. End your turn. A worker\'s report wakes you too; there is usually nothing to add to it.',
+        '3. For each topic: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`.',
+        '4. End your turn.',
+        '## Each time a worker reports',
+        'Read the inbox once more. If its topic still waits, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute.',
         'A message that one read answers (a standing, a count) you may answer yourself with `reply_in_app`, when no worker holds its topic.',
         '## The worker\'s brief',
         'Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, answer each message with `reply_in_app`, make the call in `read_next`, do that one task and carry on; for a benchmark, to load the build-benchmark skill first; to stop when the step is the owner\'s and report in one sentence; to work on no other topic; and to start no waiting command. At most three workers at once: leave further topics in the inbox until one reports.',
@@ -4716,6 +4719,55 @@ AgentSim.define({
               ...reports('worker-promql-fix', 'promql-fix: one example is now an alerting rule. The write-up is back with the owner.'),
             ],
             [
+              scene(
+                'A click lands while the worker is finishing: it is picked up all the same',
+                [
+                  meanwhile('The owner asks for another change to the write-up', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Say how long the recorded outage lasts.', as: 'human' }, 'rae');
+                  }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  workerCall('worker-promql-fix', 'submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage of ten minutes, and at no other time, passes." }, 'ccc3330')),
+                  meanwhile('While the worker writes its report, the owner asks for one more change', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Name the metric the outage shows in.', as: 'human' }, 'rae');
+                  }),
+                  needed('benchmark:promql-fix', 'build_task'),
+                  expect('CONNECT-ONCE', 'the click wakes the coordinator', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
+                  call('read_my_inbox'),
+                  listenForMe(),
+                  stop(),
+                  workerReport('worker-promql-fix', 'promql-fix: the write-up is back with the owner.'),
+                  call('read_my_inbox'),
+                  expect('COORDINATOR-SKILL', 'the report says it is done, but the inbox, read once more, says the topic waits', (_s, last) => last.topics.some((t) => t.topic === 'benchmark:promql-fix' && t.worker === 'worker-promql-fix')),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  ...byWorker('worker-promql-fix', [
+                    call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+                    expect('BUILD-WRITEUP', 'the worker reads the second change', (s, last) => full(s, last).writeup.pending.text === 'Name the metric the outage shows in.'),
+                  ]),
+                ], [], { needs: NEEDS.repo },
+              ),
+              scene(
+                'Nobody took it: a minute later Theorycraft says it again',
+                [
+                  meanwhile('The owner asks for another change to the write-up', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Say how long the recorded outage lasts.', as: 'human' }, 'rae');
+                  }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  stop(),
+                  meanwhile('A minute passes and no worker has taken the topic', (w) => { w.state.now += 1; }),
+                  needed('benchmark:promql-fix', 'build_task'),
+                  expect('AGENT-NEEDED-EVENT', 'the same event comes again and wakes the coordinator, so what it missed is not lost', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes) && p.payload.topic === 'benchmark:promql-fix'),
+                  call('read_my_inbox'),
+                  listenForMe(),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                ], [], { needs: NEEDS.repo },
+              ),
               scene(
                 'The agent asks the owner on the page, and the same worker carries on with the answer',
                 [
