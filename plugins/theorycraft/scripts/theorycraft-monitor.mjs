@@ -2,8 +2,8 @@
 // Theorycraft experiment plan and benchmark build monitor (Node 20 or later, no dependencies).
 //
 // Commands:
-//   watch   Read GET /api/v1/events?question_id=<Q>, reconnecting with Last-Event-ID, and print one line for each event:
-//           plan.target_reached, plan.alert, plan.decision_answered, plan.updated.
+//   watch   Read GET /api/v1/events, reconnecting with Last-Event-ID, and print one line for each event. Every event by
+//           default; --question, --benchmark, --experiment and --event narrow it, and --max-events 1 ends at the first.
 //   status  Read GET /api/v1/questions/<Q>/plan/next and /plan once and print where the plan stands.
 //   wait    Wait until a benchmark build needs its agent: the owner asked for a change, accepted a step, or handed a review
 //           over. Prints one line and stops. It reads the build without the token, so waiting does not count as working on it.
