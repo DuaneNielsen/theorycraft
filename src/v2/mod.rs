@@ -32,6 +32,7 @@ use crate::skills::get_skill_body;
 
 mod benchmark;
 mod build;
+mod challenge;
 mod events;
 pub mod handlers;
 mod plan;

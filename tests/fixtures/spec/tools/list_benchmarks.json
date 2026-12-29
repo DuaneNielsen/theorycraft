@@ -22,6 +22,7 @@
             "status": "active",
             "official_scorer": "overall_pass_rate",
             "ok_runs": 15,
+            "open_challenges": 0,
             "more": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -32,6 +33,7 @@
             "status": "active",
             "official_scorer": "bpb_weighted_eval",
             "ok_runs": 12,
+            "open_challenges": 0,
             "more": "Call get_benchmark { benchmark_id: \"lossy-dna\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -42,6 +44,7 @@
             "status": "active",
             "official_scorer": "oracle_pass_rate",
             "ok_runs": 6,
+            "open_challenges": 0,
             "more": "Call get_benchmark { benchmark_id: \"promql\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -52,6 +55,7 @@
             "status": "active",
             "official_scorer": "jeffreys_net_bits",
             "ok_runs": 0,
+            "open_challenges": 0,
             "more": "Call get_benchmark { benchmark_id: \"promql-fix\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -62,6 +66,7 @@
             "status": "active",
             "official_scorer": "lit_discovery_eval",
             "ok_runs": 0,
+            "open_challenges": 0,
             "more": "Call get_benchmark { benchmark_id: \"lit-review\" } for its baseline, the theories ranked on it and how it is scored."
           }
         ]
@@ -69,6 +74,7 @@
       "changes": [],
       "requirements": [
         "CATALOG-TOP-CI90",
+        "CHALLENGE-NO-EFFECT",
         "REST-API"
       ],
       "review": "not reviewed",

@@ -82,7 +82,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -408,7 +409,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -708,7 +710,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 4,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -977,7 +980,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -1126,7 +1130,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -1229,7 +1234,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -1693,7 +1699,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -2154,7 +2161,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -2313,7 +2321,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -3175,7 +3184,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -3697,7 +3707,8 @@
             "scorer_id": "overall_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -4145,7 +4156,8 @@
             "scorer_id": "speedup_eval",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 0,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -4241,7 +4253,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           },
           {
             "benchmark_id": "promql",
@@ -4249,7 +4262,8 @@
             "scorer_id": "oracle_pass_rate",
             "model": "gemini-4-hydrogen-medium",
             "control_n": 3,
-            "uncertified_controls": []
+            "uncertified_controls": [],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -4592,7 +4606,8 @@
             "control_n": 4,
             "uncertified_controls": [
               "kim-ctrl-0"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "at_work": [
@@ -4904,7 +4919,8 @@
               "marathon-tasks-ctrl-2",
               "marathon-tasks-ctrl-3",
               "marathon-tasks-ctrl-4"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -5090,7 +5106,8 @@
               "page-fields-ctrl-2",
               "page-fields-ctrl-3",
               "page-fields-ctrl-4"
-            ]
+            ],
+            "open_challenges": 0
           }
         ],
         "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
@@ -5164,6 +5181,334 @@
       "review": "not reviewed",
       "world": "14. Finding a question or a theory from a sentence",
       "fixture": "fixtures/14-finding-a-question-or-a-theory-from-a-sentence.json"
+    },
+    {
+      "id": "get_research_question-3a47b130-1",
+      "scene": "16. Challenging a benchmark::An open challenge shows beside the results and changes none of them",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC"
+      },
+      "result": {
+        "question_id": "Q-SPEC",
+        "title": "Does a typed spec help an agent write a correct parser?",
+        "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+        "keywords": [
+          "spec",
+          "specs",
+          "coding",
+          "parser",
+          "hidden-test",
+          "correctness",
+          "invariants"
+        ],
+        "owner": "rae",
+        "benchmark_ids": [
+          "frontier-spec-ab"
+        ],
+        "baseline": {
+          "arm": "CONTROL",
+          "model": "gemini-4-hydrogen-medium"
+        },
+        "scoring": {
+          "frontier-spec-ab": "overall_pass_rate"
+        },
+        "theory_ids": [
+          "TH-093",
+          "TH-094",
+          "TH-104",
+          "TH-300"
+        ],
+        "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+        "status": "open",
+        "contributors": [
+          {
+            "contributor": "rae",
+            "certified_wins": 2,
+            "winning_theories_owned": 2,
+            "reproductions_contributed": 0,
+            "runs_submitted": 12
+          },
+          {
+            "contributor": "ana",
+            "certified_wins": 0,
+            "winning_theories_owned": 1,
+            "reproductions_contributed": 0,
+            "runs_submitted": 2
+          },
+          {
+            "contributor": "kim",
+            "certified_wins": 0,
+            "winning_theories_owned": 0,
+            "reproductions_contributed": 0,
+            "runs_submitted": 1
+          }
+        ],
+        "certified_only": false,
+        "answer": {
+          "answered": true,
+          "theory_id": "TH-093",
+          "standing": "Established",
+          "text": "Answered: TH-093 (Typed Schema + Invariants TOML) is Established, a clear gain on every benchmark of the question (tested on 1 of 1 benchmark)."
+        },
+        "baselines": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "benchmark_owner": "rae",
+            "scorer_id": "overall_pass_rate",
+            "model": "gemini-4-hydrogen-medium",
+            "control_n": 4,
+            "uncertified_controls": [
+              "kim-ctrl-0"
+            ],
+            "open_challenges": 1
+          }
+        ],
+        "at_work": [
+          {
+            "contributor": "rae",
+            "step": "Baseline + TH-093/TH-104 hidden-test verification",
+            "freshness": "active",
+            "hours_since_activity": 2
+          },
+          {
+            "contributor": "ben",
+            "step": "Few-shot worked examples sweep",
+            "freshness": "abandoned",
+            "hours_since_activity": 52
+          }
+        ],
+        "experiment_plan": "at_work is who is running what on this question now, from its experiment plan. Call read_experiment_plan { question_id: \"Q-SPEC\" } for your own steps on it, or to test a theory of your own.",
+        "sorted_by": "rank: a clear gain first, then the size of the lift where the theory has been tested. Standing is beside the rank and does not change it",
+        "total": 4,
+        "offset": 0,
+        "next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "verdict": "SIGNIFICANT_GAIN",
+            "lift": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "certified_runs": 3,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-093",
+                "name": "Typed Schema + Invariants TOML",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.625,
+                "treatment_mean": 1,
+                "delta_signed": 0.375,
+                "ci90": [
+                  0.2769,
+                  0.4731
+                ],
+                "df": 3,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.1195,
+                "mean_agent_time_s": 148.2,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ],
+            "standing": "Established",
+            "standing_reason": "Clear gain on frontier-spec-ab.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "verdict": "SIGNIFICANT_GAIN",
+            "lift": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "certified_runs": 0,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-300",
+                "name": "Chain-of-verification",
+                "theory_owner": "ana",
+                "n_control": 4,
+                "n_treatment": 2,
+                "control_mean": 0.625,
+                "treatment_mean": 1,
+                "delta_signed": 0.375,
+                "ci90": [
+                  0.2769,
+                  0.4731
+                ],
+                "df": 3,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.0042,
+                "mean_agent_time_s": 140,
+                "certified_runs": 0,
+                "notable_result": true,
+                "badge": "Notable Result",
+                "reproduced_by": [],
+                "contributors": [
+                  "ana"
+                ]
+              }
+            ],
+            "standing": "Established",
+            "standing_reason": "Clear gain on frontier-spec-ab.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "verdict": "SIGNIFICANT_GAIN",
+            "lift": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "certified_runs": 3,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-104",
+                "name": "Readable Rehearsal Simulation Code (.sim.js)",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.625,
+                "treatment_mean": 0.8889,
+                "delta_signed": 0.2638,
+                "ci90": [
+                  0.1158,
+                  0.4119
+                ],
+                "df": 4.0323,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_GAIN",
+                "has_confidence": true,
+                "token_ratio": 1.1082,
+                "mean_agent_time_s": 153,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ],
+            "standing": "Established",
+            "standing_reason": "Clear gain on frontier-spec-ab.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "verdict": "SIGNIFICANT_HARM",
+            "lift": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "certified_runs": 3,
+            "benchmarks": [
+              {
+                "benchmark_id": "frontier-spec-ab",
+                "theory_id": "TH-094",
+                "name": "Visible Unit Tests Only",
+                "theory_owner": "rae",
+                "n_control": 4,
+                "n_treatment": 3,
+                "control_mean": 0.625,
+                "treatment_mean": 0.3333,
+                "delta_signed": -0.2917,
+                "ci90": [
+                  -0.3898,
+                  -0.1936
+                ],
+                "df": 3,
+                "method": "welch_t",
+                "verdict": "SIGNIFICANT_HARM",
+                "has_confidence": true,
+                "token_ratio": 0.6421,
+                "mean_agent_time_s": 85.2,
+                "certified_runs": 3,
+                "notable_result": false,
+                "badge": null,
+                "reproduced_by": [],
+                "contributors": [
+                  "rae"
+                ]
+              }
+            ],
+            "standing": "Harmful",
+            "standing_reason": "Clear harm on frontier-spec-ab.",
+            "coverage": {
+              "tested": 1,
+              "of": 1,
+              "untested_on": []
+            },
+            "next_step": null,
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims, every run on it, and the benchmarks outside this question where it still needs runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-DISCOVERY",
+        "QUESTION-STANDING",
+        "CERT-LEADERBOARD",
+        "NOTABLE-RESULT-CERT",
+        "ATTRIBUTION-LEADERBOARD"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
     }
   ]
 }

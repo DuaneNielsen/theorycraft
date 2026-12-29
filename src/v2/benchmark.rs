@@ -136,7 +136,7 @@ fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> Ledg
     let all = s.db.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref())?;
     let total = all.len();
     let mut rows = s.benchmark_views(page.cut(all))?;
-    let built = s.db.benchmarks_with_build()?;
+    let (built, open) = (s.db.benchmarks_with_build()?, s.db.open_challenges()?);
     for row in &mut rows {
         let id = row["benchmark_id"].as_str().unwrap_or_default().to_owned();
         if whole {
@@ -145,6 +145,7 @@ fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> Ledg
             let keep = ["benchmark_id", "owner", "type", "benchmark_rev", "status", "official_scorer", "ok_runs"];
             row.as_object_mut().unwrap().retain(|k, _| keep.contains(&k.as_str()));
         }
+        row["open_challenges"] = json!(open.get(&id).copied().unwrap_or(0));
         if built.contains(&id)
             && let Some(note) = s.still_being_built(&id)?
         {
@@ -183,6 +184,9 @@ async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<V
     let mut out = s.get_benchmark(id)?;
     out["run_count"] = json!(s.db.list_runs(Some(id), None, None, None, None, None, None)?.len());
     out["has_build"] = json!(s.db.benchmarks_with_build()?.contains(id));
+    let (challenges, names) = (s.db.list_challenges(Some(id), None)?, s.db.user_names()?);
+    out["open_challenges"] = json!(challenges.iter().filter(|c| c.is_open()).count());
+    out["challenges"] = challenges.iter().map(|c| c.view(&names)).collect();
     if let Some(note) = s.still_being_built(id)? {
         out["still_being_built"] = json!(note);
     }
@@ -496,7 +500,7 @@ impl Handler for ListBenchmarks {
     type Input = ListBenchmarksIn;
     type Output = Value;
     const NAME: &'static str = "list_benchmarks";
-    const DESCRIPTION: &'static str = "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer and how many runs each has. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)";
+    const DESCRIPTION: &'static str = "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has and how many challenges to it are open. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, ctx: &RequestContext, i: ListBenchmarksIn) -> AppResult<Value> {
         let (s, page, whole) = (self.0.svc()?, Page::or_whole(ctx, i.offset, i.limit), ctx.protocol == Protocol::Rest);
@@ -504,7 +508,7 @@ impl Handler for ListBenchmarks {
     }
 }
 
-list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
+list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
     |s, i, page| get(&s, i, page).await);
 async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Its code can come later: a benchmark that starts from an idea has no repo yet, and update_benchmark (code_ref) attaches it once there is one. When code is cited, as code_ref {repo, commit, path?} (any repo; path when not the root) or github_repo naming the repo alone, it is checked on its code host (code_not_found). items lists what is in the version, when it is known; update_benchmark (items) sends it later. (REST: POST /api/v1/benchmarks)", CREATED, CreateBenchmarkReq,
     |s, c, i| create(s, i, c));
@@ -523,7 +527,7 @@ impl Handler for CreateBenchmarkVersion {
     type Input = Bench<CreateBenchmarkVersionReq>;
     type Output = Value;
     const NAME: &'static str = "create_benchmark_version";
-    const DESCRIPTION: &'static str = "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)";
+    const DESCRIPTION: &'static str = "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. fixes_challenges names the challenges it fixes: each then says so on the benchmark's page, and the answer credits the people who raised them. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)";
     const SESSION: SessionUse = SessionUse::None;
     const REST_SUCCESS_STATUS: StatusCode = CREATED;
     const REQUIRES_AUTH: bool = true;

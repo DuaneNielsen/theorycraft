@@ -100,6 +100,8 @@
           "path": null
         },
         "run_count": 0,
+        "open_challenges": 0,
+        "challenges": [],
         "description": "Pass/fail battery: find the paper that makes a given claim",
         "description_history": [
           {
@@ -145,7 +147,9 @@
         "BENCHMARK-CONFIG",
         "CONTROLS-VARIANCE",
         "PLUGGABLE-SCORERS",
-        "BENCH-VERSIONING"
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "2. Creating a benchmark and its controls",
@@ -208,6 +212,8 @@
         "owner": "rae",
         "code_ref": null,
         "run_count": 15,
+        "open_challenges": 0,
+        "challenges": [],
         "scorer_id": "jeffreys_net_bits",
         "is_official_scorer": false,
         "preview": "This is how jeffreys_net_bits would rank the theories on the saved outcomes. Nothing has changed: overall_pass_rate is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: \"frontier-spec-ab\", official_scorer: \"jeffreys_net_bits\", reason: \"<why>\" }.",
@@ -387,7 +393,9 @@
         "BENCHMARK-CONFIG",
         "CONTROLS-VARIANCE",
         "PLUGGABLE-SCORERS",
-        "BENCH-VERSIONING"
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -437,6 +445,8 @@
         "owner": "rae",
         "code_ref": null,
         "run_count": 12,
+        "open_challenges": 0,
+        "challenges": [],
         "scorer_id": "bpb_weighted_eval",
         "is_official_scorer": true,
         "other_scorers": [
@@ -518,7 +528,9 @@
         "BENCHMARK-CONFIG",
         "CONTROLS-VARIANCE",
         "PLUGGABLE-SCORERS",
-        "BENCH-VERSIONING"
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "5. Reviewing a benchmark",
@@ -579,6 +591,8 @@
         "owner": "rae",
         "code_ref": null,
         "run_count": 15,
+        "open_challenges": 0,
+        "challenges": [],
         "scorer_id": "overall_pass_rate",
         "is_official_scorer": true,
         "other_scorers": [
@@ -757,11 +771,611 @@
         "BENCHMARK-CONFIG",
         "CONTROLS-VARIANCE",
         "PLUGGABLE-SCORERS",
-        "BENCH-VERSIONING"
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "6. Research lead: progress across the field",
       "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
+    },
+    {
+      "id": "get_benchmark-458029b7-1",
+      "scene": "16. Challenging a benchmark::Someone raises a challenge against a benchmark that is not theirs",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql"
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "type": "oracle_conformance",
+        "benchmark_rev": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+          }
+        ],
+        "status": "active",
+        "status_reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall).",
+        "official_scorer": "oracle_pass_rate",
+        "measurement_class": null,
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "description": "Prometheus v3.13.5 conformance pass rate",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            }
+          }
+        ],
+        "owner": "rae",
+        "code_ref": null,
+        "run_count": 6,
+        "open_challenges": 1,
+        "challenges": [
+          {
+            "challenge_id": "CH-1",
+            "benchmark_rev": "v1",
+            "item_id": "pql_last_over_time_1m",
+            "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
+            "status": "open",
+            "raised_by": "kim",
+            "raised_at": "2026-12-14T09:30:00Z",
+            "answer": null,
+            "answered_at": null,
+            "fixed_in_rev": null,
+            "benchmark_id": "promql",
+            "about": "item",
+            "title": "The spec asks for the wrong answer on last_over_time",
+            "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
+            "raised_by_name": "kim",
+            "answered_by_name": null
+          }
+        ],
+        "scorer_id": "oracle_pass_rate",
+        "is_official_scorer": true,
+        "other_scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "try": "Call get_benchmark { benchmark_id: \"promql\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          }
+        ],
+        "questions": [],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 3,
+            "mean": 0.5,
+            "sd": 0,
+            "cv_pct": 0,
+            "variance_band": "low"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ],
+        "gates": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "control_n": 3,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 1,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-098",
+            "name": "Profile-Guided Iterative Search",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.5,
+            "treatment_mean": 0.5,
+            "delta_signed": 0,
+            "ci90": [
+              0,
+              0
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "NOISE",
+            "has_confidence": false,
+            "token_ratio": 1.1874,
+            "mean_agent_time_s": 420,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-098\" } for what it claims and its runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "get_benchmark-3a921d6e-1",
+      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner > The owner accepts a challenge > A new version names the challenge it fixes and credits the person",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:20:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/benchmark_rev",
+          "value": "v2",
+          "was": "v1"
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/versions/1",
+          "value": {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/benchmarks/promql/status_reason",
+          "value": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
+          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+        },
+        {
+          "op": "add",
+          "path": "/benchmarks/promql/prior_flawed_rev",
+          "value": "v1"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/status",
+          "value": "accepted",
+          "was": "open"
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answer",
+          "value": "You are right. I will correct line 180 of the spec and publish a new version.",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_by",
+          "value": "rae",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/answered_at",
+          "value": "2026-12-16T19:00:00Z",
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/challenges/0/fixed_in_rev",
+          "value": "v2",
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql"
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "type": "oracle_conformance",
+        "benchmark_rev": "v2",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+          },
+          {
+            "version": "v2",
+            "status": "active",
+            "parent_version": "v1",
+            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
+          }
+        ],
+        "status": "active",
+        "status_reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
+        "official_scorer": "oracle_pass_rate",
+        "measurement_class": null,
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "description": "Prometheus v3.13.5 conformance pass rate",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            }
+          }
+        ],
+        "owner": "rae",
+        "code_ref": null,
+        "run_count": 6,
+        "open_challenges": 0,
+        "challenges": [
+          {
+            "challenge_id": "CH-1",
+            "benchmark_rev": "v1",
+            "item_id": "pql_last_over_time_1m",
+            "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
+            "status": "accepted",
+            "raised_by": "kim",
+            "raised_at": "2026-12-14T09:30:00Z",
+            "answer": "You are right. I will correct line 180 of the spec and publish a new version.",
+            "answered_at": "2026-12-16T19:00:00Z",
+            "fixed_in_rev": "v2",
+            "benchmark_id": "promql",
+            "about": "item",
+            "title": "The spec asks for the wrong answer on last_over_time",
+            "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
+            "raised_by_name": "kim",
+            "answered_by_name": "rae"
+          }
+        ],
+        "scorer_id": "oracle_pass_rate",
+        "is_official_scorer": true,
+        "other_scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "try": "Call get_benchmark { benchmark_id: \"promql\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          }
+        ],
+        "questions": [],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ],
+        "gates": [],
+        "rerun_candidates": [
+          {
+            "theory_id": "TH-098",
+            "old_verdict": "NOISE"
+          }
+        ],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "control_n": 0,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 0,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": []
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "get_benchmark-3a47b130-1",
+      "scene": "16. Challenging a benchmark::An open challenge shows beside the results and changes none of them",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab"
+      },
+      "result": {
+        "benchmark_id": "frontier-spec-ab",
+        "type": "spec_fidelity",
+        "benchmark_rev": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "Reference 50/50; zero spec bugs."
+          }
+        ],
+        "status": "active",
+        "status_reason": "Reference 50/50; zero spec bugs.",
+        "official_scorer": "overall_pass_rate",
+        "measurement_class": null,
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "overall_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "description": "Unweighted pass rate across all outcomes[]",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "overall_pass_rate.mjs"
+            }
+          },
+          {
+            "scorer_id": "hidden_s_test",
+            "direction": "higher",
+            "unit": "ratio",
+            "description": "Hidden split pass rate (s_test)",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "hidden_s_test.mjs"
+            }
+          }
+        ],
+        "owner": "rae",
+        "code_ref": null,
+        "run_count": 15,
+        "open_challenges": 1,
+        "challenges": [
+          {
+            "challenge_id": "CH-2",
+            "benchmark_rev": "v1",
+            "item_id": null,
+            "evidence_url": null,
+            "status": "open",
+            "raised_by": "ana",
+            "raised_at": "2026-12-15T16:05:00Z",
+            "answer": null,
+            "answered_at": null,
+            "fixed_in_rev": null,
+            "benchmark_id": "frontier-spec-ab",
+            "about": "grader",
+            "title": "The grader fails a right answer over a trailing space",
+            "text": "The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces.",
+            "raised_by_name": "ana",
+            "answered_by_name": null
+          }
+        ],
+        "scorer_id": "overall_pass_rate",
+        "is_official_scorer": true,
+        "other_scorers": [
+          {
+            "scorer_id": "hidden_s_test",
+            "what_it_does": "Hidden split pass rate (s_test)",
+            "try": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\", scorer_id: \"hidden_s_test\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          },
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "try": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          }
+        ],
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for that question's leaderboard and whether it is answered. The ranking below is this one benchmark only."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for that question's leaderboard and whether it is answered. The ranking below is this one benchmark only."
+          }
+        ],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 4,
+            "mean": 0.625,
+            "sd": 0.0833,
+            "cv_pct": 13.3355,
+            "variance_band": "moderate"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ],
+        "gates": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "control_n": 4,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 4,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-093",
+            "name": "Typed Schema + Invariants TOML",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1195,
+            "mean_agent_time_s": 148.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-093\" } for what it claims and its runs."
+          },
+          {
+            "rank": 2,
+            "theory_id": "TH-300",
+            "name": "Chain-of-verification",
+            "theory_owner": "ana",
+            "n_control": 4,
+            "n_treatment": 2,
+            "control_mean": 0.625,
+            "treatment_mean": 1,
+            "delta_signed": 0.375,
+            "ci90": [
+              0.2769,
+              0.4731
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.0042,
+            "mean_agent_time_s": 140,
+            "certified_runs": 0,
+            "notable_result": true,
+            "badge": "Notable Result",
+            "reproduced_by": [],
+            "contributors": [
+              "ana"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-300\" } for what it claims and its runs."
+          },
+          {
+            "rank": 3,
+            "theory_id": "TH-104",
+            "name": "Readable Rehearsal Simulation Code (.sim.js)",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.8889,
+            "delta_signed": 0.2638,
+            "ci90": [
+              0.1158,
+              0.4119
+            ],
+            "df": 4.0323,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.1082,
+            "mean_agent_time_s": 153,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-104\" } for what it claims and its runs."
+          },
+          {
+            "rank": 4,
+            "theory_id": "TH-094",
+            "name": "Visible Unit Tests Only",
+            "theory_owner": "rae",
+            "n_control": 4,
+            "n_treatment": 3,
+            "control_mean": 0.625,
+            "treatment_mean": 0.3333,
+            "delta_signed": -0.2917,
+            "ci90": [
+              -0.3898,
+              -0.1936
+            ],
+            "df": 3,
+            "method": "welch_t",
+            "verdict": "SIGNIFICANT_HARM",
+            "has_confidence": true,
+            "token_ratio": 0.6421,
+            "mean_agent_time_s": 85.2,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-094\" } for what it claims and its runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
     }
   ]
 }

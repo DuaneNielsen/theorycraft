@@ -161,3 +161,17 @@ fn outcomes_appended_by_two_colours_all_land() {
     assert_eq!(blue.query_outcomes("shared", None, None, None).unwrap().len(), 40);
     assert_eq!(b.into_iter().chain(g).max(), Some(40), "the last append saw every other");
 }
+
+#[test]
+fn challenges_raised_on_two_colours_all_land_under_their_own_ids() {
+    let (_dir, blue, green) = colours();
+    seed_benchmark(&blue);
+    let raise = |db: &LedgerDb, i: usize| {
+        let req = serde_json::from_value(serde_json::json!({"benchmark_id": "b", "title": format!("t{i}"), "text": "why", "about": "benchmark"}));
+        db.add_challenge("v1", &req.unwrap(), "ana").unwrap().challenge_id
+    };
+    let (b, g) = race(&blue, &green, 25, raise);
+    let ids: std::collections::BTreeSet<String> = b.into_iter().chain(g).collect();
+    assert_eq!(ids.len(), 50, "every challenge has an id of its own");
+    assert_eq!(green.list_challenges(None, None).unwrap().len(), 50);
+}

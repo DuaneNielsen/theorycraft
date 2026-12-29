@@ -2,6 +2,7 @@ pub mod advice;
 pub mod backfill_run_code;
 pub mod build_standard;
 pub mod builds;
+pub mod challenges;
 pub mod build_writeup;
 pub mod clarity;
 pub mod clock;

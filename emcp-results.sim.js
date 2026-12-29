@@ -429,7 +429,7 @@ function questionStanding(s, q, certifiedOnly) {
     if (!b) continue;
     const ranked = rankBenchmark(s, id, scoringFor(s, b, q), model, null, certifiedOnly ? isCertified : null);
     const uncertified = s.runs.filter((r) => r.benchmark_id === id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && r.arm === 'CONTROL' && !isCertified(r)).map((r) => r.run_id);
-    baselines.push({ benchmark_id: id, benchmark_owner: b.owner, scorer_id: ranked.scorer_id, model, control_n: ranked.control_n, uncertified_controls: certifiedOnly ? [] : uncertified });
+    baselines.push({ benchmark_id: id, benchmark_owner: b.owner, scorer_id: ranked.scorer_id, model, control_n: ranked.control_n, uncertified_controls: certifiedOnly ? [] : uncertified, open_challenges: openChallenges(s, id) });
     for (const row of ranked.rankings.filter((x) => own.includes(x.theory_id))) { const { rank, ...rest } = row; (byTheory.get(row.theory_id) || byTheory.set(row.theory_id, []).get(row.theory_id)).push({ benchmark_id: id, ...rest }); }
   }
   const theories = [...byTheory.entries()].map(([theory_id, on]) => {
@@ -601,6 +601,31 @@ function scoringFor(_s, b, q) {
 }
 
 const isCertified = (r) => r.certification === 'certified';
+
+// ---- Challenges: anyone says what is wrong with a benchmark, and its owner answers -----------------------
+// They are only read beside a benchmark and what rests on it: nothing here is used in a score, a ranking or a status.
+const openChallenges = (s, id) => s.challenges.filter((c) => c.benchmark_id === id && c.status === 'open').length;
+function challengeView(c) {
+  const { answered_by, ...rest } = c;
+  return { ...rest, raised_by_name: c.raised_by, answered_by_name: answered_by };
+}
+const challengesOn = (s, id) => s.challenges.filter((c) => c.benchmark_id === id).reverse().map(challengeView);
+const unknownChallenge = (id) => refuse('unknown_challenge', 'unknown challenge: ' + id, { challenge_id: id });
+const challengeClosed = (c) => refuse('challenge_closed', c.challenge_id + ' is ' + c.status + ': only an open challenge can be answered or withdrawn', { challenge_id: c.challenge_id, status: c.status });
+const missingField = (a, fields) => { const field = fields.find((f) => !has(a[f])); return field ? refuse('FIELD_REQUIRED', field + ' is required', { field }) : null; };
+// The items a version is known to have: the list of the benchmark, and what the runs of that version answered.
+const knownItems = (s, b, rev) => new Set([...bItems(b).map((i) => i.item_id), ...s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === rev).flatMap((r) => (r.outcomes || []).map((o) => o.item_id))]);
+// The challenges a new version says it fixes, or the refusal of a list that cannot be right.
+function readFixes(s, b, ids) {
+  const fixed = [];
+  for (const id of new Set(ids || [])) {
+    const c = s.challenges.find((x) => x.challenge_id === id);
+    if (!c || c.benchmark_id !== b.benchmark_id) return refuse('unknown_challenge', id + ' is not a challenge to ' + b.benchmark_id, { challenge_id: id, benchmark_id: b.benchmark_id });
+    if (c.fixed_in_rev) return refuse('challenge_closed', id + ' is already fixed in ' + c.fixed_in_rev, { challenge_id: id, fixed_in_rev: c.fixed_in_rev });
+    fixed.push(c);
+  }
+  return fixed;
+}
 
 // Phase 1 GitHub / Forgejo check: the repo (and commit, when given) a benchmark, a scorer or a run names must exist.
 // The sim models GitHub as s.github = { 'owner/repo': [commit, ...] } and Forgejo question repos in s.questionRepos.
@@ -806,6 +831,7 @@ function makeMultiUserWorld() {
   // The identity provider's directory: the subjects it can sign in.
   s.identities = { rae: { identity: 'rae' }, ana: { identity: 'ana' }, kim: { identity: 'kim' }, ben: { identity: 'ben' } };
   s.certifications = [];
+  s.challenges = [];
   s.questions = {
     'Q-SPEC': {
       question_id: 'Q-SPEC',
@@ -1977,6 +2003,18 @@ function waitWorld() {
   return s;
 }
 
+// Two benchmarks rae owns are challenged and wait for an answer: promql by kim, over the item no run has ever passed, and
+// frontier-spec-ab, which Q-SPEC rests on, by ana.
+function challengeWorld() {
+  const s = makeMultiUserWorld();
+  const raised = (challenge_id, raised_by, raised_at, c) => ({ challenge_id, benchmark_rev: 'v1', item_id: null, evidence_url: null, status: 'open', raised_by, raised_at, answer: null, answered_by: null, answered_at: null, fixed_in_rev: null, ...c });
+  s.challenges.push(
+    raised('CH-1', 'kim', '2026-12-14T09:30:00Z', { benchmark_id: 'promql', about: 'item', item_id: 'pql_last_over_time_1m', title: 'The spec asks for the wrong answer on last_over_time', text: 'spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.', evidence_url: 'https://forge.example/acme/bench-promql/spec.md#L180' }),
+    raised('CH-2', 'ana', '2026-12-15T16:05:00Z', { benchmark_id: 'frontier-spec-ab', about: 'grader', title: 'The grader fails a right answer over a trailing space', text: 'The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces.' }),
+  );
+  return s;
+}
+
 const NEEDS = {
   runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
   repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
@@ -2221,6 +2259,12 @@ AgentSim.define({
         scenes: ['The owner answers in the web app and the waiting agent carries on', 'The agent asks the owner on the build, and carries on with the answer', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
       },
       {
+        title: 'Challenging a benchmark: anyone says what is wrong, the owner answers',
+        persona: 'Contributor',
+        narrative: "Someone finds a fault in a benchmark that is not theirs and says so on the benchmark itself, with their name. Its owner's agent finds what waits for an answer; the owner accepts it, or says why not, in public. The person can take it back. A fixed version names the challenge and credits them. Until it is answered the challenge shows beside every result on the benchmark, and it changes none of them.",
+        scenes: ['Someone raises a challenge against a benchmark that is not theirs', "The owner's agent finds what waits on the owner", 'The owner accepts a challenge', 'A new version names the challenge it fixes and credits the person', 'The owner says why not', 'The person who raised it withdraws it', 'Someone who is not the owner cannot answer', 'An open challenge shows beside the results and changes none of them', 'The owner is told of a challenge as it is raised', 'What a challenge is refused for'],
+      },
+      {
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
@@ -2257,6 +2301,12 @@ AgentSim.define({
     'ATTRIBUTION-LEADERBOARD': 'Each theory has one immutable owner (first proposer); multiple contributors can submit runs/reproductions; question contributors and a contributor leaderboard track both theory proposers and reproducers.',
     'SERVER-TOOLS': "Every MCP tool the server implements is defined here with the server's own description and input schema (74 tools, src/v2/handlers.rs). Tools no workflow in this sim exercises answer a plain reading of the sim state; they are here so the tool definitions can be reviewed, and do not model the server's statistics.",
     'BENCHMARK-CONFIG': "The benchmark owner chooses the inference engine (update_benchmark (inference_engine)) and pre-registers delta_min (update_benchmark (delta_min)); anyone else is refused with not_owner. get_benchmark reads one benchmark's configuration, and list_scorers every scorer in use with its direction, unit and the floor and ceiling its plugin declares.",
+    'CHALLENGE-RAISE': "NEW. Anyone signed in can say what is wrong with any benchmark: the whole benchmark, one item, or the grader, on the current version unless they name another, with a link to evidence when they have one. The challenge is public at once with their name and the date, and get_benchmark, list_benchmarks and list_challenges show it. An item the version does not have is refused with item_unknown.",
+    'CHALLENGE-ANSWER': "NEW. Only the owner of the benchmark answers a challenge (not_owner): accepted, or not accepted, always with a reason. It is answered once, and challenge and answer stay public. list_challenges (needs_me) gives an owner's agent the open challenges on the benchmarks they own. Nothing forces an answer: until there is one the challenge stays open.",
+    'CHALLENGE-WITHDRAW': "NEW. The person who raised a challenge, and nobody else (not_challenger), can withdraw it while it is open. It stays on the page as withdrawn.",
+    'CHALLENGE-FIX': "NEW. A new version of a benchmark can name the challenges it fixes (create_benchmark_version, fixes_challenges). Each of them then says which version fixed it, and the answer credits the people who raised them. It does not answer a challenge that is still open.",
+    'CHALLENGE-NO-EFFECT': "NEW. A challenge changes no score, ranking, standing or status, whatever the owner answers. A benchmark says how many challenges are open, and so does each place where a question or a theory lists the benchmarks its results are on.",
+    'CHALLENGE-EVENTS': { owner: 'server', text: "NEW. The server emits benchmark.challenge_raised and benchmark.challenge_answered, each with the benchmark, its owner, the challenge, its title, who raised it and its status, so that an agent waiting for either is woken." },
     'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
     'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and read_experiment_plan answers the steps that are ready with their instructions.",
     'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. read_experiment_plan answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
@@ -2300,6 +2350,7 @@ AgentSim.define({
     '13. Reading a question: an answer, or only a lead': () => standingWorld(),
     '14. Finding a question or a theory from a sentence': () => searchWorld(),
     '15. Waiting for something to happen': () => waitWorld(),
+    '16. Challenging a benchmark': () => challengeWorld(),
   },
 
   tools: {
@@ -2684,8 +2735,8 @@ AgentSim.define({
 
 
     list_benchmarks: {
-      implements: ['CATALOG-TOP-CI90', 'REST-API'],
-      doc: "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer and how many runs each has. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
+      implements: ['CATALOG-TOP-CI90', 'CHALLENGE-NO-EFFECT', 'REST-API'],
+      doc: "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has and how many challenges to it are open. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
       inputSchema: {"type":"object","properties":{"status":{"type":"string"},"type":{"type":"string"},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many benchmarks. Default 10."}}},
       example: { status: 'active' },
       run(s, a = {}) {
@@ -2700,6 +2751,7 @@ AgentSim.define({
           status: b.status,
           official_scorer: b.official_scorer,
           ok_runs: s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.status === 'ok').length,
+          open_challenges: openChallenges(s, b.benchmark_id),
           ...stillBeingBuilt(s, b),
           more: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '" } for its baseline, the theories ranked on it and how it is scored.',
         })) };
@@ -2878,9 +2930,9 @@ AgentSim.define({
       },
     },
     create_benchmark_version: {
-      implements: ['BENCH-VERSIONING', 'BUILD-ITEMS', 'REST-API'],
-      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
-      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"},"items":{"type":"array","description":"Every item of the new version. Leave out to keep the items of the version before.","items":{"type":"object","required":["item_id","split"],"properties":{"item_id":{"type":"string","description":"The item's id, the one every run's outcomes use."},"split":{"type":"string","description":"hidden (held back; the score is computed on these) or visible.","enum":["hidden","visible"]},"task":{"type":"string","description":"What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."},"rubric":{"type":"string","description":"What the judge grades by. For a judge-scored benchmark."}}}}},"required":["benchmark_id","version"]},
+      implements: ['BENCH-VERSIONING', 'BUILD-ITEMS', 'CHALLENGE-FIX', 'REST-API'],
+      doc: "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. fixes_challenges names the challenges it fixes: each then says so on the benchmark's page, and the answer credits the people who raised them. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"version":{"type":"string"},"reason":{"type":"string"},"items":{"type":"array","description":"Every item of the new version. Leave out to keep the items of the version before.","items":{"type":"object","required":["item_id","split"],"properties":{"item_id":{"type":"string","description":"The item's id, the one every run's outcomes use."},"split":{"type":"string","description":"hidden (held back; the score is computed on these) or visible.","enum":["hidden","visible"]},"task":{"type":"string","description":"What the agent is asked. For a judge-scored benchmark: whoever checks the judge reads it."},"rubric":{"type":"string","description":"What the judge grades by. For a judge-scored benchmark."}}}},"fixes_challenges":{"type":"array","description":"The ids of the challenges to this benchmark that the new version fixes.","items":{"type":"string"}}},"required":["benchmark_id","version"]},
       example: { benchmark_id: 'promql', version: 'v2', reason: 'Fixed last_over_time __name__ preservation in spec.md.' },
       run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
@@ -2889,6 +2941,8 @@ AgentSim.define({
         if (denied) return denied;
         const read = a.items == null ? {} : readItems(a.items);
         if (read.ok === false) return read;
+        const fixes = readFixes(s, b, a.fixes_challenges);
+        if (fixes.ok === false) return fixes;
         if (read.items) b.items = read.items;
         const prev = b.benchmark_rev;
         b.prior_flawed_rev = prev;
@@ -2896,10 +2950,81 @@ AgentSim.define({
         b.status = 'active';
         b.status_reason = String(a.reason || '');
         b.versions.push({ version: b.benchmark_rev, status: 'active', parent_version: prev, reason: b.status_reason });
-        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions, ...(read.items ? { items: itemCount(read.items) } : {}), rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id }).rerun_candidates, ...((s.builds || {})[b.benchmark_id] ? { build: { note: 'This benchmark has a build. Evidence and reviews recorded on ' + prev + ' do not count for ' + b.benchmark_rev + ': the checks listed in to_redo have to be met again. Tell the owner.', to_redo: rowsOf(s, b.benchmark_id).filter(blocks).map((r) => ({ criterion_id: r.criterion_id, title: r.title, status: r.status })), ...(({ benchmark_id: _b, ...r }) => r)(view(s, b, { receipt: true })) } } : {}) };
+        for (const c of fixes) c.fixed_in_rev = b.benchmark_rev;
+        return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev, versions: b.versions, ...(fixes.length ? { fixes_challenges: fixes.map((c) => ({ challenge_id: c.challenge_id, title: c.title, raised_by: c.raised_by, raised_by_name: c.raised_by })) } : {}), ...(read.items ? { items: itemCount(read.items) } : {}), rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id }).rerun_candidates, ...((s.builds || {})[b.benchmark_id] ? { build: { note: 'This benchmark has a build. Evidence and reviews recorded on ' + prev + ' do not count for ' + b.benchmark_rev + ': the checks listed in to_redo have to be met again. Tell the owner.', to_redo: rowsOf(s, b.benchmark_id).filter(blocks).map((r) => ({ criterion_id: r.criterion_id, title: r.title, status: r.status })), ...(({ benchmark_id: _b, ...r }) => r)(view(s, b, { receipt: true })) } } : {}) };
       },
     },
 
+    challenge_benchmark: {
+      auth: true,
+      implements: ['CHALLENGE-RAISE', 'CHALLENGE-EVENTS'],
+      doc: "Say that something is wrong with a benchmark: the whole benchmark, one of its items, or its grader. Anyone signed in may challenge any benchmark. The challenge is public on the benchmark's page at once, with your name, and stays there with the owner's answer; you can take it back with withdraw_challenge. It changes no score, ranking or status: an owner who agrees takes the benchmark out of service with update_benchmark, or publishes a fixed version. Read get_benchmark first: it lists the challenges already raised. For a problem with Theorycraft itself use report_issue. (REST: POST /api/v1/benchmarks/{benchmark_id}/challenges)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"title":{"type":"string","description":"What is wrong, in one line."},"text":{"type":"string","description":"What is wrong and how you know, written for someone who has seen nothing else."},"about":{"type":"string","description":"What it is about: the whole benchmark, one item (name it in item_id), or the grader.","enum":["benchmark","item","grader"]},"item_id":{"type":"string","description":"The item it is about. Required when about is item, and not kept otherwise."},"benchmark_rev":{"type":"string","description":"The version it is about. Default: the current one."},"evidence_url":{"type":"string","description":"A link that shows it: http or https."}},"required":["benchmark_id","title","text","about"]},
+      example: { benchmark_id: 'promql', title: 'Two answers to one query are both right', text: 'pql_sum_by accepts only one order of the labels, and Prometheus returns either.', about: 'item', item_id: 'pql_sum_by' },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const b = s.benchmarks[a.benchmark_id];
+        if (!b) return refuse('unknown_benchmark', 'unknown benchmark: ' + a.benchmark_id, { benchmark_id: a.benchmark_id });
+        const missing = missingField(a, ['title', 'text', ...(a.about === 'item' ? ['item_id'] : [])]);
+        if (missing) return missing;
+        const rev = a.benchmark_rev || b.benchmark_rev;
+        const versions = b.versions.map((v) => v.version);
+        if (!versions.includes(rev)) return refuse('REFUSED', b.benchmark_id + ' has no version ' + rev, { field: 'benchmark_rev', versions });
+        if (a.about === 'item' && !knownItems(s, b, rev).has(a.item_id)) return refuse('item_unknown', b.benchmark_id + ' ' + rev + ' has no item ' + a.item_id, { benchmark_id: b.benchmark_id, benchmark_rev: rev, item_id: a.item_id });
+        if (a.evidence_url && !/^https?:\/\/\S+$/i.test(a.evidence_url)) return refuse('REFUSED', 'evidence_url must be an http or https link', { field: 'evidence_url' });
+        const c = { challenge_id: 'CH-' + (s.challenges.length + 1), benchmark_id: b.benchmark_id, benchmark_rev: rev, about: a.about, item_id: a.about === 'item' ? a.item_id : null, title: a.title, text: a.text, evidence_url: a.evidence_url || null, status: 'open', raised_by: who, raised_at: SIM_NOW_ISO, answer: null, answered_by: null, answered_at: null, fixed_in_rev: null };
+        s.challenges.push(c);
+        return { ok: true, applied: true, challenge: challengeView(c) };
+      },
+    },
+    answer_challenge: {
+      auth: true,
+      implements: ['CHALLENGE-ANSWER', 'CHALLENGE-EVENTS'],
+      doc: "Benchmark owner only (not_owner): answer a challenge. accepted says whether the owner agrees that something is wrong, and answer says why, or what happens next. The answer is public beside the challenge, and a challenge is answered once (challenge_closed). An agent answers only with what the owner decided, never on its own judgment. Accepting changes nothing about the benchmark: take it out of service with update_benchmark (status), or publish a fixed version with create_benchmark_version (fixes_challenges). (REST: POST /api/v1/challenges/{challenge_id}/answer)",
+      inputSchema: {"type":"object","properties":{"challenge_id":{"type":"string","description":"The challenge."},"accepted":{"type":"boolean","description":"Whether the owner agrees that something is wrong."},"answer":{"type":"string","description":"What the owner says: why not, or what happens next. Public."}},"required":["challenge_id","accepted","answer"]},
+      example: { challenge_id: 'CH-1', accepted: true, answer: 'You are right. I will fix the spec and publish a new version.' },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const c = s.challenges.find((x) => x.challenge_id === a.challenge_id);
+        if (!c) return unknownChallenge(a.challenge_id);
+        const b = s.benchmarks[c.benchmark_id];
+        if (b.owner !== who) return refuse('not_owner', b.benchmark_id + ' is owned by ' + b.owner + '; only the owner may answer a challenge to it', { benchmark_id: b.benchmark_id, owner: b.owner, caller: who });
+        if (c.status !== 'open') return challengeClosed(c);
+        const missing = missingField(a, ['answer']);
+        if (missing) return missing;
+        Object.assign(c, { status: a.accepted ? 'accepted' : 'not_accepted', answer: a.answer, answered_by: who, answered_at: SIM_NOW_ISO });
+        return { ok: true, applied: true, challenge: challengeView(c) };
+      },
+    },
+    withdraw_challenge: {
+      auth: true,
+      implements: ['CHALLENGE-WITHDRAW'],
+      doc: "Take back a challenge you raised, while it is still open. Only the person who raised it may (not_challenger). It stays on the benchmark's page, marked withdrawn. (REST: POST /api/v1/challenges/{challenge_id}/withdraw)",
+      inputSchema: {"type":"object","properties":{"challenge_id":{"type":"string","description":"The challenge."}},"required":["challenge_id"]},
+      example: { challenge_id: 'CH-1' },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        const c = s.challenges.find((x) => x.challenge_id === a.challenge_id);
+        if (!c) return unknownChallenge(a.challenge_id);
+        if (c.raised_by !== who) return refuse('not_challenger', c.challenge_id + ' was raised by ' + c.raised_by + '; only they may withdraw it', { challenge_id: c.challenge_id, raised_by: c.raised_by, caller: who });
+        if (c.status !== 'open') return challengeClosed(c);
+        c.status = 'withdrawn';
+        return { ok: true, applied: true, challenge: challengeView(c) };
+      },
+    },
+    list_challenges: {
+      implements: ['CHALLENGE-RAISE', 'CHALLENGE-ANSWER'],
+      doc: "Use this for \"is anyone challenging benchmark B?\" and \"is anything waiting for my answer?\" (needs_me: true: the open challenges on the benchmarks you own). The challenges raised against benchmarks, newest first, ten at a time, each with its status and the owner's answer. next is the offset of the next page. (REST: GET /api/v1/challenges)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string","description":"Only challenges to this benchmark."},"status":{"type":"string","description":"Only challenges in this status.","enum":["open","accepted","not_accepted","withdrawn"]},"needs_me":{"type":"boolean","description":"Only the open challenges on benchmarks you own: the ones waiting for your answer. Needs a sign-in."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many challenges. Default 10."}}},
+      example: { needs_me: true },
+      run(s, a = {}, ctx) {
+        const who = a.needs_me ? me(s, ctx) : null;
+        if (a.benchmark_id && !s.benchmarks[a.benchmark_id]) return refuse('unknown_benchmark', 'unknown benchmark: ' + a.benchmark_id, { benchmark_id: a.benchmark_id });
+        const list = s.challenges.filter((c) => (!a.benchmark_id || c.benchmark_id === a.benchmark_id) && (!a.status || c.status === a.status) && (!who || (c.status === 'open' && s.benchmarks[c.benchmark_id].owner === who))).reverse();
+        const p = pageOf(list, a);
+        return { challenges: p.rows.map(challengeView), total: p.total, next: p.next };
+      },
+    },
 
     // ---- benchmark build manager (NEW, not on the server yet) ---------------------------------------
     create_benchmark_build: {
@@ -3222,8 +3347,8 @@ AgentSim.define({
 
     // ---- existing server tools the build flow uses, added to the sim --------------------------------
     get_benchmark: {
-      implements: ['BENCHMARK-CONFIG', 'CONTROLS-VARIANCE', 'PLUGGABLE-SCORERS', 'BENCH-VERSIONING'],
-      doc: "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      implements: ['BENCHMARK-CONFIG', 'CONTROLS-VARIANCE', 'PLUGGABLE-SCORERS', 'BENCH-VERSIONING', 'CHALLENGE-RAISE', 'CHALLENGE-NO-EFFECT'],
+      doc: "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"model":{"type":"string","description":"Rank the theories on this model's runs. Default: the baseline model."},"scorer_id":{"type":"string","description":"Rank the theories as this scorer would, on the saved outcomes. Changes nothing. Default: the official scorer."},"certified_only":{"type":"boolean","description":"Count only the runs and controls the owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["benchmark_id"]},
       example: { benchmark_id: 'frontier-spec-ab' },
       run(s, a) {
@@ -3239,7 +3364,7 @@ AgentSim.define({
         const order = (v) => { const i = VERDICT_ORDER.indexOf(v); return i < 0 ? VERDICT_ORDER.length : i; };
         // A clear gain first; within a verdict the ranking keeps the scorer's own order.
         const p = pageOf(ranked.rankings.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x.verdict) - order(y.verdict) || i - j).map(([x]) => x), a);
-        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length, ...stillBeingBuilt(s, b), ...(b.description_history ? { description: b.description, description_history: b.description_history } : {}) };
+        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length, open_challenges: openChallenges(s, b.benchmark_id), challenges: challengesOn(s, b.benchmark_id), ...stillBeingBuilt(s, b), ...(b.description_history ? { description: b.description, description_history: b.description_history } : {}) };
         return { ...core, scorer_id: scorerId, is_official_scorer: scorerId === b.official_scorer, ...(scorerId !== b.official_scorer ? { preview: 'This is how ' + scorerId + ' would rank the theories on the saved outcomes. Nothing has changed: ' + b.official_scorer + ' is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: "' + b.benchmark_id + '", official_scorer: "' + scorerId + '", reason: "<why>" }.' } : {}), other_scorers: others.map((id) => { const k = b.scorers.find((x) => x.scorer_id === id) || knownScorer(s, id) || {}; return { scorer_id: id, ...(k.description || k.explanation ? { what_it_does: k.description || k.explanation } : {}), try: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", scorer_id: "' + id + '" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes.' }; }), questions: Object.values(s.questions).filter((q) => (q.benchmark_ids || []).includes(b.benchmark_id)).map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for that question\'s leaderboard and whether it is answered. The ranking below is this one benchmark only.' })), baseline: controlsSummary(s, { benchmark_id: b.benchmark_id, scorer_id: scorerId, certified_only: a.certified_only }).models, gates: (s.gates || []).filter((g) => g.benchmark_id === b.benchmark_id), ...(b.prior_flawed_rev ? { rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id, model: a.model }).rerun_candidates } : {}), model, certified_only: a.certified_only === true, control_n: ranked.control_n, theories_sorted_by: 'a clear gain first, then the size of the change against the control', theories_total: p.total, theories_offset: p.offset, theories_next: p.next,
           theories: p.rows.map((r, i) => ({ ...r, rank: p.offset + i + 1, more: 'Call get_theory { theory_id: "' + r.theory_id + '" } for what it claims and its runs.' })),
           ...(p.next != null ? { more: 'Showing theories ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
@@ -3599,7 +3724,7 @@ AgentSim.define({
           const scorer = b.scorers.find((x) => x.scorer_id === b.official_scorer);
           const ok = s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.model === model && r.status === 'ok' && keep(r));
           const gated = (s.gates || []).some((g) => g.benchmark_id === b.benchmark_id && g.kind === 'smoke' && g.passed);
-          return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, official_scorer: b.official_scorer, model, gated, ...computeCi90(scorer.direction, b.official_scorer, ok.filter((r) => r.arm === 'CONTROL'), ok.filter((r) => r.theory_id === t.theory_id)) };
+          return { benchmark_id: b.benchmark_id, version: b.benchmark_rev, open_challenges: openChallenges(s, b.benchmark_id), official_scorer: b.official_scorer, model, gated, ...computeCi90(scorer.direction, b.official_scorer, ok.filter((r) => r.arm === 'CONTROL'), ok.filter((r) => r.theory_id === t.theory_id)) };
         });
         const settled = results.filter((d) => d.has_confidence);
         const needs = results.filter((d) => !d.has_confidence);
@@ -3854,7 +3979,7 @@ AgentSim.define({
         "## The command",
         "`node <plugin>/scripts/theorycraft-monitor.mjs watch --max-events 1` ends at the next event of any kind and prints it as one line. `<plugin>` is the plugin's folder, two above this file. Start with everything; narrow it when lines come that are not yours:",
         "- `--benchmark ID`, `--question ID`, `--experiment ID` (a wave or a step of an experiment plan): events about any of those named. Repeat an option for more.",
-        "- `--event TYPE`: only these types. `run.started`, `run.completed`, `run.updated`, `benchmark.notable_result`, `build.owner_acted` (the owner did something on a benchmark build in the web app), `plan.updated`, `plan.target_reached`, `plan.alert`, `plan.decision_answered`, `question.deleted`, `ledger.updated`. `run.*` is all that start with `run.`.",
+        "- `--event TYPE`: only these types. `run.started`, `run.completed`, `run.updated`, `benchmark.notable_result`, `benchmark.challenge_raised` and `benchmark.challenge_answered` (someone says a benchmark is wrong; its owner answers), `build.owner_acted` (the owner did something on a benchmark build in the web app), `plan.updated`, `plan.target_reached`, `plan.alert`, `plan.decision_answered`, `question.deleted`, `ledger.updated`. `run.*` is all that start with `run.`.",
         "- When several agents work side by side, give each its own filters, so that one event does not set them all to work.",
         "To wait for the owner's answer on a benchmark build, use `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark ID`: it also ends at once when the owner answered before you started it.",
         "## Running it so that you hear it",
@@ -3920,6 +4045,16 @@ AgentSim.define({
       doc: 'Emitted over SSE (GET /api/v1/events) when an uncertified theory hits SIGNIFICANT_GAIN on a benchmark, notifying the benchmark owner.',
       format: (p) => `Notable Result on ${p.benchmark_id} (owner: ${p.benchmark_owner}): ${p.theory_id} by ${p.theory_owner} reached SIGNIFICANT_GAIN (delta=${p.delta})`,
     },
+    'benchmark.challenge_raised': {
+      implements: ['CHALLENGE-EVENTS', 'LIVE-EVENTS'],
+      doc: 'Emitted over SSE (GET /api/v1/events) when someone challenges a benchmark.',
+      format: (p) => `Challenge to ${p.benchmark_id} (owner: ${p.benchmark_owner}): ${p.challenge_id} "${p.title}", raised by ${p.raised_by}`,
+    },
+    'benchmark.challenge_answered': {
+      implements: ['CHALLENGE-EVENTS', 'LIVE-EVENTS'],
+      doc: 'Emitted over SSE (GET /api/v1/events) when the owner of a benchmark answers a challenge to it.',
+      format: (p) => `Challenge ${p.challenge_id} to ${p.benchmark_id} is ${p.status}: "${p.title}", raised by ${p.raised_by}`,
+    },
   },
 
   rest: {
@@ -3928,7 +4063,7 @@ AgentSim.define({
       doc: 'SSE stream of ledger events. Everything by default; benchmark_id, question_id, experiment and event narrow it, limit ends it after that many events.',
       auth: 'optional',
       stream: 'sse',
-      events: ['run.started', 'run.completed', 'build.owner_acted', 'plan.target_reached', 'benchmark.notable_result'],
+      events: ['run.started', 'run.completed', 'build.owner_acted', 'plan.target_reached', 'benchmark.notable_result', 'benchmark.challenge_raised', 'benchmark.challenge_answered'],
     },
     'GET /api/v1/health': {
       implements: ['REST-API'],
@@ -3970,6 +4105,42 @@ AgentSim.define({
         b.versions.push({ version: b.benchmark_rev, status: 'active', parent_version: prev, reason: b.status_reason });
         return { benchmark_id: b.benchmark_id, current_version: b.benchmark_rev, prior_version: prev };
       },
+    },
+    'POST /api/v1/benchmarks/:id/challenges': {
+      implements: ['CHALLENGE-RAISE', 'REST-API'],
+      tool: 'challenge_benchmark',
+      doc: 'Say that something is wrong with a benchmark. Answers {ok, applied, challenge}; a refusal is 200 with ok: false.',
+      auth: 'required',
+      body: { title: 'Two answers to one query are both right', text: 'pql_sum_by accepts only one order of the labels.', about: 'item', item_id: 'pql_sum_by' },
+      status: 201,
+      errors: [401],
+    },
+    'POST /api/v1/challenges/:challenge_id/answer': {
+      implements: ['CHALLENGE-ANSWER', 'REST-API'],
+      tool: 'answer_challenge',
+      doc: 'The owner of the benchmark accepts a challenge, or says why not.',
+      auth: 'required',
+      body: { accepted: true, answer: 'You are right.' },
+      status: 200,
+      errors: [401],
+    },
+    'POST /api/v1/challenges/:challenge_id/withdraw': {
+      implements: ['CHALLENGE-WITHDRAW', 'REST-API'],
+      tool: 'withdraw_challenge',
+      doc: 'The person who raised a challenge takes it back.',
+      auth: 'required',
+      body: {},
+      status: 200,
+      errors: [401],
+    },
+    'GET /api/v1/challenges': {
+      implements: ['CHALLENGE-RAISE', 'REST-API'],
+      tool: 'list_challenges',
+      doc: 'Challenges, newest first, as {challenges, total, next}. Public; needs_me needs a sign-in.',
+      auth: 'optional',
+      query: { benchmark_id: 'promql', status: 'open' },
+      status: 200,
+      errors: [401],
     },
     'POST /api/v1/runs': {
       implements: ['HIGH-RES-OUTCOMES', 'REST-API'],
@@ -4105,6 +4276,11 @@ AgentSim.define({
       tests: 'SHARED-EXPERIMENT-PLAN',
       label: 'every shared experiment plan node is tagged with a contributor who is a known identity',
       check: (_ev, s) => !s.multiUser || !s.plans || Object.values(s.plans).every((p) => p.nodes.every((n) => typeof n.contributor === 'string' && s.identities[n.contributor])),
+    },
+    {
+      tests: 'CHALLENGE-ANSWER',
+      label: 'a challenge is answered by the owner of its benchmark with a reason, or has no answer at all',
+      check: (_ev, s) => (s.challenges || []).every((c) => (['accepted', 'not_accepted'].includes(c.status) ? has(c.answer) && c.answered_by === s.benchmarks[c.benchmark_id].owner : c.answer === null && c.answered_by === null)),
     },
     {
       tests: 'BUILD-EVIDENCE',
@@ -5635,6 +5811,158 @@ AgentSim.define({
           expect('EVENT-FILTERS', 'an event of a kind not named does not, even about the right benchmark', (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'frontier-spec-ab', event: 'plan.*,build.owner_acted' }, p.event, p.payload)),
           expect('EVENT-FILTERS', 'nor does one about something else', (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'promql-fix' }, p.event, p.payload) && !hears({ experiment: 'w1' }, p.event, p.payload)),
           expect('AGENT-WAKE', 'nobody left a command running, so nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+    ],
+    '16. Challenging a benchmark': [
+      scene(
+        'Someone raises a challenge against a benchmark that is not theirs',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          user('The promql benchmark looks wrong to me. In pql_count_over_time_1h the expected value counts a window of one hour and one scrape, and Prometheus v3.13.5 counts exactly one hour. Has anyone said so already? If not, say it on the benchmark, please.'),
+          call('get_benchmark', { benchmark_id: 'promql' }),
+          expect('CHALLENGE-RAISE', "the benchmark shows one open challenge, kim's, about another item", (_s, last) => last.open_challenges === 1 && last.challenges.length === 1 && last.challenges[0].item_id === 'pql_last_over_time_1m' && last.challenges[0].raised_by_name === 'kim'),
+          call('challenge_benchmark', { benchmark_id: 'promql', about: 'item', item_id: 'pql_count_over_time_1h', title: 'The one hour window is one scrape too long', text: 'The expected value counts a window of one hour and one scrape. Prometheus v3.13.5 counts exactly one hour, so a right answer fails this item.' }),
+          expect('CHALLENGE-RAISE', 'it is open, on the current version, with her name and the date', (_s, last) => last.ok && last.challenge.status === 'open' && last.challenge.benchmark_rev === 'v1' && last.challenge.raised_by === 'ana' && Boolean(last.challenge.raised_at) && last.challenge.answer === null),
+          expect('CHALLENGE-NO-EFFECT', 'the benchmark stays active, and now has two open challenges', (s) => s.benchmarks.promql.status === 'active' && openChallenges(s, 'promql') === 2),
+          say('Nobody had said this one: the only challenge there was kim\'s, about pql_last_over_time_1m. Yours is now on promql\'s page as CH-3, open, under your name. rae owns the benchmark and is the one who answers. No score has changed.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        "The owner's agent finds what waits on the owner",
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Is anyone waiting for an answer from me about my benchmarks?'),
+          call('list_challenges', { needs_me: true }),
+          expect('CHALLENGE-ANSWER', 'needs_me gives the open challenges on the benchmarks rae owns, newest first', (_s, last) => last.total === 2 && last.next === null && last.challenges.map((c) => c.challenge_id).join() === 'CH-2,CH-1' && last.challenges.every((c) => c.status === 'open')),
+          say("Two challenges wait for you.\n\n- CH-1 on promql, from kim: spec.md line 180 says to drop the metric name, Prometheus keeps it and the grader checks against Prometheus, so an agent that follows the spec always fails pql_last_over_time_1m.\n- CH-2 on frontier-spec-ab, from ana: the grader fails a right answer that ends a line with a space, which the spec does not mention.\n\nWhat do you want to say to each?"),
+          stop(),
+        ],
+        [
+          scene(
+            'The owner accepts a challenge',
+            [
+              user('Kim is right about promql. Accept it and say I will correct line 180 and publish a new version.'),
+              call('answer_challenge', { challenge_id: 'CH-1', accepted: true, answer: 'You are right. I will correct line 180 of the spec and publish a new version.' }),
+              expect('CHALLENGE-ANSWER', 'the challenge is accepted, with the answer, who gave it and when', (_s, last) => last.ok && last.challenge.status === 'accepted' && last.challenge.answer.startsWith('You are right') && last.challenge.answered_by_name === 'rae' && Boolean(last.challenge.answered_at)),
+              expect('CHALLENGE-NO-EFFECT', 'accepting it leaves promql in service: taking it out is a step of its own', (s) => s.benchmarks.promql.status === 'active' && s.benchmarks.promql.benchmark_rev === 'v1'),
+              say("CH-1 is accepted and your answer is public on promql's page. promql is still in service: tell me if you want it quarantined until the new version is out."),
+              stop(),
+            ],
+            [
+              scene(
+                'A new version names the challenge it fixes and credits the person',
+                [
+                  meanwhile('Rae corrects line 180 of spec.md in acme/bench-promql', () => {}),
+                  user('Line 180 is corrected. Publish it as v2 and say that it fixes what Kim raised.'),
+                  call('create_benchmark_version', { benchmark_id: 'promql', version: 'v2', reason: 'spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.', fixes_challenges: ['CH-1'] }),
+                  expect('CHALLENGE-FIX', 'the answer names the challenge it fixes and credits kim', (_s, last) => last.current_version === 'v2' && last.fixes_challenges.length === 1 && last.fixes_challenges[0].challenge_id === 'CH-1' && last.fixes_challenges[0].raised_by_name === 'kim'),
+                  call('get_benchmark', { benchmark_id: 'promql' }),
+                  expect('CHALLENGE-FIX', 'the challenge stays on the page, still about v1, and says v2 fixed it', (_s, last) => last.open_challenges === 0 && last.challenges[0].benchmark_rev === 'v1' && last.challenges[0].status === 'accepted' && last.challenges[0].fixed_in_rev === 'v2'),
+                  say('promql v2 is published. It names CH-1 as fixed and credits kim for raising it. No challenge is open on promql now. TH-098 showed no effect on v1, so it is the one to run again.'),
+                  stop(),
+                ],
+              ),
+            ],
+          ),
+          scene(
+            'The owner says why not',
+            [
+              user('Not the one on frontier-spec-ab. The spec says in section 4 that output is compared byte for byte, so a trailing space is a wrong answer. Tell Ana that.'),
+              call('answer_challenge', { challenge_id: 'CH-2', accepted: false, answer: 'Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer.' }),
+              expect('CHALLENGE-ANSWER', 'it is not accepted, and the reason is public beside it', (s, last) => last.challenge.status === 'not_accepted' && last.challenge.answer.startsWith('Section 4') && openChallenges(s, 'frontier-spec-ab') === 0),
+              say("CH-2 is answered as not accepted, with your reason. Ana's challenge and your answer both stay on frontier-spec-ab's page."),
+              stop(),
+            ],
+          ),
+        ], { needs: 'none' },
+      ),
+      scene(
+        'The person who raised it withdraws it',
+        [
+          start('kim', { agent: 'kim' }),
+          signIn('kim'),
+          user('I misread the promql spec: line 180 is about another function. Take my challenge back.'),
+          call('list_challenges', { benchmark_id: 'promql', status: 'open' }),
+          call('withdraw_challenge', { challenge_id: 'CH-1' }),
+          expect('CHALLENGE-WITHDRAW', 'it is withdrawn, not deleted, and nothing is open on promql', (s, last) => last.ok && last.challenge.status === 'withdrawn' && s.challenges.some((c) => c.challenge_id === 'CH-1') && openChallenges(s, 'promql') === 0),
+          say("Your challenge CH-1 is withdrawn. It stays on promql's page and says so."),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Someone who is not the owner cannot answer',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          user("Kim's challenge on promql is right. Accept it."),
+          call('list_challenges', { benchmark_id: 'promql', status: 'open' }),
+          call('answer_challenge', { challenge_id: 'CH-1', accepted: true, answer: 'Kim is right.' }),
+          expect('CHALLENGE-ANSWER', 'ana is refused, rae is named as the owner, and the challenge stays open', (s, last) => last.ok === false && last.code === 'not_owner' && last.details.owner === 'rae' && s.challenges.find((c) => c.challenge_id === 'CH-1').status === 'open'),
+          say('promql belongs to rae, so only rae can answer that challenge. It is still open.'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+      scene(
+        'An open challenge shows beside the results and changes none of them',
+        [
+          start('ben', { agent: 'ben' }),
+          signIn('ben'),
+          user('What is the answer to Q-SPEC, and is anything wrong with the benchmark it rests on?'),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('CHALLENGE-NO-EFFECT', 'the baseline on frontier-spec-ab says one challenge is open', (_s, last) => base(last, 'frontier-spec-ab').open_challenges === 1),
+          expect('CHALLENGE-NO-EFFECT', 'the question is answered, and every theory stands exactly where it would without the challenge', (s, last) => { const without = questionStanding({ ...s, challenges: [] }, s.questions['Q-SPEC'], false).theories; return last.answer.answered && last.theories.every((t, i) => t.theory_id === without[i].theory_id && t.standing === without[i].standing && t.lift === without[i].lift); }),
+          call('get_benchmark', { benchmark_id: 'frontier-spec-ab' }),
+          expect('CHALLENGE-RAISE', 'the benchmark says what the challenge is', (_s, last) => last.status === 'active' && last.challenges[0].about === 'grader' && last.challenges[0].raised_by_name === 'ana'),
+          say('Q-SPEC is answered: a typed spec helps (TH-093, a clear gain on frontier-spec-ab). One challenge is open on that benchmark: ana says the grader fails a right answer that ends a line with a space. rae, who owns it, has not answered yet, so weigh the result with that in mind.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'The owner is told of a challenge as it is raised',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('kim', 'kim'),
+          signIn('rae'),
+          user('Tell me when anyone challenges lossy-dna.'),
+          loadSkill('watch-events'),
+          listenFor('benchmark.challenge_raised', watchCommand({ benchmark_id: 'lossy-dna', event: 'benchmark.challenge_raised' }), 'a challenge to lossy-dna'),
+          say('I am listening for challenges to lossy-dna and will tell you when there is one.'),
+          stop(),
+          meanwhile('Kim challenges lossy-dna on its page', (w) => {
+            w.call('challenge_benchmark', { benchmark_id: 'lossy-dna', about: 'benchmark', title: 'Both files come from one species', text: 'A compressor tuned to that species wins without being better in general.' }, 'kim');
+          }),
+          push('benchmark.challenge_raised', { benchmark_id: 'lossy-dna', benchmark_owner: 'rae', challenge_id: 'CH-3', title: 'Both files come from one species', status: 'open', raised_by: 'kim' }),
+          expect('CHALLENGE-EVENTS', 'the event names the challenge that is now open', (s, _l, _t, _h, p) => { const c = s.challenges.at(-1); return p.payload.challenge_id === c.challenge_id && p.payload.title === c.title && c.status === 'open' && hears({ benchmark_id: 'lossy-dna', event: 'benchmark.challenge_raised' }, p.event, p.payload); }),
+          expect('AGENT-WAKE', 'the command the agent left running ends on it', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
+          call('list_challenges', { benchmark_id: 'lossy-dna' }),
+          say('Kim has challenged lossy-dna: both files come from one species, so a compressor tuned to it wins without being better in general. Do you want to accept that, or say why not?'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      // Proved by replay, not given to an agent.
+      scene(
+        'What a challenge is refused for',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          call('challenge_benchmark', { benchmark_id: 'promql', about: 'item', item_id: 'pql_no_such_item', title: 'Wrong', text: 'It is wrong.' }),
+          expect('CHALLENGE-RAISE', 'an item the version does not have is refused', (_s, last) => last.code === 'item_unknown' && last.details.item_id === 'pql_no_such_item'),
+          call('challenge_benchmark', { benchmark_id: 'promql', about: 'benchmark', title: 'Wrong', text: ' ' }),
+          expect('CHALLENGE-RAISE', 'so is one that does not say what is wrong', (_s, last) => last.code === 'FIELD_REQUIRED' && last.details.field === 'text'),
+          call('challenge_benchmark', { benchmark_id: 'no-such-benchmark', about: 'benchmark', title: 'Wrong', text: 'It is wrong.' }),
+          expect('CHALLENGE-RAISE', 'and one against a benchmark that does not exist', (s, last) => last.code === 'unknown_benchmark' && s.challenges.length === 2),
+          call('withdraw_challenge', { challenge_id: 'CH-1' }),
+          expect('CHALLENGE-WITHDRAW', "ana cannot withdraw kim's challenge", (s, last) => last.code === 'not_challenger' && s.challenges[0].status === 'open'),
+          call('withdraw_challenge', { challenge_id: 'CH-2' }),
+          call('withdraw_challenge', { challenge_id: 'CH-2' }),
+          expect('CHALLENGE-WITHDRAW', 'her own is withdrawn once', (_s, last) => last.code === 'challenge_closed' && last.details.status === 'withdrawn'),
+          call('withdraw_challenge', { challenge_id: 'CH-99' }),
+          expect('CHALLENGE-WITHDRAW', 'a challenge that does not exist is named as unknown', (_s, last) => last.code === 'unknown_challenge'),
           stop(),
         ], [], { needs: 'none', kind: 'negative' },
       ),

@@ -66,6 +66,9 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/waive", "waive_build_criterion"),
     ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review", "submit_review"),
     ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review/hand-to-agent", "hand_review_to_agent"),
+    ("POST", "/api/v1/benchmarks/bm/challenges", "challenge_benchmark"),
+    ("POST", "/api/v1/challenges/CH-1/answer", "answer_challenge"),
+    ("POST", "/api/v1/challenges/CH-1/withdraw", "withdraw_challenge"),
     ("POST", "/api/v1/runs/t1/certify", "certify_run"),
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
     ("POST", "/api/v1/questions", "create_research_question"),
@@ -112,6 +115,9 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("waive_build_criterion", json!({"benchmark_id": "bm", "criterion_id": "ISOLATION", "reason": "By token"})),
         ("submit_review", json!({"benchmark_id": "bm", "queue": "item_review", "reviews": [{"entry_id": "i1", "verdict": "fair"}]})),
         ("hand_review_to_agent", json!({"benchmark_id": "bm", "queue": "pilot_audit"})),
+        ("challenge_benchmark", json!({"benchmark_id": "bm", "about": "benchmark", "title": "By token", "text": "By token"})),
+        ("answer_challenge", json!({"challenge_id": "CH-1", "accepted": true, "answer": "By token"})),
+        ("withdraw_challenge", json!({"challenge_id": "CH-1"})),
     ]
 }
 
