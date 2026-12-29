@@ -76,6 +76,7 @@
             "waivers": {},
             "reviews": {},
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": true,
               "pending": null
@@ -115,7 +116,7 @@
               "unfair"
             ],
             "pending": 6,
-            "handed_to_agent": false,
+            "handed_to_agent": true,
             "reviewed": 0,
             "total": 6,
             "by_kind": {

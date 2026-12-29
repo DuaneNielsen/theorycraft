@@ -603,3 +603,66 @@ async fn only_a_persons_act_on_a_build_is_the_owners_answer() {
     let told: Value = serde_json::from_str(&line).unwrap();
     assert_eq!((&told["benchmark_id"], &told["turn"], &told["next_task"]), (&json!(B), &json!("agent"), &json!("Apply the owner's change to the write-up")), "{told}");
 }
+
+/// The scoring and sensitivity steps are set on the benchmark itself; a person's change there is the owner's answer too.
+#[tokio::test]
+async fn a_person_who_changes_what_the_build_reads_has_acted_on_it() {
+    let s = world(9).await;
+    let seen = listen(&s);
+    until("the feed is open", &seen, |t| t.starts_with("open")).await;
+    let one = format!("/api/v1/benchmarks/{B}");
+    let acts = || seen.lock().unwrap().matches("event: build.owner_acted").count();
+    let changed = s.call("rae", "update_benchmark", json!({"benchmark_id": B, "delta_min": 0.05})).await;
+    assert_eq!(changed["ok"], true, "{changed}");
+    let (class, control) = (json!({"measurement_class": "binary_battery"}), json!({"control_type": "stochastic"}));
+    for (n, (path, body)) in [
+        (one.clone(), json!({"delta_min": 0.04})),
+        (one.clone(), json!({"inference_engine": "hodges_lehmann"})),
+        (format!("{one}/class"), class),
+        (format!("{one}/control-type"), control),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let answer = rest(&s, Via::Client("rae", "theorycraft-studio"), "PATCH", &path, Some(body)).await;
+        assert_ne!(answer["ok"], false, "{answer}");
+        until("the owner's change is told", &seen, |t| t.matches("event: build.owner_acted").count() == n + 1).await;
+    }
+    let refused = rest(&s, Via::Client("ana", "theorycraft-studio"), "PATCH", &one, Some(json!({"delta_min": 0.01}))).await;
+    assert_eq!(refused["code"], "not_owner", "{refused}");
+    s.call("rae", "set_build_activity", json!({"benchmark_id": B, "note": "later"})).await;
+    assert_eq!(acts(), 4, "an agent's change and a refused one are not the owner's");
+}
+
+/// The item review is the agent's own work, so its queue says so; a question makes the step in hand the owner's turn.
+#[tokio::test]
+async fn an_agent_asks_the_owner_on_the_build() {
+    let s = world(10).await;
+    let on = |more: Value| {
+        let mut args = json!({"benchmark_id": B});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        args
+    };
+    let queue = |q: &str| s.call("rae", "read_review_queue", on(json!({"queue": q})));
+    assert_eq!(queue("item_review").await["queues"][0]["handed_to_agent"], true);
+    assert_eq!(queue("dead_items").await["queues"][0]["handed_to_agent"], false);
+
+    let none = s.call("rae", "answer_build_question", on(json!({"text": "Yes"}))).await;
+    assert_eq!(none["code"], "no_question", "{none}");
+    assert_eq!(s.call("rae", "ask_build_question", on(json!({"question": " "}))).await["code"], "missing_text");
+    s.call("rae", "ask_build_question", on(json!({"question": "First try?"}))).await;
+    let asked = s.call("rae", "ask_build_question", on(json!({"question": "Keep the paid items?", "options": ["Keep", "", "Replace"]}))).await;
+    assert_eq!((&asked["turn"], &asked["question"]["options"]), (&json!("owner"), &json!(["Keep", "Replace"])), "{asked}");
+    let at = now(&s, B).await;
+    assert_eq!((&at["state"], &at["action"]), (&json!("your_turn"), &json!("Keep the paid items?")), "{at}");
+
+    let path = format!("/api/v1/benchmarks/{B}/build/question/answer");
+    let not_theirs = rest(&s, Via::Client("ana", "theorycraft-studio"), "POST", &path, Some(json!({"text": "Keep"}))).await;
+    assert_eq!(not_theirs["code"], "not_owner", "{not_theirs}");
+    let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": "Replace"}))).await;
+    assert_eq!((&answered["turn"], &answered["question"]["answer"]["by_kind"]), (&json!("agent"), &json!("human")), "{answered}");
+    let read = s.call("rae", "read_benchmark_build", on(json!({}))).await;
+    assert_eq!(read["question"]["answer"]["text"], "Replace", "{read}");
+    let kept = LedgerDb::open(s.db_file()).unwrap().get_build(B).unwrap().unwrap().questions;
+    assert_eq!(kept.len(), 1, "a question asked again before the answer replaces the first");
+}

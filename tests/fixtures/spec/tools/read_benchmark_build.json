@@ -57,6 +57,7 @@
             "waivers": {},
             "reviews": {},
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": false,
               "pending": null
@@ -176,6 +177,7 @@
             "waivers": {},
             "reviews": {},
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": false,
               "pending": {
@@ -457,6 +459,7 @@
               }
             },
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": true,
               "pending": null
@@ -1146,6 +1149,184 @@
                 "path": "BENCHMARK.md",
                 "commit": "<commit>",
                 "markdown": "# promql-fix\n\n## What it measures\n\nEXAMPLE (a made-up benchmark; write your own): Turn a date written any way a person might type it into ISO 8601, given the text and the country it was typed in.\n\n## Two examples\n\n### EXAMPLE: A plain date\n\nThe agent is given \"3 March 2024\", typed in Ireland. \"2024-03-03\" passes. Anything else fails.\n\n### EXAMPLE: A date that depends on the country\n\nThe agent is given \"03/04/24\", typed in the United States. \"2024-03-04\" passes. \"2024-04-03\", the reading for most other countries, fails.\n\n## How far the claim goes\n\nGenerality: <distribution | task | domain | general>\n\nEXAMPLE: All 40 items come from one company's support tickets, so a result says how a system does on dates like these, not on date parsing in general.\n\n## How to read a score\n\nEXAMPLE: The score is the share of hidden items converted exactly. 0.5 means half of dates like these come out right. Scores are comparable only between systems given the same tools and the same time budget.\n\n## Sources\n\n- EXAMPLE: README.md at <commit>\n- EXAMPLE: items/ at <commit>\n- EXAMPLE: grader/check.py at <commit>\n"
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
+    },
+    {
+      "id": "read_benchmark_build-202cb809-1",
+      "scene": "15. Waiting for something to happen::The agent asks the owner on the build, and carries on with the answer",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/accepted",
+          "value": true,
+          "was": false
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/pilot_model",
+          "value": "claude-sonnet-5",
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (done)",
+          "2. Scoring setup (done)",
+          "3. Tasks (now)",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "agent",
+        "task": {
+          "step": "Step 3 of 7: Tasks, task 2 of 6",
+          "title": "Write a reference solution for every item",
+          "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+          "calls_to_make": [
+            {
+              "tool": "record_build_evidence",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "evidence": {
+                  "solutions_written": "<number>",
+                  "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                }
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
+    },
+    {
+      "id": "read_benchmark_build-202cb809-2",
+      "scene": "15. Waiting for something to happen::The agent asks the owner on the build, and carries on with the answer",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:17:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/questions/0",
+          "value": {
+            "criterion_id": "REFERENCE-SOLUTIONS",
+            "text": "Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.",
+            "options": [
+              "Replace them",
+              "Keep them"
+            ],
+            "by": "rae",
+            "at": "10:42",
+            "answer": {
+              "text": "Replace them",
+              "by": "rae",
+              "by_kind": "human",
+              "at": "10:42"
+            }
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/accepted",
+          "value": true,
+          "was": false
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/pilot_model",
+          "value": "claude-sonnet-5",
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (done)",
+          "2. Scoring setup (done)",
+          "3. Tasks (now)",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "agent",
+        "question": {
+          "criterion_id": "REFERENCE-SOLUTIONS",
+          "text": "Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.",
+          "options": [
+            "Replace them",
+            "Keep them"
+          ],
+          "by": "rae",
+          "at": "10:42",
+          "answer": {
+            "text": "Replace them",
+            "by": "rae",
+            "by_kind": "human",
+            "at": "10:42"
+          }
+        },
+        "task": {
+          "step": "Step 3 of 7: Tasks, task 2 of 6",
+          "title": "Write a reference solution for every item",
+          "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+          "calls_to_make": [
+            {
+              "tool": "record_build_evidence",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "evidence": {
+                  "solutions_written": "<number>",
+                  "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                }
               }
             }
           ],

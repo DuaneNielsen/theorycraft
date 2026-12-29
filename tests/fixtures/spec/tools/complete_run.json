@@ -229,6 +229,7 @@
               }
             },
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": true,
               "pending": null

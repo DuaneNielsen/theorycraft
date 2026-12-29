@@ -12,7 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::builds::{BenchmarkItem, Build, BuildAgent, Review};
+use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Review};
 use crate::db::now_iso8601;
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
 use crate::service::{LedgerService, MEASUREMENT_CLASSES};
@@ -869,7 +869,9 @@ impl BuildState {
         }
         let step = step_no(c.step);
         let mut out = json!({"step": c.step, "step_no": step, "criterion_id": c.id});
-        let more = if owners {
+        let more = if let Some(q) = self.question(current).filter(|q| q.answer.is_none()) {
+            json!({"state": "your_turn", "action": q.text, "can_hand_to_agent": false})
+        } else if owners {
             json!({"state": "your_turn", "action": action, "can_hand_to_agent": c.who == Who::Reviewer})
         } else {
             let resume = format!("Resume the Theorycraft benchmark build for {id}: read the build and carry on from step {step}.");
@@ -887,8 +889,13 @@ impl BuildState {
         out
     }
 
+    /// The agent's last question to the owner, while the check it was asked about is still the one in hand.
+    pub fn question(&self, current: Option<&Row>) -> Option<&BuildQuestion> {
+        self.build.questions.last().filter(|q| current.is_some_and(|r| r.criterion.id == q.criterion_id))
+    }
+
     /// Whether a criterion is the owner's to work, the write-up's rounds aside.
-    fn owners_turn(&self, c: &Criterion) -> bool {
+    pub fn owners_turn(&self, c: &Criterion) -> bool {
         match c.who {
             Who::Owner => true,
             Who::Reviewer => !c.queue.is_some_and(|q| self.build.handed.get(q) == Some(&true)),
@@ -1017,6 +1024,9 @@ impl BuildState {
             })
             .collect();
         let mut out = object(json!({"benchmark_id": self.bench.id, "steps": short, "turn": turn, "task": task}));
+        if let Some(q) = self.question(current) {
+            out.insert("question".into(), json!(q));
+        }
         if let Some(id) = one {
             out.insert("criterion".into(), json!(rows.iter().find(|r| r.criterion.id == id).map(Row::json)));
         }
@@ -1046,14 +1056,21 @@ impl BuildState {
     /// the build again to carry on.
     pub fn receipt(&self) -> Map<String, Value> {
         let rows = self.rows();
-        let now = self.now(rows.iter().find(|r| r.blocks()));
+        let current = rows.iter().find(|r| r.blocks());
+        let (now, question) = (self.now(current), self.question(current));
         let (place, turn, task) = self.place(&rows, &now);
         let next = match turn {
             "nobody" => "Nothing left to do on this build.",
+            _ if question.is_some_and(|q| q.answer.is_none()) => {
+                "The owner has your question on the build page. Wait for build.owner_acted, then read the build: the answer is in question."
+            }
             "owner" => "The next task is the owner's; it is in next_task. Tell them, or do it if they ask you to.",
             _ => "Your next task is in next_task.",
         };
         let mut out = object(json!({"benchmark_id": self.bench.id, "now_at": place, "turn": turn, "next": next}));
+        if let Some(q) = question {
+            out.insert("question".into(), json!(q));
+        }
         if let Some(task) = task {
             out.insert("next_task".into(), task);
         }
@@ -1167,6 +1184,18 @@ impl LedgerService {
         let receipt = state.receipt();
         let what = json!({"benchmark_id": state.bench.id, "now_at": receipt["now_at"], "turn": receipt["turn"], "next_task": receipt.get("next_task").map(|t| &t["title"])});
         self.emit("build.owner_acted", &state.bench.id, what);
+    }
+
+    /// [`LedgerService::owner_acted`] for a call on the benchmark itself that a build reads (its scorer, its sensitivity
+    /// settings): `answer` is what the call answered. Nothing for an agent, a refusal or a benchmark without a build.
+    pub fn owner_set(&self, benchmark_id: &str, caller: &BuildCaller, answer: &Value) -> LedgerResult<()> {
+        if caller.person
+            && answer["ok"] != false
+            && let Some(state) = self.build_state(self.build_bench(benchmark_id, None)?)?
+        {
+            self.owner_acted(&state);
+        }
+        Ok(())
     }
 
     /// Marks an agent's call on a benchmark as its sign of life on the build. A person's call is not one, and a benchmark

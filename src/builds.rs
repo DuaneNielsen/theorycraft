@@ -45,6 +45,9 @@ pub struct Build {
     /// Review queue -> whether the owner handed it to the agent.
     #[serde(default)]
     pub handed: BTreeMap<String, bool>,
+    /// What agents asked the owner, oldest first. Only the last can be waiting for an answer.
+    #[serde(default)]
+    pub questions: Vec<BuildQuestion>,
     #[serde(default)]
     pub writeup: Writeup,
     /// The agent at work on the build, from its last call.
@@ -102,6 +105,27 @@ pub struct Writeup {
 pub struct WriteupChange {
     pub text: String,
     pub by: String,
+    pub at: String,
+}
+
+/// A decision an agent asked the owner for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildQuestion {
+    /// The check that was in hand when it was asked. Once another one is, the question no longer counts.
+    pub criterion_id: String,
+    pub text: String,
+    pub options: Vec<String>,
+    pub by: String,
+    pub at: String,
+    pub answer: Option<BuildAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildAnswer {
+    pub text: String,
+    pub by: String,
+    /// human, or agent for one who passed on what the owner said.
+    pub by_kind: String,
     pub at: String,
 }
 
@@ -205,8 +229,14 @@ pub(crate) fn outcome_output(tx: &mut MigrationTx<'_>) -> DbResult<()> {
     Ok(())
 }
 
+/// Migration 43: what agents asked the owner of a build. Expand-only: a server from before it leaves the column alone.
+pub(crate) fn build_questions(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("benchmark_builds", "questions_json", "TEXT NOT NULL DEFAULT '[]'")?;
+    Ok(())
+}
+
 const COLUMNS: &str = "benchmark_id, standard, measures, pilot_model, purpose_json, evidence_json, partial_json, history_json, \
-    waivers_json, reviews_json, handed_json, writeup_json, agent_json, signed_out_json";
+    waivers_json, reviews_json, handed_json, writeup_json, agent_json, signed_out_json, questions_json";
 
 fn json_of<T: Serialize>(v: &T) -> TxResult<String> {
     Ok(serde_json::to_string(v)?)
@@ -239,6 +269,7 @@ fn build_of(r: &Row) -> TxResult<Build> {
         writeup: part(r, "writeup_json")?,
         agent: opt_part(r, "agent_json")?,
         signed_out: opt_part(r, "signed_out_json")?,
+        questions: part(r, "questions_json")?,
     })
 }
 
@@ -269,7 +300,7 @@ impl LedgerDb {
     pub fn create_build(&self, benchmark_id: &str, build: &Build) -> LedgerResult<bool> {
         let now = crate::db::now_iso8601();
         self.tx(|tx| {
-            let marks = ["?"; 16].join(", ");
+            let marks = ["?"; 17].join(", ");
             let n = tx.execute(
                 &format!("INSERT INTO benchmark_builds ({COLUMNS}, created_at, updated_at) VALUES ({marks}) ON CONFLICT(benchmark_id) DO NOTHING"),
                 args![
@@ -287,6 +318,7 @@ impl LedgerDb {
                     json_of(&build.writeup)?,
                     opt_json_of(&build.agent)?,
                     opt_json_of(&build.signed_out)?,
+                    json_of(&build.questions)?,
                     &now,
                     &now,
                 ],
@@ -306,7 +338,7 @@ impl LedgerDb {
             tx.execute(
                 "UPDATE benchmark_builds SET standard = ?, measures = ?, pilot_model = ?, purpose_json = ?, evidence_json = ?,
                     partial_json = ?, history_json = ?, waivers_json = ?, reviews_json = ?, handed_json = ?, writeup_json = ?,
-                    agent_json = ?, signed_out_json = ?, updated_at = ?
+                    agent_json = ?, signed_out_json = ?, questions_json = ?, updated_at = ?
                  WHERE benchmark_id = ?",
                 args![
                     &build.standard,
@@ -322,6 +354,7 @@ impl LedgerDb {
                     json_of(&build.writeup)?,
                     opt_json_of(&build.agent)?,
                     opt_json_of(&build.signed_out)?,
+                    json_of(&build.questions)?,
                     &now,
                     benchmark_id,
                 ],

@@ -89,7 +89,9 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `missing_evidence_fields` | record_build_evidence: the evidence lacks fields the check needs; `details.missing` |
 | `evidence_fails_criterion` | record_build_evidence: the evidence does not meet the check's bar; `details.criterion_id` |
 | `no_draft` | accept_writeup / request_writeup_change: there is no draft write-up yet |
-| `missing_text` | request_writeup_change: text is empty |
+| `missing_text` | request_writeup_change / ask_build_question / answer_build_question: the text is empty |
+| `build_done` | ask_build_question: all seven steps are done, so nothing is left to decide |
+| `no_question` | answer_build_question: no question is waiting for an answer |
 | `change_pending` | accept_writeup: a change was asked for and is not applied yet; `details.pending` |
 | `missing_reason` | waive_build_criterion: reason is empty |
 | `unknown_queue` | read_review_queue / submit_review / hand_review_to_agent: no review queue of that name; the reason lists them |

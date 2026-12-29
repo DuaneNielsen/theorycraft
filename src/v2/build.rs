@@ -14,7 +14,7 @@ use super::Shared;
 use super::handlers::{Reg, remember_caller, signed_in_name};
 use super::refusal::lift;
 use crate::build_standard::{BuildCaller, BuildState, STANDARD, criterion, has};
-use crate::builds::{Build, EvidenceRevision, Purpose, Waiver, Writeup, WriteupChange};
+use crate::builds::{Build, BuildAnswer, BuildQuestion, EvidenceRevision, Purpose, Waiver, Writeup, WriteupChange};
 use crate::db::now_iso8601;
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
@@ -344,6 +344,42 @@ fn no_draft() -> Refused {
     refused("no_draft", "there is no draft write-up yet", json!({}))
 }
 
+fn ask(s: &LedgerService, c: &BuildCaller, i: AskIn) -> LedgerResult<Value> {
+    write(s, c, &i.benchmark_id, |b| {
+        c.touch(&mut b.build);
+        let Some(text) = text(&i.question) else {
+            return Err(refused("missing_text", "say what the owner has to decide", json!({})));
+        };
+        let Some(criterion_id) = b.rows().iter().find(|r| r.blocks()).map(|r| r.criterion.id.to_string()) else {
+            return Err(refused("build_done", "nothing is left to decide: all seven steps are done", json!({})));
+        };
+        let asked = &mut b.build.questions;
+        asked.pop_if(|q| q.answer.is_none());
+        let options = i.options.iter().flatten().filter_map(|o| self::text(o)).collect();
+        asked.push(BuildQuestion { criterion_id, text, options, by: c.who.clone(), at: now_iso8601(), answer: None });
+        Ok(json!({}))
+    })
+}
+
+fn answer(s: &LedgerService, c: &BuildCaller, i: AnswerIn) -> LedgerResult<Value> {
+    write(s, c, &i.benchmark_id, |b| {
+        if let Some(r) = c.not_owner(&b.bench, "answers a question about this build") {
+            return Err(r);
+        }
+        if b.question(b.rows().iter().find(|r| r.blocks())).is_none_or(|q| q.answer.is_some()) {
+            return Err(refused("no_question", "no question is waiting for an answer on this build", json!({})));
+        }
+        let Some(text) = text(&i.text) else {
+            return Err(refused("missing_text", "say what the answer is", json!({})));
+        };
+        c.touch(&mut b.build);
+        let by_kind = if c.person { "human" } else { "agent" }.to_string();
+        let given = BuildAnswer { text, by: c.who.clone(), by_kind, at: now_iso8601() };
+        b.build.questions.last_mut().expect("the question found above").answer = Some(given);
+        Ok(json!({}))
+    })
+}
+
 fn accept(s: &LedgerService, c: &BuildCaller, i: BenchmarkIn) -> LedgerResult<Value> {
     write(s, c, &i.benchmark_id, |b| {
         if let Some(r) = c.not_owner(&b.bench, "accepts this write-up") {
@@ -422,6 +458,27 @@ pub struct ActivityIn {
     benchmark_id: String,
     /// One line on what you are doing now. Shown to the owner in the app.
     note: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AskIn {
+    /// The benchmark.
+    benchmark_id: String,
+    /// The question, written for someone who has seen nothing else: what has to be decided, why, and what you recommend.
+    question: String,
+    /// The answers to choose from. Leave out for a question to be answered in words.
+    options: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AnswerIn {
+    /// The benchmark.
+    benchmark_id: String,
+    /// The answer: one of the options, or the owner's own words.
+    text: String,
+    /// Who is answering. Default agent; the app sends human.
+    #[serde(rename = "as")]
+    asker: Option<Asker>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -551,6 +608,10 @@ build_handler!(true, RecordEvidence, "record_build_evidence", "Record the eviden
     |s, c, i| record_evidence(s, c, i));
 build_handler!(true, RequestChange, "request_writeup_change", "Owner only: ask for a change to the draft write-up, in words. The turn goes back to the agent with the instruction attached. The app sends this when the owner presses Send. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/change-request)", OK, ChangeIn,
     |s, c, i| request_change(s, &c.acting_as(i.asker.as_ref()), i));
+build_handler!(true, AskQuestion, "ask_build_question", "Ask the owner to decide something you cannot, about the step in hand: one question in plain words, with options when there are a few clear answers. The build becomes the owner's turn and shows them your question; the answer is in question when you read the build. Ask here, not only in the chat or in a plan of your own. Asking again before the answer replaces the question. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question)", OK, AskIn,
+    |s, c, i| ask(s, c, i));
+build_handler!(true, AnswerQuestion, "answer_build_question", "Owner only: answer the question an agent asked on the build. The app sends this when the owner answers there. An agent calls it only to pass on what the owner said in the chat, in the owner's own words, never with an answer of its own. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question/answer)", OK, AnswerIn,
+    |s, c, i| answer(s, &c.acting_as(i.asker.as_ref()), i));
 build_handler!(true, AcceptWriteup, "accept_writeup", "Owner only: accept the current draft write-up. The write-up step is then done. Call it only when the owner has read the draft and said it is right, in their own words (\"looks right\", \"accept it\"). \"Go ahead\" or silence is not an acceptance, and an agent never accepts a draft on its own judgment: after submit_writeup, stop and show the owner the draft. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/accept)", OK, BenchmarkIn,
     |s, c, i| accept(s, c, i));
 build_handler!(true, WaiveCriterion, "waive_build_criterion", "Owner only: waive one criterion with a reason. It stops blocking and reads as waived. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/waive)", OK, WaiveIn,
@@ -566,6 +627,8 @@ pub(super) fn register(reg: Reg, sh: &Shared) -> Reg {
         .both(SubmitWriteup(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/writeup")
         .both(RecordEvidence(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/evidence")
         .both(RequestChange(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/writeup/change-request")
+        .both(AskQuestion(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/question")
+        .both(AnswerQuestion(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/question/answer")
         .both(AcceptWriteup(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/writeup/accept")
         .both(WaiveCriterion(sh.clone()), Method::POST, "/api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/waive")
 }

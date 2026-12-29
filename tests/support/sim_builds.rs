@@ -28,6 +28,10 @@ fn each_time(state: &mut Value, f: &mut dyn FnMut(&mut Value, bool)) {
         at(b.pointer_mut("/agent/last_seen"), false);
         at(b.pointer_mut("/signed_out/at"), false);
         at(b.pointer_mut("/writeup/pending/at"), true);
+        for q in b.get_mut("questions").and_then(Value::as_array_mut).into_iter().flatten() {
+            at(q.get_mut("at"), true);
+            at(q.pointer_mut("/answer/at"), true);
+        }
         for h in b.get_mut("history").and_then(Value::as_array_mut).into_iter().flatten() {
             at(h.get_mut("at"), false);
         }

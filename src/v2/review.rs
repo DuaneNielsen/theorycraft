@@ -137,7 +137,7 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
             "how_to_review": how,
             "verdicts": q.verdicts,
             "pending": state.open().len(),
-            "handed_to_agent": b.build.handed.get(q.name) == Some(&true),
+            "handed_to_agent": !b.owners_turn(q.criterion()),
             "entries": entries,
         });
         out.as_object_mut().unwrap().extend(state.observed());
