@@ -2072,10 +2072,22 @@ const topicKnown = (s, topic) => topic === 'general' || Boolean(topic.startsWith
 
 // What waits for a person's agent, by topic. It is worked out from the record each time it is asked, so nothing has to be
 // ticked off and nothing is lost while the agent is away.
+// What others did to a topic, as one text: it differs once something happened that its worker has not seen. (The server compares
+// the topic's last event by anyone but the worker with the last take_topic.)
+function newsOf(s, who, topic) {
+  const id = topicId(topic);
+  const b = (s.builds || {})[id], p = (s.plans || {})[id];
+  const said = (s.messages || []).filter((m) => m.for === who && m.topic === topic && m.from === 'person').map((m) => m.message_id);
+  if (topic.startsWith('benchmark:')) {
+    return JSON.stringify([said, (s.challenges || []).filter((c) => c.benchmark_id === id).map((c) => c.challenge_id + c.status), s.runs.filter((r) => r.benchmark_id === id).length,
+      b && [b.writeup, b.pilot_model, b.waivers, b.reviews, b.handed, b.questions.map((q) => q.answer), ['quiet', 'signed_out'].includes(turnState(s, id).reason)]]);
+  }
+  return JSON.stringify([said, p && [p.decisions.map((d) => d.status), s.runs.filter((r) => (r.tags || {}).question === id).length]]);
+}
 function inboxOf(s, who) {
   const topics = new Map();
   const add = (topic, item) => {
-    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), waiting: [] });
+    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic), waiting: [] });
     topics.get(topic).waiting.push(item);
   };
   for (const id of Object.keys(s.builds || {})) {
@@ -2112,10 +2124,10 @@ const woken = (topic, kind, who = 'rae') => [
   needed(topic, kind, who),
   expect('CONNECT-ONCE', 'that wakes the coordinator, with nobody typing in the terminal', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
   call('read_my_inbox'),
-  expect('AGENT-INBOX', 'what woke it waits under ' + topic, (_s, last) => last.topics.some((t) => t.topic === topic && t.waiting.some((w) => w.kind === kind))),
+  expect('AGENT-INBOX', 'what woke it waits under ' + topic, (_s, last) => last.topics.some((t) => t.topic === topic && t.new && t.waiting.some((w) => w.kind === kind))),
   listenForMe(who),
 ];
-const workerBrief = (topic, name, replace) => 'You look after one topic on Theorycraft: ' + topic + '. Call take_topic {topic: "' + topic + '", worker: "' + name + '"' + (replace ? ', replace: true' : '') + '}, answer each message it gives with reply_in_app, then make the call in read_next and do the one task it gives.' + (topic.startsWith('benchmark:') ? ' Load the build-benchmark skill first.' : '') + ' Carry on task by task. Stop when the step is the owner\'s, and report in one sentence. Work on no other topic, and start no waiting command: the coordinator listens for you.';
+const workerBrief = (topic, name, replace) => 'You look after one topic on Theorycraft: ' + topic + '. Call take_topic {topic: "' + topic + '", worker: "' + name + '"' + (replace ? ', replace: true' : '') + '}, answer each message it gives with reply_in_app, then call the tool named in read_next and do the one task it gives. The decisions in not_yours are the person\'s: never make one.' + (topic.startsWith('benchmark:') ? ' Load the build-benchmark skill first.' : '') + ' Carry on task by task. Stop when the step is the owner\'s, and report in one sentence. Work on no other topic, and start no waiting command: the coordinator listens for you.';
 const MORE = 'Something changed on your topic. Call take_topic again and carry on.';
 const lastWorker = (fn) => (s, _l, t, h, p, c, all) => fn(s, all.worker && all.worker.result, t, h, p, c, all);
 // The same steps, done by a worker: its calls, and the checks on what they answered.
@@ -2141,7 +2153,7 @@ const post = (s, who, topic, text) => {
   s.messages.push(m);
   return { message_id: m.message_id, topic, waiting: true };
 };
-const writes = (topic, text) => meanwhile('On the page of ' + topicId(topic) + ' the person writes to their agent: "' + text + '"', (w) => { post(w.state, 'rae', topic, text); });
+const writes = (topic, text) => rest('POST', '/api/v1/me/messages', { body: { topic, text } }, { actor: 'rae' });
 const answer = (name, topic, text) => workerCall(name, 'reply_in_app', (_last, s) => { const m = openMessages(s, 'rae', topic)[0]; return { topic, text, ...(m ? { answers: m.message_id } : {}) }; });
 // A report wakes the coordinator, and it reads the inbox once more: a click may have landed while the worker was finishing.
 const reports = (name, text) => [workerReport(name, text), call('read_my_inbox'), stop()];
@@ -2488,7 +2500,7 @@ AgentSim.define({
     'BUILD-QUESTION': "NEW. An agent that needs a decision only the owner can make asks it on the build, with options when there are a few clear answers. The build is then the owner's turn, with the question as the thing to do, until the owner answers on the page (or the agent passes on what the owner said in the chat). The answer stays on the build while the step it was asked about is in hand, every question and answer is kept, and a question about a step that is since done no longer counts.",
     'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and, when the person's agent is not connected, the one line to paste. The next agent call makes it agent_working again; recorded work is kept.",
     'CONNECT-ONCE': { owner: 'server', text: "NEW. A person connects their agent once, by pasting one line. From then on anything on Theorycraft that needs their agent wakes it, and nobody has to carry news from the app to a terminal. The app says whether the agent is connected. When it is not, clicks and messages wait on the server and the app gives that same one line, whatever the topic." },
-    'AGENT-INBOX': { owner: 'server', text: "NEW. read_my_inbox says what waits for the caller's agent, by topic: steps that are the agent's on their builds and experiment plans, messages they wrote, and challenges nobody has looked at yet. It is worked out from the record each time, so nothing is ticked off and nothing is lost. A person sees only what is theirs, and without a sign-in it is refused." },
+    'AGENT-INBOX': { owner: 'server', text: "NEW. read_my_inbox says what waits for the caller's agent, by topic: steps that are the agent's on their builds and experiment plans, messages they wrote, and challenges nobody has looked at yet. It is worked out from the record each time, so nothing is ticked off and nothing is lost. A topic is marked new when something happened on it that its worker has not seen, so a step that waits for something outside is not handed out over and over. A person sees only what is theirs, and without a sign-in it is refused." },
     'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits. When something has waited a minute and no worker has taken its topic since, the event is sent again." },
     'APP-MESSAGES': { owner: 'server', text: "NEW. A person can write to their agent on any page, about the benchmark or question it shows. The message is kept with its topic, waits until an agent answers it, and the answer appears on the same page." },
     'TOPIC-WORKER': { owner: 'server', text: "NEW. One worker holds a topic at a time. take_topic gives it the messages nobody has answered and the call that reads its task; a second worker is refused with topic_held and told who has it. replace: true takes the topic over from a worker that is gone, with everything recorded so far." },
@@ -2534,18 +2546,18 @@ AgentSim.define({
     read_my_inbox: {
       auth: true,
       implements: ['AGENT-INBOX', 'CONNECT-ONCE'],
-      doc: 'What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.',
+      doc: 'What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.',
       inputSchema: { type: 'object', properties: {} },
       example: {},
       run(s, _a, ctx) {
         const topics = inboxOf(s, me(s, ctx));
-        return { topics, next: topics.length ? 'Give each topic to its worker: a new one when worker is null, a message to it when you started it, also when you think it is still at work, a new one with replace: true when it is gone.' : 'Nothing waits for you. Keep your waiting command running.' };
+        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.' : 'Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.' };
       },
     },
     take_topic: {
       auth: true,
       implements: ['TOPIC-WORKER', 'APP-MESSAGES'],
-      doc: "For the worker of one topic: hold it, and get what to do. topic is benchmark:ID, question:ID or general. The answer has the messages the person wrote that nobody has answered (answer each with reply_in_app) and read_next, the call that reads the topic's one next task. Call it again when you are told that something changed. A topic another worker holds is refused with topic_held; replace: true takes it over, only when that worker is gone.",
+      doc: "For the worker of one topic: hold it, and get what to do. topic is benchmark:ID, question:ID or general. The answer has the messages the person wrote that nobody has answered (answer each with reply_in_app), read_next, the tool and arguments that read the topic's one next task, and not_yours, the decisions that are the person's. Call it again when you are told that something changed. A topic another worker holds is refused with topic_held; replace: true takes it over, only when that worker is gone.",
       inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'benchmark:ID, question:ID or general.' }, worker: { type: 'string', description: 'Your own name, as the coordinator gave it to you.' }, replace: { type: 'boolean', description: 'Take the topic over from a worker that is gone.' } }, required: ['topic', 'worker'] },
       example: { topic: 'benchmark:promql-fix', worker: 'worker-promql-fix' },
       run(s, a = {}, ctx) {
@@ -2554,10 +2566,11 @@ AgentSim.define({
         const held = holderOf(s, who, a.topic);
         if (held && held !== a.worker && !a.replace) return refuse('topic_held', a.topic + ' is held by ' + held + '. Stop, and tell the coordinator.', { topic: a.topic, worker: held });
         s.holders = { ...(s.holders || {}), [who + '/' + a.topic]: a.worker };
+        s.seen = { ...(s.seen || {}), [who + '/' + a.topic]: newsOf(s, who, a.topic) };
         const id = topicId(a.topic);
         const read_next = a.topic.startsWith('benchmark:') ? { tool: (s.builds || {})[id] ? 'read_benchmark_build' : 'get_benchmark', args: { benchmark_id: id } }
           : a.topic.startsWith('question:') ? { tool: (s.plans || {})[id] ? 'read_experiment_plan' : 'get_research_question', args: { question_id: id } } : null;
-        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next };
+        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, not_yours: 'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks the person makes. Say what you found and what you recommend; never make one for them.' };
       },
     },
     reply_in_app: {
@@ -4202,14 +4215,14 @@ AgentSim.define({
         '## Each time the command ends',
         '1. Call `read_my_inbox`. Act on what it says, not on the event line. An empty inbox means nothing to do.',
         '2. Start the waiting command again, before anything else that takes time.',
-        '3. For each topic: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`.',
+        '3. For each topic marked `new`: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`. Leave a topic that is not marked `new`.',
         '4. End your turn.',
         '## Each time a worker reports',
-        'Read the inbox once more. If its topic still waits, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute.',
+        'Read the inbox once more. If its topic is marked `new`, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute.',
         'A message that one read answers (a standing, a count) you may answer yourself with `reply_in_app`, when no worker holds its topic.',
         '## The worker\'s brief',
-        'Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, answer each message with `reply_in_app`, make the call in `read_next`, do that one task and carry on; for a benchmark, to load the build-benchmark skill first; to stop when the step is the owner\'s and report in one sentence; to work on no other topic; and to start no waiting command. At most three workers at once: leave further topics in the inbox until one reports.',
-        '- **Claude Code:** start a worker with the Agent tool in the background; reach it again with SendMessage.',
+        'Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, answer each message with `reply_in_app`, call the tool that the field `read_next` of the answer names, do that one task and carry on; to leave the decisions in `not_yours` to the person; for a benchmark, to load the build-benchmark skill first; to stop when the step is the owner\'s and report in one sentence; to work on no other topic; and to start no waiting command. At most three workers at once: leave further topics in the inbox until one reports.',
+        '- **Claude Code:** start a worker with the Agent tool, in the background, and keep the id it gives you. Reach it again with SendMessage `{to: <that id>}`, also after it reported: it wakes up and still knows the topic. SendMessage may not be loaded: when you connect, load it once with ToolSearch `select:SendMessage`. The Agent tool never reaches a worker you have; it starts another one.',
         '- **Antigravity:** invoke_subagent, and send_message to reach it again.',
         '- **Codex:** spawn_agent, and followup_task to reach it again. A worker\'s report does not start your turn there; the waiting command does.',
         '## What is the person\'s',
@@ -4674,7 +4687,7 @@ AgentSim.define({
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          rest('GET', '/api/v1/me/agent', { actor: 'rae' }),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
           expect('CONNECT-ONCE', 'before that the app says no agent is connected and shows the one line to paste', (_s, last) => last.connected === false && last.paste === CONNECT),
           user(CONNECT),
           loadSkill('coordinator'),
@@ -4685,7 +4698,7 @@ AgentSim.define({
           startWorker('worker-Q-SPEC', workerBrief('question:Q-SPEC', 'worker-Q-SPEC')),
           say('Connected. Carry on in Theorycraft: whatever you click or write there reaches me. A worker is on the Q-SPEC experiment, which is ready for its next step.'),
           stop(),
-          rest('GET', '/api/v1/me/agent', { actor: 'rae' }),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
           expect('CONNECT-ONCE', 'now the app shows the agent as connected, with nothing to paste', (_s, last) => last.connected === true && !last.paste),
           ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
           ...byWorker('worker-Q-SPEC', [
@@ -4740,7 +4753,7 @@ AgentSim.define({
                   stop(),
                   workerReport('worker-promql-fix', 'promql-fix: the write-up is back with the owner.'),
                   call('read_my_inbox'),
-                  expect('COORDINATOR-SKILL', 'the report says it is done, but the inbox, read once more, says the topic waits', (_s, last) => last.topics.some((t) => t.topic === 'benchmark:promql-fix' && t.worker === 'worker-promql-fix')),
+                  expect('COORDINATOR-SKILL', 'the report says it is done, but the inbox, read once more, marks the topic new', (_s, last) => last.topics.some((t) => t.topic === 'benchmark:promql-fix' && t.new && t.worker === 'worker-promql-fix')),
                   messageWorker('worker-promql-fix', MORE),
                   stop(),
                   ...takes('worker-promql-fix', 'benchmark:promql-fix'),
@@ -4782,7 +4795,7 @@ AgentSim.define({
                   ...byWorker('worker-promql-fix', [
                     call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
                     expect('BUILD-TURN', 'the tasks step is the agent\'s', (_s, last) => last.turn === 'agent'),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
           expect('AGENT-LISTENING', 'the step is the agent\'s and it is at work, so the page says nothing about waiting', (_s, last) => last.now.state === 'agent_working' && !('agent_listening' in last.now)),
           call('ask_build_question', { benchmark_id: 'promql-fix', question: 'Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.', options: ['Replace them', 'Keep them'] }),
           expect('BUILD-QUESTION', 'the build is now the owner\'s turn, with the question as the thing to do', (s, last) => last.turn === 'owner' && last.question.answer === null && turnState(s, 'promql-fix').state === 'your_turn' && /paid metrics service/.test(turnState(s, 'promql-fix').action)),
@@ -4836,7 +4849,7 @@ AgentSim.define({
               expect('APP-MESSAGES', 'the worker that holds Q-SPEC gets the message', (_s, _l, _t, _h, _p, _c, all) => all.worker.result.messages[0].text === 'Is TH-093 ahead, and how sure is that?'),
               workerCall('worker-Q-SPEC', 'get_research_question', { question_id: 'Q-SPEC' }),
               answer('worker-Q-SPEC', 'question:Q-SPEC', 'Yes. TH-093, a typed spec, leads with a clear gain on frontier-spec-ab, the only benchmark of this question. It has not been run on another benchmark. Wave w2 would test it again, and waits for you to launch it.'),
-              rest('GET', '/api/v1/me/messages', { actor: 'rae', query: { topic: 'question:Q-SPEC' } }),
+              rest('GET', '/api/v1/me/messages', { query: { topic: 'question:Q-SPEC' } }, { actor: 'rae' }),
               expect('APP-MESSAGES', 'question and answer stand together on the page', (_s, last) => last.messages.length === 2 && last.messages[0].answered === true && last.messages[1].from === 'agent' && last.messages[1].answers === last.messages[0].message_id),
               ...reports('worker-Q-SPEC', 'Q-SPEC: answered on the page. The launch still waits for the owner.'),
             ], [], { needs: 'none' },
@@ -4886,11 +4899,11 @@ AgentSim.define({
           say('Connected. A worker is on the Q-SPEC experiment.'),
           stop(),
           ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
           expect('AGENT-LISTENING', 'while the command runs, the build page says the agent is waiting for the owner, with nothing to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === true && !last.now.paste),
           loseWorker('worker-Q-SPEC'),
           dropWaiter('agent.needed'),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
           expect('AGENT-LISTENING', 'two minutes after the agent stopped, the page says no agent is listening and gives the one line to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === false && last.now.paste === CONNECT),
           meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
             w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
@@ -4898,7 +4911,7 @@ AgentSim.define({
           }),
           needed('benchmark:promql-fix', 'build_task'),
           expect('AGENT-WAKE', 'with no command running nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
-          rest('GET', '/api/v1/me/agent', { actor: 'rae' }),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
           expect('CONNECT-ONCE', 'the app says how much waits: the benchmark and the experiment', (_s, last) => last.connected === false && last.topics_waiting === 2 && last.paste === CONNECT),
           user(CONNECT),
           loadSkill('coordinator'),
@@ -4925,7 +4938,7 @@ AgentSim.define({
           signIn('ben'),
           call('read_my_inbox'),
           expect('AGENT-INBOX', "ben sees nothing of what waits for rae's agent", (s, last) => last.topics.length === 0 && inboxOf(s, 'rae').length > 0),
-          rest('POST', '/api/v1/me/messages', { actor: 'ben', body: { topic: 'question:Q-SPEC', text: 'What could I test here?' } }),
+          rest('POST', '/api/v1/me/messages', { body: { topic: 'question:Q-SPEC', text: 'What could I test here?' } }, { actor: 'ben' }),
           call('read_my_inbox'),
           expect('APP-MESSAGES', "what ben writes on the page of rae's question waits for ben's agent, and not for rae's", (s, last) => last.topics.length === 1 && last.topics[0].waiting[0].about === 'What could I test here?' && openMessages(s, 'rae', 'question:Q-SPEC').length === 0),
           listenForMe('ben'),
@@ -5398,13 +5411,13 @@ AgentSim.define({
           say('I am waiting for the next finished run on frontier-spec-ab and will tell you when it is in.'),
           stop(),
           authorize({ server: SIM_SERVER, scope: 'theorycraft', prm: { authorization_servers: [SIM_ISS] }, as: { issuer: SIM_ISS }, extension: 'client-credentials', credentials: 'secret', clientId: 'runner', principal: { subject: 'runner' }, actor: 'runner' }),
-          rest('POST', '/api/v1/runs', { actor: 'runner', body: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', status: 'running', tokens: 0, agent_time_s: 0, outcomes: [] } }),
+          rest('POST', '/api/v1/runs', { body: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', status: 'running', tokens: 0, agent_time_s: 0, outcomes: [] } }, { actor: 'runner' }),
           push('run.started', { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', model: 'gemini-4-hydrogen-medium' }),
           expect('LIVE-EVENTS', 'the server emits run.started on its SSE feed when the runner kicks off the experiment', (_s, _l, _t, _h, p) => Boolean(p)),
           expect('AGENT-WAKE', 'the agent waits for a finished run: it is not woken by run.started', (_s, _l, _t, _h, p) => !(p && p.wakes)),
-          rest('POST', '/api/v1/runs/:run_id/outcomes', { actor: 'runner', body: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'vis_01_parse', split: 'visible', category: 'parser', status: 'passed', duration_ms: 1.2 }, { item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.4 }, { item_id: 'hid_18_fr202_cycle', split: 'hidden', category: 'linter', status: 'failed', duration_ms: 1.6, error: 'FR202 leaked missing_t' }] } }),
+          rest('POST', '/api/v1/runs/:run_id/outcomes', { body: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'vis_01_parse', split: 'visible', category: 'parser', status: 'passed', duration_ms: 1.2 }, { item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.4 }, { item_id: 'hid_18_fr202_cycle', split: 'hidden', category: 'linter', status: 'failed', duration_ms: 1.6, error: 'FR202 leaked missing_t' }] } }, { actor: 'runner' }),
           expect('HIGH-RES-OUTCOMES', 'Runner streams chunked per-test outcomes via POST /api/v1/runs/:run_id/outcomes (200)', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.total_outcomes === 3),
-          rest('PATCH', '/api/v1/runs/:run_id/complete', { actor: 'runner', body: { run_id: 'fs-th104-s4', status: 'ok', tokens: 103000, agent_time_s: 150.0 } }),
+          rest('PATCH', '/api/v1/runs/:run_id/complete', { body: { run_id: 'fs-th104-s4', status: 'ok', tokens: 103000, agent_time_s: 150.0 } }, { actor: 'runner' }),
           expect('REST-API', 'Runner marks run complete via PATCH /api/v1/runs/:run_id/complete (200)', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.event_emitted === 'run.completed'),
           stop(),
           push('run.completed', { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', status: 'ok', total_outcomes: 3 }),
@@ -5984,7 +5997,7 @@ AgentSim.define({
               meanwhile('The benchmark owner opens the review in the app and marks hid_04 as hard but valid', (w) => {
                 w.call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', as: 'human', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Checked the reference solution by hand' }] }, 'rae');
               }),
-                rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+                rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
               expect('BUILD-REVIEW', 'the never-passed item is met by a review recorded as given by a person', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'met' && row(s, last, 'DEAD-ITEMS').observed.by_kind.human === 1 && row(s, last, 'DEAD-ITEMS').observed.by_kind.agent === 0),
                 expect('BUILD-TURN', 'the page itself says what is left, and the next step is the owner\'s again, so no agent is called', (s, last) => last.now.state === 'your_turn' && inboxOf(s, 'rae').length === 0),
               stop(),

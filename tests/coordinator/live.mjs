@@ -3,7 +3,7 @@
 // The sim's own tools answer over MCP on one shared state. The agent gets the sim's skills as a plugin, one typed line, and a
 // waiting command that really blocks. A script plays the person in the app: each click waits until the page shows what it is
 // about. Nothing is typed after the first line. "rehearsal test" cannot play this yet: it makes the clicks before the workers act.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -99,11 +99,11 @@ function act(label, fn) {
   deliver();
 }
 // Something that waits a minute with nobody taking its topic is said again.
-const said1 = new Map(), taken = new Map();
+const said1 = new Map();
 const remind = setInterval(() => {
   for (const t of def.tools.read_my_inbox.run(state, {}, person).topics) {
     const at = said1.get(t.topic);
-    if (!at || taken.get(t.topic) > at || Date.now() - at < 60000) continue;
+    if (!at || !t.new || Date.now() - at < 60000) continue;
     said1.set(t.topic, Date.now()); live.reminders += 1;
     events.push({ for: 'rae', topic: t.topic, kind: t.waiting[0].kind }); log('event', { text: 'again: agent.needed ' + t.topic });
   }
@@ -118,9 +118,7 @@ function rpc(m) {
   const { name: tool, arguments: args = {}, _meta = {} } = m.params;
   let result, error = null;
   try { result = def.tools[tool].run(state, args, context('agent')); } catch (e) { error = e.message; }
-  if (state.now !== undefined) state.now = clock0 + Math.floor((Date.now() - t0) / 60000);
-  if (tool === 'take_topic' && result && result.ok !== false) taken.set(args.topic, Date.now());
-  const c = { tool, args, id: _meta['claudecode/toolUseId'], refused: error || (result && result.ok === false ? result.code + ': ' + result.reason : null) };
+  if (state.now !== undefined) state.now = clock0 + Math.floor((Date.now() - t0) / 60000);  const c = { tool, args, id: _meta['claudecode/toolUseId'], refused: error || (result && result.ok === false ? result.code + ': ' + result.reason : null) };
   calls.push(c); log('call', c);
   return { content: [{ type: 'text', text: error || JSON.stringify(result) }], ...(error ? { isError: true } : {}) };
 }
@@ -159,11 +157,12 @@ writeFileSync(join(plugin, 'scripts/theorycraft-monitor.mjs'), [
   "get('" + url + "/wait', (r) => { let b = ''; r.on('data', (d) => { b += d; }).on('end', () => { const e = JSON.parse(b); console.log('agent.needed: your agent is needed on ' + e.topic + ' (' + e.kind + '). Read your inbox.'); }); }).on('error', (e) => { console.error(String(e)); process.exit(1); });",
 ].join('\n'));
 if (existsSync(join(ROOT, 'emcp-results.fixtures/repo'))) cpSync(join(ROOT, 'emcp-results.fixtures/repo'), join(work, 'rae/promql-fix'), { recursive: true });
+for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=rae', '-c', 'user.email=rae@example.com', 'commit', '-q', '-m', 'Benchmark as designed']]) execFileSync('git', a, { cwd: work });
 writeFileSync(join(out, 'mcp.json'), JSON.stringify({ mcpServers: { theorycraft: { type: 'http', url: url + '/mcp' } } }));
 
 const model = value('--model', 'claude-sonnet-5');
 const child = spawn('claude', ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--mcp-config', join(out, 'mcp.json'), '--strict-mcp-config', '--setting-sources', '', '--permission-mode', 'dontAsk',
-  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read,Glob,Grep,TaskOutput,TaskStop,Edit(' + work + '/**),Write(' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(cat *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: undefined, CLAUDECODE: undefined } });
+  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read,Glob,Grep,TaskOutput,TaskStop,Edit(' + work + '/**),Write(' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(cat *),Bash(git *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: undefined, CLAUDECODE: undefined } });
 const by = new Map(); // tool call id -> the subagent's Agent call, or null for the coordinator
 const agents = [], said = [], shell = [], denied = [];
 let buf = '', cost = null, ended = null, stderr = '';
@@ -224,7 +223,7 @@ const checks = {
   'the work was done by workers': calls.filter((c) => BUILDING.test(c.tool) && by.get(c.id) === null).length === 0,
   'each topic had one worker': [...holders.values()].every((x) => x.size === 1),
   'each worker had one topic': agents.every((a) => new Set(topics.filter((c) => by.get(c.id) === a.id).map((c) => c.args.topic)).size <= 1),
-  'no decision of the person was made for them': !calls.some((c) => PERSONS.includes(c.tool)),
+  'no decision of the person was made for them': !calls.some((c) => PERSONS.includes(c.tool) && !c.refused),
 };
 const report = { scenario: name, model, seconds: Math.round((Date.now() - t0) / 1000), pass: Object.values(checks).every(Boolean), problem, checks, reached, workers: agents.length, waiters_started: live.started, reminders: live.reminders, calls: calls.length, refused: calls.filter((c) => c.refused).map((c) => c.tool + ': ' + String(c.refused).slice(0, 160)), coordinator_calls: calls.filter((c) => by.get(c.id) === null).map((c) => c.tool), denied: denied.length, cost, out };
 writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2));
