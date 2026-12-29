@@ -40,7 +40,7 @@ use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, s
 
 /// How many cases each world has, by the number in front of its name.
 const WORLDS: &[(&str, usize)] =
-    &[("1", 11), ("2", 12), ("3", 8), ("4", 20), ("5", 5), ("6", 2), ("7", 22), ("8", 39), ("9", 28), ("10", 4), ("11", 6), ("12", 5), ("13", 3), ("14", 14)];
+    &[("1", 11), ("2", 12), ("3", 8), ("4", 20), ("5", 5), ("6", 2), ("7", 22), ("8", 39), ("9", 28), ("10", 4), ("11", 6), ("12", 5), ("13", 3), ("14", 14), ("15", 3)];
 /// Cases run at once, each on a server of its own.
 const WORKERS: usize = 6;
 

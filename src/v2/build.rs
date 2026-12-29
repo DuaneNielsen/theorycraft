@@ -92,8 +92,14 @@ pub(super) fn write_with(
         s.build_changed(benchmark_id);
     }
     Ok(match out {
-        // read again: a new pilot model has other runs
-        Ok(extra) => applied(extra, receipt(&state_of(s, c, benchmark_id)?)),
+        Ok(extra) => {
+            // read again: a new pilot model has other runs
+            let state = state_of(s, c, benchmark_id)?;
+            if c.person {
+                s.owner_acted(&state);
+            }
+            applied(extra, receipt(&state))
+        }
         Err(refusal) => refusal,
     })
 }

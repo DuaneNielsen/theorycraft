@@ -3248,7 +3248,7 @@ impl LedgerService {
         self.emit(
             "ledger.updated",
             "",
-            json!({ "entity": "theory", "id": saved.theory_id }),
+            json!({ "entity": "theory", "id": saved.theory_id, "question_id": saved.owner_question_id }),
         );
         let mut out = json!({
             "theory_id": saved.theory_id,
@@ -4097,6 +4097,8 @@ impl LedgerService {
                 "benchmark_rev": rec.benchmark_rev,
                 "arm": rec.arm,
                 "theory_id": rec.theory_id,
+                "question_id": rec.tags["question"],
+                "wave": rec.wave,
                 "model": rec.model,
                 "status": rec.status,
                 "tokens": rec.tokens,
@@ -4361,6 +4363,8 @@ impl LedgerService {
                 "benchmark_rev": run.benchmark_rev,
                 "arm": run.arm,
                 "theory_id": run.theory_id,
+                "question_id": run.tags["question"],
+                "wave": run.wave,
                 "model": run.model,
                 "status": run.status,
                 "tokens": run.tokens,

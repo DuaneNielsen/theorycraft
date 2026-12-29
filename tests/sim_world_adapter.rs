@@ -85,7 +85,7 @@ async fn every_starting_state_loads_and_reads_back_as_the_same_sim_state() {
     let classified: BTreeSet<&str> = COVERED.iter().copied().chain(UNCOVERED.iter().map(|(k, _)| *k)).collect();
     let (mut keys, mut differences) = (BTreeSet::new(), Vec::new());
     let worlds = sim_world::fixtures();
-    assert_eq!(worlds.len(), 14, "a starting state per world");
+    assert_eq!(worlds.len(), 15, "a starting state per world");
     for (name, mut fixture) in worlds {
         // every top-level key of the sim state is either covered or named as uncovered, never silently skipped
         let own: BTreeSet<String> = fixture.as_object().unwrap().keys().cloned().collect();

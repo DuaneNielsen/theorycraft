@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "d2462a1854ee0dcfa3e67a4e578a22890b69cbd7bf0f38b72645732283e988da",
+  "sim_sha256": "928b8228f8bb616a72a84d2ac060d86601627d7b7c62a994e36a66a35cd66d44",
   "tools": [
     {
       "name": "whoami",
@@ -1333,7 +1333,7 @@
     },
     {
       "name": "get_skill",
-      "doc": "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate or issue).",
+      "doc": "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).",
       "inputSchema": {
         "type": "object",
         "properties": {
