@@ -38,6 +38,8 @@ enum Via<'a> {
     Nobody,
     Browser(&'a str),
     Token(&'a str),
+    /// A subject, and the OAuth client its token was issued to.
+    Client(&'a str, &'a str),
 }
 
 async fn rest(s: &Server, via: Via<'_>, method: &str, path: &str, body: Option<Value>) -> Value {
@@ -46,6 +48,7 @@ async fn rest(s: &Server, via: Via<'_>, method: &str, path: &str, body: Option<V
         Via::Nobody => r,
         Via::Browser(session) => r.header("cookie", format!("tc_session={session}")).header("sec-fetch-site", "same-origin"),
         Via::Token(who) => r.bearer_auth(s.token(who)),
+        Via::Client(who, client) => r.bearer_auth(s.token_of(who, client)),
     };
     if let Some(b) = body {
         r = r.json(&b);
@@ -104,6 +107,33 @@ async fn a_person_in_the_web_app_is_no_sign_of_an_agent() {
     rest(&s, Via::Token("rae"), "GET", &path, None).await;
     let back = now(&s, B).await;
     assert_eq!((&back["state"], &back["by"], &back["note"]), (&json!("agent_working"), &json!("rae"), &json!("")), "{back}");
+}
+
+#[tokio::test]
+async fn a_person_in_a_listed_web_app_is_no_sign_of_an_agent() {
+    let s = world(10).await;
+    let quiet = now(&s, B).await;
+    assert_eq!((&quiet["state"], &quiet["reason"]), (&json!("no_agent"), &json!("quiet")), "{quiet}");
+
+    let path = format!("/api/v1/benchmarks/{B}/build");
+    let studio = |who| Via::Client(who, "theorycraft-studio");
+    assert_eq!(rest(&s, studio("rae"), "GET", &path, None).await["turn"], "agent");
+    let configured = rest(&s, studio("rae"), "PATCH", &path, Some(json!({"pilot_model": "claude-opus-5"}))).await;
+    assert_eq!(configured["applied"], true, "{configured}");
+    let accept = format!("{path}/writeup/accept");
+    assert_eq!(rest(&s, studio("ana"), "POST", &accept, Some(json!({}))).await["code"], "not_owner", "it signs a person in, no more");
+    let accepted = rest(&s, studio("rae"), "POST", &accept, Some(json!({}))).await;
+    assert_eq!(accepted["applied"], true, "{accepted}");
+    assert_eq!(now(&s, B).await, quiet, "the owner's clicks and reads left the agent as quiet as it was");
+
+    // over MCP the same token is an agent's, and so is a token of any other client over REST
+    let mcp = s.post("read_benchmark_build", json!({"benchmark_id": B}), Some(&s.token_of("rae", "theorycraft-studio"))).await;
+    assert!(mcp.status().is_success());
+    mcp.text().await.unwrap();
+    assert_eq!(now(&s, B).await["state"], "agent_working");
+    let s = world(10).await;
+    rest(&s, Via::Client("rae", "some-agent"), "GET", &path, None).await;
+    assert_eq!(now(&s, B).await["state"], "agent_working");
 }
 
 #[tokio::test]

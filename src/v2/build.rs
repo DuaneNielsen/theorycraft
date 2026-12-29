@@ -24,11 +24,13 @@ const CREATED: StatusCode = StatusCode::CREATED;
 
 const AHEAD: &str = "A build is seven steps, done one at a time. A step can hold several tasks (about twenty across the build), and you are given one task at a time. This answer is your first task. Do it, make the calls it lists, then call read_benchmark_build for the next one. Do not work ahead from memory: each task says what to run and what to record.";
 
-/// Who is calling. A person is someone in the web app: a browser session, or a page read over REST without signing in. An
-/// agent calls over MCP or with a bearer token.
+/// Who is calling. A person is someone in the web app: a browser session, a page read over REST without signing in, or a
+/// REST call with a token of a web app in `app.person_clients`. An agent calls over MCP or with any other bearer token.
 pub(super) fn build_caller(ctx: &RequestContext, sh: &Shared) -> BuildCaller {
     let p = ctx.principal();
-    let browser = !p.authenticated || p.claims.get(crate::web_auth::WEB_IS_NEW_USER_CLAIM).is_some();
+    let browser = !p.authenticated
+        || p.claims.get(crate::web_auth::WEB_IS_NEW_USER_CLAIM).is_some()
+        || sh.is_person_client(&p.claims);
     BuildCaller { who: p.subject.clone(), person: ctx.protocol == Protocol::Rest && browser, single_user: !sh.multi_user() }
 }
 

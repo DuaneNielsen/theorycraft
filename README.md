@@ -125,7 +125,9 @@ never in the file.
   environment variable. See [docs/code-hosts.md](docs/code-hosts.md).
 - **Scorers and viewer.** `app.scorers_dir` (default `./scorers`) and `app.ui_dir` (default `./ui`).
 - **Ledger rules.** `app.require_run_question` (default on), `app.require_benchmark_class`, `app.legacy_owner` (owner of
-  rows written before multi-user), `app.run_code_hosts` (narrows the hosts a run's `code_ref` may name).
+  rows written before multi-user), `app.run_code_hosts` (narrows the hosts a run's `code_ref` may name),
+  `app.person_clients` (OAuth client ids of web apps a person clicks in: their REST calls on a build are a person's, not an
+  agent's).
 - **Citing code.** Signed in, every run (`record_run`, a runner token included) cites its pushed commit
   as `code_ref {repo, commit, path?}` (any repo: one monorepo with a path per theory, or a repo of its own; benchmarks and
   scorers cite theirs the same way); [docs/submitting-runs.md](docs/submitting-runs.md) is the standard and lists the
