@@ -149,6 +149,44 @@ async fn fields_select_columns_and_bad_queries_are_refused() {
     assert!(bad(json!({"order": "sideways"})).contains("asc or desc"));
 }
 
+/// A page reads outcome counts, code, rescores and certifications for all its rows at once: each row still says what
+/// `get_run` says of that run, and nothing of its neighbours'.
+#[tokio::test]
+async fn every_row_of_a_page_carries_its_own_runs_details() {
+    let s = ledger_with(&["bm"]).await;
+    for (id, passed) in [("plain", 1), ("coded", 2), ("certified", 0), ("rescored", 1), ("empty", 0)] {
+        let mut r = run(id, "bm", "CONTROL", passed);
+        match id {
+            "coded" => r["code_ref"] = json!({"repo": "kim/ctrl", "commit": "c0ffee", "path": "runs/a"}),
+            "empty" => r["outcomes"] = json!([]),
+            _ => {}
+        }
+        s.record_run(req(r)).unwrap();
+    }
+    assert_eq!(s.certify_run("certified", req(json!({"note": "reran it"})), None).unwrap()["ok"], true);
+    for key in ["key-v2", "key-v3"] {
+        let outcomes = json!([{"item_id": "t0", "status": "passed"}, {"item_id": "t1", "status": "passed"}, {"item_id": "t2", "status": "failed"}]);
+        let r = s.rescore_run_as("rescored", req(json!({"outcomes": outcomes, "scorer_revision": key, "reason": "new key"})), None).await.unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+    }
+
+    let p = page(&s, json!({"fields": "all"}));
+    let row = |id: &str| p["runs"].as_array().unwrap().iter().find(|r| r["run_id"] == id).unwrap().clone();
+    for id in ["plain", "coded", "certified", "rescored", "empty"] {
+        let (row, one) = (row(id), s.get_run(id).unwrap());
+        for f in ["code_ref", "rescore_history", "certification", "certified_by", "certified_at", "certification_note"] {
+            assert_eq!(row[f], one[f], "{f} of {id}");
+        }
+    }
+    let count = |id: &str| row(id)["outcome_count"].as_i64();
+    assert_eq!((count("plain"), count("rescored"), count("empty")), (Some(2), Some(3), Some(0)));
+    assert_eq!((row("coded")["code_ref"]["commit"].clone(), row("plain")["code_ref"].clone()), (json!("c0ffee"), Value::Null));
+    assert_eq!((row("certified")["certification_note"].clone(), row("plain")["certified_by"].clone()), (json!("reran it"), Value::Null));
+    let keys_in_order: Vec<_> = row("rescored")["rescore_history"].as_array().unwrap().iter().map(|h| h["scorer_revision"].clone()).collect();
+    assert_eq!(keys_in_order, [json!("key-v2"), json!("key-v3")]);
+    assert_eq!(row("plain")["rescore_history"], json!([]));
+}
+
 /// fields=all is every field of the run record plus score and outcome_count: a field added to RunRecord must be added to RUN_FIELDS_ALL.
 #[test]
 fn every_run_record_field_is_selectable() {

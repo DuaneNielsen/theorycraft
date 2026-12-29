@@ -1638,12 +1638,20 @@ impl LedgerDb {
 
     /// How many outcomes each of these runs has.
     pub fn outcome_counts(&self, run_ids: &[&str]) -> LedgerResult<HashMap<String, i64>> {
-        let mut counts = HashMap::new();
-        for id in run_ids {
-            let row = self.all("SELECT COUNT(*) FROM outcomes WHERE run_id = ?", args![*id], |r| r.get(0))?;
-            counts.insert(id.to_string(), row.into_iter().next().unwrap_or(0));
-        }
+        let mut counts: HashMap<String, i64> = run_ids.iter().map(|id| (id.to_string(), 0)).collect();
+        counts.extend(self.for_run_ids("SELECT run_id, COUNT(*) FROM outcomes WHERE run_id IN (?) GROUP BY run_id", run_ids,
+            |r| Ok((r.get(0)?, r.get(1)?)))?);
         Ok(counts)
+    }
+
+    /// The rows of `sql` for these runs, its one `(?)` standing for their ids: one query per 500 runs, not one per run.
+    fn for_run_ids<T>(&self, sql: &str, run_ids: &[&str], mut f: impl FnMut(&Row) -> DbResult<T>) -> LedgerResult<Vec<T>> {
+        let mut out = Vec::new();
+        for ids in run_ids.chunks(500) {
+            let args: Vec<Value> = ids.iter().map(|id| Value::from(*id)).collect();
+            out.extend(self.all(&sql.replace("(?)", &format!("({})", vec!["?"; ids.len()].join(", "))), &args, &mut f)?);
+        }
+        Ok(out)
     }
 
     /// Records the code a run ran (a record_run that cites code_ref), replacing what it recorded before.
@@ -3558,23 +3566,31 @@ impl LedgerDb {
 
     /// A run's submitter, code, reproduction label and certification (None for an unknown run).
     pub fn run_provenance(&self, run_id: &str) -> LedgerResult<Option<crate::models::RunProvenance>> {
-        self.one(
-            "SELECT submitted_by, code_repo, code_commit, reproduced_by, certified_by, certified_at, certification_note, code_path
-             FROM runs WHERE run_id = ?",
-            args![run_id],
-            |r| {
-                Ok(crate::models::RunProvenance {
-                    submitted_by: r.get(0)?,
-                    code_repo: r.get(1)?,
-                    code_commit: r.get(2)?,
-                    reproduced_by: r.get(3)?,
-                    certified_by: r.get(4)?,
-                    certified_at: r.get(5)?,
-                    certification_note: r.get(6)?,
-                    code_path: r.get(7)?,
-                })
-            },
-        )
+        Ok(self.run_provenances(&[run_id])?.remove(run_id))
+    }
+
+    /// `run_provenance` of several runs, by run id (an unknown run has no entry).
+    pub fn run_provenances(&self, run_ids: &[&str]) -> LedgerResult<HashMap<String, crate::models::RunProvenance>> {
+        Ok(self
+            .for_run_ids(
+                "SELECT submitted_by, code_repo, code_commit, reproduced_by, certified_by, certified_at, certification_note, code_path, run_id
+                 FROM runs WHERE run_id IN (?)",
+                run_ids,
+                |r| {
+                    Ok((r.get::<String>(8)?, crate::models::RunProvenance {
+                        submitted_by: r.get(0)?,
+                        code_repo: r.get(1)?,
+                        code_commit: r.get(2)?,
+                        reproduced_by: r.get(3)?,
+                        certified_by: r.get(4)?,
+                        certified_at: r.get(5)?,
+                        certification_note: r.get(6)?,
+                        code_path: r.get(7)?,
+                    }))
+                },
+            )?
+            .into_iter()
+            .collect())
     }
 
     pub fn upsert_run_with_outcomes(
@@ -4132,14 +4148,19 @@ impl LedgerDb {
     }
 
     pub fn list_run_rescores(&self, run_id: &str) -> LedgerResult<Vec<crate::models::RunRescoreRecord>> {
-        self.all(
+        self.run_rescores(&[run_id])
+    }
+
+    /// Every rescore of these runs, each run's in order.
+    pub fn run_rescores(&self, run_ids: &[&str]) -> LedgerResult<Vec<crate::models::RunRescoreRecord>> {
+        self.for_run_ids(
             "SELECT rescore_id, run_id, seq, scorer_revision, reason, rescored_by, rescored_at,
                     previous_scorer_revision, previous_score, previous_score_details_json,
                     previous_outcome_count, previous_status, previous_benchmark_rev,
                     previous_failure_reason, previous_cause,
                     new_outcome_count, new_status, new_benchmark_rev
-             FROM run_rescores WHERE run_id = ? ORDER BY seq ASC",
-            args![run_id],
+             FROM run_rescores WHERE run_id IN (?) ORDER BY run_id ASC, seq ASC",
+            run_ids,
             |r| {
                 let details_str: Option<String> = r.get(9)?;
                 let previous_score_details = details_str
