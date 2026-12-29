@@ -7,6 +7,7 @@ use std::sync::Arc;
 use emcp_ledger::db::{LedgerDb, MIGRATIONS};
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
+use emcp_ledger::stars::Kind;
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -133,6 +134,30 @@ fn the_server_before_challenges_runs_on_a_ledger_that_has_them() {
     old.execute("UPDATE benchmarks SET current_version = 'v2' WHERE benchmark_id = 'bm'", &[]).unwrap();
     assert_eq!(new.get_benchmark("bm").unwrap().unwrap().current_version, "v2");
     assert_eq!(new.list_challenges(Some("bm"), None).unwrap(), [raised]);
+}
+
+/// The same for stars, a table of its own: the server from before it goes on deleting questions, and the stars of one it
+/// deleted are nobody's.
+#[test]
+fn the_server_before_stars_runs_on_a_ledger_that_has_them() {
+    let before = MIGRATIONS.iter().position(|m| m.identity().1 == "stars").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("rolling.sqlite");
+    let old = backend::empty_database(&path);
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    for id in ["Q1", "Q2"] {
+        old.execute("INSERT INTO questions (question_id, title, question, status, created_at) VALUES (?, 'T', 'Q?', 'open', '2026-12-01')", &[id.into()]).unwrap();
+    }
+
+    let new = LedgerDb::from_db(backend::empty_database(&path)).unwrap();
+    for id in ["Q1", "Q2"] {
+        assert_eq!(new.set_star(Kind::Question, id, "kim", true).unwrap(), Some(true));
+    }
+
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("DELETE FROM questions WHERE question_id = 'Q2'", &[]).unwrap();
+    assert_eq!(new.stars(Kind::Question, None).unwrap().of("Q1"), (1, None));
+    assert_eq!(new.set_star(Kind::Question, "Q2", "ana", true).unwrap(), None, "no such question any more");
 }
 
 /// Builds a ledger in the schema before multi-user: today's tables with the new columns dropped, holding a question,

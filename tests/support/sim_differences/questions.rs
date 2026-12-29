@@ -4,6 +4,7 @@ use crate::sim_world::DifferenceKind::{Differs, OnlyActual, OnlyExpected};
 
 pub const DIFFERENCES: &[Entry] = &[
     ("create_research_question", "result/error/message", Differs, "stays: accident of the test: the sim's own runner words the refusal of an anonymous call; on the server the framework answers it (UNAUTHORIZED) before any tool, the same for every tool"),
+    ("star", "result/error/message", Differs, "stays: accident of the test: as create_research_question, the framework words the refusal of an anonymous call"),
     ("create_research_question", "state/questions/*/status", OnlyActual, "stays: extra: the server gives every question a status (open)"),
     ("create_research_question", "result/repo_exists", Differs, "stays: accident of the test: its server has no credentials to make a repo with; tests/v2_question_repo.rs has a Forgejo that makes them"),
     ("create_research_question", "result/repo_url", Differs, "stays: accident of the test: its git server has another address"),

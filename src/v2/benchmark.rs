@@ -11,6 +11,7 @@ use super::build::{build_caller, build_handler};
 use super::handlers::{Bench, CREATED, Empty, OK, Reg, async_handler, caller_of, check_prereg, remember_caller, signed_in_name};
 use super::question::{Page, list_handler};
 use super::refusal::{lift, refusal};
+use super::star::{Sort, viewer};
 use crate::build_standard::BuildCaller;
 use crate::builds::{BenchmarkItem, item_count, read_items};
 use crate::models::{
@@ -18,6 +19,7 @@ use crate::models::{
     SetDeltaMinReq, SetInferenceEngineReq, SetOfficialScorerReq, refused,
 };
 use crate::service::{LedgerService, MEASUREMENT_CLASSES, not_scored, scored};
+use crate::stars::Kind;
 
 /// The order of a benchmark's theories: a clear gain first. Within a verdict the ranking keeps the scorer's own order.
 const VERDICT_ORDER: &[&str] = &["SIGNIFICANT_GAIN", "SIGNIFICANT_HARM", "NOISE", "NEEDS_RUNS"];
@@ -27,6 +29,8 @@ pub struct ListBenchmarksIn {
     status: Option<String>,
     #[serde(rename = "type")]
     bench_type: Option<String>,
+    /// stars: the most starred first; those with as many stars keep the usual order. Default: the usual order.
+    sort: Option<Sort>,
     /// Where the page starts. Default 0.
     offset: Option<i64>,
     /// How many benchmarks. Default 10.
@@ -132,8 +136,12 @@ async fn rerun_candidates(s: &LedgerService, b: &BenchmarkRecord, model: Option<
 
 /// `list_benchmarks`. The app reads whole benchmarks from this route, each with whether it has a build to read; an agent
 /// opens the one it wants.
-fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> LedgerResult<Value> {
-    let all = s.db.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref())?;
+fn list(s: &LedgerService, who: Option<&str>, i: ListBenchmarksIn, page: Page, whole: bool) -> LedgerResult<Value> {
+    let mut all = s.db.list_benchmarks(i.status.as_deref(), i.bench_type.as_deref())?;
+    let stars = s.db.stars(Kind::Benchmark, who)?;
+    if i.sort == Some(Sort::Stars) {
+        stars.most_first(&mut all, |b| &b.benchmark_id);
+    }
     let total = all.len();
     let mut rows = s.benchmark_views(page.cut(all))?;
     let (built, open) = (s.db.benchmarks_with_build()?, s.db.open_challenges()?);
@@ -146,6 +154,7 @@ fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> Ledg
             row.as_object_mut().unwrap().retain(|k, _| keep.contains(&k.as_str()));
         }
         row["open_challenges"] = json!(open.get(&id).copied().unwrap_or(0));
+        stars.show(&id, row);
         if built.contains(&id)
             && let Some(note) = s.still_being_built(&id)?
         {
@@ -157,14 +166,14 @@ fn list(s: &LedgerService, i: ListBenchmarksIn, page: Page, whole: bool) -> Ledg
         ));
     }
     let mut out = json!({"total": total, "offset": page.offset, "next": page.next(total), "benchmarks": rows});
-    if let Some(more) = page.more(total, "", |next| format!(". Call list_benchmarks {{ offset: {next} }} for the next {}.", page.limit)) {
+    if let Some(more) = page.more(total, "", |next| format!(". Call list_benchmarks {{ {}offset: {next} }} for the next {}.", Sort::argument(i.sort), page.limit)) {
         out["more"] = json!(more);
     }
     Ok(out)
 }
 
 /// `get_benchmark`: the benchmark, its baseline model by model, and a page of the theories ranked on it.
-async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<Value> {
+async fn get(s: &LedgerService, who: Option<&str>, i: GetBenchmarkIn, page: Page) -> LedgerResult<Value> {
     let b = known(s, &i.benchmark_id)?;
     let id = &b.benchmark_id;
     let scorer_id = i.scorer_id.as_deref().unwrap_or(&b.official_scorer);
@@ -187,6 +196,7 @@ async fn get(s: &LedgerService, i: GetBenchmarkIn, page: Page) -> LedgerResult<V
     let (challenges, names) = (s.db.list_challenges(Some(id), None)?, s.db.user_names()?);
     out["open_challenges"] = json!(challenges.iter().filter(|c| c.is_open()).count());
     out["challenges"] = challenges.iter().map(|c| c.view(&names)).collect();
+    s.db.stars(Kind::Benchmark, who)?.show(id, &mut out);
     if let Some(note) = s.still_being_built(id)? {
         out["still_being_built"] = json!(note);
     }
@@ -500,16 +510,17 @@ impl Handler for ListBenchmarks {
     type Input = ListBenchmarksIn;
     type Output = Value;
     const NAME: &'static str = "list_benchmarks";
-    const DESCRIPTION: &'static str = "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has and how many challenges to it are open. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)";
+    const DESCRIPTION: &'static str = "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has, how many challenges to it are open and how many people starred it. sort: stars puts the most starred first. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, ctx: &RequestContext, i: ListBenchmarksIn) -> AppResult<Value> {
         let (s, page, whole) = (self.0.svc()?, Page::or_whole(ctx, i.offset, i.limit), ctx.protocol == Protocol::Rest);
-        lift(tokio::task::spawn_blocking(move || list(&s, i, page, whole)).await.map_err(AppError::internal)?)
+        let who = viewer(&self.0, ctx);
+        lift(tokio::task::spawn_blocking(move || list(&s, who.as_deref(), i, page, whole)).await.map_err(AppError::internal)?)
     }
 }
 
-list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
-    |s, i, page| get(&s, i, page).await);
+list_handler!(GetBenchmark, "get_benchmark", "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), how many people starred it, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})", GetBenchmarkIn,
+    |s, who, i, page| get(&s, who.as_deref(), i, page).await);
 async_handler!(write CreateBenchmark, "create_benchmark", "Register a benchmark with its initial version, official scorer (direction, unit), measurement_class and optional control_type. Call list_scorers first: it answers which scorers each measurement_class allows. The caller owns it; an existing benchmark_id is refused with already_owned. Its code can come later: a benchmark that starts from an idea has no repo yet, and update_benchmark (code_ref) attaches it once there is one. When code is cited, as code_ref {repo, commit, path?} (any repo; path when not the root) or github_repo naming the repo alone, it is checked on its code host (code_not_found). items lists what is in the version, when it is known; update_benchmark (items) sends it later. (REST: POST /api/v1/benchmarks)", CREATED, CreateBenchmarkReq,
     |s, c, i| create(s, i, c));
 build_handler!(true, UpdateBenchmark, "update_benchmark", "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. description corrects the text that says what the benchmark tests: it needs a reason and changes nothing else, and get_benchmark keeps the old text (description_history). official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})", OK, UpdateBenchmarkIn,

@@ -23,6 +23,8 @@
             "official_scorer": "overall_pass_rate",
             "ok_runs": 15,
             "open_challenges": 0,
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -34,6 +36,8 @@
             "official_scorer": "bpb_weighted_eval",
             "ok_runs": 12,
             "open_challenges": 0,
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_benchmark { benchmark_id: \"lossy-dna\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -45,6 +49,8 @@
             "official_scorer": "oracle_pass_rate",
             "ok_runs": 6,
             "open_challenges": 0,
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_benchmark { benchmark_id: \"promql\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -56,6 +62,8 @@
             "official_scorer": "jeffreys_net_bits",
             "ok_runs": 0,
             "open_challenges": 0,
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_benchmark { benchmark_id: \"promql-fix\" } for its baseline, the theories ranked on it and how it is scored."
           },
           {
@@ -67,6 +75,8 @@
             "official_scorer": "lit_discovery_eval",
             "ok_runs": 0,
             "open_challenges": 0,
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_benchmark { benchmark_id: \"lit-review\" } for its baseline, the theories ranked on it and how it is scored."
           }
         ]
@@ -75,11 +85,232 @@
       "requirements": [
         "CATALOG-TOP-CI90",
         "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT",
         "REST-API"
       ],
       "review": "not reviewed",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "list_benchmarks-c967b9ff-1",
+      "scene": "17. Starring benchmarks and questions::Someone who is not signed in sees the counts and cannot star",
+      "session": "guest",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "sort": "stars"
+      },
+      "result": {
+        "total": 3,
+        "offset": 0,
+        "next": null,
+        "benchmarks": [
+          {
+            "benchmark_id": "promql",
+            "owner": "rae",
+            "type": "oracle_conformance",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "oracle_pass_rate",
+            "ok_runs": 6,
+            "open_challenges": 1,
+            "stars": 3,
+            "more": "Call get_benchmark { benchmark_id: \"promql\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "owner": "rae",
+            "type": "continuous_opt",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "bpb_weighted_eval",
+            "ok_runs": 12,
+            "open_challenges": 0,
+            "stars": 1,
+            "more": "Call get_benchmark { benchmark_id: \"lossy-dna\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "owner": "rae",
+            "type": "spec_fidelity",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "overall_pass_rate",
+            "ok_runs": 15,
+            "open_challenges": 1,
+            "stars": 0,
+            "more": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\" } for its baseline, the theories ranked on it and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CATALOG-TOP-CI90",
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "list_benchmarks-0b1d4a44-1",
+      "scene": "17. Starring benchmarks and questions::A much starred benchmark still shows its open challenge",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "sort": "stars"
+      },
+      "result": {
+        "total": 3,
+        "offset": 0,
+        "next": null,
+        "benchmarks": [
+          {
+            "benchmark_id": "promql",
+            "owner": "rae",
+            "type": "oracle_conformance",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "oracle_pass_rate",
+            "ok_runs": 6,
+            "open_challenges": 1,
+            "stars": 3,
+            "starred_by_me": true,
+            "more": "Call get_benchmark { benchmark_id: \"promql\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "owner": "rae",
+            "type": "continuous_opt",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "bpb_weighted_eval",
+            "ok_runs": 12,
+            "open_challenges": 0,
+            "stars": 1,
+            "starred_by_me": true,
+            "more": "Call get_benchmark { benchmark_id: \"lossy-dna\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "owner": "rae",
+            "type": "spec_fidelity",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "overall_pass_rate",
+            "ok_runs": 15,
+            "open_challenges": 1,
+            "stars": 0,
+            "starred_by_me": false,
+            "more": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\" } for its baseline, the theories ranked on it and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CATALOG-TOP-CI90",
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "list_benchmarks-fdf5dfc6-1",
+      "scene": "17. Starring benchmarks and questions::Stars change no score, ranking or answer",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:09:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-SPEC",
+            "starred_by": "ben",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/stars/8",
+          "value": {
+            "kind": "benchmark",
+            "id": "frontier-spec-ab",
+            "starred_by": "ben",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "total": 3,
+        "offset": 0,
+        "next": null,
+        "benchmarks": [
+          {
+            "benchmark_id": "frontier-spec-ab",
+            "owner": "rae",
+            "type": "spec_fidelity",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "overall_pass_rate",
+            "ok_runs": 15,
+            "open_challenges": 1,
+            "stars": 1,
+            "starred_by_me": true,
+            "more": "Call get_benchmark { benchmark_id: \"frontier-spec-ab\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "lossy-dna",
+            "owner": "rae",
+            "type": "continuous_opt",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "bpb_weighted_eval",
+            "ok_runs": 12,
+            "open_challenges": 0,
+            "stars": 1,
+            "starred_by_me": true,
+            "more": "Call get_benchmark { benchmark_id: \"lossy-dna\" } for its baseline, the theories ranked on it and how it is scored."
+          },
+          {
+            "benchmark_id": "promql",
+            "owner": "rae",
+            "type": "oracle_conformance",
+            "benchmark_rev": "v1",
+            "status": "active",
+            "official_scorer": "oracle_pass_rate",
+            "ok_runs": 6,
+            "open_challenges": 1,
+            "stars": 3,
+            "starred_by_me": true,
+            "more": "Call get_benchmark { benchmark_id: \"promql\" } for its baseline, the theories ranked on it and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "CATALOG-TOP-CI90",
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT",
+        "REST-API"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
     }
   ]
 }
