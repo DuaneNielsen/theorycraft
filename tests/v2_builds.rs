@@ -582,3 +582,24 @@ async fn the_items_of_a_version_change_only_with_a_new_one_once_something_rests_
     assert_eq!(replaced["items"], json!({"total": 2, "hidden": 1}), "{replaced}");
     assert_eq!(json!(db.benchmark_items(id).unwrap()), ab);
 }
+
+/// What wakes an agent that waits for the owner: a person's act in the web app, and never an agent's own.
+#[tokio::test]
+async fn only_a_persons_act_on_a_build_is_the_owners_answer() {
+    let s = world(10).await;
+    let seen = listen(&s);
+    until("the feed is open", &seen, |t| t.starts_with("open")).await;
+    s.call("rae", "set_build_activity", json!({"benchmark_id": B, "note": "Reading the repo"})).await;
+    s.call("rae", "request_writeup_change", json!({"benchmark_id": B, "text": "From the agent."})).await;
+    until("the agent's writes are told", &seen, |t| t.contains("ledger.updated")).await;
+    assert!(!seen.lock().unwrap().contains("build.owner_acted"));
+
+    let path = format!("/api/v1/benchmarks/{B}/build/writeup/change-request");
+    let asked = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": "Shorter, please."}))).await;
+    assert_eq!(asked["applied"], true, "{asked}");
+    until("the owner's answer", &seen, |t| t.contains("event: build.owner_acted")).await;
+    let text = seen.lock().unwrap().clone();
+    let line = text.split("event: build.owner_acted").nth(1).unwrap().lines().find_map(|l| l.strip_prefix("data: ")).unwrap().to_string();
+    let told: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((&told["benchmark_id"], &told["turn"], &told["next_task"]), (&json!(B), &json!("agent"), &json!("Apply the owner's change to the write-up")), "{told}");
+}

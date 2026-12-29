@@ -16,19 +16,23 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const USAGE = 'usage: theorycraft-monitor {watch,status} --question QUESTION [options]\n       theorycraft-monitor wait --benchmark BENCHMARK [options]';
+const USAGE = `usage: theorycraft-monitor watch [filters] [options]
+       theorycraft-monitor wait --benchmark BENCHMARK [options]
+       theorycraft-monitor status --question QUESTION [options]`;
 const HELP = `${USAGE}
 
-Watch or inspect a Theorycraft experiment plan, or wait for your turn on a benchmark build.
+Wait for events on Theorycraft, or for your turn on a benchmark build, or see where an experiment plan stands.
 
-  -q, --question ID      Question ID (e.g. Q5); required for watch and status
-  -b, --benchmark ID     Benchmark ID; required for wait
+  -q, --question ID      Question ID (e.g. Q5); required for status, a filter for watch
+  -b, --benchmark ID     Benchmark ID; required for wait, a filter for watch
   --url URL              Theorycraft server base URL (defaults to THEORYCRAFT_URL or https://theorycraft.gigamind.io)
   --token TOKEN          Bearer token (defaults to THEORYCRAFT_TOKEN or ~/.config/theorycraft/token)
   --json                 Emit JSON / JSONL output
   -h, --help             Show this help and exit
 
-watch only:
+watch only (with no filter it prints every event; repeat a filter to name more than one):
+  -x, --experiment ID    Events of this wave or step of an experiment plan
+  -e, --event TYPE       Only events of this type (run.completed, or 'plan.*' for all of a kind)
   --last-event-id ID     Resume the event stream after this event
   --max-events N         Exit after N events (0 = stream forever)
 
@@ -96,6 +100,10 @@ function formatEvent(type, data) {
   if (type === 'plan.decision_answered') {
     const note = data.answer_note ? ` — ${data.answer_note}` : '';
     return `DECISION_ANSWERED: ${data.decision_id ?? '?'} (${node}) -> ${data.answer_key ?? '?'}${note}`;
+  }
+  if (type === 'build.owner_acted') {
+    const next = data.next_task ? ` Next: ${data.next_task}.` : '';
+    return `OWNER_ACTED: ${data.benchmark_id ?? '?'} — ${data.now_at ?? '?'}, ${data.turn ?? '?'}'s turn.${next} Call read_benchmark_build for what they said.`;
   }
   if (type === 'plan.updated') {
     const parts = [`PLAN_UPDATED: ${data.question_id ?? '?'} ${data.action ?? 'updated'}`];
@@ -187,7 +195,7 @@ function parsePayload(raw) {
 // each connection is OPEN.
 async function follow(args, filter, what, token, take) {
   process.on('SIGINT', () => process.exit(0));
-  const url = `${args.url}/api/v1/events?${filter}`;
+  const url = `${args.url}/api/v1/events${filter && `?${filter}`}`;
   let lastEventId = args.lastEventId;
   let backoff = 1;
 
@@ -217,12 +225,19 @@ async function follow(args, filter, what, token, take) {
 
 function watch(args) {
   let emitted = 0;
-  return follow(args, `question_id=${encodeURIComponent(args.question)}`, args.question, args.token, (event) => {
+  const filters = Object.entries(FILTERS).filter(([option]) => args[option]?.length);
+  const query = filters.map(([option, name]) => `${name}=${args[option].map(encodeURIComponent).join(',')}`).join('&');
+  const what = filters.flatMap(([option]) => args[option]).join(', ') || 'all events';
+  return follow(args, query, what, args.token, (event) => {
     if (event.type === OPEN) return undefined;
     const data = parsePayload(event.data);
     console.log(args.json ? toJson({ id: event.id, event: event.type, data }) : formatEvent(event.type, data ?? {}));
+    // the server's own notices are not what the caller waits for
+    if (event.type.startsWith('emcp.')) return undefined;
     emitted += 1;
-    return args.maxEvents && emitted >= args.maxEvents ? 0 : undefined;
+    if (!args.maxEvents || emitted < args.maxEvents) return undefined;
+    if (event.id) console.error(`to go on from here: --last-event-id ${event.id}`);
+    return 0;
   });
 }
 
@@ -254,15 +269,23 @@ const COMMON_OPTIONS = {
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
-const PLAN_OPTIONS = { ...COMMON_OPTIONS, question: { type: 'string', short: 'q' } };
+// watch's filters, and what the server calls them.
+const FILTERS = { question: 'question_id', benchmark: 'benchmark_id', experiment: 'experiment', event: 'event' };
 const TIMEOUT = { timeout: { type: 'string' } };
 const COMMANDS = {
   watch: {
     run: watch,
-    about: 'question',
-    options: { ...PLAN_OPTIONS, ...TIMEOUT, 'last-event-id': { type: 'string' }, 'max-events': { type: 'string' } },
+    options: {
+      ...COMMON_OPTIONS,
+      ...TIMEOUT,
+      question: { type: 'string', short: 'q', multiple: true },
+      benchmark: { type: 'string', short: 'b', multiple: true },
+      experiment: { type: 'string', short: 'x', multiple: true },
+      event: { type: 'string', short: 'e', multiple: true },
+      'last-event-id': { type: 'string' }, 'max-events': { type: 'string' },
+    },
   },
-  status: { run: status, about: 'question', options: PLAN_OPTIONS },
+  status: { run: status, about: 'question', options: { ...COMMON_OPTIONS, question: { type: 'string', short: 'q' } } },
   wait: { run: wait, about: 'benchmark', options: { ...COMMON_OPTIONS, ...TIMEOUT, benchmark: { type: 'string', short: 'b' } } },
 };
 
@@ -274,7 +297,7 @@ function readArgs({ options, about }, argv) {
     throw new UsageError(err.message);
   }
   if (values.help) return null;
-  if (values[about] === undefined) throw new UsageError(`the following arguments are required: --${about}/-${about[0]}`);
+  if (about && values[about] === undefined) throw new UsageError(`the following arguments are required: --${about}/-${about[0]}`);
   const url = (values.url || process.env.THEORYCRAFT_URL || 'https://theorycraft.gigamind.io').replace(/\/+$/, '');
   if (!/^https?:/.test(url) || !URL.canParse(url)) throw new UsageError(`argument --url: not an http(s) address: ${url}`);
   const maxEvents = values['max-events'] ?? '0';
@@ -284,6 +307,8 @@ function readArgs({ options, about }, argv) {
   return {
     question: values.question,
     benchmark: values.benchmark,
+    experiment: values.experiment,
+    event: values.event,
     url,
     token: resolveToken(values.token),
     json: values.json,

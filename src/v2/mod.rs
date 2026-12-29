@@ -8,7 +8,7 @@
 //!   `storage.backend`/`storage.url`. The ledger's numbered migrations (`db::MIGRATIONS`) are registered with
 //!   `AppBuilder::database_migrations` and applied by `open_db`; the handle is only used on the blocking pool;
 //! - **events**: the service queues each event as before; a forwarder publishes it to the framework event stream
-//!   after the app's commit. `GET /api/v1/events[?benchmark_id=]` is served from `events.sse`, keeping the event
+//!   after the app's commit. `GET /api/v1/events` (`events.rs`) serves it whole or filtered, keeping the event
 //!   names and payloads (adds `id:`/`Last-Event-ID` replay, `emcp.gap`, `emcp.draining`);
 //! - **static PWA**: `ui_router` hand routes mounted through `http_router`;
 //! - **auth** (multi-user step C): the framework's `auth:` block. Off by default (single-user, as before). On, with
@@ -21,11 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use emcp::axum::Router;
-use emcp::axum::extract::{Query, State};
-use emcp::axum::http::HeaderMap;
-use emcp::axum::response::Response;
 use emcp::axum::routing::get;
-use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, CustomHttpContext, JsonSchema, Marketplace, Skill, StartContext, Visibility};
+use emcp::{App, AppBuilder, AppError, AppIdentity, AppLifecycle, AppResult, JsonSchema, Marketplace, Skill, StartContext, Visibility};
 use serde::Deserialize;
 
 use crate::db::LedgerDb;
@@ -35,6 +32,7 @@ use crate::skills::get_skill_body;
 
 mod benchmark;
 mod build;
+mod events;
 pub mod handlers;
 mod plan;
 mod question;
@@ -452,19 +450,6 @@ impl AppLifecycle for Lifecycle {
     }
 }
 
-#[derive(Deserialize)]
-struct EventsQuery {
-    benchmark_id: Option<String>,
-    question_id: Option<String>,
-}
-
-/// SSE at the legacy URL. The event key is the benchmark id, question id (for `plan.*`), or entity id of a
-/// `ledger.updated`, so `?benchmark_id=X` or `?question_id=Q5` selects matching events and no filter selects everything.
-/// `Last-Event-ID` resumes.
-async fn events_sse(State(ctx): State<CustomHttpContext>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> Response {
-    ctx.events().sse(&headers, q.benchmark_id.or(q.question_id))
-}
-
 /// The server's identity. Env prefix `EMCP_LEDGER` (so `EMCP_LEDGER__SERVER__REST__BIND`, `EMCP_LEDGER__APP__DB_FILE`).
 pub fn identity() -> AppIdentity {
     AppIdentity {
@@ -668,7 +653,7 @@ pub fn build_app_with(shared: Shared) -> App {
             let oapi_alias = flags.clone();
             let auth_shared = flags.clone();
             Router::new()
-                .route("/api/v1/events", get(events_sse))
+                .route("/api/v1/events", get(events::events_sse))
                 .with_state(ctx)
                 .route("/api/v1", get(move || {
                     let body = idx_v1.route_index();
