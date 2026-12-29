@@ -39,6 +39,7 @@ ledger opened outside the framework, as in the tests, applies it in `LedgerDb::f
 | 29 | plan_positions | `position` on `plan_nodes` and `plan_run_targets`: the order of a plan's steps and a step's targets, filled in for existing plans |
 | 39 | plan_ids_per_question | `plan_nodes`, `plan_run_targets` and `plan_decisions` keyed by question and id (`question_id` added to `plan_run_targets`) |
 | 40 | outcome_output | `outcomes.output`: the text a judge graded, which a build's judge check samples |
+| 46 | stars | `stars`: one row per person per starred benchmark or question |
 
 - Step 1 is `CREATE TABLE/INDEX IF NOT EXISTS` plus `add_column_if_missing` for every column added since the tables were
   created (an older SQLite file gains what it lacks; today's file is unchanged). Booleans are BOOLEAN on new ledgers and

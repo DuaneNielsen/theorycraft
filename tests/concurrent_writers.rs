@@ -7,6 +7,7 @@ use std::thread;
 
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::models::{BenchmarkRecord, OutcomeRecord, RunProvenance, RunRecord, ScorerRecord, TheoryRecord};
+use emcp_ledger::stars::Kind;
 
 #[path = "support/backend.rs"]
 mod backend;
@@ -160,6 +161,16 @@ fn outcomes_appended_by_two_colours_all_land() {
     assert_eq!(b.len() + g.len(), 40);
     assert_eq!(blue.query_outcomes("shared", None, None, None).unwrap().len(), 40);
     assert_eq!(b.into_iter().chain(g).max(), Some(40), "the last append saw every other");
+}
+
+#[test]
+fn stars_given_on_two_colours_at_once_count_once_per_person() {
+    let (_dir, blue, green) = colours();
+    seed_benchmark(&blue);
+    // both colours give the star of each of the same 25 people
+    let (b, g) = race(&blue, &green, 25, |db: &LedgerDb, i: usize| db.set_star(Kind::Benchmark, "bm", &format!("p{i}"), true).unwrap());
+    assert_eq!(b.into_iter().chain(g).filter(|changed| *changed == Some(true)).count(), 25, "each star was new on one of them");
+    assert_eq!(green.stars(Kind::Benchmark, Some("p3")).unwrap().of("bm"), (25, Some(true)));
 }
 
 #[test]

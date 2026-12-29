@@ -71,6 +71,12 @@ name = "v2_challenges"
 path = "tests/v2_challenges.rs"
 test = false
 
+# Stars on benchmarks and questions; one process per test like v2_auth.
+[[test]]
+name = "v2_stars"
+path = "tests/v2_stars.rs"
+test = false
+
 # EMCP marketplace plugin hosting and SEP-2640 skills-over-MCP; one process per test like v2_auth.
 [[test]]
 name = "v2_marketplace"

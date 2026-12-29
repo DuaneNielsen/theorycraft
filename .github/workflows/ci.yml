@@ -50,7 +50,7 @@ jobs:
         run: >-
           cargo nextest run --locked --no-fail-fast
           --test wire --test ledger_integration --test v2_protocol --test v2_auth --test v2_mcp_read_tools
-          --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges
+          --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges --test v2_stars
 
   # The same suites on PostgreSQL 16 (docs/postgres.md). The pg profile's fixture uses the runner's own database, not podman,
   # because the runner sets THEORYCRAFT_TEST_PG_URL.
@@ -75,7 +75,7 @@ jobs:
         run: >-
           cargo nextest run --locked --profile pg
           --test wire --test v2_protocol --test v2_auth --test v2_mcp_read_tools --test v2_pooled_lift
-          --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges
+          --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges --test v2_stars
 
   node:
     name: node

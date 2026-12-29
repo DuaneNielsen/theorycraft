@@ -72,7 +72,7 @@ pub mod sim_builds;
 pub mod sim_plans;
 
 /// The top-level sim state keys [`SimWorld::snapshot`] gives back.
-pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "challenges", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
+pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "challenges", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "stars", "theories", "theoryLogs"];
 
 /// The top-level sim state keys this adapter neither loads nor snapshots, each with why.
 pub const UNCOVERED: &[(&str, &str)] = &[
@@ -408,6 +408,7 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     sim_plans::load(&world.service.db, fixture, &known_keys);
     sim_builds::load(&world.service.db, fixture);
     seed_challenges(&mut world, &fixture["challenges"]);
+    seed_stars(&mut world, &fixture["stars"]);
     world
 }
 
@@ -425,6 +426,19 @@ fn seed_challenges(world: &mut SimWorld, challenges: &Value) {
         let sql = format!("INSERT INTO benchmark_challenges ({}, seq) VALUES ({})", columns.join(", "), vec!["?"; values.len()].join(", "));
         world.service.db.db().execute(&sql, &values).unwrap_or_else(|e| panic!("{what}: {e}"));
         world.direct_writes.push(format!("{what} (raised at its own time: INSERT INTO benchmark_challenges)"));
+    }
+}
+
+/// The stars on the benchmarks and the questions, each given at its own time.
+fn seed_stars(world: &mut SimWorld, stars: &Value) {
+    const KEYS: &[&str] = &["kind", "id", "starred_by", "starred_at"];
+    for (i, x) in stars.as_array().expect("/stars is an array").iter().enumerate() {
+        let what = format!("/stars/{i}");
+        known_keys(x, KEYS, &what);
+        let values: Vec<emcp::db::Value> = KEYS.iter().map(|k| text(x, k, &what).into()).collect();
+        let sql = "INSERT INTO stars (kind, id, starred_by, starred_at) VALUES (?, ?, ?, ?)";
+        world.service.db.db().execute(sql, &values).unwrap_or_else(|e| panic!("{what}: {e}"));
+        world.direct_writes.push(format!("{what} (given at its own time: INSERT INTO stars)"));
     }
 }
 
@@ -850,6 +864,10 @@ pub fn snapshot(service: &LedgerService) -> Value {
             let mut out = json!(c);
             out["answered_by"] = json!(c.answered_by);
             out
+        }).collect::<Vec<Value>>(),
+        "stars": db.db().query("SELECT kind, id, starred_by, starred_at FROM stars ORDER BY starred_at, kind, id, starred_by", &[]).unwrap().iter().map(|r| {
+            let text = |i: usize| r.get::<String>(i).unwrap();
+            json!({"kind": text(0), "id": text(1), "starred_by": text(2), "starred_at": text(3)})
         }).collect::<Vec<Value>>(),
         "certifications": certified.into_iter().map(|(_, _, c)| c).collect::<Vec<Value>>(),
         "identities": identities,

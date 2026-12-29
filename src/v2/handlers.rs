@@ -1665,6 +1665,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
     let b = super::review::register(b, sh);
     let b = super::benchmark::register(b, sh);
     let b = super::challenge::register(b, sh);
+    let b = super::star::register(b, sh);
     let b = super::question::register(b, sh);
     let b = super::search::register(b, sh);
     let b = super::plan::register(b, sh);

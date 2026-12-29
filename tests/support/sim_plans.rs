@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 pub const SIM_NOW: &str = "2026-12-16T19:00:00Z";
 
 /// The parts of a state whose times are the sim's.
-pub const TIMED: &[&str] = &["questionRepos", "plans", "challenges"];
+pub const TIMED: &[&str] = &["questionRepos", "plans", "challenges", "stars"];
 
 pub fn sim_now() -> DateTime<Utc> {
     SIM_NOW.parse().unwrap()

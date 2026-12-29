@@ -29,6 +29,7 @@ pub mod scorers;
 pub mod service;
 pub mod share;
 pub mod skills;
+pub mod stars;
 pub mod stats;
 pub mod token_usage;
 pub mod ui;

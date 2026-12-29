@@ -2125,6 +2125,7 @@
       "text": "The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces."
     }
   ],
+  "stars": [],
   "questions": {
     "Q-SPEC": {
       "question_id": "Q-SPEC",

@@ -42,6 +42,7 @@ mod review;
 pub mod routes;
 mod runs;
 mod search;
+mod star;
 
 /// The app-owned configuration (`app:` in the YAML, `EMCP_LEDGER__APP__<KEY>` in the environment).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

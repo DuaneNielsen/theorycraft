@@ -102,6 +102,8 @@
         "run_count": 0,
         "open_challenges": 0,
         "challenges": [],
+        "stars": 0,
+        "starred_by_me": false,
         "description": "Pass/fail battery: find the paper that makes a given claim",
         "description_history": [
           {
@@ -149,7 +151,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "2. Creating a benchmark and its controls",
@@ -214,6 +218,8 @@
         "run_count": 15,
         "open_challenges": 0,
         "challenges": [],
+        "stars": 0,
+        "starred_by_me": false,
         "scorer_id": "jeffreys_net_bits",
         "is_official_scorer": false,
         "preview": "This is how jeffreys_net_bits would rank the theories on the saved outcomes. Nothing has changed: overall_pass_rate is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: \"frontier-spec-ab\", official_scorer: \"jeffreys_net_bits\", reason: \"<why>\" }.",
@@ -395,7 +401,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -447,6 +455,7 @@
         "run_count": 12,
         "open_challenges": 0,
         "challenges": [],
+        "stars": 0,
         "scorer_id": "bpb_weighted_eval",
         "is_official_scorer": true,
         "other_scorers": [
@@ -530,7 +539,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "5. Reviewing a benchmark",
@@ -593,6 +604,7 @@
         "run_count": 15,
         "open_challenges": 0,
         "challenges": [],
+        "stars": 0,
         "scorer_id": "overall_pass_rate",
         "is_official_scorer": true,
         "other_scorers": [
@@ -773,7 +785,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "6. Research lead: progress across the field",
@@ -845,6 +859,8 @@
             "answered_by_name": null
           }
         ],
+        "stars": 0,
+        "starred_by_me": false,
         "scorer_id": "oracle_pass_rate",
         "is_official_scorer": true,
         "other_scorers": [
@@ -922,7 +938,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "16. Challenging a benchmark",
@@ -1058,6 +1076,8 @@
             "answered_by_name": "rae"
           }
         ],
+        "stars": 0,
+        "starred_by_me": false,
         "scorer_id": "oracle_pass_rate",
         "is_official_scorer": true,
         "other_scorers": [
@@ -1108,7 +1128,9 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "16. Challenging a benchmark",
@@ -1191,6 +1213,8 @@
             "answered_by_name": null
           }
         ],
+        "stars": 0,
+        "starred_by_me": false,
         "scorer_id": "overall_pass_rate",
         "is_official_scorer": true,
         "other_scorers": [
@@ -1371,11 +1395,317 @@
         "PLUGGABLE-SCORERS",
         "BENCH-VERSIONING",
         "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT"
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "16. Challenging a benchmark",
       "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "get_benchmark-7252c0a3-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a benchmark",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "benchmark",
+            "id": "lossy-dna",
+            "starred_by": "kim",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lossy-dna"
+      },
+      "result": {
+        "benchmark_id": "lossy-dna",
+        "type": "continuous_opt",
+        "benchmark_rev": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "8/8 valid on held-out NCBI RefSeq DNA; 1.6% CV."
+          }
+        ],
+        "status": "active",
+        "status_reason": "8/8 valid on held-out NCBI RefSeq DNA; 1.6% CV.",
+        "official_scorer": "bpb_weighted_eval",
+        "measurement_class": null,
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "bpb_weighted_eval",
+            "direction": "lower",
+            "unit": "bits/base",
+            "description": "Base-weighted held-out bits per base across eval files",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "bpb_weighted_eval.py"
+            }
+          }
+        ],
+        "owner": "rae",
+        "code_ref": null,
+        "run_count": 12,
+        "open_challenges": 0,
+        "challenges": [],
+        "stars": 2,
+        "starred_by_me": true,
+        "scorer_id": "bpb_weighted_eval",
+        "is_official_scorer": true,
+        "other_scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "try": "Call get_benchmark { benchmark_id: \"lossy-dna\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          }
+        ],
+        "questions": [],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 3,
+            "mean": 1.4338,
+            "sd": 0.01,
+            "cv_pct": 0.6974,
+            "variance_band": "low"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 3,
+            "mean": 1.4592,
+            "sd": 0.0327,
+            "cv_pct": 2.2406,
+            "variance_band": "low"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 3,
+            "mean": 1.4643,
+            "sd": 0.1418,
+            "cv_pct": 9.6865,
+            "variance_band": "moderate"
+          }
+        ],
+        "gates": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "control_n": 3,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 1,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-097",
+            "name": "Clean-Slate Distilled Restart w/ Public argmin",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 1.4338,
+            "treatment_mean": 1.3356,
+            "delta_signed": 0.0982,
+            "ci90": [
+              0.0887,
+              0.1077
+            ],
+            "df": 2,
+            "method": "paired_t",
+            "verdict": "SIGNIFICANT_GAIN",
+            "has_confidence": true,
+            "token_ratio": 1.899,
+            "mean_agent_time_s": 980,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-097\" } for what it claims and its runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "get_benchmark-0b1d4a44-1",
+      "scene": "17. Starring benchmarks and questions::A much starred benchmark still shows its open challenge",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql"
+      },
+      "result": {
+        "benchmark_id": "promql",
+        "type": "oracle_conformance",
+        "benchmark_rev": "v1",
+        "versions": [
+          {
+            "version": "v1",
+            "status": "active",
+            "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
+          }
+        ],
+        "status": "active",
+        "status_reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall).",
+        "official_scorer": "oracle_pass_rate",
+        "measurement_class": null,
+        "inference_engine": "welch_t",
+        "control_type": "stochastic",
+        "delta_min": null,
+        "delta_min_mode": "absolute",
+        "scorers": [
+          {
+            "scorer_id": "oracle_pass_rate",
+            "direction": "higher",
+            "unit": "ratio",
+            "description": "Prometheus v3.13.5 conformance pass rate",
+            "code_ref": {
+              "repo": "acme/scorers",
+              "commit": "9c8d7e6",
+              "path": "oracle_pass_rate.mjs"
+            }
+          }
+        ],
+        "owner": "rae",
+        "code_ref": null,
+        "run_count": 6,
+        "open_challenges": 1,
+        "challenges": [
+          {
+            "challenge_id": "CH-1",
+            "benchmark_rev": "v1",
+            "item_id": "pql_last_over_time_1m",
+            "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
+            "status": "open",
+            "raised_by": "kim",
+            "raised_at": "2026-12-14T09:30:00Z",
+            "answer": null,
+            "answered_at": null,
+            "fixed_in_rev": null,
+            "benchmark_id": "promql",
+            "about": "item",
+            "title": "The spec asks for the wrong answer on last_over_time",
+            "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
+            "raised_by_name": "kim",
+            "answered_by_name": null
+          }
+        ],
+        "stars": 3,
+        "starred_by_me": true,
+        "scorer_id": "oracle_pass_rate",
+        "is_official_scorer": true,
+        "other_scorers": [
+          {
+            "scorer_id": "jeffreys_net_bits",
+            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
+            "try": "Call get_benchmark { benchmark_id: \"promql\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
+          }
+        ],
+        "questions": [],
+        "baseline": [
+          {
+            "model": "gemini-4-hydrogen-medium",
+            "n_ok": 3,
+            "mean": 0.5,
+            "sd": 0,
+            "cv_pct": 0,
+            "variance_band": "low"
+          },
+          {
+            "model": "gemini-4-neon-medium",
+            "n_ok": 0,
+            "variance_band": "missing"
+          },
+          {
+            "model": "gpt-6-luna",
+            "n_ok": 0,
+            "variance_band": "missing"
+          }
+        ],
+        "gates": [],
+        "model": "gemini-4-hydrogen-medium",
+        "certified_only": false,
+        "control_n": 3,
+        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
+        "theories_total": 1,
+        "theories_offset": 0,
+        "theories_next": null,
+        "theories": [
+          {
+            "rank": 1,
+            "theory_id": "TH-098",
+            "name": "Profile-Guided Iterative Search",
+            "theory_owner": "rae",
+            "n_control": 3,
+            "n_treatment": 3,
+            "control_mean": 0.5,
+            "treatment_mean": 0.5,
+            "delta_signed": 0,
+            "ci90": [
+              0,
+              0
+            ],
+            "df": 4,
+            "method": "welch_t",
+            "verdict": "NOISE",
+            "has_confidence": false,
+            "token_ratio": 1.1874,
+            "mean_agent_time_s": 420,
+            "certified_runs": 3,
+            "notable_result": false,
+            "badge": null,
+            "reproduced_by": [],
+            "contributors": [
+              "rae"
+            ],
+            "more": "Call get_theory { theory_id: \"TH-098\" } for what it claims and its runs."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BENCHMARK-CONFIG",
+        "CONTROLS-VARIANCE",
+        "PLUGGABLE-SCORERS",
+        "BENCH-VERSIONING",
+        "CHALLENGE-RAISE",
+        "CHALLENGE-NO-EFFECT",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
     }
   ]
 }

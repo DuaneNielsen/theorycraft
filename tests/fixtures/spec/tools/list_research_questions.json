@@ -49,6 +49,8 @@
                 0.4731
               ]
             },
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
           },
           {
@@ -81,6 +83,8 @@
                 0.4731
               ]
             },
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
           }
         ]
@@ -88,7 +92,9 @@
       "changes": [],
       "requirements": [
         "SERVER-TOOLS",
-        "QUESTION-STANDING"
+        "QUESTION-STANDING",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "changed since approval",
       "world": "1. Getting in: signing in and who you are",
@@ -142,6 +148,8 @@
                 0.4731
               ]
             },
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
           },
           {
@@ -174,6 +182,8 @@
                 0.4731
               ]
             },
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
           },
           {
@@ -212,6 +222,8 @@
                 0.4731
               ]
             },
+            "stars": 0,
+            "starred_by_me": false,
             "more": "Call get_research_question { question_id: \"Q-SPECWIDE\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
           }
         ]
@@ -219,11 +231,235 @@
       "changes": [],
       "requirements": [
         "SERVER-TOOLS",
-        "QUESTION-STANDING"
+        "QUESTION-STANDING",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
       ],
       "review": "not reviewed",
       "world": "13. Reading a question: an answer, or only a lead",
       "fixture": "fixtures/13-reading-a-question-an-answer-or-only-a-lead.json"
+    },
+    {
+      "id": "list_research_questions-3bd52fde-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a question and asks for the most starred",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-REASON",
+            "starred_by": "ana",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {
+        "sort": "stars"
+      },
+      "result": {
+        "sorted_by": "the number of stars, then the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "stars": 3,
+            "starred_by_me": true,
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "stars": 1,
+            "starred_by_me": true,
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-STANDING",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "list_research_questions-3bd52fde-2",
+      "scene": "17. Starring benchmarks and questions::Someone stars a question and asks for the most starred",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:08:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-REASON",
+            "starred_by": "ana",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "sorted_by": "the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift",
+        "certified_only": false,
+        "total": 2,
+        "offset": 0,
+        "next": null,
+        "questions": [
+          {
+            "question_id": "Q-SPEC",
+            "title": "Does a typed spec help an agent write a correct parser?",
+            "summary": "Typed schema specs (TH-093) and executable rehearsal sims (TH-104) significantly improve hidden-test correctness in coding specs on frontier-spec-ab.",
+            "status": "open",
+            "owner": "rae",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-SPEC",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-093",
+              "TH-094",
+              "TH-104",
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-093",
+              "name": "Typed Schema + Invariants TOML",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "stars": 1,
+            "starred_by_me": true,
+            "more": "Call get_research_question { question_id: \"Q-SPEC\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          },
+          {
+            "question_id": "Q-REASON",
+            "title": "Does checking its own steps help an agent?",
+            "summary": "Self-verification chains (TH-300) show early uncertified gains on frontier-spec-ab.",
+            "status": "open",
+            "owner": "ana",
+            "repo_url": "https://git.theorycraft.gigamind.io/questions/Q-REASON",
+            "benchmark_ids": [
+              "frontier-spec-ab"
+            ],
+            "theory_ids": [
+              "TH-300"
+            ],
+            "answered": true,
+            "lead": {
+              "theory_id": "TH-300",
+              "name": "Chain-of-verification",
+              "standing": "Established",
+              "coverage": {
+                "tested": 1,
+                "of": 1,
+                "untested_on": []
+              },
+              "verdict": "SIGNIFICANT_GAIN",
+              "lift": 0.375,
+              "ci90": [
+                0.2769,
+                0.4731
+              ]
+            },
+            "stars": 3,
+            "starred_by_me": true,
+            "more": "Call get_research_question { question_id: \"Q-REASON\" } for this question's theories in rank order with the standing of each, its baseline and how it is scored."
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "SERVER-TOOLS",
+        "QUESTION-STANDING",
+        "STAR-COUNT",
+        "STAR-NO-EFFECT"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
     }
   ]
 }
