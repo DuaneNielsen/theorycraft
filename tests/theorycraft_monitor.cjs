@@ -270,6 +270,17 @@ test('wait stays quiet on the owner\'s turn and ends when the owner has answered
   assert.ok(srv.seen.every((r) => r.headers.authorization === undefined));
 });
 
+test('wait ends when the owner answers a question, also when the step in hand is the owner\'s', LIMIT, async (t) => {
+  let stream;
+  const owners = (answer, next) => (res, req) => {
+    json({ benchmark_id: 'toy', turn: 'owner', question: { text: 'Which model?', answer } })(res, req);
+    if (next) stream.write(changed(next));
+  };
+  const srv = await fake(t, [(res) => (stream = open(res)).write(': keep-alive\n\n'), owners(null, 2), owners({ text: 'The small one' })]);
+  const { code, out } = await start(t, ['wait', '-b', 'toy', '--url', srv.url]).done;
+  assert.deepStrictEqual({ code, out }, { code: 0, out: YOURS });
+});
+
 test('wait finds an answer given while it was disconnected', LIMIT, async (t) => {
   const srv = await fake(t, [
     (res) => {

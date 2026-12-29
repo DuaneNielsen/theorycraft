@@ -1227,6 +1227,12 @@ function readiness(rows) {
 }
 
 // The one box under the tracker: agent working, your turn, or no agent.
+// The agent's last question to the owner, while the step it was asked about is still the one in hand.
+function questionOf(build, r) {
+  const q = (build.questions || []).at(-1);
+  return r && q && q.criterion_id === r.criterion_id ? q : null;
+}
+
 function turnOf(s, b, build, rows) {
   const r = rows.find(blocks);
   if (!r) return { state: 'done', text: 'All seven steps are done.' };
@@ -1239,6 +1245,8 @@ function turnOf(s, b, build, rows) {
     else action = 'Draft the write-up from the repo.';
   }
   const base = { step: r.stage, step_no: stepNo(r.stage), criterion_id: c.id };
+  const asked = questionOf(build, r);
+  if (asked && !asked.answer) return { state: 'your_turn', ...base, action: asked.text, can_hand_to_agent: false };
   if (turn === 'you') return { state: 'your_turn', ...base, action, can_hand_to_agent: c.who === 'reviewer' };
   const resume = 'Resume the Theorycraft benchmark build for ' + b.benchmark_id + ': read the build and carry on from step ' + base.step_no + '.';
   if (build.signed_out) return { state: 'no_agent', reason: 'signed_out', ...base, since: fmt(build.signed_out.at), refused_calls: build.signed_out.refused, paste: resume };
@@ -1659,8 +1667,10 @@ function view(s, b, opts = {}) {
   const at = !cur ? 'All 7 steps are done.' : 'Step ' + stepNo(cur.stage) + ' of 7: ' + steps.find((x) => x.step === cur.stage).title + (tasksIn > 1 ? ', task ' + taskAt + ' of ' + tasksIn : '');
   const task = taskOf(s, b, build, rows);
   // What a write answers with: where the build is now and the next task itself, so nobody has to read the build again to carry on.
-  if (opts.receipt) return { benchmark_id: b.benchmark_id, now_at: at, turn, next: !cur ? 'Nothing left to do on this build.' : turn === 'owner' ? 'The next task is the owner\'s; it is in next_task. Tell them, or do it if they ask you to.' : 'Your next task is in next_task.', ...(cur && task ? { next_task: { step: at, ...task } } : {}) };
-  const out = { benchmark_id: b.benchmark_id, steps: thin, turn, task: task && { step: at, ...task } };
+  const question = questionOf(build, cur);
+  const asked = question ? { question: { ...question } } : {};
+  if (opts.receipt) return { benchmark_id: b.benchmark_id, now_at: at, turn, ...asked, next: !cur ? 'Nothing left to do on this build.' : question && !question.answer ? 'The owner has your question on the build page. Wait for build.owner_acted, then read the build: the answer is in question.' : turn === 'owner' ? 'The next task is the owner\'s; it is in next_task. Tell them, or do it if they ask you to.' : 'Your next task is in next_task.', ...(cur && task ? { next_task: { step: at, ...task } } : {}) };
+  const out = { benchmark_id: b.benchmark_id, steps: thin, turn, ...asked, task: task && { step: at, ...task } };
   if (opts.criterion_id) out.criterion = rows.find((r) => r.criterion_id === opts.criterion_id) || null;
   if (opts.detail !== 'full') return out;
   const rev = build.evidence.CONSTRUCT ? build.evidence.CONSTRUCT.revision : 0;
@@ -1686,7 +1696,7 @@ function needBuild(s, b) {
   if (!build) throw new Error('404 no build for ' + b.benchmark_id + ': call create_benchmark_build');
   return build;
 }
-const newBuild = () => ({ standard: STANDARD.id, evidence: {}, history: [], waivers: {}, reviews: {}, handed: {}, writeup: { accepted: false, pending: null }, agent: null, signed_out: null, measures: null, pilot_model: null });
+const newBuild = () => ({ standard: STANDARD.id, evidence: {}, history: [], waivers: {}, reviews: {}, handed: {}, questions: [], writeup: { accepted: false, pending: null }, agent: null, signed_out: null, measures: null, pilot_model: null });
 
 
 const ownerOnly = (s, ctx, b, what) => (b.owner === me(s, ctx) ? null : refuse('not_owner', 'only ' + b.owner + ' ' + what, { benchmark_id: b.benchmark_id, owner: b.owner, caller: me(s, ctx) }));
@@ -2188,7 +2198,7 @@ AgentSim.define({
         title: 'Waiting for something to happen',
         persona: 'Benchmark Builder / Reviewer',
         narrative: 'An agent that has only the plugin can wait. It leaves a command running that ends when something happens, and carries on from there. It starts by listening to everything and narrows to a benchmark, a question, an experiment or a kind of event, so that several agents side by side each hear only their own. When the owner answers in the web app, the agent that waits for that answer goes on without being told.',
-        scenes: ['The owner answers in the web app and the waiting agent carries on', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
+        scenes: ['The owner answers in the web app and the waiting agent carries on', 'The agent asks the owner on the build, and carries on with the answer', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
       },
       {
         title: 'Planning an experiment and tracking it to launch',
@@ -2211,7 +2221,7 @@ AgentSim.define({
     'HIGH-RES-OUTCOMES': 'Runners ingest directly via REST API (POST /api/v1/runs with status=running, chunked POST /api/v1/runs/:run_id/outcomes for 600+ tests, PATCH /api/v1/runs/:run_id/complete) storing full per-test/per-file outcomes[], queryable via get_run.',
     'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
     'EVENT-FILTERS': { owner: 'server', text: 'NEW. With no filter the stream carries every event. benchmark_id, question_id and experiment (a wave or a step of a plan) each take a list and pass events about any of those named; event keeps only the types named, and plan.* means all that start with plan. limit ends the stream after that many events, so a plain HTTP call can wait for the next one.' },
-    'OWNER-ANSWER': { owner: 'server', text: 'NEW. When the owner does something on a benchmark build in the web app (asks for a change, accepts, hands over a review), the server emits build.owner_acted with where the build stands, whose turn it is and the next task. An agent\'s own calls never emit it.' },
+    'OWNER-ANSWER': { owner: 'server', text: 'NEW. When the owner does something on a benchmark build in the web app (asks for a change, accepts, answers a question, hands over a review, changes its scorer or sensitivity settings), the server emits build.owner_acted with where the build stands, whose turn it is and the next task. An agent\'s own calls never emit it.' },
     'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about something leaves a command running that ends when it happens. Claude Code and Antigravity wake the agent when a background command ends; Codex waits for the command inside its turn. If the session is closed, nothing can wake it.' },
     'PLUGGABLE-SCORERS': 'get_benchmark (scorer_id), register_scorer and update_benchmark (official_scorer) evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
     'CATALOG-TOP-CI90': 'list_benchmarks, get_benchmark (the theories that help on it), list_theories and get_theory (where it is settled and where it needs runs) answer high-level research questions with pure CI90 (zero value judgements).',
@@ -2236,7 +2246,8 @@ AgentSim.define({
     'BUILD-PURPOSE': "NEW. Creating a benchmark starts from a question and a theory on it, not from a benchmark: the agent reads what is being asked, checks whether a benchmark on the ledger already measures it, and only proposes a new one when none does. The build of a new benchmark keeps the question and the theory it was built to test (create_benchmark_build question_id, theory_id).",
     'BUILD-CREATE': "NEW. A benchmark is created the ordinary way (create_benchmark: id, measurement type, official scorer, code), and its owner starts a build on it, optionally with a sentence on what it should measure. From the app's New benchmark form the two happen together, so a new benchmark has a build from the start.",
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
-    'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. Review steps are the owner's turn unless handed to an agent.",
+    'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. The item review is the agent's own work; the reviews of step 6 are the owner's turn unless handed to an agent.",
+    'BUILD-QUESTION': "NEW. An agent that needs a decision only the owner can make asks it on the build, with options when there are a few clear answers. The build is then the owner's turn, with the question as the thing to do, until the owner answers on the page (or the agent passes on what the owner said in the chat). The answer stays on the build while the step it was asked about is in hand, every question and answer is kept, and a question about a step that is since done no longer counts.",
     'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and a line to paste into an agent. The next agent call makes it agent_working again; recorded work is kept.",
     'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, items and hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
     'BUILD-ITEMS': "NEW. A benchmark's version has a list of items, each with an id and a split (hidden or visible), and for a judge-scored benchmark the task and the rubric. The owner sends it with create_benchmark, update_benchmark or create_benchmark_version; a new version keeps the list unless it brings its own. Once runs, evidence or item reviews rest on the list it changes only with a new version.",
@@ -3009,6 +3020,44 @@ AgentSim.define({
         return { ok: true, applied: true, ...view(s, b, { receipt: true }) };
       },
     },
+    ask_build_question: {
+      auth: true,
+      implements: ['BUILD-QUESTION', 'BUILD-TURN'],
+      doc: 'Ask the owner to decide something you cannot, about the step in hand: one question in plain words, with options when there are a few clear answers. The build becomes the owner\'s turn and shows them your question; the answer is in question when you read the build. Ask here, not only in the chat or in a plan of your own. Asking again before the answer replaces the question. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question)',
+      inputSchema: {"type":"object","required":["benchmark_id","question"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"question":{"type":"string","description":"The question, written for someone who has seen nothing else: what has to be decided, why, and what you recommend."},"options":{"type":"array","description":"The answers to choose from. Leave out for a question to be answered in words.","items":{"type":"string"}}}},
+      example: { benchmark_id: 'promql-fix', question: 'Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.', options: ['Replace them', 'Keep them'] },
+      run(s, a, ctx) {
+        const b = need(s, a);
+        const build = needBuild(s, b);
+        touch(s, b, a, ctx);
+        if (!has(a.question)) return refuse('missing_text', 'say what the owner has to decide', {});
+        const r = evaluate(s, b, build).find(blocks);
+        if (!r) return refuse('build_done', 'nothing is left to decide: all seven steps are done', {});
+        const q = { criterion_id: r.criterion_id, text: String(a.question), options: (a.options || []).filter(has), by: me(s, ctx), at: fmt(s.now), answer: null };
+        const last = build.questions.at(-1);
+        if (last && !last.answer) build.questions.pop();
+        build.questions.push(q);
+        return { ok: true, applied: true, ...view(s, b, { receipt: true }) };
+      },
+    },
+    answer_build_question: {
+      auth: true,
+      implements: ['BUILD-QUESTION', 'BUILD-TURN'],
+      doc: 'Owner only: answer the question an agent asked on the build. The app sends this when the owner answers there. An agent calls it only to pass on what the owner said in the chat, in the owner\'s own words, never with an answer of its own. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question/answer)',
+      inputSchema: {"type":"object","required":["benchmark_id","text"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"text":{"type":"string","description":"The answer: one of the options, or the owner's own words."},"as":{"type":"string","description":"Who is answering. Default agent; the app sends human.","enum":["human","agent"]}}},
+      example: { benchmark_id: 'promql-fix', text: 'Replace them', as: 'human' },
+      run(s, a, ctx) {
+        const b = need(s, a);
+        const build = needBuild(s, b);
+        { const denied = ownerOnly(s, ctx, b, 'answers a question about this build'); if (denied) return denied; }
+        const q = questionOf(build, evaluate(s, b, build).find(blocks));
+        if (!q || q.answer) return refuse('no_question', 'no question is waiting for an answer on this build', {});
+        if (!has(a.text)) return refuse('missing_text', 'say what the answer is', {});
+        touch(s, b, a, ctx);
+        q.answer = { text: String(a.text), by: me(s, ctx), by_kind: a.as === 'human' ? 'human' : 'agent', at: fmt(s.now) };
+        return { ok: true, applied: true, ...view(s, b, { receipt: true }) };
+      },
+    },
     accept_writeup: {
       auth: true,
       implements: ['BUILD-WRITEUP'],
@@ -3043,7 +3092,7 @@ AgentSim.define({
         const queues = names.filter((n) => { const c = criterion(QUEUES[n].criterion); return !c.applies || c.applies(b); }).map((n) => {
           const q = queueState(s, b, build, n);
           return {
-            queue: n, criterion_id: QUEUES[n].criterion, ...(a.queue ? { how_to_review: { title: BRIEF[QUEUES[n].criterion].title, what_you_need_to_know: BRIEF[QUEUES[n].criterion].instructions, success: BRIEF[QUEUES[n].criterion].done_when, then: 'Send verdicts with submit_review { benchmark_id, queue: "' + n + '", reviews: [{ entry_id, verdict, note }] }, as you go or in batches.' } } : {}), verdicts: QUEUES[n].verdicts, pending: q.open.length, handed_to_agent: !!build.handed[n], ...q.observed,
+            queue: n, criterion_id: QUEUES[n].criterion, ...(a.queue ? { how_to_review: { title: BRIEF[QUEUES[n].criterion].title, what_you_need_to_know: BRIEF[QUEUES[n].criterion].instructions, success: BRIEF[QUEUES[n].criterion].done_when, then: 'Send verdicts with submit_review { benchmark_id, queue: "' + n + '", reviews: [{ entry_id, verdict, note }] }, as you go or in batches.' } } : {}), verdicts: QUEUES[n].verdicts, pending: q.open.length, handed_to_agent: criterion(QUEUES[n].criterion).who === 'builder' || !!build.handed[n], ...q.observed,
             entries: q.entries.map((e) => {
               const r = q.reviews[e.entry_id];
               const out = { ...e, reviewed: !!r };
@@ -3735,7 +3784,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
         "A build takes a benchmark from an idea to a pinned version 1 in seven steps: write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity. The ledger keeps the checklist; you do the work. Whoever told you to work on the build is the benchmark owner unless they say otherwise.",
         "## The loop",
         "1. Call `read_benchmark_build {benchmark_id}`. `task` is the one thing to do now: read `what_you_need_to_know`, make the calls in `calls_to_make` (their values are a worked example of a good answer; write your own), and you are finished when `success` holds. A call that records work answers with a short receipt, not a task: call `read_benchmark_build` again and act on the task it gives. Never work ahead from memory of the steps. `turn` says whether the task is yours or the owner's. Reading the build marks you as the agent working on it.",
-        "2. If `now.state` is `your_turn` (`turn` is `owner`), the step waits for the owner. Tell them what it needs, then listen for their answer so that they need not come back and tell you: run `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark <benchmark_id>` (`<plugin>` is the plugin's folder, two above this file). It ends with one line when the owner has asked for a change, accepted, or handed you a review; then go back to 1. The watch-events skill says how to run it so that you hear it: in the background in Claude Code and Antigravity, in the foreground in Codex. If you cannot run commands, or have no plugin folder, stop, and tell the owner the build page has a line to paste to you once they have answered. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). A review queue is yours only when the owner handed it to you.",
+        "2. If `now.state` is `your_turn` (`turn` is `owner`), the step waits for the owner. Tell them what it needs, then listen for their answer so that they need not come back and tell you: run `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark <benchmark_id>` (`<plugin>` is the plugin's folder, two above this file). It ends with one line when the owner has asked for a change, accepted, answered your question, or handed you a review; then go back to 1. The watch-events skill says how to run it so that you hear it: in the background in Claude Code and Antigravity, in the foreground in Codex. If you cannot run commands, or have no plugin folder, stop, and tell the owner the build page has a line to paste to you once they have answered. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). The item review in step 3 is your own work; the reviews in step 6 are yours only when the owner handed them to you (`handed_to_agent`). When you need a decision only the owner can make, ask it with `ask_build_question {benchmark_id, question, options}`, not only in the chat or in a plan of your own: the owner reads the build page. It is then the owner's turn; listen as above, and the answer is in `question` when you read the build.",
         "3. Otherwise do the step. Call `set_build_activity {benchmark_id, note}` when you start and whenever what you are doing changes: the owner's screen shows that line.",
         "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
         "## The steps",
@@ -3744,7 +3793,7 @@ const model = a.model || 'gemini-4-hydrogen-medium';
         "3. **Tasks.** Every item needs a sealed reference solution that passes its grader (`REFERENCE-SOLUTIONS`), a sandbox the answers cannot be read from (`ISOLATION`), and a version pinned to a commit. List the items first, each hidden or visible, with `update_benchmark` (`items`): everything after is counted against that list. The list and the pin are read from the ledger; record evidence for the other two.",
         "4. **Grader.** Run the four grader controls on every item and record them as `GRADER-CONTROLS`: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails. For a judge-scored benchmark the judge check comes in step 6.",
         "5. **Pilot runs.** Run at least 10 CONTROL runs on the pilot model, out of the box. For each: `record_run` with `status: \"running\"`, `tags.stage: \"pilot\"` and the `code_ref`; `report_run_progress` every so often and whenever something changes; `append_run_outcomes`; `complete_run`. A run that goes quiet for 10 minutes shows as stalled.",
-        "6. **Review.** `read_review_queue {benchmark_id, queue}` lists what to review: `item_review`, `pilot_audit` (one whole control run), `dead_items` (items no control run passed), and `judge_labels` (30 outputs labelled blind; the judge's verdicts stay hidden until all 30 are in). Give verdicts with `submit_review`; a verdict that blocks needs a note. Review only queues the owner handed to you. The judge check is never handed over: only a person labels it, in the app.",
+        "6. **Review.** `read_review_queue {benchmark_id, queue}` lists what to review: `item_review`, `pilot_audit` (one whole control run), `dead_items` (items no control run passed), and `judge_labels` (30 outputs labelled blind; the judge's verdicts stay hidden until all 30 are in). Give verdicts with `submit_review`; a verdict that blocks needs a note. In this step review only the queues the owner handed to you. The judge check is never handed over: only a person labels it, in the app.",
         "7. **Sensitivity.** With the pilot in, the owner confirms the inference engine (`update_benchmark` (`inference_engine`)) and the smallest effect worth reporting (`update_benchmark` (`delta_min`)); see the benchmark-calibration skill for how to choose them. Record the remaining measured criteria the build lists.",
         "## Rules",
         "- Evidence is recorded against the current benchmark version. A new version (`create_benchmark_version`) reopens the criteria that depend on the items.",
@@ -5402,6 +5451,36 @@ const model = a.model || 'gemini-4-hydrogen-medium';
           expect('BUILD-WRITEUP', 'the revised write-up is back with the owner', (s, last) => last.lint === 'passed' && turnState(s, 'promql-fix').state === 'your_turn'),
           listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix write-up'),
           say('You asked for an alerting rule as one of the examples. It is in, and the write-up is back with you in the web app. I am waiting for your answer again.'),
+          stop(),
+        ], [], { needs: NEEDS.repo },
+      ),
+      scene(
+        'The agent asks the owner on the build, and carries on with the answer',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
+            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
+            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
+          }),
+          user('The write-up is accepted. Carry on with the promql-fix benchmark.'),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-TURN', 'the tasks step is the agent\'s', (_s, last) => last.turn === 'agent'),
+          call('ask_build_question', { benchmark_id: 'promql-fix', question: 'Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.', options: ['Replace them', 'Keep them'] }),
+          expect('BUILD-QUESTION', 'the build is now the owner\'s turn, with the question as the thing to do', (s, last) => last.turn === 'owner' && last.question.answer === null && turnState(s, 'promql-fix').state === 'your_turn' && /paid metrics service/.test(turnState(s, 'promql-fix').action)),
+          loadSkill('watch-events'),
+          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix build'),
+          say('I need one decision from you: two of the six items need a paid metrics service. My question is on the build page in the web app, and I am waiting for your answer there.'),
+          stop(),
+          meanwhile('The owner picks "Replace them" on the build page', (w) => {
+            w.call('answer_build_question', { benchmark_id: 'promql-fix', text: 'Replace them', as: 'human' }, 'rae');
+          }),
+          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 3 of 7: Tasks, task 2 of 6', turn: 'agent', next_task: 'Write a reference solution for every item' }),
+          expect('OWNER-ANSWER', 'answering emits build.owner_acted: it is the agent\'s turn', (s, _l, _t, _h, p) => p.payload.turn === 'agent' && p.payload.now_at === view(s, s.benchmarks['promql-fix'], { receipt: true }).now_at && p.payload.next_task === view(s, s.benchmarks['promql-fix'], { receipt: true }).next_task.title),
+          expect('AGENT-WAKE', 'the command the agent left running ends on that event', (_s, _l, _t, _h, p) => Boolean(p.watcher)),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-QUESTION', 'the agent reads the answer beside its task', (_s, last) => last.turn === 'agent' && last.question.answer.text === 'Replace them' && last.question.answer.by_kind === 'human'),
+          say('You chose to replace the two items that need a paid service. I am writing local ones now.'),
           stop(),
         ], [], { needs: NEEDS.repo },
       ),

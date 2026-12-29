@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "928b8228f8bb616a72a84d2ac060d86601627d7b7c62a994e36a66a35cd66d44",
+  "sim_sha256": "cf551fa11d69ac293e193b2a2e1a3931b9e3bb8c47d0d5ef8d79fafef810d0bf",
   "tools": [
     {
       "name": "whoami",
@@ -1033,6 +1033,63 @@
           "as": {
             "type": "string",
             "description": "Who is asking. Default agent; the app sends human.",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ask_build_question",
+      "doc": "Ask the owner to decide something you cannot, about the step in hand: one question in plain words, with options when there are a few clear answers. The build becomes the owner's turn and shows them your question; the answer is in question when you read the build. Ask here, not only in the chat or in a plan of your own. Asking again before the answer replaces the question. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "question"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "question": {
+            "type": "string",
+            "description": "The question, written for someone who has seen nothing else: what has to be decided, why, and what you recommend."
+          },
+          "options": {
+            "type": "array",
+            "description": "The answers to choose from. Leave out for a question to be answered in words.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "answer_build_question",
+      "doc": "Owner only: answer the question an agent asked on the build. The app sends this when the owner answers there. An agent calls it only to pass on what the owner said in the chat, in the owner's own words, never with an answer of its own. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question/answer)",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "benchmark_id",
+          "text"
+        ],
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "text": {
+            "type": "string",
+            "description": "The answer: one of the options, or the owner's own words."
+          },
+          "as": {
+            "type": "string",
+            "description": "Who is answering. Default agent; the app sends human.",
             "enum": [
               "human",
               "agent"

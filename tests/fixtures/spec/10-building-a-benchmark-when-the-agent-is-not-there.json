@@ -2214,6 +2214,7 @@
       "waivers": {},
       "reviews": {},
       "handed": {},
+      "questions": [],
       "writeup": {
         "accepted": true,
         "pending": null
@@ -2235,6 +2236,7 @@
       "waivers": {},
       "reviews": {},
       "handed": {},
+      "questions": [],
       "writeup": {
         "accepted": false,
         "pending": null

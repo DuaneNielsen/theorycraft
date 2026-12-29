@@ -245,20 +245,25 @@ function watch(args) {
 function wait(args) {
   const id = args.benchmark;
   const build = `${args.url}/api/v1/benchmarks/${encodeURIComponent(id)}/build`;
+  let asked = false;
   return follow(args, `benchmark_id=${encodeURIComponent(id)}`, id, null, async (event) => {
     if (event.type !== OPEN && parsePayload(event.data)?.entity !== 'benchmark_build') return undefined;
     let turn;
+    let question;
     try {
-      ({ turn } = await getJson(build, null));
+      ({ turn, question } = await getJson(build, null));
     } catch (err) {
       if (err.status !== 404) throw err;
       console.error(`error: ${id} has no build: ${err.body}`);
       return 1;
     }
-    if (turn === 'owner') return undefined;
+    // an answered question is the owner's answer, also when the step itself is the owner's
+    const answered = asked && Boolean(question?.answer);
+    asked = Boolean(question && !question.answer);
+    if (turn === 'owner' && !answered) return undefined;
     if (args.json) console.log(toJson({ benchmark_id: id, turn }));
-    else if (turn === 'agent') console.log(`YOUR_TURN: ${id} — the owner has answered. Call read_benchmark_build for ${id} and do its task.`);
-    else console.log(`BUILD_DONE: ${id} — nothing is left to do on the build.`);
+    else if (turn === 'nobody') console.log(`BUILD_DONE: ${id} — nothing is left to do on the build.`);
+    else console.log(`YOUR_TURN: ${id} — the owner has answered. Call read_benchmark_build for ${id} and do its task.`);
     return 0;
   });
 }

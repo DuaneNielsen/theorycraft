@@ -279,6 +279,7 @@
             "waivers": {},
             "reviews": {},
             "handed": {},
+            "questions": [],
             "writeup": {
               "accepted": false,
               "pending": null

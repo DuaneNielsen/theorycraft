@@ -8,7 +8,9 @@ use emcp::{AppError, AppResult, Handler, JsonSchema, Method, RequestContext, Ses
 use serde::Deserialize;
 
 use super::Shared;
+use super::build::{build_caller, build_handler};
 use super::refusal::lift;
+use crate::build_standard::BuildCaller;
 use crate::models::*;
 use crate::service::LedgerService;
 use crate::skills::get_skill_body;
@@ -486,6 +488,18 @@ pub(super) fn check_prereg(
     if p.authenticated && p.api_token.is_some() { declared_in_prereg(s, &p.subject, tool, benchmark_id, requested) } else { Ok(()) }
 }
 
+/// Runs an owner's change of a benchmark that its build reads, and tells a waiting agent when a person made it.
+fn owner_sets(
+    s: &LedgerService,
+    c: &BuildCaller,
+    benchmark_id: &str,
+    set: impl FnOnce(Option<&str>) -> LedgerResult<Value>,
+) -> LedgerResult<Value> {
+    let out = set((!c.single_user).then_some(c.who.as_str()))?;
+    s.owner_set(benchmark_id, c, &out)?;
+    Ok(out)
+}
+
 fn declared_in_prereg(
     s: &LedgerService,
     minter: &str,
@@ -528,8 +542,8 @@ async_handler!(GetControlsSummary, "get_controls_summary", "One benchmark, every
     |s, i| s.benchmark_controls(&i.benchmark_id, i.model.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
 async_handler!(GetControlsByModel, "get_controls_by_model", "One model's baseline controls & variance on one benchmark or every active one (the viewer's shape until it moves to get_controls_summary). Omitted, every model with runs on those benchmarks answers under by_model (no default model).", OK, ControlsIn,
     |s, i| s.get_controls_by_model(i.model.as_deref(), i.benchmark_id.as_deref(), i.version.as_deref(), i.scorer_id.as_deref(), i.certified_only == Some(true)));
-sync_handler!(write SetControlType, "set_control_type", "Say whether a benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed reference program).", OK, Bench<SetControlTypeReq>,
-    |s, c, i| s.set_control_type_as(&i.benchmark_id, i.req, c));
+build_handler!(true, SetControlType, "set_control_type", "Say whether a benchmark's control is stochastic (an LLM baseline across seeds) or deterministic (a fixed reference program).", OK, Bench<SetControlTypeReq>,
+    |s, c, i| owner_sets(s, c, &i.benchmark_id, |who| s.set_control_type_as(&i.benchmark_id, i.req, who)));
 prereg_bench_handler!(
     SetInferenceEngine,
     "set_inference_engine",
@@ -539,8 +553,8 @@ prereg_bench_handler!(
     |i| crate::planner::RequestedBenchmarkUpdate::SetInferenceEngine { inference_engine: i.req.inference_engine.clone() },
     |s, c, i| s.set_inference_engine_as(&i.benchmark_id, i.req, c)
 );
-sync_handler!(write SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).", OK, Bench<SetMeasurementClassReq>,
-    |s, c, i| s.set_measurement_class_as(&i.benchmark_id, i.req, c));
+build_handler!(true, SetMeasurementClass, "set_measurement_class", "Classify a benchmark (binary_battery, continuous, judge_rubric); its official scorer must fit the class (binary_battery: jeffreys_net_bits; continuous: speedup_eval, bpb_weighted_eval, log_gap_score, lit_discovery_eval, theories_extracted; judge_rubric: lit_discovery_eval).", OK, Bench<SetMeasurementClassReq>,
+    |s, c, i| owner_sets(s, c, &i.benchmark_id, |who| s.set_measurement_class_as(&i.benchmark_id, i.req, who)));
 prereg_bench_handler!(
     SetBenchmarkDeltaMin,
     "set_delta_min",
@@ -634,7 +648,7 @@ impl Handler for RecordRun {
         let out = lift(svc.record_run_as(input, caller.as_deref()).await)?;
         if out["ok"] == true && let Some(benchmark_id) = out["benchmark_id"].as_str() {
             // recording a run is a sign of life from the agent building the benchmark
-            lift(svc.touch_build(benchmark_id, &super::build::build_caller(ctx, &self.0)).map(|()| Value::Null))?;
+            lift(svc.touch_build(benchmark_id, &build_caller(ctx, &self.0)).map(|()| Value::Null))?;
         }
         Ok(out)
     }

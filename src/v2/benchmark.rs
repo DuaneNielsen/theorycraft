@@ -396,7 +396,9 @@ async fn update(s: &LedgerService, c: &BuildCaller, i: UpdateBenchmarkIn) -> Led
     if let Value::Object(now) = now {
         out.extend(now);
     }
-    Ok(Value::Object(out))
+    let out = Value::Object(out);
+    s.owner_set(id, c, &out)?;
+    Ok(out)
 }
 
 /// Sets the items of the current version. Once something rests on the items it has, other items need a new version; the

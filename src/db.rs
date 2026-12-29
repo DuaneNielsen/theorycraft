@@ -48,7 +48,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 28] = [
+pub static MIGRATIONS: [Migration; 31] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -77,7 +77,47 @@ pub static MIGRATIONS: [Migration; 28] = [
     Migration::new(29, "plan_positions", crate::planner::plan_positions),
     Migration::new(39, "plan_ids_per_question", plan_ids_per_question),
     Migration::new(40, "outcome_output", crate::builds::outcome_output),
+    Migration::new(41, "benchmark_description_changes", benchmark_description_changes_table),
+    Migration::new(42, "run_theory_changes", run_theory_changes_table),
+    Migration::new(43, "build_questions", crate::builds::build_questions),
 ];
+
+/// Migration 42: an append-only history of the changes to a run's theory, each with the theory before it. Expand-only: a
+/// table of its own, which a server from before it neither reads nor writes.
+fn run_theory_changes_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS run_theory_changes (
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        previous_theory_id TEXT,
+        theory_id TEXT NOT NULL,
+        reason TEXT,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, seq)
+    )",
+        &[],
+    )?;
+    Ok(())
+}
+
+/// Migration 41: an append-only history of the corrections to a benchmark's description, each with the text it replaced.
+/// Expand-only: a table of its own, which a server from before it neither reads nor writes.
+fn benchmark_description_changes_table(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS benchmark_description_changes (
+        benchmark_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        previous_description TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        PRIMARY KEY (benchmark_id, seq)
+    )",
+        &[],
+    )?;
+    Ok(())
+}
 
 /// Migration 39: a plan's step, target and decision ids belong to its question, so `plan_nodes`, `plan_run_targets` and
 /// `plan_decisions` are keyed by question and id. SQLite cannot change a key in place, so each table is made again with

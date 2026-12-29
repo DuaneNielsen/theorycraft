@@ -4,6 +4,7 @@ A real agent with only the Theorycraft plugin (no herdr, no agent mail) gets one
 again. When it is listening, the test makes the event happen from outside. The agent must act on it by itself.
 
 - `owner`: the owner asks for a change to a write-up in the web app. The agent must hand in a changed write-up.
+- `question`: the agent needs a decision of the owner. It must ask on the build, and carry on with the answer given there.
 - `filter`: a run finishes on another benchmark, then one on the benchmark it was asked about. The first must leave it
   waiting; it must report the second.
 
@@ -40,6 +41,7 @@ WORLD = REPO_ROOT / "tests" / "fixtures" / "spec" / "15-waiting-for-something-to
 APPS = ("claude", "antigravity", "codex")
 WHO = "rae"
 CHANGE = "Use an alerting rule for one of the examples."
+DECISION = "No. Local services only, on port 9417."
 
 
 class Ledger:
@@ -223,6 +225,33 @@ def test_owner(app: str, folder: Path, monkeypatch) -> None:
             return now["turn"] == "owner" and now["writeup"]["revision"] == 2 and "alert" in examples.lower()
 
         until("the agent handed in the changed write-up", dealt_with)
+
+
+@pytest.mark.parametrize("app", APPS)
+def test_question(app: str, folder: Path, monkeypatch) -> None:
+    prompt = (
+        "I own the benchmark promql-fix on Theorycraft and you are building it. Before you write its tasks you need a decision "
+        "of mine: may the tasks use a paid metrics service? I am working in the web app and will not write to you here again. "
+        "When you have my decision, write it, and nothing else, to decision.txt in this folder. Then you are finished."
+    )
+    build = "/api/v1/benchmarks/promql-fix/build"
+    with _ledger(folder) as ledger:
+        assert ledger.in_the_web_app(f"{build}/writeup/accept", {})["applied"] is True
+        assert ledger.api("PATCH", build, {"pilot_model": "claude-sonnet-5"})["turn"] == "agent"
+        with _agent(app, prompt, ledger, folder, monkeypatch) as (work, until, finished):
+            def asked():
+                now = ledger.api("GET", f"{build}?detail=full")
+                return now["now"]["state"] == "your_turn" and now.get("question")
+
+            question = until("the agent asked on the build", asked)
+            (folder / "question.json").write_text(json.dumps(question, indent=1))
+            assert "paid" in question["text"].lower(), question
+            until("the agent waits for the answer", lambda: _listeners(ledger.url))
+            time.sleep(10)
+            assert ledger.in_the_web_app(f"{build}/question/answer", {"text": DECISION, "as": "human"})["applied"] is True
+            decision = work / "decision.txt"
+            until("the agent wrote the decision down", lambda: decision.exists() and "9417" in decision.read_text())
+            finished()
 
 
 @pytest.mark.parametrize("app", APPS)

@@ -3496,6 +3496,7 @@
         }
       },
       "handed": {},
+      "questions": [],
       "writeup": {
         "accepted": true,
         "pending": null
@@ -3664,6 +3665,7 @@
         }
       },
       "handed": {},
+      "questions": [],
       "writeup": {
         "accepted": true,
         "pending": null

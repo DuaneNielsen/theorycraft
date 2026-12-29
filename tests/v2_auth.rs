@@ -75,6 +75,8 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/evidence", "record_build_evidence"),
     ("POST", "/api/v1/benchmarks/bm/build/writeup/change-request", "request_writeup_change"),
     ("POST", "/api/v1/benchmarks/bm/build/writeup/accept", "accept_writeup"),
+    ("POST", "/api/v1/benchmarks/bm/build/question", "ask_build_question"),
+    ("POST", "/api/v1/benchmarks/bm/build/question/answer", "answer_build_question"),
     ("POST", "/api/v1/benchmarks/bm/build/criteria/ISOLATION/waive", "waive_build_criterion"),
     ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review", "submit_review"),
     ("POST", "/api/v1/benchmarks/bm/build/reviews/item_review/hand-to-agent", "hand_review_to_agent"),
@@ -125,7 +127,7 @@ const WRITE_TOOLS: &[&str] = &[
     "get_repo_push_token", "list_repo_pull_requests", "get_pull_request", "merge_pull_request", "report_issue",
     "create_benchmark_build", "configure_benchmark_build", "set_build_activity", "submit_writeup",
     "record_build_evidence", "request_writeup_change", "accept_writeup", "waive_build_criterion",
-    "submit_review", "hand_review_to_agent",
+    "submit_review", "hand_review_to_agent", "ask_build_question", "answer_build_question",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).
