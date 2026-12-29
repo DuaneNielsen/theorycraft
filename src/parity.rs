@@ -209,7 +209,6 @@ impl Drop for Server {
 
 fn spawn_server(exe: &Path, dir: &Path, env: &[(&str, String)]) -> Result<Server, String> {
     std::fs::create_dir_all(dir).map_err(err("create the server directory"))?;
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(err("find a free port"))?.port();
     let log = dir.join("server.log");
     let file = std::fs::File::create(&log).map_err(err("create the server log"))?;
     let file2 = file.try_clone().map_err(err("create the server log"))?;
@@ -220,12 +219,19 @@ fn spawn_server(exe: &Path, dir: &Path, env: &[(&str, String)]) -> Result<Server
             cmd.env_remove(k);
         }
     }
-    cmd.env("EMCP_LEDGER__SERVER__REST__BIND", format!("127.0.0.1:{port}"));
+    // The server picks the port and logs it when ready: a port found free here could be taken before the server binds it.
+    cmd.env("EMCP_LEDGER__SERVER__REST__BIND", "127.0.0.1:0").env_remove("RUST_LOG");
     for (k, v) in env {
         cmd.env(k, v);
     }
     let child = cmd.spawn().map_err(err("start a server"))?;
-    Ok(Server { child, base: format!("http://127.0.0.1:{port}"), log })
+    Ok(Server { child, base: String::new(), log })
+}
+
+/// The address in the server's "ready" log line, once it has written one.
+fn ready_address(log: &str) -> Option<String> {
+    let line = log.lines().filter_map(|l| serde_json::from_str::<Json>(l).ok()).find(|l| l["fields"]["event"] == "ready")?;
+    Some(format!("http://{}", line["fields"]["addr"].as_str()?))
 }
 
 async fn wait_ready(client: &reqwest::Client, s: &mut Server, timeout: Duration) -> Result<(), String> {
@@ -238,9 +244,14 @@ async fn wait_ready(client: &reqwest::Client, s: &mut Server, timeout: Duration)
 {}", lines[lines.len().saturating_sub(20)..].join("
 ")));
         }
-        if let Ok(r) = client.get(format!("{}/api/v1/health", s.base)).send().await {
-            if r.status().is_success() {
-                return Ok(());
+        if s.base.is_empty() {
+            s.base = ready_address(&std::fs::read_to_string(&s.log).unwrap_or_default()).unwrap_or_default();
+        }
+        if !s.base.is_empty() {
+            if let Ok(r) = client.get(format!("{}/api/v1/health", s.base)).send().await {
+                if r.status().is_success() {
+                    return Ok(());
+                }
             }
         }
         if Instant::now() > deadline {
