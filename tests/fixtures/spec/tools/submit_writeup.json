@@ -793,6 +793,124 @@
       "review": "not reviewed",
       "world": "10. Building a benchmark: when the agent is not there",
       "fixture": "fixtures/10-building-a-benchmark-when-the-agent-is-not-there.json"
+    },
+    {
+      "id": "submit_writeup-a4a4178b-1",
+      "scene": "15. Waiting for something to happen::The owner answers in the web app and the waiting agent carries on",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/pending",
+          "value": {
+            "text": "Use an alerting rule for one of the examples.",
+            "by": "rae",
+            "at": "10:42"
+          },
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix",
+        "path": "BENCHMARK.md",
+        "commit": "bbb2220",
+        "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n"
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "lint": "passed",
+        "revision": 2,
+        "benchmark_id": "promql-fix",
+        "now_at": "Step 1 of 7: Write-up",
+        "turn": "owner",
+        "next": "The next task is the owner's; it is in next_task. Tell them, or do it if they ask you to.",
+        "next_task": {
+          "step": "Step 1 of 7: Write-up",
+          "title": "Read the draft write-up",
+          "what_you_need_to_know": "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.",
+          "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
+          "calls_to_make": [
+            {
+              "tool": "accept_writeup",
+              "args": {
+                "benchmark_id": "promql-fix"
+              }
+            },
+            {
+              "tool": "request_writeup_change",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "text": "Use an alerting rule for one of the examples."
+              },
+              "note": "Instead of accepting."
+            }
+          ]
+        }
+      },
+      "changes": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/examples",
+          "value": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
+          "was": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails."
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/revision",
+          "value": 2,
+          "was": 1
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/repo",
+          "value": "rae/promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/commit",
+          "value": "bbb2220"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/path",
+          "value": "BENCHMARK.md"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/markdown",
+          "value": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/history/0",
+          "value": {
+            "criterion_id": "CONSTRUCT",
+            "revision": 2,
+            "by": "rae",
+            "at": 642
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/pending",
+          "value": null,
+          "was": {
+            "text": "Use an alerting rule for one of the examples.",
+            "by": "rae",
+            "at": "10:42"
+          }
+        }
+      ],
+      "requirements": [
+        "BUILD-WRITEUP",
+        "BUILD-WRITEUP-FILE"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
     }
   ]
 }

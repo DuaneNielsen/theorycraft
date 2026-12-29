@@ -1940,6 +1940,33 @@ const ev = (id, evidence) => ({ benchmark_id: 'promql-fix', criterion_id: id, ev
 // What a scene counts on around the agent when a real agent is given it (rehearsal test): files and a repository.
 // The ledger's own state is the world, above. The code that sets each of these up is in emcp-results.tests.mjs,
 // under the same name. The scenes under 11 and 12 say nothing yet: what they need has not been worked out.
+// What a listener on the event stream asked for, and whether an event is for it (the server's rule: src/v2/events.rs).
+const hears = (filter, event, p) => {
+  const list = (x) => String(x || '').split(',').filter(Boolean);
+  const scopes = [
+    ...list(filter.benchmark_id).map((b) => p.benchmark_id === b),
+    ...list(filter.question_id).map((q) => p.question_id === q),
+    ...list(filter.experiment).map((x) => p.node_id === x || p.wave === x),
+  ];
+  const types = list(filter.event).map((t) => (t.endsWith('*') ? event.startsWith(t.slice(0, -1)) : event === t));
+  return (!scopes.length || scopes.some(Boolean)) && (!types.length || types.some(Boolean));
+};
+const OPTION = { benchmark_id: 'benchmark', question_id: 'question', experiment: 'experiment', event: 'event' };
+const watchCommand = (filter) => ['theorycraft-monitor.mjs watch --max-events 1', ...Object.entries(filter).flatMap(([k, v]) => v.split(',').map((x) => '--' + OPTION[k] + ' ' + x))].join(' ');
+// The agent leaves the plugin's watcher running until `event` happens.
+const listenFor = (event, command, description) => backgroundWatch(event, { via: 'monitor', command, description, endpoint: 'GET /api/v1/events' });
+// Two benchmarks being built, one waiting for its owner, beside a question whose wave w2 is about to run.
+function waitWorld() {
+  const s = launchWorld(), b = buildWorld();
+  for (const id of ['promql-fix', 'lit-review']) s.benchmarks[id] = b.benchmarks[id];
+  Object.assign(s.github, b.github);
+  s.pluginMeta = b.pluginMeta;
+  const build = (s.builds['promql-fix'] = newBuild());
+  build.evidence.CONSTRUCT = stamp(EVIDENCE.CONSTRUCT);
+  build.agent = { by: 'rae', since: s.now - 20, last_seen: s.now, note: 'Drafting the write-up' };
+  return s;
+}
+
 const NEEDS = {
   runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
   repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
@@ -2178,6 +2205,12 @@ AgentSim.define({
         scenes: ['A question found through one of its theories', 'A question found through its benchmark', 'A theory found directly', 'A sentence that matches nothing', 'How the search pages, ranks and refuses'],
       },
       {
+        title: 'Waiting for something to happen',
+        persona: 'Benchmark Builder / Reviewer',
+        narrative: 'An agent that has only the plugin can wait. It leaves a command running that ends when something happens, and carries on from there. It starts by listening to everything and narrows to a benchmark, a question, an experiment or a kind of event, so that several agents side by side each hear only their own. When the owner answers in the web app, the agent that waits for that answer goes on without being told.',
+        scenes: ['The owner answers in the web app and the waiting agent carries on', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
+      },
+      {
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
@@ -2196,8 +2229,10 @@ AgentSim.define({
     'CERTIFICATION': "Only the owner of a benchmark certifies runs on it. Certifying is the owner's attestation that the result is real: they may rerun the submitted commit, inspect the code, or simply trust it, and the ledger does not check which. The run keeps its submitted score and records who certified it and an optional note. A question's owner cannot certify runs on someone else's benchmark.",
     'CERT-LEADERBOARD': "A question's leaderboard ranks every theory and every run on each benchmark the question owner put in it, certified or not, against the question's baseline and metric; each row says how many of its runs are certified and who reproduced it. Certification is a filter, not a gate: certified_only narrows the runs and the controls to those the benchmark owner certified. A certification stands for every question that includes the benchmark.",
     'HIGH-RES-OUTCOMES': 'Runners ingest directly via REST API (POST /api/v1/runs with status=running, chunked POST /api/v1/runs/:run_id/outcomes for 600+ tests, PATCH /api/v1/runs/:run_id/complete) storing full per-test/per-file outcomes[], queryable via get_run.',
-    'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events, optionally ?benchmark_id=) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
-    'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about a run finishing starts a watcher on the SSE feed (the Monitor tool, or an asyncRewake hook). Claude Code documents no push from a remote HTTP MCP server, and does not document whether a Monitor line wakes an idle session, so the agent may only read the result on its next turn.' },
+    'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
+    'EVENT-FILTERS': { owner: 'server', text: 'NEW. With no filter the stream carries every event. benchmark_id, question_id and experiment (a wave or a step of a plan) each take a list and pass events about any of those named; event keeps only the types named, and plan.* means all that start with plan. limit ends the stream after that many events, so a plain HTTP call can wait for the next one.' },
+    'OWNER-ANSWER': { owner: 'server', text: 'NEW. When the owner does something on a benchmark build in the web app (asks for a change, accepts, hands over a review), the server emits build.owner_acted with where the build stands, whose turn it is and the next task. An agent\'s own calls never emit it.' },
+    'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about something leaves a command running that ends when it happens. Claude Code and Antigravity wake the agent when a background command ends; Codex waits for the command inside its turn. If the session is closed, nothing can wake it.' },
     'PLUGGABLE-SCORERS': 'get_benchmark (scorer_id), register_scorer and update_benchmark (official_scorer) evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
     'CATALOG-TOP-CI90': 'list_benchmarks, get_benchmark (the theories that help on it), list_theories and get_theory (where it is settled and where it needs runs) answer high-level research questions with pure CI90 (zero value judgements).',
     'CONTROLS-VARIANCE': 'get_benchmark takes one benchmark and reports, in a single call, the baseline controls and variance (N, mean, SD, CV%, variance_band) of every model the ledger holds runs for. Benchmarks are never compared with each other, so there is no across-benchmarks view.',
@@ -2253,6 +2288,7 @@ AgentSim.define({
     '12. Tracking an experiment: launching the wave': () => launchWorld(),
     '13. Reading a question: an answer, or only a lead': () => standingWorld(),
     '14. Finding a question or a theory from a sentence': () => searchWorld(),
+    '15. Waiting for something to happen': () => waitWorld(),
   },
 
   tools: {
@@ -3216,11 +3252,11 @@ AgentSim.define({
     },
     get_skill: {
       implements: ["SERVER-TOOLS","SKILLS"],
-      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate or issue).",
+      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).",
       inputSchema: {"type":"object","properties":{"name":{"type":"string"}},"required":["name"]},
       example: { name: 'integrate-runner' },
       run(s, a = {}, ctx) {
-        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue'];
+        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue', 'watch-events'];
         if (!names.includes(a.name)) throw new Error('404 unknown skill: ' + a.name);
         return { name: a.name, uri: 'skill://theorycraft/' + a.name + '/SKILL.md', skills: names };
       },
@@ -3741,7 +3777,7 @@ AgentSim.define({
         "A build takes a benchmark from an idea to a pinned version 1 in seven steps: write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity. The ledger keeps the checklist; you do the work. Whoever told you to work on the build is the benchmark owner unless they say otherwise.",
         "## The loop",
         "1. Call `read_benchmark_build {benchmark_id}`. `task` is the one thing to do now: read `what_you_need_to_know`, make the calls in `calls_to_make` (their values are a worked example of a good answer; write your own), and you are finished when `success` holds. A call that records work answers with a short receipt, not a task: call `read_benchmark_build` again and act on the task it gives. Never work ahead from memory of the steps. `turn` says whether the task is yours or the owner's. Reading the build marks you as the agent working on it.",
-        "2. If `now.state` is `your_turn`, the step waits for the owner. Tell them what it needs and stop. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). A review queue is yours only when the owner handed it to you.",
+        "2. If `now.state` is `your_turn` (`turn` is `owner`), the step waits for the owner. Tell them what it needs, then listen for their answer so that they need not come back and tell you: run `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark <benchmark_id>` (`<plugin>` is the plugin's folder, two above this file). It ends with one line when the owner has asked for a change, accepted, or handed you a review; then go back to 1. The watch-events skill says how to run it so that you hear it: in the background in Claude Code and Antigravity, in the foreground in Codex. If you cannot run commands, or have no plugin folder, stop, and tell the owner the build page has a line to paste to you once they have answered. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). A review queue is yours only when the owner handed it to you.",
         "3. Otherwise do the step. Call `set_build_activity {benchmark_id, note}` when you start and whenever what you are doing changes: the owner's screen shows that line.",
         "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
         "## The steps",
@@ -3758,6 +3794,28 @@ AgentSim.define({
         "- A criterion that cannot be met is the owner's to waive (`waive_build_criterion`, with a reason). Say why it cannot be met and ask.",
         "- Runs recorded before the build is ready are kept and labelled below standard; they are not thrown away.",
         "- If you are signed out or disconnected, the owner sees that no agent is on the build and gets a line to paste into a new session. Picking the build up again is step 1 of the loop.",
+      ].join('\n'),
+    },
+    'watch-events': {
+      implements: ['SKILLS', 'LIVE-EVENTS', 'EVENT-FILTERS'],
+      summary: "How to wait for something on Theorycraft and carry on when it happens: the owner's answer on a benchmark build, a finished run, a change to a plan. Everything, or only one benchmark, question, experiment or kind of event. For Claude Code, Antigravity, Codex and plain HTTP.",
+      body: [
+        "# Waiting for something to happen on Theorycraft",
+        "The server cannot start your turn, so you leave a command running that ends, or prints a line, when something happens. It works the same for a person's answer, a finished run and a change to a plan.",
+        "## The command",
+        "`node <plugin>/scripts/theorycraft-monitor.mjs watch --max-events 1` ends at the next event of any kind and prints it as one line. `<plugin>` is the plugin's folder, two above this file. Start with everything; narrow it when lines come that are not yours:",
+        "- `--benchmark ID`, `--question ID`, `--experiment ID` (a wave or a step of an experiment plan): events about any of those named. Repeat an option for more.",
+        "- `--event TYPE`: only these types. `run.started`, `run.completed`, `run.updated`, `benchmark.notable_result`, `build.owner_acted` (the owner did something on a benchmark build in the web app), `plan.updated`, `plan.target_reached`, `plan.alert`, `plan.decision_answered`, `question.deleted`, `ledger.updated`. `run.*` is all that start with `run.`.",
+        "- When several agents work side by side, give each its own filters, so that one event does not set them all to work.",
+        "To wait for the owner's answer on a benchmark build, use `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark ID`: it also ends at once when the owner answered before you started it.",
+        "## Running it so that you hear it",
+        "- **Claude Code:** run it with the Bash tool with `run_in_background: true`, say what you are waiting for, and end your turn. You are woken when it ends.",
+        "- **Antigravity:** run it with `run_command` as a background task and end your turn. You are woken when it ends.",
+        "- **Codex:** run it in the foreground and keep waiting for that same command until it ends; do not end your turn, because nothing starts a new one. If a wait returns with nothing yet, wait again.",
+        "- **Any other app:** if it tells you when a background command ends, do as Claude Code does; if not, do as Codex does. Without a shell you cannot wait: say so.",
+        "When it ends, do what the line asks, then start it again if you still want to hear more. It prints a `--last-event-id` to add, so nothing that happened in between is missed. An event says that something changed, not what to do: read the record it names before you act. Your own writes make events too. If your session is closed nothing can wake you; tell the person so.",
+        "## Without the plugin",
+        "The same stream is GET /api/v1/events (server-sent events; it needs no token). The filters are `benchmark_id`, `question_id`, `experiment` and `event`, each a comma-separated list, and `limit=1` ends it after the next event: `curl -sN 'https://theorycraft.gigamind.io/api/v1/events?benchmark_id=ID&event=run.completed&limit=1'`. A stream that ends with `emcp.draining` or with nothing was cut off: ask again, with the last `id:` you saw as the `Last-Event-ID` header.",
       ].join('\n'),
     },
     'integrate-runner': {
@@ -3798,6 +3856,16 @@ AgentSim.define({
       doc: 'Emitted over SSE (GET /api/v1/events) when a runner finishes streaming outcomes and completes a run.',
       format: (p) => `Run completed: ${p.run_id} (${p.benchmark_id} ${p.arm}, status=${p.status}, outcomes=${p.total_outcomes})`,
     },
+    'build.owner_acted': {
+      implements: ['OWNER-ANSWER', 'LIVE-EVENTS'],
+      doc: 'Emitted over SSE (GET /api/v1/events) when a person does something on a benchmark build in the web app.',
+      format: (p) => `Owner acted: ${p.benchmark_id} (${p.now_at}, ${p.turn}'s turn). Next: ${p.next_task}`,
+    },
+    'plan.target_reached': {
+      implements: ['LIVE-EVENTS'],
+      doc: 'Emitted over SSE (GET /api/v1/events) when an arm of a plan step has the runs it needs.',
+      format: (p) => `Target reached: ${p.node_id} ${p.arm} on ${p.benchmark_id} (${p.ok}/${p.target_n} ok)`,
+    },
     'benchmark.notable_result': {
       implements: ['NOTABLE-RESULT-CERT', 'LIVE-EVENTS'],
       doc: 'Emitted over SSE (GET /api/v1/events) when an uncertified theory hits SIGNIFICANT_GAIN on a benchmark, notifying the benchmark owner.',
@@ -3807,11 +3875,11 @@ AgentSim.define({
 
   rest: {
     'GET /api/v1/events': {
-      implements: ['LIVE-EVENTS', 'REST-API'],
-      doc: 'SSE stream of live experiment lifecycle events (run.started, run.completed, benchmark.notable_result).',
+      implements: ['LIVE-EVENTS', 'EVENT-FILTERS', 'REST-API'],
+      doc: 'SSE stream of ledger events. Everything by default; benchmark_id, question_id, experiment and event narrow it, limit ends it after that many events.',
       auth: 'optional',
       stream: 'sse',
-      events: ['run.started', 'run.completed', 'benchmark.notable_result'],
+      events: ['run.started', 'run.completed', 'build.owner_acted', 'plan.target_reached', 'benchmark.notable_result'],
     },
     'GET /api/v1/health': {
       implements: ['REST-API'],
@@ -5372,6 +5440,122 @@ AgentSim.define({
           call('search_research', { query: 'what research is there?' }),
           expect('RESEARCH-SEARCH', 'a sentence with no word of a topic in it is refused, and the refusal says how to list everything', (_s, last) => last.ok === false && last.code === 'FIELD_REQUIRED' && /list_research_questions/.test(last.reason)),
           say('The search needs a word of the topic. To see everything there is, I can list the questions.'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+    ],
+
+    '15. Waiting for something to happen': [
+      scene(
+        'The owner answers in the web app and the waiting agent carries on',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Carry on with the promql-fix benchmark. I will read your write-up in the web app.'),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-TURN', 'the write-up waits for the owner', (s, last) => full(s, last).now.state === 'your_turn'),
+          loadSkill('watch-events'),
+          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix write-up'),
+          say('The write-up is ready for you to read in the web app. I am waiting for your answer there. You do not need to come back and tell me.'),
+          stop(),
+          meanwhile('The owner types "Use an alerting rule for one of the examples." in the web app and presses Send', (w) => {
+            w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Use an alerting rule for one of the examples.', as: 'human' }, 'rae');
+          }),
+          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 1 of 7: Write-up', turn: 'agent', next_task: "Apply the owner's change to the write-up" }),
+          expect('OWNER-ANSWER', 'pressing Send emits build.owner_acted: it is the agent\'s turn', (_s, _l, _t, _h, p) => p.event === 'build.owner_acted' && p.payload.turn === 'agent'),
+          expect('AGENT-WAKE', 'the command the agent left running ends on that event, with nobody typing in the terminal', (_s, _l, _t, _h, p) => Boolean(p.watcher)),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-WRITEUP', 'the agent reads what the owner asked for', (s, last) => full(s, last).writeup.pending.text === 'Use an alerting rule for one of the examples.'),
+          call('submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes." }, 'bbb2220')),
+          expect('BUILD-WRITEUP', 'the revised write-up is back with the owner', (s, last) => last.lint === 'passed' && turnState(s, 'promql-fix').state === 'your_turn'),
+          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix write-up'),
+          say('You asked for an alerting rule as one of the examples. It is in, and the write-up is back with you in the web app. I am waiting for your answer again.'),
+          stop(),
+        ], [], { needs: NEEDS.repo },
+      ),
+      scene(
+        'Listening to everything, then only to what matters',
+        [
+          start('listener', { agent: 'rae' }),
+          signIn('rae'),
+          user('Tell me when anything happens on Theorycraft.'),
+          loadSkill('watch-events'),
+          listenFor('run.completed', watchCommand({}), 'anything that happens on Theorycraft'),
+          say('I am listening to everything on Theorycraft and will tell you when something happens.'),
+          stop(),
+          push('run.completed', { run_id: 'lossy-9', benchmark_id: 'lossy-dna', arm: 'CONTROL', question_id: 'Q-DNA', wave: null, status: 'ok', total_outcomes: 24 }),
+          expect('EVENT-FILTERS', 'with no filter a run on any benchmark is heard', (_s, _l, _t, _h, p) => hears({}, p.event, p.payload)),
+          expect('AGENT-WAKE', 'the command ends on it', (_s, _l, _t, _h, p) => Boolean(p.watcher)),
+          say('A CONTROL run on lossy-dna finished: lossy-9, ok, 24 results. I can go on listening to everything, or only to a benchmark, a question, an experiment or one kind of event.'),
+          stop(),
+          user('Only finished runs of wave w2 on Q-SPEC, please.'),
+          listenFor('run.completed', watchCommand({ experiment: 'w2', event: 'run.completed' }), 'the next finished run of wave w2'),
+          say('I now listen only for finished runs of wave w2.'),
+          stop(),
+          push('run.completed', { run_id: 'w2-th093-1', benchmark_id: 'frontier-spec-ab', arm: 'TH-093', question_id: 'Q-SPEC', wave: 'w2', status: 'ok', total_outcomes: 24 }),
+          expect('EVENT-FILTERS', 'the run of wave w2 is heard; the lossy-dna run would not have been', (_s, _l, _t, _h, p) => { const f = { experiment: 'w2', event: 'run.completed' }; return hears(f, p.event, p.payload) && !hears(f, 'run.completed', { benchmark_id: 'lossy-dna', question_id: 'Q-DNA', wave: null }); }),
+          expect('AGENT-WAKE', 'the narrowed command ends on it', (_s, _l, _t, _h, p) => Boolean(p.watcher)),
+          say('The first run of wave w2 finished: w2-th093-1, arm TH-093 on frontier-spec-ab, ok, 24 results.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Two agents side by side: the one on the experiment hears its plan',
+        [
+          start('experimenter', { agent: 'rae' }),
+          signIn('rae'),
+          user('Look after wave w2 of Q-SPEC. Another agent looks after the promql-fix benchmark.'),
+          loadSkill('watch-events'),
+          listenFor('plan.target_reached', watchCommand({ question_id: 'Q-SPEC', event: 'plan.*' }), 'the plan of Q-SPEC'),
+          say('I am listening for changes to the plan of Q-SPEC, and nothing else.'),
+          stop(),
+          push('plan.target_reached', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-W2-WAVE', wave: 'w2', benchmark_id: 'frontier-spec-ab', arm: 'TH-093', ok: 6, target_n: 6 }),
+          expect('EVENT-FILTERS', 'the plan event is for the agent on Q-SPEC', (_s, _l, _t, _h, p) => hears({ question_id: 'Q-SPEC', event: 'plan.*' }, p.event, p.payload)),
+          expect('AGENT-WAKE', 'its command ends', (_s, _l, _t, _h, p) => Boolean(p.watcher)),
+          say('TH-093 has its 6 runs in wave w2.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Two agents side by side: the one on the benchmark is left alone',
+        [
+          start('builder', { agent: 'rae' }),
+          signIn('rae'),
+          user('Look after the promql-fix benchmark. Another agent looks after the Q-SPEC experiment.'),
+          loadSkill('watch-events'),
+          listenFor('build.owner_acted', watchCommand({ benchmark_id: 'promql-fix' }), 'anything about promql-fix'),
+          say('I am listening for anything about promql-fix, and nothing else.'),
+          stop(),
+          push('plan.target_reached', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-W2-WAVE', wave: 'w2', benchmark_id: 'frontier-spec-ab', arm: 'TH-093', ok: 6, target_n: 6 }),
+          expect('EVENT-FILTERS', "the other agent's plan event is not for it", (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'promql-fix' }, p.event, p.payload)),
+          expect('AGENT-WAKE', 'its command goes on waiting and the agent is not woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Waiting on the API with one plain call',
+        [
+          start('script', { agent: 'rae' }),
+          user('I do not have the plugin here. Wait for the next finished run on frontier-spec-ab with curl.'),
+          listenFor('run.completed', "curl -sN 'https://theorycraft.gigamind.io/api/v1/events?benchmark_id=frontier-spec-ab&event=run.completed&limit=1'", 'the next finished run on frontier-spec-ab'),
+          say('curl is waiting for the next finished run on frontier-spec-ab. The call ends by itself when there is one.'),
+          stop(),
+          push('run.completed', { run_id: 'fs-ctrl-7', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', question_id: 'Q-SPEC', wave: 'w2', status: 'ok', total_outcomes: 24 }),
+          expect('EVENT-FILTERS', 'the call gets that one event and ends, with no token and no plugin', (_s, _l, _t, _h, p) => Boolean(p.watcher) && hears({ benchmark_id: 'frontier-spec-ab', event: 'run.completed' }, p.event, p.payload)),
+          say('A CONTROL run on frontier-spec-ab finished: fs-ctrl-7, ok, 24 results.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      // Proved by replay, not given to an agent.
+      scene(
+        'What the filters let through',
+        [
+          start('rules', { agent: 'rae' }),
+          push('run.completed', { run_id: 'fs-ctrl-8', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', question_id: 'Q-SPEC', wave: 'w2', status: 'ok', total_outcomes: 24 }),
+          expect('EVENT-FILTERS', 'an event about any one of several named things passes', (_s, _l, _t, _h, p) => hears({ benchmark_id: 'promql-fix,frontier-spec-ab' }, p.event, p.payload) && hears({ benchmark_id: 'promql-fix', question_id: 'Q-SPEC' }, p.event, p.payload)),
+          expect('EVENT-FILTERS', 'an event of a kind not named does not, even about the right benchmark', (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'frontier-spec-ab', event: 'plan.*,build.owner_acted' }, p.event, p.payload)),
+          expect('EVENT-FILTERS', 'nor does one about something else', (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'promql-fix' }, p.event, p.payload) && !hears({ experiment: 'w1' }, p.event, p.payload)),
+          expect('AGENT-WAKE', 'nobody left a command running, so nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
           stop(),
         ], [], { needs: 'none', kind: 'negative' },
       ),
