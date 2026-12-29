@@ -627,6 +627,16 @@ function readFixes(s, b, ids) {
   return fixed;
 }
 
+// ---- Stars: one per person on a benchmark or a question ---------------------------------------------------
+// They are only counted beside it: nothing here is used in a score, a ranking, a standing or a default order.
+const starsOn = (s, kind, id) => s.stars.filter((x) => x.kind === kind && x.id === id);
+function starView(s, kind, id, ctx) {
+  const on = starsOn(s, kind, id);
+  return { stars: on.length, ...(ctx && ctx.principal ? { starred_by_me: on.some((x) => x.starred_by === ctx.principal.subject) } : {}) };
+}
+// The most starred first; rows with as many stars keep the order they had.
+const mostStarred = (s, kind, rows, idOf) => rows.map((x, i) => [x, i, starsOn(s, kind, idOf(x)).length]).sort(([, i, m], [, j, n]) => n - m || i - j).map(([x]) => x);
+
 // Phase 1 GitHub / Forgejo check: the repo (and commit, when given) a benchmark, a scorer or a run names must exist.
 // The sim models GitHub as s.github = { 'owner/repo': [commit, ...] } and Forgejo question repos in s.questionRepos.
 // The sim cannot look inside a real repo. It lists the commits its stories name. For the repos of the benchmarks being
@@ -832,6 +842,7 @@ function makeMultiUserWorld() {
   s.identities = { rae: { identity: 'rae' }, ana: { identity: 'ana' }, kim: { identity: 'kim' }, ben: { identity: 'ben' } };
   s.certifications = [];
   s.challenges = [];
+  s.stars = [];
   s.questions = {
     'Q-SPEC': {
       question_id: 'Q-SPEC',
@@ -2015,6 +2026,23 @@ function challengeWorld() {
   return s;
 }
 
+// The challenged benchmarks, starred: promql has the most stars and an open challenge. Of the questions Q-REASON has the most,
+// though Q-SPEC is the one with an answer.
+function starWorld() {
+  const s = challengeWorld();
+  const star = (kind, id, starred_by, starred_at) => ({ kind, id, starred_by, starred_at });
+  s.stars.push(
+    star('benchmark', 'promql', 'kim', '2026-12-13T08:00:00Z'),
+    star('benchmark', 'promql', 'ana', '2026-12-13T10:15:00Z'),
+    star('question', 'Q-REASON', 'kim', '2026-12-13T11:00:00Z'),
+    star('benchmark', 'promql', 'ben', '2026-12-14T09:00:00Z'),
+    star('benchmark', 'lossy-dna', 'ben', '2026-12-14T09:05:00Z'),
+    star('question', 'Q-SPEC', 'ana', '2026-12-15T12:30:00Z'),
+    star('question', 'Q-REASON', 'ben', '2026-12-15T17:45:00Z'),
+  );
+  return s;
+}
+
 const NEEDS = {
   runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
   repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
@@ -2265,6 +2293,12 @@ AgentSim.define({
         scenes: ['Someone raises a challenge against a benchmark that is not theirs', "The owner's agent finds what waits on the owner", 'The owner accepts a challenge', 'A new version names the challenge it fixes and credits the person', 'The owner says why not', 'The person who raised it withdraws it', 'Someone who is not the owner cannot answer', 'An open challenge shows beside the results and changes none of them', 'The owner is told of a challenge as it is raised', 'What a challenge is refused for'],
       },
       {
+        title: 'Starring benchmarks and questions',
+        persona: 'Contributor',
+        narrative: "Someone stars a benchmark or a question they find useful, and takes the star back when they change their mind. Everyone sees the counts, signed in or not, and can ask for the most starred first. A star is one per person and nothing more: no score, ranking or answer moves, the lists keep their usual order, and an open challenge stays in sight beside the stars.",
+        scenes: ['Someone stars a benchmark', 'They take the star back', 'The same star sent twice counts once', 'Someone stars a question and asks for the most starred', 'Someone who is not signed in sees the counts and cannot star', 'An owner stars their own benchmark', 'A much starred benchmark still shows its open challenge', 'Stars change no score, ranking or answer', 'What a star is refused for'],
+      },
+      {
         title: 'Planning an experiment and tracking it to launch',
         persona: 'Question Owner',
         narrative: 'The agent lays the experiment out from the standard playbook: framing, calibration, then a wave from literature to write-up, with the runs each step needs. It works the steps one at a time and marks each done with a note; the ledger counts the runs itself and will not close a step whose runs are short. When the wave is ready to launch the agent asks, the step waits, and only the question owner can answer.',
@@ -2307,6 +2341,9 @@ AgentSim.define({
     'CHALLENGE-FIX': "NEW. A new version of a benchmark can name the challenges it fixes (create_benchmark_version, fixes_challenges). Each of them then says which version fixed it, and the answer credits the people who raised them. It does not answer a challenge that is still open.",
     'CHALLENGE-NO-EFFECT': "NEW. A challenge changes no score, ranking, standing or status, whatever the owner answers. A benchmark says how many challenges are open, and so does each place where a question or a theory lists the benchmarks its results are on.",
     'CHALLENGE-EVENTS': { owner: 'server', text: "NEW. The server emits benchmark.challenge_raised and benchmark.challenge_answered, each with the benchmark, its owner, the challenge, its title, who raised it and its status, so that an agent waiting for either is woken." },
+    'STAR': "NEW. Anyone signed in can star any benchmark or question, their own included, and take the star back. It is one star per person on each, and sending the same thing twice changes nothing. Signed out it is a 401. A benchmark or question that does not exist is refused (unknown_benchmark, unknown_question).",
+    'STAR-COUNT': "NEW. list_benchmarks, get_benchmark, list_research_questions and get_research_question say how many stars each benchmark or question has (stars), to anyone. To someone signed in they also say whether one of them is theirs (starred_by_me). Both lists take sort: stars, the most starred first; rows with as many stars keep the usual order.",
+    'STAR-NO-EFFECT': "NEW. A star changes no score, ranking, standing, answer or status, and the lists keep their order unless sort is asked for. A benchmark's open challenges are shown beside its stars, however many it has.",
     'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
     'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and read_experiment_plan answers the steps that are ready with their instructions.",
     'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. read_experiment_plan answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
@@ -2351,6 +2388,7 @@ AgentSim.define({
     '14. Finding a question or a theory from a sentence': () => searchWorld(),
     '15. Waiting for something to happen': () => waitWorld(),
     '16. Challenging a benchmark': () => challengeWorld(),
+    '17. Starring benchmarks and questions': () => starWorld(),
   },
 
   tools: {
@@ -2735,15 +2773,16 @@ AgentSim.define({
 
 
     list_benchmarks: {
-      implements: ['CATALOG-TOP-CI90', 'CHALLENGE-NO-EFFECT', 'REST-API'],
-      doc: "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has and how many challenges to it are open. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
-      inputSchema: {"type":"object","properties":{"status":{"type":"string"},"type":{"type":"string"},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many benchmarks. Default 10."}}},
+      implements: ['CATALOG-TOP-CI90', 'CHALLENGE-NO-EFFECT', 'STAR-COUNT', 'STAR-NO-EFFECT', 'REST-API'],
+      doc: "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has, how many challenges to it are open and how many people starred it. sort: stars puts the most starred first. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
+      inputSchema: {"type":"object","properties":{"status":{"type":"string"},"type":{"type":"string"},"sort":{"type":"string","description":"stars: the most starred first; those with as many stars keep the usual order. Default: the usual order.","enum":["stars"]},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many benchmarks. Default 10."}}},
       example: { status: 'active' },
-      run(s, a = {}) {
+      run(s, a = {}, ctx) {
         let list = Object.values(s.benchmarks);
         if (a.status) list = list.filter((b) => b.status === a.status);
+        if (a.sort === 'stars') list = mostStarred(s, 'benchmark', list, (b) => b.benchmark_id);
         const p = pageOf(list, a);
-        return { total: p.total, offset: p.offset, next: p.next, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_benchmarks { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}), benchmarks: p.rows.map((b) => ({
+        return { total: p.total, offset: p.offset, next: p.next, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_benchmarks { ' + (a.sort ? 'sort: "' + a.sort + '", ' : '') + 'offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}), benchmarks: p.rows.map((b) => ({
           benchmark_id: b.benchmark_id,
           owner: b.owner || null,
           type: b.type,
@@ -2752,6 +2791,7 @@ AgentSim.define({
           official_scorer: b.official_scorer,
           ok_runs: s.runs.filter((r) => r.benchmark_id === b.benchmark_id && r.benchmark_rev === b.benchmark_rev && r.status === 'ok').length,
           open_challenges: openChallenges(s, b.benchmark_id),
+          ...starView(s, 'benchmark', b.benchmark_id, ctx),
           ...stillBeingBuilt(s, b),
           more: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '" } for its baseline, the theories ranked on it and how it is scored.',
         })) };
@@ -3023,6 +3063,24 @@ AgentSim.define({
         const list = s.challenges.filter((c) => (!a.benchmark_id || c.benchmark_id === a.benchmark_id) && (!a.status || c.status === a.status) && (!who || (c.status === 'open' && s.benchmarks[c.benchmark_id].owner === who))).reverse();
         const p = pageOf(list, a);
         return { challenges: p.rows.map(challengeView), total: p.total, next: p.next };
+      },
+    },
+
+    star: {
+      auth: true,
+      implements: ['STAR'],
+      doc: "Star a benchmark or a research question you find useful, or take your star back (starred: false). Name one of benchmark_id and question_id. Anyone signed in may star anything, their own work included, once each: sending the same thing twice changes nothing. The answer is how many stars it has now and whether one is yours. Everyone sees the counts, and list_benchmarks and list_research_questions take sort: stars. A star says that someone finds it useful and is no evidence: it changes no score, ranking or answer. An agent stars only what its user asked it to. For something wrong with a benchmark use challenge_benchmark. (REST: PUT /api/v1/benchmarks/{benchmark_id}/star and PUT /api/v1/questions/{question_id}/star)",
+      inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string","description":"The benchmark to star. Leave out for a question."},"question_id":{"type":"string","description":"The question to star. Leave out for a benchmark."},"starred":{"type":"boolean","description":"true to star it, false to take your star back."}},"required":["starred"]},
+      example: { benchmark_id: 'promql', starred: true },
+      run(s, a, ctx) {
+        const who = me(s, ctx);
+        if (has(a.benchmark_id) === has(a.question_id)) return has(a.benchmark_id) ? refuse('REFUSED', 'name a benchmark_id or a question_id, not both', { field: 'question_id' }) : refuse('FIELD_REQUIRED', 'benchmark_id or question_id is required', { field: 'benchmark_id' });
+        const [kind, id] = has(a.benchmark_id) ? ['benchmark', a.benchmark_id] : ['question', a.question_id];
+        if (!(kind === 'benchmark' ? s.benchmarks : s.questions)[id]) return refuse('unknown_' + kind, 'unknown ' + kind + ': ' + id, { [kind + '_id']: id });
+        const mine = s.stars.findIndex((x) => x.kind === kind && x.id === id && x.starred_by === who);
+        if (a.starred && mine < 0) s.stars.push({ kind, id, starred_by: who, starred_at: SIM_NOW_ISO });
+        if (!a.starred && mine >= 0) s.stars.splice(mine, 1);
+        return { ok: true, applied: true, ...starView(s, kind, id, ctx) };
       },
     },
 
@@ -3347,11 +3405,11 @@ AgentSim.define({
 
     // ---- existing server tools the build flow uses, added to the sim --------------------------------
     get_benchmark: {
-      implements: ['BENCHMARK-CONFIG', 'CONTROLS-VARIANCE', 'PLUGGABLE-SCORERS', 'BENCH-VERSIONING', 'CHALLENGE-RAISE', 'CHALLENGE-NO-EFFECT'],
-      doc: "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      implements: ['BENCHMARK-CONFIG', 'CONTROLS-VARIANCE', 'PLUGGABLE-SCORERS', 'BENCH-VERSIONING', 'CHALLENGE-RAISE', 'CHALLENGE-NO-EFFECT', 'STAR-COUNT', 'STAR-NO-EFFECT'],
+      doc: "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), how many people starred it, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
       inputSchema: {"type":"object","properties":{"benchmark_id":{"type":"string"},"model":{"type":"string","description":"Rank the theories on this model's runs. Default: the baseline model."},"scorer_id":{"type":"string","description":"Rank the theories as this scorer would, on the saved outcomes. Changes nothing. Default: the official scorer."},"certified_only":{"type":"boolean","description":"Count only the runs and controls the owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["benchmark_id"]},
       example: { benchmark_id: 'frontier-spec-ab' },
-      run(s, a) {
+      run(s, a, ctx) {
         const b = s.benchmarks[a.benchmark_id];
         if (!b) throw new Error('404 NOT_FOUND unknown benchmark: ' + a.benchmark_id);
         // With no runs and no question there is no baseline model to read it on.
@@ -3364,7 +3422,7 @@ AgentSim.define({
         const order = (v) => { const i = VERDICT_ORDER.indexOf(v); return i < 0 ? VERDICT_ORDER.length : i; };
         // A clear gain first; within a verdict the ranking keeps the scorer's own order.
         const p = pageOf(ranked.rankings.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x.verdict) - order(y.verdict) || i - j).map(([x]) => x), a);
-        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length, open_challenges: openChallenges(s, b.benchmark_id), challenges: challengesOn(s, b.benchmark_id), ...stillBeingBuilt(s, b), ...(b.description_history ? { description: b.description, description_history: b.description_history } : {}) };
+        const core = { benchmark_id: b.benchmark_id, type: b.type, benchmark_rev: b.benchmark_rev, versions: b.versions, status: b.status, status_reason: b.status_reason, official_scorer: b.official_scorer, measurement_class: b.measurement_class || null, inference_engine: b.inference_engine || 'welch_t', control_type: b.control_type || 'stochastic', delta_min: b.delta_min ?? null, delta_min_mode: b.delta_min_mode || 'absolute', scorers: b.scorers, owner: b.owner || null, code_ref: b.code_ref || null, run_count: s.runs.filter((r) => r.benchmark_id === b.benchmark_id).length, open_challenges: openChallenges(s, b.benchmark_id), challenges: challengesOn(s, b.benchmark_id), ...starView(s, 'benchmark', b.benchmark_id, ctx), ...stillBeingBuilt(s, b), ...(b.description_history ? { description: b.description, description_history: b.description_history } : {}) };
         return { ...core, scorer_id: scorerId, is_official_scorer: scorerId === b.official_scorer, ...(scorerId !== b.official_scorer ? { preview: 'This is how ' + scorerId + ' would rank the theories on the saved outcomes. Nothing has changed: ' + b.official_scorer + ' is still the official scorer. The owner makes it official with update_benchmark { benchmark_id: "' + b.benchmark_id + '", official_scorer: "' + scorerId + '", reason: "<why>" }.' } : {}), other_scorers: others.map((id) => { const k = b.scorers.find((x) => x.scorer_id === id) || knownScorer(s, id) || {}; return { scorer_id: id, ...(k.description || k.explanation ? { what_it_does: k.description || k.explanation } : {}), try: 'Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", scorer_id: "' + id + '" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes.' }; }), questions: Object.values(s.questions).filter((q) => (q.benchmark_ids || []).includes(b.benchmark_id)).map((q) => ({ question_id: q.question_id, title: q.title, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for that question\'s leaderboard and whether it is answered. The ranking below is this one benchmark only.' })), baseline: controlsSummary(s, { benchmark_id: b.benchmark_id, scorer_id: scorerId, certified_only: a.certified_only }).models, gates: (s.gates || []).filter((g) => g.benchmark_id === b.benchmark_id), ...(b.prior_flawed_rev ? { rerun_candidates: rerunCandidates(s, { benchmark_id: b.benchmark_id, model: a.model }).rerun_candidates } : {}), model, certified_only: a.certified_only === true, control_n: ranked.control_n, theories_sorted_by: 'a clear gain first, then the size of the change against the control', theories_total: p.total, theories_offset: p.offset, theories_next: p.next,
           theories: p.rows.map((r, i) => ({ ...r, rank: p.offset + i + 1, more: 'Call get_theory { theory_id: "' + r.theory_id + '" } for what it claims and its runs.' })),
           ...(p.next != null ? { more: 'Showing theories ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call get_benchmark { benchmark_id: "' + b.benchmark_id + '", offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
@@ -3581,26 +3639,26 @@ AgentSim.define({
       },
     },
     list_research_questions: {
-      implements: ["SERVER-TOOLS","QUESTION-STANDING"],
-      doc: "Use this for \"what questions are there?\", \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. To find the ones on a topic, use search_research. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
-      inputSchema: {"type":"object","properties":{"status":{"type":"string","description":"Only questions in this status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many questions. Default 10."}}},
+      implements: ["SERVER-TOOLS","QUESTION-STANDING","STAR-COUNT","STAR-NO-EFFECT"],
+      doc: "Use this for \"what questions are there?\", \"which questions have an answer?\" and \"which only have a lead that needs confirming?\". Every research question, most settled first, ten at a time: what it asks, who owns it, its benchmarks, whether it is answered, and its leading theory with that theory's standing (Established, Promising lead, Mixed, No effect, Harmful or Needs runs), coverage (how many of the question's benchmarks it was tested on, and which it was not) and lift, and how many people starred it. sort: stars puts the most starred first. A question is answered only when its leading theory is Established; a Promising lead is leading, not confirmed. Each row's more is the call that opens that question. To find the ones on a topic, use search_research. Archived questions are left out unless include_archived or status: archived is passed. (REST: GET /api/v1/questions)",
+      inputSchema: {"type":"object","properties":{"status":{"type":"string","description":"Only questions in this status (`open`, `answered`, `closed`, `archived`)."},"include_archived":{"type":"boolean","description":"Include `archived` questions when `status` is omitted (default: false)."},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"sort":{"type":"string","description":"stars: the most starred first; those with as many stars keep the usual order. Default: the usual order.","enum":["stars"]},"offset":{"type":"integer","description":"Where the page starts. Default 0."},"limit":{"type":"integer","description":"How many questions. Default 10."}}},
       example: {},
       run(s, a = {}, ctx) {
         const certifiedOnly = a.certified_only === true;
         const order = (x) => { const i = x.lead ? STANDINGS.indexOf(x.lead.standing) : -1; return i < 0 ? STANDINGS.length : i; };
         const all = Object.values(s.questions).filter((q) => (a.include_archived || q.status !== 'archived') && (!a.status || (q.status || 'open') === a.status)).map((q) => {
           const lead = questionStanding(s, q, certifiedOnly).theories[0] || null;
-          return { question_id: q.question_id, title: q.title, summary: q.summary || '', status: q.status || 'open', owner: q.owner, repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, benchmark_ids: q.benchmark_ids, theory_ids: theoriesOn(s, q), answered: Boolean(lead && lead.standing === 'Established'), lead: lead && { theory_id: lead.theory_id, name: lead.name, standing: lead.standing, coverage: lead.coverage, verdict: lead.verdict, lift: lead.lift, ci90: lead.ci90 }, more: 'Call get_research_question { question_id: "' + q.question_id + '" } for this question\'s theories in rank order with the standing of each, its baseline and how it is scored.' };
+          return { question_id: q.question_id, title: q.title, summary: q.summary || '', status: q.status || 'open', owner: q.owner, repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, benchmark_ids: q.benchmark_ids, theory_ids: theoriesOn(s, q), answered: Boolean(lead && lead.standing === 'Established'), lead: lead && { theory_id: lead.theory_id, name: lead.name, standing: lead.standing, coverage: lead.coverage, verdict: lead.verdict, lift: lead.lift, ci90: lead.ci90 }, ...starView(s, 'question', q.question_id, ctx), more: 'Call get_research_question { question_id: "' + q.question_id + '" } for this question\'s theories in rank order with the standing of each, its baseline and how it is scored.' };
         });
         // Most settled first: by the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then by the size of its lift. Ties keep the ledger's order.
         const sorted = all.map((x, i) => [x, i]).sort(([x, i], [y, j]) => order(x) - order(y) || Math.abs((y.lead && y.lead.lift) ?? 0) - Math.abs((x.lead && x.lead.lift) ?? 0) || i - j).map(([x]) => x);
-        const p = pageOf(sorted, a);
-        return { sorted_by: 'the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift', certified_only: certifiedOnly, total: p.total, offset: p.offset, next: p.next, questions: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_research_questions { offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
+        const p = pageOf(a.sort === 'stars' ? mostStarred(s, 'question', sorted, (x) => x.question_id) : sorted, a);
+        return { sorted_by: (a.sort === 'stars' ? 'the number of stars, then ' : '') + 'the standing of the leading theory (Established, Promising lead, Mixed, No effect, Harmful, Needs runs), then the size of its lift', certified_only: certifiedOnly, total: p.total, offset: p.offset, next: p.next, questions: p.rows, ...(p.next != null ? { more: 'Showing ' + (p.offset + 1) + ' to ' + (p.offset + p.rows.length) + ' of ' + p.total + '. Call list_research_questions { ' + (a.sort ? 'sort: "' + a.sort + '", ' : '') + 'offset: ' + p.next + ' } for the next ' + PAGE + '.' } : {}) };
       },
     },
     get_research_question: {
-      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING","CERT-LEADERBOARD","NOTABLE-RESULT-CERT","ATTRIBUTION-LEADERBOARD"],
-      doc: "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not, and leaves out every benchmark outside the question: get_theory says where a theory still needs runs across the ledger; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
+      implements: ["SERVER-TOOLS","QUESTION-DISCOVERY","QUESTION-STANDING","CERT-LEADERBOARD","NOTABLE-RESULT-CERT","ATTRIBUTION-LEADERBOARD","STAR-COUNT","STAR-NO-EFFECT"],
+      doc: "Use this for \"what is the answer to question Q?\", \"which theory leads, and is it confirmed or only a lead?\", \"what should be run next to confirm it?\", \"where does theory X stand in Q?\", \"show me the leaderboard\", \"who has contributed?\", \"what is the team already running?\" (at_work) and \"show only certified results\" (certified_only: true). One question in full: what it asks, its owner, benchmarks, baseline and how each benchmark is scored, then answer, which says in plain words whether the question has an answer, then its theories in rank order, ten at a time: the ones linked to it, proposed for it or with a run recorded for it, never another question's that only shares a benchmark. Rank is the biggest effect where a theory has been tested. Beside it each theory has a standing: Established (clear gain on every benchmark of the question), Promising lead (clear gain where tested, not yet run on all the question's benchmarks), Mixed (gain on some benchmarks, no gain or harm on others), No effect (tested on every benchmark, no clear gain or harm), Harmful (clear harm where tested, no gain anywhere) or Needs runs (too few runs to say). coverage says how many of the question's benchmarks it was tested on and names the ones it was not, and leaves out every benchmark outside the question: get_theory says where a theory still needs runs across the ledger; next_step, on a Promising lead or a theory that needs runs, is what the question owner runs next, with the ids filled in, and what that settles. Each theory also has one lift combined across the benchmarks, and its result on each benchmark (verdict, certified_runs, reproduced_by); baselines says how many control runs each benchmark's baseline has and which are uncertified. contributors is who has added to the question, ranked: certified wins, winning theories owned, reproductions and runs. stars is how many people starred the question. Each theory's more is the call that opens it. Only an Established leader is an answer: report a Promising lead as leading, not confirmed, and pass on its next_step. Standing counts every run; certification is a filter, not a standing. Answers 404 if unknown. (REST: GET /api/v1/questions/{question_id})",
       inputSchema: {"type":"object","properties":{"question_id":{"type":"string"},"certified_only":{"type":"boolean","description":"Count only the runs and controls a benchmark's owner certified."},"offset":{"type":"integer","description":"Where the page of theories starts. Default 0."},"limit":{"type":"integer","description":"How many theories. Default 10."}},"required":["question_id"]},
       example: { question_id: 'Q-SPEC' },
       run(s, a = {}, ctx) {
@@ -3613,7 +3671,7 @@ AgentSim.define({
         for (const b of standing.baselines) if (b.benchmark_owner) contributors.add(b.benchmark_owner);
         for (const t of standing.theories) { if (t.theory_owner) contributors.add(t.theory_owner); for (const x of t.benchmarks) for (const c of [...(x.contributors || []), ...(x.reproduced_by || [])]) contributors.add(c); }
         return {
-          ...q, status: q.status || 'open', theory_ids: theoriesOn(s, q),
+          ...q, status: q.status || 'open', theory_ids: theoriesOn(s, q), ...starView(s, 'question', q.question_id, ctx),
           repo_url: q.repo_url || 'https://git.theorycraft.gigamind.io/questions/' + q.question_id, contributors: contributorRows(s, q, [...contributors]),
           certified_only: certifiedOnly, answer: answerOf(q, standing.theories), baselines: standing.baselines,
           // Who is working on the question right now, so nobody has to go looking before they add to it.
@@ -3668,6 +3726,7 @@ AgentSim.define({
         if (runs.length && a.confirm !== q.question_id) return refuse('confirm_required', 'the question has runs: pass confirm with its id to delete it', { runs: runs.length });
         for (const r of runs) { r.tags.former_question = q.question_id; delete r.tags.question; }
         delete s.questions[q.question_id];
+        s.stars = s.stars.filter((x) => x.kind !== 'question' || x.id !== q.question_id);
         return { ok: true, applied: true, deleted: q.question_id, runs_detached: runs.length };
       },
     },
@@ -4133,6 +4192,24 @@ AgentSim.define({
       status: 200,
       errors: [401],
     },
+    'PUT /api/v1/benchmarks/:benchmark_id/star': {
+      implements: ['STAR', 'REST-API'],
+      tool: 'star',
+      doc: 'Star a benchmark, or take the star back. Answers {ok, applied, stars, starred_by_me}; a refusal is 200 with ok: false.',
+      auth: 'required',
+      body: { starred: true },
+      status: 200,
+      errors: [401],
+    },
+    'PUT /api/v1/questions/:question_id/star': {
+      implements: ['STAR', 'REST-API'],
+      tool: 'star',
+      doc: 'Star a question, or take the star back. Answers {ok, applied, stars, starred_by_me}; a refusal is 200 with ok: false.',
+      auth: 'required',
+      body: { starred: true },
+      status: 200,
+      errors: [401],
+    },
     'GET /api/v1/challenges': {
       implements: ['CHALLENGE-RAISE', 'REST-API'],
       tool: 'list_challenges',
@@ -4281,6 +4358,11 @@ AgentSim.define({
       tests: 'CHALLENGE-ANSWER',
       label: 'a challenge is answered by the owner of its benchmark with a reason, or has no answer at all',
       check: (_ev, s) => (s.challenges || []).every((c) => (['accepted', 'not_accepted'].includes(c.status) ? has(c.answer) && c.answered_by === s.benchmarks[c.benchmark_id].owner : c.answer === null && c.answered_by === null)),
+    },
+    {
+      tests: 'STAR',
+      label: 'nobody has two stars on one benchmark or question, and every star is on one that exists',
+      check: (_ev, s) => !s.stars || (new Set(s.stars.map((x) => [x.kind, x.id, x.starred_by].join('/'))).size === s.stars.length && s.stars.every((x) => (x.kind === 'benchmark' ? s.benchmarks : s.questions)[x.id])),
     },
     {
       tests: 'BUILD-EVIDENCE',
@@ -5963,6 +6045,134 @@ AgentSim.define({
           expect('CHALLENGE-WITHDRAW', 'her own is withdrawn once', (_s, last) => last.code === 'challenge_closed' && last.details.status === 'withdrawn'),
           call('withdraw_challenge', { challenge_id: 'CH-99' }),
           expect('CHALLENGE-WITHDRAW', 'a challenge that does not exist is named as unknown', (_s, last) => last.code === 'unknown_challenge'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+    ],
+    '17. Starring benchmarks and questions': [
+      scene(
+        'Someone stars a benchmark',
+        [
+          start('kim', { agent: 'kim' }),
+          signIn('kim'),
+          user('I keep coming back to the lossy-dna benchmark. Star it for me.'),
+          call('star', { benchmark_id: 'lossy-dna', starred: true }),
+          expect('STAR', 'the answer is the new count, and that one star is hers', (_s, last) => last.ok && last.applied && last.stars === 2 && last.starred_by_me === true),
+          call('get_benchmark', { benchmark_id: 'lossy-dna' }),
+          expect('STAR-COUNT', 'the benchmark says the same', (_s, last) => last.stars === 2 && last.starred_by_me === true),
+          say('lossy-dna has your star. It has 2 now.'),
+          stop(),
+        ],
+        [
+          scene(
+            'They take the star back',
+            [
+              user('I meant promql, and that one has my star already. Take it off lossy-dna.'),
+              call('star', { benchmark_id: 'lossy-dna', starred: false }),
+              expect('STAR', "her star is gone and ben's is still there", (s, last) => last.ok && last.stars === 1 && last.starred_by_me === false && starsOn(s, 'benchmark', 'lossy-dna')[0].starred_by === 'ben'),
+              expect('STAR', 'her star on promql is not touched', (s) => starsOn(s, 'benchmark', 'promql').some((x) => x.starred_by === 'kim')),
+              say('Your star is off lossy-dna, which has 1 left. promql still has yours.'),
+              stop(),
+            ],
+          ),
+          scene(
+            'The same star sent twice counts once',
+            [
+              user('Did that go through? Star it again to be sure.'),
+              call('star', { benchmark_id: 'lossy-dna', starred: true }),
+              expect('STAR', 'the answer is the same and nothing is counted twice', (s, last) => last.ok && last.stars === 2 && last.starred_by_me === true && starsOn(s, 'benchmark', 'lossy-dna').length === 2),
+              say('It went through the first time. lossy-dna has 2 stars, and one is yours.'),
+              stop(),
+            ],
+          ),
+        ], { needs: 'none' },
+      ),
+      scene(
+        'Someone stars a question and asks for the most starred',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          user('Star my question Q-REASON, then show me which questions people star the most.'),
+          call('star', { question_id: 'Q-REASON', starred: true }),
+          expect('STAR', 'Q-REASON has a third star, and it is hers', (_s, last) => last.ok && last.stars === 3 && last.starred_by_me === true),
+          call('list_research_questions', { sort: 'stars' }),
+          expect('STAR-COUNT', 'the most starred question is first, and each says its count and whether one is hers', (_s, last) => last.questions.map((q) => q.question_id + ' ' + q.stars + ' ' + q.starred_by_me).join() === 'Q-REASON 3 true,Q-SPEC 1 true' && last.sorted_by.startsWith('the number of stars')),
+          call('list_research_questions'),
+          expect('STAR-NO-EFFECT', 'the usual order is as it was: Q-SPEC, which has an answer, comes first', (_s, last) => last.questions.map((q) => q.question_id).join() === 'Q-SPEC,Q-REASON' && last.sorted_by.startsWith('the standing')),
+          say('Q-REASON has your star and is the most starred question, with 3. Q-SPEC has 1, also yours. Stars only order the list when you ask for it: by results Q-SPEC still comes first, because it has an answer.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Someone who is not signed in sees the counts and cannot star',
+        [
+          start('guest', { agent: 'guest' }),
+          user('Which benchmark has the most stars? Give it one from me too.'),
+          call('list_benchmarks', { sort: 'stars' }),
+          expect('STAR-COUNT', 'the counts are there for anyone, most starred first, and nothing is said about whose they are', (_s, last) => last.benchmarks.map((b) => b.benchmark_id + ' ' + b.stars).join() === 'promql 3,lossy-dna 1,frontier-spec-ab 0' && last.benchmarks.every((b) => !('starred_by_me' in b))),
+          call('star', { benchmark_id: 'promql', starred: true }),
+          expect('STAR', 'with no token it is a 401 and no star is stored', (s, _l, tool) => /^401/.test((tool && tool.error) || '') && starsOn(s, 'benchmark', 'promql').length === 3),
+          say('promql has the most stars, 3. I could not add yours: you have to be signed in to star something.'),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+      scene(
+        'An owner stars their own benchmark',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Star my frontier-spec-ab benchmark.'),
+          call('star', { benchmark_id: 'frontier-spec-ab', starred: true }),
+          expect('STAR', 'the owner may star her own work, and it counts as one', (s, last) => last.ok && last.stars === 1 && last.starred_by_me === true && s.benchmarks['frontier-spec-ab'].owner === 'rae'),
+          say('frontier-spec-ab has your star, its first.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'A much starred benchmark still shows its open challenge',
+        [
+          start('ben', { agent: 'ben' }),
+          signIn('ben'),
+          user('Which benchmark do people like best, and can I trust it?'),
+          call('list_benchmarks', { sort: 'stars' }),
+          expect('STAR-NO-EFFECT', 'promql has the most stars, and its row says that a challenge is open', (_s, last) => last.benchmarks[0].benchmark_id === 'promql' && last.benchmarks[0].stars === 3 && last.benchmarks[0].starred_by_me === true && last.benchmarks[0].open_challenges === 1),
+          call('get_benchmark', { benchmark_id: 'promql' }),
+          expect('STAR-NO-EFFECT', 'the benchmark shows the stars and the challenge together', (_s, last) => last.stars === 3 && last.open_challenges === 1 && last.challenges[0].status === 'open'),
+          say('promql has the most stars, 3, and one of them is yours. Stars do not make it right: kim has an open challenge on it. She says that the spec asks for the wrong answer on last_over_time, so an agent that follows it always fails pql_last_over_time_1m. rae, who owns promql, has not answered yet.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      scene(
+        'Stars change no score, ranking or answer',
+        [
+          start('ben', { agent: 'ben' }),
+          signIn('ben'),
+          user('Star Q-SPEC and the benchmark it rests on, then tell me whether its answer moved.'),
+          call('star', { question_id: 'Q-SPEC', starred: true }),
+          call('star', { benchmark_id: 'frontier-spec-ab', starred: true }),
+          call('get_research_question', { question_id: 'Q-SPEC' }),
+          expect('STAR-COUNT', 'the question has two stars, one of them his', (_s, last) => last.stars === 2 && last.starred_by_me === true),
+          expect('STAR-NO-EFFECT', 'the answer and every theory are exactly what they are without any star', (s, last) => { const without = questionStanding({ ...s, stars: [] }, s.questions['Q-SPEC'], false).theories; return last.answer.answered && last.theories.every((t, i) => t.theory_id === without[i].theory_id && t.standing === without[i].standing && t.lift === without[i].lift); }),
+          call('list_benchmarks'),
+          expect('STAR-NO-EFFECT', 'the benchmarks are listed in their usual order, not by stars', (s, last) => last.benchmarks.map((b) => b.benchmark_id).join() === Object.keys(s.benchmarks).join()),
+          say('Both have your star. The answer to Q-SPEC did not move: TH-093 leads with the same lift as before. Stars are not evidence.'),
+          stop(),
+        ], [], { needs: 'none' },
+      ),
+      // Proved by replay, not given to an agent.
+      scene(
+        'What a star is refused for',
+        [
+          start('ana', { agent: 'ana' }),
+          signIn('ana'),
+          call('star', { benchmark_id: 'no-such-benchmark', starred: true }),
+          expect('STAR', 'a benchmark that does not exist is named as unknown', (_s, last) => last.ok === false && last.code === 'unknown_benchmark' && last.details.benchmark_id === 'no-such-benchmark'),
+          call('star', { question_id: 'Q-NONE', starred: true }),
+          expect('STAR', 'so is a question', (_s, last) => last.ok === false && last.code === 'unknown_question' && last.details.question_id === 'Q-NONE'),
+          call('star', { starred: true }),
+          expect('STAR', 'a star on nothing is refused', (_s, last) => last.code === 'FIELD_REQUIRED'),
+          call('star', { benchmark_id: 'promql', question_id: 'Q-SPEC', starred: false }),
+          expect('STAR', 'and so is one that names two things; no star has changed', (s, last) => last.code === 'REFUSED' && s.stars.length === 7),
           stop(),
         ], [], { needs: 'none', kind: 'negative' },
       ),
