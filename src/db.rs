@@ -5,6 +5,7 @@ use std::time::Duration;
 use emcp::db::{Db, DbError, DbResult, DbTx, Migration, MigrationTx, Row, Value};
 use serde_json::Value as Json;
 
+use crate::challenges::Challenge;
 use crate::models::{
     BenchmarkRecord, BenchmarkVersionRecord, CachedScore, DescriptionChange, LedgerError, LedgerResult, OutcomeRecord,
     RunRecord, RunTheoryChange, RunWithOutcomes, ScorerRecord, TheoryLogRecord, TheoryRecord,
@@ -52,7 +53,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Append only: a new step goes last, with a number above the one before it. The journal is compared with this list by
 /// position, so a branch that lands second renumbers its step: a step put in front of one a ledger already has stops that
 /// ledger from opening.
-pub static MIGRATIONS: [Migration; 32] = [
+pub static MIGRATIONS: [Migration; 33] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -84,6 +85,7 @@ pub static MIGRATIONS: [Migration; 32] = [
     Migration::new(41, "benchmark_description_changes", benchmark_description_changes_table),
     Migration::new(42, "run_theory_changes", run_theory_changes_table),
     Migration::new(43, "build_questions", crate::builds::build_questions),
+    Migration::new(44, "benchmark_challenges", crate::challenges::benchmark_challenges),
     Migration::new(45, "build_waiters", crate::waiters::build_waiters),
 ];
 
@@ -2443,18 +2445,25 @@ impl LedgerDb {
         )
     }
 
+    /// Publishes a version, which fixes the challenges `fixes` names. Answers the benchmark, the version before it and those
+    /// challenges; or the refusal, with nothing written, when one of them cannot be fixed by it.
     pub fn create_benchmark_version(
         &self,
         benchmark_id: &str,
         version: &str,
         reason: &str,
-    ) -> LedgerResult<(BenchmarkRecord, String)> {
+        fixes: &[String],
+    ) -> LedgerResult<Result<(BenchmarkRecord, String, Vec<Challenge>), Json>> {
         let now = now_iso8601();
-        let prev_ver = self.tx(|tx| {
+        let published = self.tx(|tx| {
             let prev_ver: Option<String> =
                 opt(tx, "SELECT current_version FROM benchmarks WHERE benchmark_id = ?", args![benchmark_id], |r| r.get(0))?;
             let Some(prev_ver) = prev_ver else {
                 return Err(LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")).into());
+            };
+            let fixes = match crate::challenges::read_fixes(tx, benchmark_id, fixes)? {
+                Ok(fixes) => fixes,
+                Err(refusal) => return Ok(Err(refusal)),
             };
             tx.execute(
                 "UPDATE benchmarks
@@ -2475,12 +2484,17 @@ impl LedgerDb {
                     reason = excluded.reason",
                 args![benchmark_id, version, &prev_ver, reason, &now],
             )?;
-            Ok(prev_ver)
+            crate::challenges::mark_fixed(tx, &fixes, version)?;
+            Ok(Ok((prev_ver, fixes)))
         })?;
+        let (prev_ver, fixes) = match published {
+            Ok(published) => published,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let bench = self
             .get_benchmark(benchmark_id)?
             .ok_or_else(|| LedgerError::NotFound(format!("unknown benchmark: {benchmark_id}")))?;
-        Ok((bench, prev_ver))
+        Ok(Ok((bench, prev_ver, fixes)))
     }
 
     // --- Scorers ---

@@ -1,0 +1,168 @@
+{
+  "tool": "challenge_benchmark",
+  "cases": [
+    {
+      "id": "challenge_benchmark-458029b7-1",
+      "scene": "16. Challenging a benchmark::Someone raises a challenge against a benchmark that is not theirs",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:06:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "about": "item",
+        "item_id": "pql_count_over_time_1h",
+        "title": "The one hour window is one scrape too long",
+        "text": "The expected value counts a window of one hour and one scrape. Prometheus v3.13.5 counts exactly one hour, so a right answer fails this item."
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "challenge": {
+          "challenge_id": "CH-3",
+          "benchmark_id": "promql",
+          "benchmark_rev": "v1",
+          "about": "item",
+          "item_id": "pql_count_over_time_1h",
+          "title": "The one hour window is one scrape too long",
+          "text": "The expected value counts a window of one hour and one scrape. Prometheus v3.13.5 counts exactly one hour, so a right answer fails this item.",
+          "evidence_url": null,
+          "status": "open",
+          "raised_by": "ana",
+          "raised_at": "2026-12-16T19:00:00Z",
+          "answer": null,
+          "answered_at": null,
+          "fixed_in_rev": null,
+          "raised_by_name": "ana",
+          "answered_by_name": null
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/challenges/2",
+          "value": {
+            "challenge_id": "CH-3",
+            "benchmark_id": "promql",
+            "benchmark_rev": "v1",
+            "about": "item",
+            "item_id": "pql_count_over_time_1h",
+            "title": "The one hour window is one scrape too long",
+            "text": "The expected value counts a window of one hour and one scrape. Prometheus v3.13.5 counts exactly one hour, so a right answer fails this item.",
+            "evidence_url": null,
+            "status": "open",
+            "raised_by": "ana",
+            "raised_at": "2026-12-16T19:00:00Z",
+            "answer": null,
+            "answered_by": null,
+            "answered_at": null,
+            "fixed_in_rev": null
+          }
+        }
+      ],
+      "requirements": [
+        "CHALLENGE-RAISE",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "challenge_benchmark-90f16ce9-1",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "about": "item",
+        "item_id": "pql_no_such_item",
+        "title": "Wrong",
+        "text": "It is wrong."
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "item_unknown",
+        "reason": "promql v1 has no item pql_no_such_item",
+        "details": {
+          "benchmark_id": "promql",
+          "benchmark_rev": "v1",
+          "item_id": "pql_no_such_item"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-RAISE",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "challenge_benchmark-90f16ce9-2",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "about": "benchmark",
+        "title": "Wrong",
+        "text": " "
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "FIELD_REQUIRED",
+        "reason": "text is required",
+        "details": {
+          "field": "text"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-RAISE",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    },
+    {
+      "id": "challenge_benchmark-90f16ce9-3",
+      "scene": "16. Challenging a benchmark::What a challenge is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "no-such-benchmark",
+        "about": "benchmark",
+        "title": "Wrong",
+        "text": "It is wrong."
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "unknown_benchmark",
+        "reason": "unknown benchmark: no-such-benchmark",
+        "details": {
+          "benchmark_id": "no-such-benchmark"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "CHALLENGE-RAISE",
+        "CHALLENGE-EVENTS"
+      ],
+      "review": "not reviewed",
+      "world": "16. Challenging a benchmark",
+      "fixture": "fixtures/16-challenging-a-benchmark.json"
+    }
+  ]
+}

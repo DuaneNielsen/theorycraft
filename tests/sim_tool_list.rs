@@ -1,5 +1,5 @@
 //! The server's MCP tools are the sim's: the ordinary server binary answers tools/list, and the answer is held against
-//! the sim's 69 tools (tests/support/sim_tools.rs says what is compared). And nothing an agent or a runner reads names a
+//! the sim's 73 tools (tests/support/sim_tools.rs says what is compared). And nothing an agent or a runner reads names a
 //! tool the server no longer has.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ fn root() -> PathBuf {
 async fn the_tool_list_is_the_sims() {
     let world = serde_json::from_str(include_str!("fixtures/spec/1-getting-in-signing-in-and-who-you-are.json")).unwrap();
     let tools = sim_process::Server::start(&world).await.tool_list().await;
-    assert_eq!(tools.len(), 69);
+    assert_eq!(tools.len(), 73);
     let differences = sim_tools::differences(&tools);
     assert!(differences.is_empty(), "{} difference(s) from the sim:\n{}", differences.len(), differences.join("\n"));
 }

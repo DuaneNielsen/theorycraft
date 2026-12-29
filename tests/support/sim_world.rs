@@ -72,7 +72,7 @@ pub mod sim_builds;
 pub mod sim_plans;
 
 /// The top-level sim state keys [`SimWorld::snapshot`] gives back.
-pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
+pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "challenges", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "theories", "theoryLogs"];
 
 /// The top-level sim state keys this adapter neither loads nor snapshots, each with why.
 pub const UNCOVERED: &[(&str, &str)] = &[
@@ -407,7 +407,25 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     drop(clock);
     sim_plans::load(&world.service.db, fixture, &known_keys);
     sim_builds::load(&world.service.db, fixture);
+    seed_challenges(&mut world, &fixture["challenges"]);
     world
+}
+
+/// The challenges to the benchmarks, written as they stand: each has its own time, and one may be answered already.
+fn seed_challenges(world: &mut SimWorld, challenges: &Value) {
+    const KEYS: &[&str] = &["challenge_id", "benchmark_id", "benchmark_rev", "about", "item_id", "title", "text", "evidence_url", "status", "raised_by", "raised_at",
+        "answer", "answered_by", "answered_at", "fixed_in_rev"];
+    for c in challenges.as_array().expect("/challenges is an array") {
+        let what = format!("/challenges/{}", text(c, "challenge_id", "/challenges/*"));
+        known_keys(c, KEYS, &what);
+        let seq: i64 = c["challenge_id"].as_str().unwrap().strip_prefix("CH-").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{what}: ids are CH-<n>"));
+        let columns: Vec<&str> = KEYS.iter().map(|k| if *k == "text" { "body" } else { k }).collect();
+        let mut values: Vec<emcp::db::Value> = KEYS.iter().map(|k| c[*k].as_str().map(str::to_owned).into()).collect();
+        values.push(seq.into());
+        let sql = format!("INSERT INTO benchmark_challenges ({}, seq) VALUES ({})", columns.join(", "), vec!["?"; values.len()].join(", "));
+        world.service.db.db().execute(&sql, &values).unwrap_or_else(|e| panic!("{what}: {e}"));
+        world.direct_writes.push(format!("{what} (raised at its own time: INSERT INTO benchmark_challenges)"));
+    }
 }
 
 fn code_ref_of(v: &Value, what: &str) -> Option<Value> {
@@ -828,6 +846,11 @@ pub fn snapshot(service: &LedgerService) -> Value {
         "theories": theories,
         "theoryLogs": theory_logs,
         "runs": runs,
+        "challenges": db.list_challenges(None, None).unwrap().iter().rev().map(|c| {
+            let mut out = json!(c);
+            out["answered_by"] = json!(c.answered_by);
+            out
+        }).collect::<Vec<Value>>(),
         "certifications": certified.into_iter().map(|(_, _, c)| c).collect::<Vec<Value>>(),
         "identities": identities,
     });

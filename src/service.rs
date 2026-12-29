@@ -1623,11 +1623,11 @@ impl LedgerService {
             Ok(items) => items,
             Err(refusal) => return Ok(refusal),
         };
-        let (b, prev) = self.db.create_benchmark_version(
-            benchmark_id,
-            req.version.trim(),
-            req.reason.trim(),
-        )?;
+        let fixes = req.fixes_challenges.unwrap_or_default();
+        let (b, prev, fixed) = match self.db.create_benchmark_version(benchmark_id, req.version.trim(), req.reason.trim(), &fixes)? {
+            Ok(published) => published,
+            Err(refusal) => return Ok(refusal),
+        };
         let versions = self.db.list_benchmark_versions(benchmark_id)?;
         let mut out = json!({
             "benchmark_id": b.benchmark_id,
@@ -1639,6 +1639,14 @@ impl LedgerService {
         if let Some(items) = &items {
             self.db.set_benchmark_items(benchmark_id, items)?;
             out["items"] = item_count(items);
+        }
+        if !fixed.is_empty() {
+            let names = self.db.user_names()?;
+            out["fixes_challenges"] = fixed
+                .iter()
+                .map(|c| json!({"challenge_id": c.challenge_id, "title": c.title, "raised_by": c.raised_by, "raised_by_name": display_name(&names, &c.raised_by)}))
+                .collect();
+            self.benchmark_changed(benchmark_id);
         }
         Ok(out)
     }

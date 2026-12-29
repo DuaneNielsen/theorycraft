@@ -1347,6 +1347,215 @@
       "review": "not reviewed",
       "world": "15. Waiting for something to happen",
       "fixture": "fixtures/15-waiting-for-something-to-happen.json"
+    },
+    {
+      "id": "read_benchmark_build-eca79214-1",
+      "scene": "15. Waiting for something to happen::The waiting command is gone: the page says so, and a pasted line starts it again",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (now)",
+          "2. Scoring setup",
+          "3. Tasks",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "owner",
+        "task": {
+          "step": "Step 1 of 7: Write-up",
+          "title": "Read the draft write-up",
+          "what_you_need_to_know": "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.",
+          "success": "BENCHMARK.md passes the lint, and the owner has accepted it.",
+          "calls_to_make": [
+            {
+              "tool": "accept_writeup",
+              "args": {
+                "benchmark_id": "promql-fix"
+              }
+            },
+            {
+              "tool": "request_writeup_change",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "text": "Use an alerting rule for one of the examples."
+              },
+              "note": "Instead of accepting."
+            }
+          ]
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
+    },
+    {
+      "id": "read_benchmark_build-eca79214-2",
+      "scene": "15. Waiting for something to happen::The waiting command is gone: the page says so, and a pasted line starts it again",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:18:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/accepted",
+          "value": true,
+          "was": false
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (done)",
+          "2. Scoring setup (now)",
+          "3. Tasks",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "owner",
+        "task": {
+          "step": "Step 2 of 7: Scoring setup",
+          "title": "Confirm how the benchmark is scored",
+          "what_you_need_to_know": "**Goal.** Fix what a result is before any run exists: what kind of measurement each run produces, which scorer turns a run into one number, and which model the trial runs use. Choosing the scorer after seeing results is how a benchmark ends up tuned to flatter one system.\n\n**What to check.** The current values are in `so_far` and in get_benchmark.\n\n**Measurement type** decides which scorers are allowed and whether step 6 includes checking a judge.\n- `binary_battery`: each run is a set of pass/fail tests (unit tests, exact-match answers).\n- `continuous`: each run yields a number (a speedup, a compression rate, a count found).\n- `judge_rubric`: a model grades the output against a written rubric.\n\n**Official scorer** is the one number per run that leaderboards and comparisons use. It must fit the type, and it must say what the worst and the best possible scores are: either fixed (0 and 1 for a pass rate) or worked out from the data and returned with every score. Without both ends a score cannot be read as \"how far along\", and results on different benchmarks cannot be put side by side.\n\n**Control type** says whether two baseline runs can differ.\n- `stochastic`: they can. True whenever a model is in the loop, which is nearly always.\n- `deterministic`: the baseline is a fixed program and gives the same score every time, so one run is enough.\n\n**Pilot model** is the model the trial runs in step 5 use. Pick the one the benchmark is aimed at, not the strongest available: the trial has to show the baseline landing mid-range, and a model that passes everything shows nothing.\n\n**What to do.** Set the pilot model. If the scorer does not fit the type, change it with update_benchmark (official_scorer). If no built-in scorer fits, ask your agent to write one (it has a build-scorer skill for this); once it is registered and made official, this step picks it up.",
+          "so_far": "the pilot model is not chosen",
+          "success": "The scorer fits the measurement type and says what its lowest and highest scores are, the control type is set, and the pilot model is chosen.",
+          "calls_to_make": [
+            {
+              "tool": "get_benchmark",
+              "args": {
+                "benchmark_id": "promql-fix"
+              },
+              "note": "Read the measurement type, official scorer and control type."
+            },
+            {
+              "tool": "configure_benchmark_build",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "pilot_model": "<your choice, for example claude-sonnet-5>"
+              }
+            },
+            {
+              "tool": "update_benchmark",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "official_scorer": "jeffreys_net_bits",
+                "reason": "EXAMPLE: Each run is a set of pass/fail tests; this scorer has a floor and a ceiling."
+              },
+              "note": "Only if the current scorer does not fit."
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
+    },
+    {
+      "id": "read_benchmark_build-b98460ac-1",
+      "scene": "15. Waiting for something to happen::An agent at work is not asked to listen",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/accepted",
+          "value": true,
+          "was": false
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/pilot_model",
+          "value": "claude-sonnet-5",
+          "was": null
+        }
+      ],
+      "args": {
+        "benchmark_id": "promql-fix"
+      },
+      "result": {
+        "benchmark_id": "promql-fix",
+        "steps": [
+          "1. Write-up (done)",
+          "2. Scoring setup (done)",
+          "3. Tasks (now)",
+          "4. Grader",
+          "5. Pilot runs",
+          "6. Review",
+          "7. Sensitivity"
+        ],
+        "turn": "agent",
+        "task": {
+          "step": "Step 3 of 7: Tasks, task 2 of 6",
+          "title": "Write a reference solution for every item",
+          "what_you_need_to_know": "**Goal.** Prove every item can be done. An item nobody has solved may be impossible, ambiguous, or have a grader that rejects every answer. In the results such an item looks exactly like a hard one, and it quietly caps every score. This is the most common defect found when published agent benchmarks are audited. This task writes the solutions; the next one runs them.\n\n**What to do.**\n1. List the items of this version (the item directory in the benchmark repo at the pinned commit).\n2. For each item, write a solution by hand or take a known-good one. It must solve the task as the agent sees it, using only what the agent is given: no network, no files the sandbox does not have.\n3. Put the solutions in one sealed place (for example `solutions/<item_id>`): a path that is never mounted into the agent's sandbox and is not in any repository the agent can read.\n4. Commit them.\n\n**What to record.**\n- `solutions_written`: how many items now have one. The ledger compares it with the number of items in this version.\n- `ref`: where they are, as a repo path and commit.\n\n**It is wrong if** a solution is a copy of the expected output and not a way of producing it, or it is left for \"later\" on the hard items: those are the ones most likely to be impossible.\n\n**Where the code is.** The benchmark's repo is `rae/promql-fix`. Work in your checkout of it: look for the folder `rae/promql-fix` under your working folder first, and clone it only if it is not there.",
+          "success": "Every item in this version has a reference solution written and committed where the agent cannot read it.",
+          "calls_to_make": [
+            {
+              "tool": "record_build_evidence",
+              "args": {
+                "benchmark_id": "promql-fix",
+                "criterion_id": "REFERENCE-SOLUTIONS",
+                "evidence": {
+                  "solutions_written": "<number>",
+                  "ref": "EXAMPLE: <owner/repo>@<commit>: solutions/ (sealed, one per item)"
+                }
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "15. Waiting for something to happen",
+      "fixture": "fixtures/15-waiting-for-something-to-happen.json"
     }
   ]
 }

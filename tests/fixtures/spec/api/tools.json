@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "9eb62e12dbc58ef1353be7e664ee3d21187e1f48e333d592e28539f20a30ca42",
+  "sim_sha256": "193f018fefa782a2a3fe8793b7e94916639f4c916ac3acafcda4319bf4b0e7d6",
   "tools": [
     {
       "name": "whoami",
@@ -475,7 +475,7 @@
     },
     {
       "name": "list_benchmarks",
-      "doc": "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer and how many runs each has. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
+      "doc": "Use this for \"what benchmarks are there?\". Benchmarks ten at a time: owner, version, status, official scorer, how many runs each has and how many challenges to it are open. Each row's more is the call that opens that benchmark: its baseline and how noisy it is, the theories ranked on it and how it is scored. Open the benchmark before reading its runs one by one: it has already added them up. (REST: GET /api/v1/benchmarks)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -797,7 +797,7 @@
     },
     {
       "name": "create_benchmark_version",
-      "doc": "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
+      "doc": "Publish a redesigned benchmark version (v2) isolated from flawed v1 runs. The answer lists what to run again on the new version (rerun_candidates: the theories that showed no effect or harm on the old one). If the result carries `build`, read the build again: its evidence and reviews were recorded on the old version. The new version keeps the items of the old one unless items lists new ones. fixes_challenges names the challenges it fixes: each then says so on the benchmark's page, and the answer credits the people who raised them. Benchmark owner only (not_owner); a runner token may also call it when the exact {benchmark_id, operation: \"create_benchmark_version\", version} is declared in an approved PREREG step's evidence.benchmark_updates on a linked question owned by the token's minter (else RUNNER_TOKEN_FORBIDDEN). (REST: POST /api/v1/benchmarks/{benchmark_id}/versions)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -842,12 +842,144 @@
                 }
               }
             }
+          },
+          "fixes_challenges": {
+            "type": "array",
+            "description": "The ids of the challenges to this benchmark that the new version fixes.",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "benchmark_id",
           "version"
         ]
+      }
+    },
+    {
+      "name": "challenge_benchmark",
+      "doc": "Say that something is wrong with a benchmark: the whole benchmark, one of its items, or its grader. Anyone signed in may challenge any benchmark. The challenge is public on the benchmark's page at once, with your name, and stays there with the owner's answer; you can take it back with withdraw_challenge. It changes no score, ranking or status: an owner who agrees takes the benchmark out of service with update_benchmark, or publishes a fixed version. Read get_benchmark first: it lists the challenges already raised. For a problem with Theorycraft itself use report_issue. (REST: POST /api/v1/benchmarks/{benchmark_id}/challenges)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "The benchmark."
+          },
+          "title": {
+            "type": "string",
+            "description": "What is wrong, in one line."
+          },
+          "text": {
+            "type": "string",
+            "description": "What is wrong and how you know, written for someone who has seen nothing else."
+          },
+          "about": {
+            "type": "string",
+            "description": "What it is about: the whole benchmark, one item (name it in item_id), or the grader.",
+            "enum": [
+              "benchmark",
+              "item",
+              "grader"
+            ]
+          },
+          "item_id": {
+            "type": "string",
+            "description": "The item it is about. Required when about is item, and not kept otherwise."
+          },
+          "benchmark_rev": {
+            "type": "string",
+            "description": "The version it is about. Default: the current one."
+          },
+          "evidence_url": {
+            "type": "string",
+            "description": "A link that shows it: http or https."
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "title",
+          "text",
+          "about"
+        ]
+      }
+    },
+    {
+      "name": "answer_challenge",
+      "doc": "Benchmark owner only (not_owner): answer a challenge. accepted says whether the owner agrees that something is wrong, and answer says why, or what happens next. The answer is public beside the challenge, and a challenge is answered once (challenge_closed). An agent answers only with what the owner decided, never on its own judgment. Accepting changes nothing about the benchmark: take it out of service with update_benchmark (status), or publish a fixed version with create_benchmark_version (fixes_challenges). (REST: POST /api/v1/challenges/{challenge_id}/answer)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "description": "The challenge."
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "Whether the owner agrees that something is wrong."
+          },
+          "answer": {
+            "type": "string",
+            "description": "What the owner says: why not, or what happens next. Public."
+          }
+        },
+        "required": [
+          "challenge_id",
+          "accepted",
+          "answer"
+        ]
+      }
+    },
+    {
+      "name": "withdraw_challenge",
+      "doc": "Take back a challenge you raised, while it is still open. Only the person who raised it may (not_challenger). It stays on the benchmark's page, marked withdrawn. (REST: POST /api/v1/challenges/{challenge_id}/withdraw)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "description": "The challenge."
+          }
+        },
+        "required": [
+          "challenge_id"
+        ]
+      }
+    },
+    {
+      "name": "list_challenges",
+      "doc": "Use this for \"is anyone challenging benchmark B?\" and \"is anything waiting for my answer?\" (needs_me: true: the open challenges on the benchmarks you own). The challenges raised against benchmarks, newest first, ten at a time, each with its status and the owner's answer. next is the offset of the next page. (REST: GET /api/v1/challenges)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benchmark_id": {
+            "type": "string",
+            "description": "Only challenges to this benchmark."
+          },
+          "status": {
+            "type": "string",
+            "description": "Only challenges in this status.",
+            "enum": [
+              "open",
+              "accepted",
+              "not_accepted",
+              "withdrawn"
+            ]
+          },
+          "needs_me": {
+            "type": "boolean",
+            "description": "Only the open challenges on benchmarks you own: the ones waiting for your answer. Needs a sign-in."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where the page starts. Default 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many challenges. Default 10."
+          }
+        }
       }
     },
     {
@@ -1292,7 +1424,7 @@
     },
     {
       "name": "get_benchmark",
-      "doc": "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
+      "doc": "A benchmark is one test, not a research question: for a question's leaderboard, its answer or which theory leads it, use get_research_question (questions, in this answer, names the questions this benchmark is in). Use this for \"what is benchmark B?\", \"which theories help on B?\", \"how noisy is its baseline, and does it differ between models?\" and \"would another scorer change the ranking?\". One benchmark in full: its owner, code, version history, status, the corrections to its description, how it is scored (official scorer, measurement class, engine, control type, delta_min, the scorers registered on it), its baseline model by model (how many control runs, mean, spread, and whether the variance is low, moderate or high), how many runs it has, the challenges people raised against it with the owner's answers (open_challenges counts the unanswered ones; they change no score), and the theories with runs on it, ten at a time, a clear gain first. Each theory's more is the call that opens it. scorer_id ranks the theories as another scorer would, on the outcomes already saved: nothing is rerun and nothing changes (other_scorers lists each one to try with its call, so there is no need to read the runs and score them yourself; update_benchmark makes one official). After a new version, rerun_candidates lists the theories to run again. model narrows the ranking to one model; certified_only counts only runs and controls the owner certified. An unknown id is 404 NOT_FOUND. (REST: GET /api/v1/benchmarks/{benchmark_id})",
       "inputSchema": {
         "type": "object",
         "properties": {

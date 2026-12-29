@@ -289,6 +289,7 @@ async fn rescore_handles_invalid_and_retired_version_runs_explicitly() {
     svc.create_benchmark_version(
         "theory-yield-test",
         CreateBenchmarkVersionReq {
+            fixes_challenges: None,
             items: None,
             version: "pool-v3".into(),
             reason: "historical bump".into(),

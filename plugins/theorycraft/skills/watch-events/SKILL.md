@@ -8,7 +8,7 @@ The server cannot start your turn, so you leave a command running that ends, or 
 ## The command
 `node <plugin>/scripts/theorycraft-monitor.mjs watch --max-events 1` ends at the next event of any kind and prints it as one line. `<plugin>` is the plugin's folder, two above this file. Start with everything; narrow it when lines come that are not yours:
 - `--benchmark ID`, `--question ID`, `--experiment ID` (a wave or a step of an experiment plan): events about any of those named. Repeat an option for more.
-- `--event TYPE`: only these types. `run.started`, `run.completed`, `run.updated`, `benchmark.notable_result`, `build.owner_acted` (the owner did something on a benchmark build in the web app), `plan.updated`, `plan.target_reached`, `plan.alert`, `plan.decision_answered`, `question.deleted`, `ledger.updated`. `run.*` is all that start with `run.`.
+- `--event TYPE`: only these types. `run.started`, `run.completed`, `run.updated`, `benchmark.notable_result`, `benchmark.challenge_raised` and `benchmark.challenge_answered` (someone says a benchmark is wrong; its owner answers), `build.owner_acted` (the owner did something on a benchmark build in the web app), `plan.updated`, `plan.target_reached`, `plan.alert`, `plan.decision_answered`, `question.deleted`, `ledger.updated`. `run.*` is all that start with `run.`.
 - When several agents work side by side, give each its own filters, so that one event does not set them all to work.
 To wait for the owner's answer on a benchmark build, use `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark ID`: it also ends at once when the owner answered before you started it.
 ## Running it so that you hear it
