@@ -1162,6 +1162,13 @@ impl LedgerService {
         self.emit("ledger.updated", benchmark_id, json!({"entity": "benchmark_build", "id": benchmark_id}));
     }
 
+    /// Tells a waiting agent that a person did something on the build in the web app, and whose turn it is now.
+    pub fn owner_acted(&self, state: &BuildState) {
+        let receipt = state.receipt();
+        let what = json!({"benchmark_id": state.bench.id, "now_at": receipt["now_at"], "turn": receipt["turn"], "next_task": receipt.get("next_task").map(|t| &t["title"])});
+        self.emit("build.owner_acted", &state.bench.id, what);
+    }
+
     /// Marks an agent's call on a benchmark as its sign of life on the build. A person's call is not one, and a benchmark
     /// without a build has nothing to mark.
     pub fn touch_build(&self, benchmark_id: &str, caller: &BuildCaller) -> LedgerResult<()> {

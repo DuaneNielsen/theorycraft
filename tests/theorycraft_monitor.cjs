@@ -1,5 +1,5 @@
 // The plugin's plan monitor (plugins/theorycraft/scripts/theorycraft-monitor.mjs) against a local fake event stream:
-// what watch and status print, the resume after a dropped connection, a server that is down, and a refused token.
+// what watch, status and wait print, the resume after a dropped connection, a server that is down, and a refused token.
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
@@ -80,7 +80,7 @@ test('watch prints one line for each event and stops after --max-events', LIMIT,
     'run.started: {"run_id":"RUN-9","note":"\\u00e9"}',
     '',
   ]);
-  assert.strictEqual(err, '');
+  assert.strictEqual(err, 'to go on from here: --last-event-id 8\n');
   assert.strictEqual(code, 0);
   assert.strictEqual(srv.seen[0].url, '/api/v1/events?question_id=Q%201');
   assert.strictEqual(srv.seen[0].headers.accept, 'text/event-stream');
@@ -106,7 +106,7 @@ test('watch resumes a dropped connection with Last-Event-ID and prints no half e
   ]);
   const { code, out, err } = await start(t, ['watch', '-q', 'Q1', '--url', srv.url, '--last-event-id', '40', '--max-events', '2']).done;
   assert.strictEqual(out, 'PLAN_UPDATED: Q1 first\nPLAN_UPDATED: Q1 second\n');
-  assert.match(err, /^warn: SSE stream disconnected \(.+\); reconnecting in 1s\n$/);
+  assert.match(err, /^warn: SSE stream disconnected \(.+\); reconnecting in 1s\nto go on from here: --last-event-id 42\n$/);
   assert.strictEqual(code, 0);
   assert.deepStrictEqual(srv.seen.map((r) => r.headers['last-event-id']), ['40', '41']);
 });
@@ -114,7 +114,7 @@ test('watch resumes a dropped connection with Last-Event-ID and prints no half e
 test('watch waits before reconnecting when the server closes the stream cleanly', LIMIT, async (t) => {
   const srv = await fake(t, [(res) => open(res).end(updated(5, 'first')), (res) => open(res).write(updated(6, 'second'))]);
   const { code, err } = await start(t, ['watch', '-q', 'Q1', '--url', srv.url, '--max-events', '2']).done;
-  assert.strictEqual(err, 'warn: SSE stream disconnected (closed by the server); reconnecting in 1s\n');
+  assert.strictEqual(err, 'warn: SSE stream disconnected (closed by the server); reconnecting in 1s\nto go on from here: --last-event-id 6\n');
   assert.strictEqual(code, 0);
   assert.strictEqual(srv.seen[1].headers['last-event-id'], '5');
   assert.ok(srv.seen[1].at - srv.seen[0].at >= 900, 'the second request came at once');
@@ -123,7 +123,7 @@ test('watch waits before reconnecting when the server closes the stream cleanly'
 test('watch reconnects when the server goes quiet for longer than --timeout', LIMIT, async (t) => {
   const srv = await fake(t, [(res) => open(res).write(updated(5, 'first')), (res) => open(res).write(updated(6, 'second'))]);
   const { code, err } = await start(t, ['watch', '-q', 'Q1', '--url', srv.url, '--timeout', '0.5', '--max-events', '2']).done;
-  assert.strictEqual(err, 'warn: SSE stream disconnected (timed out); reconnecting in 1s\n');
+  assert.strictEqual(err, 'warn: SSE stream disconnected (timed out); reconnecting in 1s\nto go on from here: --last-event-id 6\n');
   assert.strictEqual(code, 0);
   assert.strictEqual(srv.seen[1].headers['last-event-id'], '5');
 });
@@ -141,7 +141,7 @@ test('watch keeps trying while the server is down or failing, waiting longer eac
   const lines = err.trim().split('\n');
   assert.match(lines[0], /^warn: SSE stream disconnected \(.*ECONNREFUSED.*\); reconnecting in 1s$/);
   assert.strictEqual(lines[1], 'warn: SSE stream disconnected (HTTP 503); reconnecting in 2s');
-  assert.strictEqual(lines.length, 2);
+  assert.deepStrictEqual(lines.slice(2), ['to go on from here: --last-event-id 1']);
   assert.strictEqual(out, 'PLAN_UPDATED: Q1 back\n');
   assert.strictEqual(code, 0);
 });
@@ -245,9 +245,60 @@ test('status says so and exits 1 when the server is down or does not answer in J
   assert.strictEqual(page.code, 1);
 });
 
+const build = (turn) => json({ benchmark_id: 'toy', turn });
+const changed = (id) => event(id, 'ledger.updated', { entity: 'benchmark_build', id: 'toy' });
+const YOURS = 'YOUR_TURN: toy — the owner has answered. Call read_benchmark_build for toy and do its task.\n';
+
+test('wait stays quiet on the owner\'s turn and ends when the owner has answered', LIMIT, async (t) => {
+  let stream;
+  const srv = await fake(t, [
+    (res) => (stream = open(res)).write(': keep-alive\n\n'),
+    (res, req) => {
+      build('owner')(res, req);
+      stream.write(event(1, 'run.started', { run_id: 'RUN-1' }) + changed(2));
+    },
+    (res, req) => {
+      build('owner')(res, req);
+      stream.write(changed(3));
+    },
+    build('agent'),
+  ]);
+  const { code, out, err } = await start(t, ['wait', '-b', 'toy', '--url', srv.url, '--token', 'tok']).done;
+  assert.deepStrictEqual({ code, out, err }, { code: 0, out: YOURS, err: '' });
+  assert.deepStrictEqual(srv.seen.map((r) => r.url), ['/api/v1/events?benchmark_id=toy', ...Array(3).fill('/api/v1/benchmarks/toy/build')]);
+  // read with the token, the build would show the agent at work while it only waits
+  assert.ok(srv.seen.every((r) => r.headers.authorization === undefined));
+});
+
+test('wait finds an answer given while it was disconnected', LIMIT, async (t) => {
+  const srv = await fake(t, [
+    (res) => {
+      open(res).write(': keep-alive\n\n');
+      setTimeout(() => res.destroy(), 300);
+    },
+    build('owner'),
+    (res) => open(res).write(': keep-alive\n\n'),
+    build('agent'),
+  ]);
+  const { code, out, err } = await start(t, ['wait', '-b', 'toy', '--url', srv.url]).done;
+  assert.match(err, /^warn: SSE stream disconnected .*reconnecting in 1s\n$/);
+  assert.deepStrictEqual({ code, out }, { code: 0, out: YOURS });
+});
+
+test('wait keeps on when the build cannot be read, and ends on a finished build and on one that does not exist', LIMIT, async (t) => {
+  const quiet = (res) => open(res).write(': keep-alive\n\n');
+  const srv = await fake(t, [quiet, json({}, 503), quiet, build('nobody')]);
+  const done = await start(t, ['wait', '-b', 'toy', '--url', srv.url]).done;
+  assert.match(done.err, /^warn: .*HTTP 503.*reconnecting in 1s\n$/);
+  assert.deepStrictEqual([done.code, done.out], [0, 'BUILD_DONE: toy — nothing is left to do on the build.\n']);
+  const none = await fake(t, [quiet, json({ error: 'no build' }, 404)]);
+  const missing = await start(t, ['wait', '-b', 'toy', '--url', none.url]).done;
+  assert.deepStrictEqual([missing.code, missing.out, missing.err], [1, '', 'error: toy has no build: {"error":"no build"}\n']);
+});
+
 test('wrong arguments exit 2 and --help exits 0', LIMIT, async (t) => {
-  const wrong = [[], ['look'], ['watch'], ['status', '-q', 'Q1', '--max-events', '1'], ['watch', '-q', 'Q1', '--max-events', 'x'],
-    ['watch', '-q', 'Q1', '--timeout', '0'], ['status', '-q', 'Q1', '--url', 'localhost:1']];
+  const wrong = [[], ['look'], ['status'], ['status', '-q', 'Q1', '--max-events', '1'], ['watch', '-q', 'Q1', '--max-events', 'x'],
+    ['watch', '-q', 'Q1', '--timeout', '0'], ['status', '-q', 'Q1', '--url', 'localhost:1'], ['wait', '-q', 'Q1'], ['wait'], ['wait', '-b', 'toy', '-e', 'run.*']];
   for (const args of wrong) {
     const { code, err } = await start(t, args).done;
     assert.strictEqual(code, 2, args.join(' '));
@@ -258,4 +309,23 @@ test('wrong arguments exit 2 and --help exits 0', LIMIT, async (t) => {
     assert.strictEqual(code, 0);
     assert.match(out, /--last-event-id/);
   }
+});
+
+test('watch with no filter hears everything, and the owner\'s answer reads as one', LIMIT, async (t) => {
+  const srv = await fake(t, [(res) => open(res).write(event(0, 'emcp.draining', {}).replace('id: 0\n', '') + event(5, 'build.owner_acted', {
+    benchmark_id: 'toy', now_at: 'Step 1 of 7: Write-up', turn: 'agent', next_task: "Apply the owner's change to the write-up",
+  }))]);
+  const { code, out, err } = await start(t, ['watch', '--url', srv.url, '--max-events', '1']).done;
+  assert.strictEqual(srv.seen[0].url, '/api/v1/events');
+  assert.match(out, /OWNER_ACTED: toy — Step 1 of 7: Write-up, agent's turn\. Next: Apply the owner's change to the write-up\. Call read_benchmark_build/);
+  assert.match(err, /--last-event-id 5\n$/);
+  assert.strictEqual(code, 0);
+});
+
+test('watch sends its filters, each one more than once if asked', LIMIT, async (t) => {
+  const srv = await fake(t, [(res) => open(res).write(event(1, 'run.completed', { run_id: 'R' }))]);
+  const args = ['-b', 'toy', '-b', 'other', '-q', 'Q1', '-x', 'wave 1', '-e', 'run.*', '-e', 'plan.alert'];
+  const { code } = await start(t, ['watch', ...args, '--url', srv.url, '--max-events', '1']).done;
+  assert.strictEqual(srv.seen[0].url, '/api/v1/events?question_id=Q1&benchmark_id=toy,other&experiment=wave%201&event=run.*,plan.alert');
+  assert.strictEqual(code, 0);
 });

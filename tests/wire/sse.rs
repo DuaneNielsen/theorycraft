@@ -81,7 +81,7 @@ async fn ledger_updated_events() {
 
     let tid = mk_theory(&env, &uniq("th")).await;
     let ev = sse.until("theory", |e| e.event == "ledger.updated" && e.data["entity"] == "theory" && e.data["id"] == tid.as_str()).await;
-    assert_eq!(ev.data, json!({"entity": "theory", "id": tid}));
+    assert_eq!(ev.data, json!({"entity": "theory", "id": tid, "question_id": "Q1"}));
 
     let q = env.post("/api/v1/questions", json!({"title": uniq("q")})).await.expect(201);
     let qid = q["question_id"].as_str().unwrap().to_string();
@@ -108,4 +108,50 @@ async fn benchmark_filter_excludes_other_benchmarks() {
     env.post("/api/v1/runs", json!({"tags":{"question":"Q1"}, "run_id": format!("{a}-r"), "benchmark_id": a, "arm": "CONTROL", "model": model, "status": "running", "outcomes": []})).await.expect(201);
     let ev = only_a.until("own event", |e| e.event == "run.started").await;
     assert_eq!(ev.data["benchmark_id"], a.as_str());
+}
+
+/// Several listeners at once, each hearing only what it asked for, and one that asked for everything.
+#[tokio::test]
+async fn each_listener_hears_what_it_asked_for() {
+    let env = Env::start().await;
+    let (a, b, model) = (uniq("bm-a"), uniq("bm-b"), model_for(&uniq("m")));
+    for bm in [&a, &b] {
+        mk_bench(&env, bm, json!({})).await;
+    }
+    let mut all = Sse::open(&env, "").await;
+    let mut both = Sse::open(&env, &format!("?benchmark_id={a},{b}&event=run.*")).await;
+    let mut question = Sse::open(&env, "?question_id=Q1,Q-NONE&event=run.completed").await;
+    let mut only_b = Sse::open(&env, &format!("?benchmark_id={b}&event=run.*")).await;
+    let mut wave = Sse::open(&env, &format!("?experiment={a}-w2&event=run.completed")).await;
+
+    let ids = [format!("{a}-r1"), format!("{a}-r2"), format!("{b}-r3")];
+    for (id, bm, wave) in [(&ids[0], &a, "w1"), (&ids[1], &a, "w2"), (&ids[2], &b, "w1")] {
+        let run = json!({"tags": {"question": "Q1"}, "run_id": id, "benchmark_id": bm, "arm": "CONTROL", "model": model, "status": "ok", "wave": format!("{bm}-{wave}"), "outcomes": []});
+        env.post("/api/v1/runs", run).await.expect(201);
+    }
+    for sse in [&mut all, &mut both, &mut question] {
+        for id in &ids {
+            let ev = sse.until(id, |e| e.event == "run.completed" && e.data["run_id"] == id.as_str()).await;
+            assert_eq!(ev.data["question_id"], "Q1");
+        }
+    }
+    let first = only_b.next(Duration::from_secs(5)).await.expect("b's run");
+    assert_eq!(first.data["run_id"], ids[2].as_str());
+    let first = wave.next(Duration::from_secs(5)).await.expect("the wave's run");
+    assert_eq!((&first.data["run_id"], &first.data["wave"]), (&json!(ids[1]), &json!(format!("{a}-w2"))));
+}
+
+/// `limit` ends the stream, so a plain HTTP call can wait for the next event.
+#[tokio::test]
+async fn a_plain_call_waits_for_the_next_event_and_ends() {
+    let env = Env::start().await;
+    let (bm, model) = (uniq("bm"), model_for(&uniq("m")));
+    mk_bench(&env, &bm, json!({})).await;
+    let url = format!("{}/api/v1/events?benchmark_id={bm}&event=run.completed&limit=1", env.base);
+    let answer = reqwest::get(url).await.unwrap();
+    let run = json!({"tags": {"question": "Q1"}, "run_id": format!("{bm}-r1"), "benchmark_id": bm, "arm": "CONTROL", "model": model, "status": "ok", "outcomes": []});
+    env.post("/api/v1/runs", run).await.expect(201);
+    let text = tokio::time::timeout(Duration::from_secs(10), answer.text()).await.expect("the call ends by itself").unwrap();
+    assert_eq!(text.matches("event: run.completed").count(), 1, "{text}");
+    assert!(text.contains("id: "), "{text}");
 }
