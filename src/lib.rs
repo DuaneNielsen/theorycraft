@@ -34,4 +34,5 @@ pub mod stats;
 pub mod token_usage;
 pub mod ui;
 pub mod v2;
+mod waiters;
 pub mod web_auth;

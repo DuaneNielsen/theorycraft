@@ -29,6 +29,14 @@ Error contract: [errors.md](errors.md). Storage and PostgreSQL: [postgres.md](po
   serves `events.sse(headers, key)`: event names `run.started`, `run.outcomes`, `run.completed`, `run.updated`,
   `ledger.updated`, with `id:`, `Last-Event-ID` replay, `emcp.gap` and `emcp.draining`. No filter = every event;
   `?benchmark_id=X` = exactly the events keyed X (for `ledger.updated`, the entity id).
+- **Who listens for the owner** (`src/waiters.rs`): an open event stream that names a benchmark (`benchmark_id`) and lets
+  `build.owner_acted` through is the heartbeat of an agent that waits for the owner of that build. It is written to
+  `build_waiters` when the stream opens, every 30 seconds while it lasts and when it ends, so every copy of the server on the
+  database sees it. A stream that names no benchmark counts for no build. While the step is the owner's, `now` in
+  `GET /api/v1/benchmarks/{benchmark_id}/build?detail=full` and `read_benchmark_build` (`detail: "full"`) has `agent_listening`:
+  `true` when one was heard in the last 2 minutes; `null` when none was but the step became the owner's less than 2 minutes
+  ago, so the agent may still be starting its waiter; else `false`, with `paste`, the line that makes an agent listen again.
+  No event tells of the change: a page that shows it reads the build again.
 - **Static PWA**: `ui::ui_router` (`src/ui.rs`) hand routes, mounted with `http_router` (`/`, `/app.js`, `/styles.css`,
   `/manifest.webmanifest`, `/sw.js`, icons; fixed content types, `Cache-Control: no-cache`).
 - **Health**: `GET /api/v1/health` (`{ok, service, storage}`); the framework's `/_emcp/health` (ready, 503 draining) is what a
@@ -56,7 +64,7 @@ emcp-testkit needs one process per test, so every suite that starts the server i
 
 - `cargo test`: unit tests and the library-level suites (service, migrations, multi-user, paging, viewer fixtures).
 - `cargo nextest run --test wire --test ledger_integration --test v2_protocol --test v2_auth --test v2_mcp_read_tools
-  --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens`: the server in-process. `wire` is the black-box
+  --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens --test v2_waiters`: the server in-process. `wire` is the black-box
   suite (REST, MCP, SSE over HTTP only); `ledger_integration` drives the ledger end to end over HTTP and through the started
   service; the `v2_*` suites cover the event stream (ids, replay, `emcp.gap`, `emcp.draining`), registered routes, refusal
   codes, the PWA, opening an existing ledger file, auth, the MCP read tools and runner tokens.
