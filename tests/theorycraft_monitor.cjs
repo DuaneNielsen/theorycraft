@@ -1,5 +1,5 @@
 // The plugin's plan monitor (plugins/theorycraft/scripts/theorycraft-monitor.mjs) against a local fake event stream:
-// what watch and status print, the resume after a dropped connection, a server that is down, and a refused token.
+// what watch, status and wait print, the resume after a dropped connection, a server that is down, and a refused token.
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
@@ -245,9 +245,60 @@ test('status says so and exits 1 when the server is down or does not answer in J
   assert.strictEqual(page.code, 1);
 });
 
+const build = (turn) => json({ benchmark_id: 'toy', turn });
+const changed = (id) => event(id, 'ledger.updated', { entity: 'benchmark_build', id: 'toy' });
+const YOURS = 'YOUR_TURN: toy — the owner has answered. Call read_benchmark_build for toy and do its task.\n';
+
+test('wait stays quiet on the owner\'s turn and ends when the owner has answered', LIMIT, async (t) => {
+  let stream;
+  const srv = await fake(t, [
+    (res) => (stream = open(res)).write(': keep-alive\n\n'),
+    (res, req) => {
+      build('owner')(res, req);
+      stream.write(event(1, 'run.started', { run_id: 'RUN-1' }) + changed(2));
+    },
+    (res, req) => {
+      build('owner')(res, req);
+      stream.write(changed(3));
+    },
+    build('agent'),
+  ]);
+  const { code, out, err } = await start(t, ['wait', '-b', 'toy', '--url', srv.url, '--token', 'tok']).done;
+  assert.deepStrictEqual({ code, out, err }, { code: 0, out: YOURS, err: '' });
+  assert.deepStrictEqual(srv.seen.map((r) => r.url), ['/api/v1/events?benchmark_id=toy', ...Array(3).fill('/api/v1/benchmarks/toy/build')]);
+  // read with the token, the build would show the agent at work while it only waits
+  assert.ok(srv.seen.every((r) => r.headers.authorization === undefined));
+});
+
+test('wait finds an answer given while it was disconnected', LIMIT, async (t) => {
+  const srv = await fake(t, [
+    (res) => {
+      open(res).write(': keep-alive\n\n');
+      setTimeout(() => res.destroy(), 300);
+    },
+    build('owner'),
+    (res) => open(res).write(': keep-alive\n\n'),
+    build('agent'),
+  ]);
+  const { code, out, err } = await start(t, ['wait', '-b', 'toy', '--url', srv.url]).done;
+  assert.match(err, /^warn: SSE stream disconnected .*reconnecting in 1s\n$/);
+  assert.deepStrictEqual({ code, out }, { code: 0, out: YOURS });
+});
+
+test('wait keeps on when the build cannot be read, and ends on a finished build and on one that does not exist', LIMIT, async (t) => {
+  const quiet = (res) => open(res).write(': keep-alive\n\n');
+  const srv = await fake(t, [quiet, json({}, 503), quiet, build('nobody')]);
+  const done = await start(t, ['wait', '-b', 'toy', '--url', srv.url]).done;
+  assert.match(done.err, /^warn: .*HTTP 503.*reconnecting in 1s\n$/);
+  assert.deepStrictEqual([done.code, done.out], [0, 'BUILD_DONE: toy — nothing is left to do on the build.\n']);
+  const none = await fake(t, [quiet, json({ error: 'no build' }, 404)]);
+  const missing = await start(t, ['wait', '-b', 'toy', '--url', none.url]).done;
+  assert.deepStrictEqual([missing.code, missing.out, missing.err], [1, '', 'error: toy has no build: {"error":"no build"}\n']);
+});
+
 test('wrong arguments exit 2 and --help exits 0', LIMIT, async (t) => {
   const wrong = [[], ['look'], ['watch'], ['status', '-q', 'Q1', '--max-events', '1'], ['watch', '-q', 'Q1', '--max-events', 'x'],
-    ['watch', '-q', 'Q1', '--timeout', '0'], ['status', '-q', 'Q1', '--url', 'localhost:1']];
+    ['watch', '-q', 'Q1', '--timeout', '0'], ['status', '-q', 'Q1', '--url', 'localhost:1'], ['wait', '-q', 'Q1'], ['wait'], ['watch', '-b', 'toy']];
   for (const args of wrong) {
     const { code, err } = await start(t, args).done;
     assert.strictEqual(code, 2, args.join(' '));

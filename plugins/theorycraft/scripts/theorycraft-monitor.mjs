@@ -1,25 +1,28 @@
 #!/usr/bin/env node
-// Theorycraft experiment plan monitor (Node 20 or later, no dependencies).
+// Theorycraft experiment plan and benchmark build monitor (Node 20 or later, no dependencies).
 //
 // Commands:
 //   watch   Read GET /api/v1/events?question_id=<Q>, reconnecting with Last-Event-ID, and print one line for each event:
 //           plan.target_reached, plan.alert, plan.decision_answered, plan.updated.
 //   status  Read GET /api/v1/questions/<Q>/plan/next and /plan once and print where the plan stands.
+//   wait    Wait until a benchmark build needs its agent: the owner asked for a change, accepted a step, or handed a review
+//           over. Prints one line and stops. It reads the build without the token, so waiting does not count as working on it.
 //
 // Exit codes: 0 done (or watch stopped with Ctrl-C), 1 the server refused or could not be reached, 2 wrong arguments.
-// watch retries for ever while the server is down. It stops when the server refuses the token (401 or 403).
+// watch and wait retry for ever while the server is down. They stop when the server refuses the token (401 or 403).
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const USAGE = 'usage: theorycraft-monitor {watch,status} --question QUESTION [options]';
+const USAGE = 'usage: theorycraft-monitor {watch,status} --question QUESTION [options]\n       theorycraft-monitor wait --benchmark BENCHMARK [options]';
 const HELP = `${USAGE}
 
-Watch or inspect a Theorycraft experiment plan.
+Watch or inspect a Theorycraft experiment plan, or wait for your turn on a benchmark build.
 
-  -q, --question ID      Question ID (e.g. Q5); required
+  -q, --question ID      Question ID (e.g. Q5); required for watch and status
+  -b, --benchmark ID     Benchmark ID; required for wait
   --url URL              Theorycraft server base URL (defaults to THEORYCRAFT_URL or https://theorycraft.gigamind.io)
   --token TOKEN          Bearer token (defaults to THEORYCRAFT_TOKEN or ~/.config/theorycraft/token)
   --json                 Emit JSON / JSONL output
@@ -28,11 +31,14 @@ Watch or inspect a Theorycraft experiment plan.
 watch only:
   --last-event-id ID     Resume the event stream after this event
   --max-events N         Exit after N events (0 = stream forever)
+
+watch and wait:
   --timeout SECONDS      Reconnect after this long with nothing from the server (default 90)`;
 
 const STATUS_TIMEOUT_MS = 15_000;
 const MAX_BACKOFF_S = 30;
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const OPEN = Symbol('open');
 
 class UsageError extends Error {}
 
@@ -138,14 +144,14 @@ async function status(args) {
   return 0;
 }
 
-// The events of one connection. An event cut off by a drop is not yielded; the server sends it again after a resume.
-async function* readEvents(url, headers, timeoutMs, onConnect) {
+// The events of one connection, after one of type OPEN once the server has answered. An event cut off by a drop is not yielded; the server sends it again after a resume.
+async function* readEvents(url, headers, timeoutMs) {
   const abort = new AbortController();
   const idle = setTimeout(() => abort.abort(new Error('timed out')), timeoutMs);
   try {
     const res = await fetch(url, { headers, signal: abort.signal });
     if (!res.ok) throw new HttpError(res.status, await res.text());
-    onConnect();
+    yield { type: OPEN };
     const decoder = new TextDecoder();
     let buffer = '';
     let event = { type: 'message', id: null, data: [] };
@@ -177,30 +183,27 @@ function parsePayload(raw) {
   }
 }
 
-async function watch(args) {
+// Hands each event of the stream to `take`, reconnecting for ever, until it answers with an exit code. The first event of
+// each connection is OPEN.
+async function follow(args, filter, what, token, take) {
   process.on('SIGINT', () => process.exit(0));
-  const url = `${args.url}/api/v1/events?question_id=${encodeURIComponent(args.question)}`;
+  const url = `${args.url}/api/v1/events?${filter}`;
   let lastEventId = args.lastEventId;
-  let emitted = 0;
   let backoff = 1;
-  const onConnect = () => {
-    backoff = 1;
-  };
 
   for (;;) {
     let ended = 'closed by the server';
     try {
-      const headers = makeHeaders(args.token, 'text/event-stream', lastEventId);
-      for await (const event of readEvents(url, headers, args.timeoutMs, onConnect)) {
-        const data = parsePayload(event.data);
-        console.log(args.json ? toJson({ id: event.id, event: event.type, data }) : formatEvent(event.type, data ?? {}));
+      const headers = makeHeaders(token, 'text/event-stream', lastEventId);
+      for await (const event of readEvents(url, headers, args.timeoutMs)) {
+        if (event.type === OPEN) backoff = 1;
+        const code = await take(event);
+        if (code !== undefined) return code;
         if (event.id) lastEventId = event.id;
-        emitted += 1;
-        if (args.maxEvents && emitted >= args.maxEvents) return 0;
       }
     } catch (err) {
       if (err.status === 401 || err.status === 403) {
-        console.error(`error: HTTP ${err.status} watching ${args.question}: ${err.body}`);
+        console.error(`error: HTTP ${err.status} watching ${what}: ${err.body}`);
         return 1;
       }
       ended = reason(err);
@@ -212,22 +215,58 @@ async function watch(args) {
   }
 }
 
+function watch(args) {
+  let emitted = 0;
+  return follow(args, `question_id=${encodeURIComponent(args.question)}`, args.question, args.token, (event) => {
+    if (event.type === OPEN) return undefined;
+    const data = parsePayload(event.data);
+    console.log(args.json ? toJson({ id: event.id, event: event.type, data }) : formatEvent(event.type, data ?? {}));
+    emitted += 1;
+    return args.maxEvents && emitted >= args.maxEvents ? 0 : undefined;
+  });
+}
+
+// The build is read on every connection, not only on its events: what changed while nobody listened is found too.
+function wait(args) {
+  const id = args.benchmark;
+  const build = `${args.url}/api/v1/benchmarks/${encodeURIComponent(id)}/build`;
+  return follow(args, `benchmark_id=${encodeURIComponent(id)}`, id, null, async (event) => {
+    if (event.type !== OPEN && parsePayload(event.data)?.entity !== 'benchmark_build') return undefined;
+    let turn;
+    try {
+      ({ turn } = await getJson(build, null));
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      console.error(`error: ${id} has no build: ${err.body}`);
+      return 1;
+    }
+    if (turn === 'owner') return undefined;
+    if (args.json) console.log(toJson({ benchmark_id: id, turn }));
+    else if (turn === 'agent') console.log(`YOUR_TURN: ${id} — the owner has answered. Call read_benchmark_build for ${id} and do its task.`);
+    else console.log(`BUILD_DONE: ${id} — nothing is left to do on the build.`);
+    return 0;
+  });
+}
+
 const COMMON_OPTIONS = {
-  question: { type: 'string', short: 'q' },
   url: { type: 'string' },
   token: { type: 'string' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
-const WATCH_OPTIONS = {
-  ...COMMON_OPTIONS,
-  'last-event-id': { type: 'string' },
-  'max-events': { type: 'string' },
-  timeout: { type: 'string' },
+const PLAN_OPTIONS = { ...COMMON_OPTIONS, question: { type: 'string', short: 'q' } };
+const TIMEOUT = { timeout: { type: 'string' } };
+const COMMANDS = {
+  watch: {
+    run: watch,
+    about: 'question',
+    options: { ...PLAN_OPTIONS, ...TIMEOUT, 'last-event-id': { type: 'string' }, 'max-events': { type: 'string' } },
+  },
+  status: { run: status, about: 'question', options: PLAN_OPTIONS },
+  wait: { run: wait, about: 'benchmark', options: { ...COMMON_OPTIONS, ...TIMEOUT, benchmark: { type: 'string', short: 'b' } } },
 };
-const COMMANDS = { watch: { run: watch, options: WATCH_OPTIONS }, status: { run: status, options: COMMON_OPTIONS } };
 
-function readArgs(options, argv) {
+function readArgs({ options, about }, argv) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options }));
@@ -235,7 +274,7 @@ function readArgs(options, argv) {
     throw new UsageError(err.message);
   }
   if (values.help) return null;
-  if (values.question === undefined) throw new UsageError('the following arguments are required: --question/-q');
+  if (values[about] === undefined) throw new UsageError(`the following arguments are required: --${about}/-${about[0]}`);
   const url = (values.url || process.env.THEORYCRAFT_URL || 'https://theorycraft.gigamind.io').replace(/\/+$/, '');
   if (!/^https?:/.test(url) || !URL.canParse(url)) throw new UsageError(`argument --url: not an http(s) address: ${url}`);
   const maxEvents = values['max-events'] ?? '0';
@@ -244,6 +283,7 @@ function readArgs(options, argv) {
   if (!(timeout > 0)) throw new UsageError(`argument --timeout: not a number of seconds above 0: ${values.timeout}`);
   return {
     question: values.question,
+    benchmark: values.benchmark,
     url,
     token: resolveToken(values.token),
     json: values.json,
@@ -256,9 +296,9 @@ function readArgs(options, argv) {
 async function main([name, ...rest]) {
   const help = name === '-h' || name === '--help';
   if (!help && !Object.hasOwn(COMMANDS, name ?? '')) {
-    throw new UsageError(name ? `unknown command: ${name}` : 'a command is required: watch or status');
+    throw new UsageError(name ? `unknown command: ${name}` : 'a command is required: watch, status or wait');
   }
-  const args = help ? null : readArgs(COMMANDS[name].options, rest);
+  const args = help ? null : readArgs(COMMANDS[name], rest);
   if (args) return COMMANDS[name].run(args);
   console.log(HELP);
   return 0;
