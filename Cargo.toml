@@ -201,7 +201,79 @@ base64 = "0.22"
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
 
-# Dependencies are optimised in dev and test builds too. They are compiled once and cached, and the suites spend most of
-# their time in them (SQLite, JSON, TLS): the test runs take about half as long.
-[profile.dev.package."*"]
+# The dependencies the test suites spend their time in are optimised in dev and test builds too. Only these: optimising every
+# dependency made a first build about twice as long, and the suites ran no faster.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.rusqlite]
+opt-level = 2
+
+[profile.dev.package.serde]
+opt-level = 2
+
+[profile.dev.package.serde_core]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.ryu]
+opt-level = 2
+
+[profile.dev.package.itoa]
+opt-level = 2
+
+[profile.dev.package.memchr]
+opt-level = 2
+
+[profile.dev.package.hashbrown]
+opt-level = 2
+
+[profile.dev.package.indexmap]
+opt-level = 2
+
+[profile.dev.package.tokio]
+opt-level = 2
+
+[profile.dev.package.tokio-postgres]
+opt-level = 2
+
+[profile.dev.package.postgres-types]
+opt-level = 2
+
+[profile.dev.package.postgres-protocol]
+opt-level = 2
+
+[profile.dev.package.bytes]
+opt-level = 2
+
+[profile.dev.package.tracing-core]
+opt-level = 2
+
+[profile.dev.package.tracing-subscriber]
+opt-level = 2
+
+[profile.dev.package.schemars]
+opt-level = 2
+
+[profile.dev.package.jsonschema]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.regex-syntax]
+opt-level = 2
+
+[profile.dev.package.aho-corasick]
+opt-level = 2
+
+[profile.dev.package.emcp]
+opt-level = 2
+
+[profile.dev.package.emcp-db]
 opt-level = 2
