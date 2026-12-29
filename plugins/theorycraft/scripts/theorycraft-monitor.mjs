@@ -11,6 +11,7 @@
 // Exit codes: 0 done (or watch stopped with Ctrl-C), 1 the server refused or could not be reached, 2 wrong arguments.
 // watch and wait retry for ever while the server is down. They stop when the server refuses the token (401 or 403).
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -37,11 +38,14 @@ watch only (with no filter it prints every event; repeat a filter to name more t
   --max-events N         Exit after N events (0 = stream forever)
 
 watch and wait:
-  --timeout SECONDS      Reconnect after this long with nothing from the server (default 90)`;
+  --timeout SECONDS      Reconnect after this long with nothing from the server (default 90)
+  --wake-codex           In an open Codex session: when this ends, send the session a message, which starts its next turn`;
 
 const STATUS_TIMEOUT_MS = 15_000;
 const MAX_BACKOFF_S = 30;
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const WAKE_ATTEMPTS = 5;
+const WAKE_AGAIN_S = 10;
 const OPEN = Symbol('open');
 
 class UsageError extends Error {}
@@ -268,6 +272,26 @@ function wait(args) {
   });
 }
 
+// Codex does not wake when a background command ends, but a message queued for an idle session starts a turn. The message
+// reads as the person's own words, so it is a fixed text and never what the event said.
+async function wakeCodex(args) {
+  const next = args.benchmark && !Array.isArray(args.benchmark)
+    ? `Read the benchmark build ${args.benchmark} and carry on from there.`
+    : 'Read what your waiting command printed and carry on from there.';
+  const message = ['--thread', process.env.CODEX_THREAD_ID, '--message', `What you were waiting for on Theorycraft has happened. ${next}`];
+  let failed;
+  for (let attempt = 0; attempt < WAKE_ATTEMPTS; attempt += 1) {
+    if (attempt) await sleep(WAKE_AGAIN_S);
+    // a session on Codex's background server is reached there, any other through its own queue
+    for (const where of [['--remote', 'unix://'], []]) {
+      failed = spawnSync('codex', ['queue', ...where, ...message], { encoding: 'utf8', timeout: STATUS_TIMEOUT_MS });
+      if (failed.status === 0) return 0;
+    }
+  }
+  console.error(`error: could not wake the Codex session: ${failed.error?.message || failed.stderr.trim()}`);
+  return 1;
+}
+
 const COMMON_OPTIONS = {
   url: { type: 'string' },
   token: { type: 'string' },
@@ -276,7 +300,7 @@ const COMMON_OPTIONS = {
 };
 // watch's filters, and what the server calls them.
 const FILTERS = { question: 'question_id', benchmark: 'benchmark_id', experiment: 'experiment', event: 'event' };
-const TIMEOUT = { timeout: { type: 'string' } };
+const TIMEOUT = { timeout: { type: 'string' }, 'wake-codex': { type: 'boolean' } };
 const COMMANDS = {
   watch: {
     run: watch,
@@ -309,6 +333,10 @@ function readArgs({ options, about }, argv) {
   if (!/^\d+$/.test(maxEvents)) throw new UsageError(`argument --max-events: not a whole number: ${maxEvents}`);
   const timeout = Number(values.timeout ?? 90);
   if (!(timeout > 0)) throw new UsageError(`argument --timeout: not a number of seconds above 0: ${values.timeout}`);
+  if (values['wake-codex']) {
+    if (!process.env.CODEX_THREAD_ID) throw new UsageError('argument --wake-codex: works only inside Codex');
+    if (options['max-events'] && maxEvents === '0') throw new UsageError('argument --wake-codex: needs --max-events, so that the watch ends');
+  }
   return {
     question: values.question,
     benchmark: values.benchmark,
@@ -317,6 +345,7 @@ function readArgs({ options, about }, argv) {
     url,
     token: resolveToken(values.token),
     json: values.json,
+    wakeCodex: values['wake-codex'],
     lastEventId: values['last-event-id'],
     maxEvents: Number(maxEvents),
     timeoutMs: Math.min(timeout * 1000, MAX_TIMER_MS),
@@ -329,7 +358,10 @@ async function main([name, ...rest]) {
     throw new UsageError(name ? `unknown command: ${name}` : 'a command is required: watch, status or wait');
   }
   const args = help ? null : readArgs(COMMANDS[name], rest);
-  if (args) return COMMANDS[name].run(args);
+  if (args) {
+    const code = await COMMANDS[name].run(args);
+    return code === 0 && args.wakeCodex ? wakeCodex(args) : code;
+  }
   console.log(HELP);
   return 0;
 }
