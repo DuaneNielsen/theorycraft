@@ -32,6 +32,7 @@ const {
   stop,
   meanwhile,
   backgroundWatch,
+  dropWaiter,
   push,
   loadSkill,
   expect,
@@ -1275,6 +1276,12 @@ function turnOf(s, b, build, rows) {
   return { state: 'agent_working', ...base, by: build.agent.by, since: fmt(build.agent.since), note: build.agent.note, doing: action };
 }
 
+// Is an agent listening for the owner? Asked only when the step is the owner's. The waiter's stream is its heartbeat: the
+// server counts it as listening until nothing was heard for WAITER_GONE_AFTER minutes, so a reconnect does not show.
+const WAITER_GONE_AFTER = 2;
+const listenAgain = (id) => 'Listen for my answer on the Theorycraft benchmark build for ' + id + ': read the build, and if the step is mine, start the waiter again.';
+const listening = (id, heard) => ({ agent_listening: heard, ...(heard ? {} : { paste: listenAgain(id) }) });
+
 // Any call an agent makes on a build is its heartbeat. Calls the app makes for a person (as: human) are not.
 function touch(s, b, a, ctx) {
   const build = (s.builds || {})[b.benchmark_id];
@@ -1676,7 +1683,8 @@ function stepsOf(rows) {
 function view(s, b, opts = {}) {
   const build = s.builds[b.benchmark_id];
   const rows = evaluate(s, b, build);
-  const now = turnOf(s, b, build, rows);
+  const state = turnOf(s, b, build, rows);
+  const now = state.state === 'your_turn' && opts.heard !== undefined ? { ...state, ...listening(b.benchmark_id, opts.heard) } : state;
   const steps = stepsOf(rows);
   const cur = rows.find(blocks);
   const inStep = cur ? rows.filter((r) => r.stage === cur.stage && r.status !== 'n/a') : [];
@@ -1965,6 +1973,7 @@ const OPTION = { benchmark_id: 'benchmark', question_id: 'question', experiment:
 const watchCommand = (filter) => ['theorycraft-monitor.mjs watch --max-events 1', ...Object.entries(filter).flatMap(([k, v]) => v.split(',').map((x) => '--' + OPTION[k] + ' ' + x))].join(' ');
 // The agent leaves the plugin's watcher running until `event` happens.
 const listenFor = (event, command, description, filter) => backgroundWatch(event, { command, description, endpoint: 'GET /api/v1/events', ...(filter ? { filter } : {}) });
+const waitOn = (id) => 'theorycraft-monitor.mjs wait --benchmark ' + id;
 // Two benchmarks being built, one waiting for its owner, beside a question whose wave w2 is about to run.
 function waitWorld() {
   const s = launchWorld(), b = buildWorld();
@@ -2218,7 +2227,7 @@ AgentSim.define({
         title: 'Waiting for something to happen',
         persona: 'Benchmark Builder / Reviewer',
         narrative: 'An agent that has only the plugin can wait. It leaves a command running that ends when something happens, and carries on from there. It starts by listening to everything and narrows to a benchmark, a question, an experiment or a kind of event, so that several agents side by side each hear only their own. When the owner answers in the web app, the agent that waits for that answer goes on without being told.',
-        scenes: ['The owner answers in the web app and the waiting agent carries on', 'The agent asks the owner on the build, and carries on with the answer', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
+        scenes: ['The owner answers in the web app and the waiting agent carries on', 'The agent asks the owner on the build, and carries on with the answer', 'The waiting command is gone: the page says so, and a pasted line starts it again', 'An agent at work is not asked to listen', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
       },
       {
         title: 'Planning an experiment and tracking it to launch',
@@ -2242,6 +2251,7 @@ AgentSim.define({
     'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
     'EVENT-FILTERS': { owner: 'server', text: 'NEW. With no filter the stream carries every event. benchmark_id, question_id and experiment (a wave or a step of a plan) each take a list and pass events about any of those named; event keeps only the types named, and plan.* means all that start with plan. limit ends the stream after that many events, so a plain HTTP call can wait for the next one.' },
     'OWNER-ANSWER': { owner: 'server', text: 'NEW. When the owner does something on a benchmark build in the web app (asks for a change, accepts, answers a question, hands over a review, changes its scorer or sensitivity settings), the server emits build.owner_acted with where the build stands, whose turn it is and the next task. An agent\'s own calls never emit it.' },
+    'AGENT-LISTENING': { owner: 'server', text: 'NEW. While a step is the owner\'s, the build says whether an agent is listening for the answer. The command the agent left running names the build it waits on, and its open stream is its heartbeat. After 2 minutes without a sign of it the build says no agent is listening and gives a line to paste, which makes the agent read the build and start the command again. A reconnect within that time, such as a server restart, does not show. A build whose step is the agent\'s says nothing about listening. Listening does not count as working on the build.' },
     'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about something leaves a command running that ends when it happens. Claude Code and Antigravity wake the agent when a background command ends; Codex waits for the command inside its turn. If the session is closed, nothing can wake it.' },
     'PLUGGABLE-SCORERS': 'get_benchmark (scorer_id), register_scorer and update_benchmark (official_scorer) evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
     'CATALOG-TOP-CI90': 'list_benchmarks, get_benchmark (the theories that help on it), list_theories and get_theory (where it is settled and where it needs runs) answer high-level research questions with pure CI90 (zero value judgements).',
@@ -2956,7 +2966,7 @@ AgentSim.define({
         needBuild(s, b);
         touch(s, b, a, ctx);
         if (a.criterion_id && !criterion(a.criterion_id)) return refuse('unknown_criterion', 'no criterion ' + a.criterion_id + ' in ' + STANDARD.id, {});
-        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id });
+        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id, heard: ctx.waiting('build.owner_acted') });
       },
     },
     set_build_activity: {
@@ -3949,6 +3959,20 @@ AgentSim.define({
         let list = Object.values(s.benchmarks);
         if (q.status) list = list.filter((b) => b.status === q.status);
         return { benchmarks: list.map((b) => ({ benchmark_id: b.benchmark_id, type: b.type, version: b.benchmark_rev, status: b.status, official_scorer: b.official_scorer, has_build: Boolean((s.builds || {})[b.benchmark_id]) })) };
+      },
+    },
+    'GET /api/v1/benchmarks/:benchmark_id/build': {
+      implements: ['BUILD-TURN', 'AGENT-LISTENING', 'REST-API'],
+      tool: 'read_benchmark_build',
+      doc: 'What the build page shows. Reading it here is a person looking, not an agent at work.',
+      auth: 'optional',
+      query: { benchmark_id: 'promql-fix', detail: 'full' },
+      status: 200,
+      errors: [404],
+      run(s, req, ctx) {
+        const q = req.query || {}, b = need(s, q);
+        needBuild(s, b);
+        return view(s, b, { detail: q.detail, criterion_id: q.criterion_id, heard: ctx.waiting('build.owner_acted') });
       },
     },
     'POST /api/v1/benchmarks/:id/versions': {
@@ -5549,6 +5573,50 @@ AgentSim.define({
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-QUESTION', 'the agent reads the answer beside its task', (_s, last) => last.turn === 'agent' && last.question.answer.text === 'Replace them' && last.question.answer.by_kind === 'human'),
           say('You chose to replace the two items that need a paid service. I am writing local ones now.'),
+          stop(),
+        ], [], { needs: NEEDS.repo },
+      ),
+      scene(
+        'The waiting command is gone: the page says so, and a pasted line starts it again',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          user('Carry on with the promql-fix benchmark. I will read your write-up in the web app.'),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          loadSkill('watch-events'),
+          listenFor('build.owner_acted', waitOn('promql-fix'), 'your answer on the promql-fix write-up'),
+          say('The write-up is ready for you to read in the web app. I am waiting for your answer there.'),
+          stop(),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          expect('AGENT-LISTENING', 'while the command runs, the build page says the agent is waiting for the owner, with nothing to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === true && !last.now.paste),
+          dropWaiter('build.owner_acted'),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          expect('AGENT-LISTENING', 'two minutes after the last sign of it, the page says no agent is waiting and gives the owner a line to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === false && last.now.paste === listenAgain('promql-fix')),
+          meanwhile('The owner accepts the write-up all the same', (w) => { w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae'); }),
+          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 2 of 7: Scoring setup', turn: 'owner', next_task: 'Choose the pilot model' }),
+          expect('AGENT-WAKE', 'with no command running nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
+          user(listenAgain('promql-fix')),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('AGENT-LISTENING', 'the agent finds what it missed by reading the build', (s, last) => last.turn === 'owner' && full(s, last).now.step_no === 2),
+          say('You accepted the write-up while I was not listening. The next step is yours too: choose the pilot model on the build page. I am waiting for it.'),
+          listenFor('build.owner_acted', waitOn('promql-fix'), 'your choice of the pilot model'),
+          stop(),
+        ], [], { needs: NEEDS.repo },
+      ),
+      scene(
+        'An agent at work is not asked to listen',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
+            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
+            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
+          }),
+          user('Carry on with the promql-fix benchmark.'),
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
+          expect('AGENT-LISTENING', 'the step is the agent\'s and it is at work, so the page says nothing about waiting', (_s, last) => last.now.state === 'agent_working' && !('agent_listening' in last.now)),
+          say('The write-up is accepted and the pilot model is chosen. I am listing the tasks.'),
           stop(),
         ], [], { needs: NEEDS.repo },
       ),
