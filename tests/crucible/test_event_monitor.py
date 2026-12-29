@@ -140,7 +140,9 @@ def _agent(app: str, prompt: str, ledger: Ledger, folder: Path, monkeypatch):
     work, home = folder / "work", folder / "home"
     work.mkdir()
     home.mkdir()
-    for name in [n for n in os.environ if n.startswith(("HERDR", "THEORYCRAFT", "AGENT_MAIL"))]:
+    # nothing of the user's: an agent can print its environment
+    secret = re.compile(r"^(HERDR|THEORYCRAFT|AGENT_MAIL)|TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|CREDENTIAL", re.I)
+    for name in [n for n in os.environ if secret.search(n)]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("THEORYCRAFT_URL", ledger.url)
     monkeypatch.setenv("THEORYCRAFT_TOKEN", ledger.token)
