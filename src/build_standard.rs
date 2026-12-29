@@ -82,9 +82,9 @@ pub const CRITERIA: &[Criterion] = &[
         kind: "attested",
         who: Who::Builder,
         source: "BetterBench design criteria; Wallach 2025; Kapoor 2024",
-        title: "The capability under test is defined, with exclusions, the claimed generality and how a score may be read, and the owner has accepted it",
+        title: "The capability under test is defined, with two examples, the claimed generality and how a score may be read, and the owner has accepted it",
         queue: None,
-        fields: &["definition", "exclusions", "claimed_generality", "interpretation", "ref"],
+        fields: &["definition", "examples", "claimed_generality", "interpretation", "ref"],
         parts: &[],
         rev_scoped: false,
     },
@@ -315,7 +315,7 @@ const CALLS_NOTE: &str = "Each call shows its shape. Ids that are real here are 
 const JUDGED_ITEMS: &str = "\n\n**A judge scores this benchmark,** so give each item two more fields: `task`, what the agent is asked, and `rubric`, what the judge grades by. The person who checks the judge in step 6 reads both beside each output.";
 const JUDGED_RUNS: &str = "\n\n**A judge scores this benchmark,** so each outcome also carries `output`: the text the judge graded, whole. `status` is the judge's verdict, passed or failed. The judge check in step 6 samples these outputs; a run sent without them has nothing to check.";
 
-const READ_THE_DRAFT: &str = "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the exclusions name what people will wrongly assume a high score shows?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.";
+const READ_THE_DRAFT: &str = "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.";
 
 /// Who is calling, and whether the call is an agent's sign of life.
 #[derive(Debug, Clone)]
@@ -921,7 +921,7 @@ impl BuildState {
                 instructions = READ_THE_DRAFT.into();
                 calls = json!([
                     {"tool": "accept_writeup", "args": {"benchmark_id": b.id}},
-                    {"tool": "request_writeup_change", "args": {"benchmark_id": b.id, "text": "Alerting rules should be out of scope too."}, "note": "Instead of accepting."},
+                    {"tool": "request_writeup_change", "args": {"benchmark_id": b.id, "text": "Use an alerting rule for one of the examples."}, "note": "Instead of accepting."},
                 ]);
                 note = None;
             } else if b.repo().is_none() {
