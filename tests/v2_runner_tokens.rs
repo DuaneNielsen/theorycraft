@@ -69,6 +69,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/benchmarks/bm/challenges", "challenge_benchmark"),
     ("POST", "/api/v1/challenges/CH-1/answer", "answer_challenge"),
     ("POST", "/api/v1/challenges/CH-1/withdraw", "withdraw_challenge"),
+    ("PUT", "/api/v1/benchmarks/bm/star", "star_benchmark"),
+    ("PUT", "/api/v1/questions/Q1/star", "star_question"),
     ("POST", "/api/v1/runs/t1/certify", "certify_run"),
     ("POST", "/api/v1/runs/invalidate", "invalidate_runs"),
     ("POST", "/api/v1/questions", "create_research_question"),
@@ -118,6 +120,7 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("challenge_benchmark", json!({"benchmark_id": "bm", "about": "benchmark", "title": "By token", "text": "By token"})),
         ("answer_challenge", json!({"challenge_id": "CH-1", "accepted": true, "answer": "By token"})),
         ("withdraw_challenge", json!({"challenge_id": "CH-1"})),
+        ("star", json!({"benchmark_id": "bm", "starred": true})),
     ]
 }
 

@@ -1,0 +1,410 @@
+{
+  "tool": "star",
+  "cases": [
+    {
+      "id": "star-7252c0a3-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a benchmark",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "lossy-dna",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 2,
+        "starred_by_me": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "benchmark",
+            "id": "lossy-dna",
+            "starred_by": "kim",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-c172233b-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a benchmark > They take the star back",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "benchmark",
+            "id": "lossy-dna",
+            "starred_by": "kim",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lossy-dna",
+        "starred": false
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 1,
+        "starred_by_me": false
+      },
+      "changes": [
+        {
+          "op": "remove",
+          "path": "/stars/7",
+          "was": {
+            "kind": "benchmark",
+            "id": "lossy-dna",
+            "starred_by": "kim",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-c00f3733-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a benchmark > The same star sent twice counts once",
+      "session": "kim",
+      "principal": "kim",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "benchmark",
+            "id": "lossy-dna",
+            "starred_by": "kim",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "lossy-dna",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 2,
+        "starred_by_me": true
+      },
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-3bd52fde-1",
+      "scene": "17. Starring benchmarks and questions::Someone stars a question and asks for the most starred",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-REASON",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 3,
+        "starred_by_me": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-REASON",
+            "starred_by": "ana",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-c967b9ff-1",
+      "scene": "17. Starring benchmarks and questions::Someone who is not signed in sees the counts and cannot star",
+      "session": "guest",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "starred": true
+      },
+      "error": "401 Unauthorized: tool star needs a signed-in caller",
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-29709353-1",
+      "scene": "17. Starring benchmarks and questions::An owner stars their own benchmark",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 1,
+        "starred_by_me": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "benchmark",
+            "id": "frontier-spec-ab",
+            "starred_by": "rae",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-fdf5dfc6-1",
+      "scene": "17. Starring benchmarks and questions::Stars change no score, ranking or answer",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:04:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-SPEC",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 2,
+        "starred_by_me": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-SPEC",
+            "starred_by": "ben",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-fdf5dfc6-2",
+      "scene": "17. Starring benchmarks and questions::Stars change no score, ranking or answer",
+      "session": "ben",
+      "principal": "ben",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/stars/7",
+          "value": {
+            "kind": "question",
+            "id": "Q-SPEC",
+            "starred_by": "ben",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "frontier-spec-ab",
+        "starred": true
+      },
+      "result": {
+        "ok": true,
+        "applied": true,
+        "stars": 1,
+        "starred_by_me": true
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "/stars/8",
+          "value": {
+            "kind": "benchmark",
+            "id": "frontier-spec-ab",
+            "starred_by": "ben",
+            "starred_at": "2026-12-16T19:00:00Z"
+          }
+        }
+      ],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-3de80544-1",
+      "scene": "17. Starring benchmarks and questions::What a star is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:03:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "no-such-benchmark",
+        "starred": true
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "unknown_benchmark",
+        "reason": "unknown benchmark: no-such-benchmark",
+        "details": {
+          "benchmark_id": "no-such-benchmark"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-3de80544-2",
+      "scene": "17. Starring benchmarks and questions::What a star is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {
+        "question_id": "Q-NONE",
+        "starred": true
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "unknown_question",
+        "reason": "unknown question: Q-NONE",
+        "details": {
+          "question_id": "Q-NONE"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-3de80544-3",
+      "scene": "17. Starring benchmarks and questions::What a star is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:07:00.000Z",
+      "setup": [],
+      "args": {
+        "starred": true
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "FIELD_REQUIRED",
+        "reason": "benchmark_id or question_id is required",
+        "details": {
+          "field": "benchmark_id"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    },
+    {
+      "id": "star-3de80544-4",
+      "scene": "17. Starring benchmarks and questions::What a star is refused for",
+      "session": "ana",
+      "principal": "ana",
+      "now": "2026-11-25T09:09:00.000Z",
+      "setup": [],
+      "args": {
+        "benchmark_id": "promql",
+        "question_id": "Q-SPEC",
+        "starred": false
+      },
+      "result": {
+        "ok": false,
+        "applied": false,
+        "code": "REFUSED",
+        "reason": "name a benchmark_id or a question_id, not both",
+        "details": {
+          "field": "question_id"
+        }
+      },
+      "changes": [],
+      "requirements": [
+        "STAR"
+      ],
+      "review": "not reviewed",
+      "world": "17. Starring benchmarks and questions",
+      "fixture": "fixtures/17-starring-benchmarks-and-questions.json"
+    }
+  ]
+}
