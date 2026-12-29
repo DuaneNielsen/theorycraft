@@ -95,6 +95,7 @@ pub(super) fn write_with(
         Ok(extra) => {
             // read again: a new pilot model has other runs
             let state = state_of(s, c, benchmark_id)?;
+            s.note_turn(&state)?;
             if c.person {
                 s.owner_acted(&state);
             }
@@ -193,13 +194,20 @@ fn configure(s: &LedgerService, c: &BuildCaller, i: ConfigureIn) -> LedgerResult
 
 fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     let id = i.benchmark_id.as_str();
-    state_of(s, c, id)?;
+    s.note_turn(&state_of(s, c, id)?)?;
     s.touch_build(id, c)?;
     let one = i.criterion_id.as_deref().filter(|x| !x.is_empty());
     if let Some(x) = one.filter(|x| criterion(x).is_none()) {
         return Ok(refused("unknown_criterion", format!("no criterion {x} in {STANDARD}"), json!({})));
     }
-    Ok(Value::Object(state_of(s, c, id)?.view(i.detail.as_deref() == Some("full"), one)))
+    let (state, full) = (state_of(s, c, id)?, i.detail.as_deref() == Some("full"));
+    let mut view = state.view(full, one);
+    if full
+        && let (Some(now), Some(Value::Object(listening))) = (view.get_mut("now").and_then(Value::as_object_mut), s.listening(&state)?)
+    {
+        now.extend(listening);
+    }
+    Ok(Value::Object(view))
 }
 
 fn activity(s: &LedgerService, c: &BuildCaller, i: ActivityIn) -> LedgerResult<Value> {

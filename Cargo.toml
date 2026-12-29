@@ -46,6 +46,12 @@ name = "v2_pooled_lift"
 path = "tests/v2_pooled_lift.rs"
 test = false
 
+# Whether an agent listens for the owner of a build: two servers on one database; emcp-testkit, one process per test.
+[[test]]
+name = "v2_waiters"
+path = "tests/v2_waiters.rs"
+test = false
+
 # Runner tokens (auth.api_tokens and the runner-token authorizer); one process per test like v2_auth.
 # compare_benchmarks over MCP and REST, and question_answer's use of it; emcp-testkit, one process per test.
 [[test]]
@@ -197,6 +203,8 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 [dev-dependencies]
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }
 tempfile = "3"
+# tests/v2_waiters.rs lets half a minute pass on tokio's clock.
+tokio = { version = "=1.54.1", features = ["test-util"] }
 # The in-process test server and its clients (tests/wire, the v2_* suites, ledger_integration).
 emcp-testkit = { git = "https://github.com/DuaneNielsen/efficient-mcp", rev = "00be0b81720d45f2a2bf61bbdb3e0d2175d277ab" }
 # tests/v2_auth.rs: the framework's mock issuer (a throwaway ES256 key behind loopback OIDC discovery).
