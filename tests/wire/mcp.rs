@@ -113,6 +113,8 @@ async fn tools_list_names_and_schemas() {
         "record_build_evidence",
         "request_writeup_change",
         "accept_writeup",
+        "ask_build_question",
+        "answer_build_question",
         "waive_build_criterion",
     ]);
     // the review queues of a build

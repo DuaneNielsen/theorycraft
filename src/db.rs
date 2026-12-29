@@ -48,7 +48,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// ledger the (unread) `theory_benchmarks_retired` table, so a SQLite ledger that has it copies to PostgreSQL. Step 6
 /// is the `users` table of display names. Step 7 adds the code paths (a folder or file inside the cited repo).
 /// Step 8 adds in-place run rescoring (`run_rescores`). Step 9 backfills `log_gap_score` on all compatible benchmarks.
-pub static MIGRATIONS: [Migration; 30] = [
+pub static MIGRATIONS: [Migration; 31] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -79,6 +79,7 @@ pub static MIGRATIONS: [Migration; 30] = [
     Migration::new(40, "outcome_output", crate::builds::outcome_output),
     Migration::new(41, "benchmark_description_changes", benchmark_description_changes_table),
     Migration::new(42, "run_theory_changes", run_theory_changes_table),
+    Migration::new(43, "build_questions", crate::builds::build_questions),
 ];
 
 /// Migration 42: an append-only history of the changes to a run's theory, each with the theory before it. Expand-only: a
