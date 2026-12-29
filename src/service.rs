@@ -5320,11 +5320,13 @@ impl LedgerService {
     /// (null: the root), and the web page of that commit (at that path) on its host (null when the host is not one the
     /// ledger knows). Null when the run recorded no code.
     fn run_code_ref(&self, run_id: &str) -> LedgerResult<Value> {
-        let code = self.db.run_provenance(run_id)?.and_then(|p| Some(CodeRef { repo: p.code_repo?, commit: p.code_commit?, path: p.code_path, host: None }));
-        Ok(match code.filter(|c| c.repo_commit().is_some()) {
-            Some(c) => self.code_json(&c),
-            None => Value::Null,
-        })
+        Ok(self.db.run_provenance(run_id)?.map_or(Value::Null, |p| self.provenance_code_json(&p)))
+    }
+
+    fn provenance_code_json(&self, p: &crate::models::RunProvenance) -> Value {
+        let code = p.code_repo.clone().zip(p.code_commit.clone())
+            .map(|(repo, commit)| CodeRef { repo, commit, path: p.code_path.clone(), host: None });
+        code.filter(|c| c.repo_commit().is_some()).map_or(Value::Null, |c| self.code_json(&c))
     }
 
     /// A recorded code reference as every read returns it: {repo, commit, path, url}. `commit` is null for a benchmark
@@ -5517,21 +5519,29 @@ impl LedgerService {
         });
         let ids: Vec<&str> = rows.iter().map(|(run, _)| run.run_id.as_str()).collect();
         let counts = if fields.contains(&"outcome_count") { self.db.outcome_counts(&ids)? } else { Default::default() };
+        let provenance = if want_cert || fields.contains(&"code_ref") { self.db.run_provenances(&ids)? } else { Default::default() };
+        let mut history: HashMap<String, Vec<crate::models::RunRescoreRecord>> = HashMap::new();
+        if want_history {
+            for rec in self.db.run_rescores(&ids)? {
+                history.entry(rec.run_id.clone()).or_default().push(rec);
+            }
+        }
         let runs = rows.into_iter().map(|(run, score)| {
             let run_id = run.run_id.clone();
             let mut row = serde_json::to_value(run)?;
             row["outcome_count"] = json!(counts.get(&run_id).copied().unwrap_or(0));
             row["score"] = json!(score);
-            row["code_ref"] = self.run_code_ref(&run_id)?;
+            let prov = provenance.get(&run_id);
+            row["code_ref"] = prov.map_or(Value::Null, |p| self.provenance_code_json(p));
             if want_history {
-                row["rescore_history"] = serde_json::to_value(self.db.list_run_rescores(&run_id)?)?;
+                row["rescore_history"] = serde_json::to_value(history.remove(&run_id).unwrap_or_default())?;
             }
             if want_cert {
-                let cert = self.db.run_certification(&run_id)?;
+                let cert = prov.filter(|p| p.certified_by.is_some());
                 row["certification"] = json!(if cert.is_some() { "certified" } else { "uncertified" });
-                row["certified_by"] = json!(cert.as_ref().map(|(by, _, _)| by));
-                row["certified_at"] = json!(cert.as_ref().and_then(|(_, at, _)| at.as_deref()));
-                row["certification_note"] = json!(cert.as_ref().and_then(|(_, _, note)| note.as_deref()));
+                row["certified_by"] = json!(cert.and_then(|p| p.certified_by.as_deref()));
+                row["certified_at"] = json!(cert.and_then(|p| p.certified_at.as_deref()));
+                row["certification_note"] = json!(cert.and_then(|p| p.certification_note.as_deref()));
             }
             Ok(row)
         }).collect::<LedgerResult<Vec<_>>>()?;
