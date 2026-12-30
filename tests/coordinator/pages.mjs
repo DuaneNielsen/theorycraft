@@ -37,7 +37,8 @@ const socket = new WebSocket((await (await fetch(debug + '/json/list')).json()).
 await new Promise((r) => socket.addEventListener('open', r, { once: true }));
 const asked = new Map();
 let ids = 0;
-socket.addEventListener('message', (e) => { const m = JSON.parse(e.data); asked.get(m.id)?.(m); asked.delete(m.id); });
+const personal = [];
+socket.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.method === 'Network.requestWillBeSent' && m.params.request.url.includes('/api/v1/me/')) personal.push(m.params.request.url); asked.get(m.id)?.(m); asked.delete(m.id); });
 const cdp = (method, params = {}) => new Promise((done, fail) => {
   asked.set(++ids, (m) => (m.error ? fail(new Error(method + ': ' + m.error.message)) : done(m.result)));
   socket.send(JSON.stringify({ id: ids, method, params }));
@@ -62,10 +63,15 @@ const box = (s = '') => 'document.querySelector(".agent-box:not(.hidden)' + (s &
 const says = (s, text) => box(s) + '?.innerText.includes(' + JSON.stringify(text) + ')';
 
 await cdp('Page.enable');
+await cdp('Network.enable');
 await open('/?tab=benchmarks&benchmark=promql');
 await until('signed out, the page of a benchmark is there', '!!document.querySelector("#benchmark-detail-pane .agent-box")');
 await pause(1500);
 assert.equal(await see(box() + ' === null'), true, 'signed out, nothing about an agent is shown');
+await open('/?question=Q-SPEC');
+await until('signed out, the page of a question is there', '!!document.querySelector("#questions-list .agent-box")');
+await pause(1500);
+assert.deepEqual(personal, [], 'signed out, nothing personal is asked for');
 
 await cdp('Network.setCookie', { url: origin, name: 'tc_session', value: 'session-of-rae', httpOnly: true, sameSite: 'Lax' });
 await open('/?tab=benchmarks&benchmark=promql');
@@ -110,5 +116,9 @@ await type('Which theory is ahead?');
 await see(box('button[type=submit]') + '.click()');
 await until('a message on it is kept', says('.from-you', 'Which theory is ahead?'));
 await shot('question');
+const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'new MutationObserver((_, o) => { if (document.documentElement) { document.documentElement.dataset.agentBox = "own"; o.disconnect(); } }).observe(document, { childList: true })' });
+await open('/?question=Q-SPEC&own=1');
+await until('a page with its own box gets no second one', 'document.documentElement.dataset.agentBox === "own" && !!document.querySelector("[data-question-card] .question-body") && !document.querySelector(".agent-box, [data-agent-box]:not(html)")');
+await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 console.log('all held; pictures in ' + out);
 process.exit(0);

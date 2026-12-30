@@ -3312,7 +3312,12 @@ async function renderBenchmarkDetailPane(benchId) {
 const agentBoxes = new Map();
 const AGENT_POLL_MS = 5000;
 
-const agentBoxHtml = (topic) => `<div data-agent-box="${esc(topic)}"></div>`;
+// A page that is built from this file and shows its own box says so: <html data-agent-box="own">.
+const agentBoxHtml = (topic) => (document.documentElement?.dataset.agentBox === 'own' ? '' : `<div data-agent-box="${esc(topic)}"></div>`);
+
+// Whether there is a person whose agent this could be. Asked once: signing in and out load the page again.
+let personKnown = null;
+const hasPerson = () => (personKnown ||= apiGet('/api/v1/whoami').then((w) => !!w.identity).catch((err) => { personKnown = null; throw err; }));
 
 function agentStatusHtml(agent) {
   if (agent.connected) return '<span class="status-pill status-active">Your agent is connected</span>';
@@ -3382,6 +3387,7 @@ function setHtmlOnce(el, html) {
 
 async function refreshAgentBox(el) {
   try {
+    if (!(await hasPerson())) return;
     const [agent, { messages }] = await Promise.all([
       apiGet('/api/v1/me/agent'),
       apiGet(`/api/v1/me/messages?topic=${encodeURIComponent(el.dataset.agentTopic)}`),
@@ -3391,7 +3397,7 @@ async function refreshAgentBox(el) {
     if (setHtmlOnce(log, agentMessagesHtml(messages || []))) log.scrollTop = log.scrollHeight;
     el.classList.remove('hidden');
   } catch (err) {
-    // signed out: there is no agent to speak of. Anything else is tried again.
+    // the sign-in ended while the page was open: there is no agent to speak of. Anything else is tried again.
     if (err.status === 401) el.classList.add('hidden');
   }
 }
