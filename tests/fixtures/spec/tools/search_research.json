@@ -63,7 +63,7 @@
         "QUESTION-DISCOVERY",
         "RESEARCH-SEARCH"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -129,7 +129,7 @@
         "QUESTION-DISCOVERY",
         "RESEARCH-SEARCH"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -196,7 +196,7 @@
         "QUESTION-DISCOVERY",
         "RESEARCH-SEARCH"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },

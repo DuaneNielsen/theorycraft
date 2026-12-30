@@ -121,7 +121,7 @@ fn waits(topic: &Value) -> Vec<(&str, &str)> {
 async fn what_waits_is_listed_by_topic_until_it_is_dealt_with() {
     let w = World::start().await;
     let empty = w.tool("rae", "read_my_inbox", json!({})).await;
-    assert_eq!(empty, json!({"topics": [], "next": "Nothing waits for you. Keep your waiting command running."}));
+    assert_eq!((&empty["topics"], &empty["next"]), (&json!([]), &json!("Nothing waits for you. Keep your waiting command running.")));
 
     w.tool("rae", "create_benchmark_build", json!({"benchmark_id": "bm"})).await;
     let topics = w.inbox("rae").await;
@@ -235,4 +235,28 @@ async fn the_persons_own_stream_wakes_their_agent_and_says_it_is_connected() {
     w.done("kim", "POST", "/api/v1/benchmarks/plain/challenges", json!({"about": "benchmark", "title": "Off", "text": "How I know."})).await;
     assert_eq!(rae.needed(SOON).await, Some(json!({"for": "rae", "topic": "benchmark:plain", "kind": "challenge"})));
     assert_eq!(kim.needed(Duration::from_secs(2)).await, None, "none of it is Kim's");
+}
+
+/// The waiting command is no part of the agent's sign-in: it listens with the key the inbox gives, which does nothing else.
+#[tokio::test]
+async fn the_key_of_an_inbox_opens_its_stream_and_nothing_else() {
+    let w = World::start().await;
+    let key = w.tool("rae", "read_my_inbox", json!({})).await["listen_key"].as_str().unwrap().to_owned();
+    assert_eq!(w.tool("rae", "read_my_inbox", json!({})).await["listen_key"], json!(key), "the same one each time");
+    assert_ne!(w.tool("kim", "read_my_inbox", json!({})).await["listen_key"], json!(key));
+
+    let http = reqwest::Client::new();
+    let ask = |path: &str, key: &str| http.get(format!("{}{path}", w.s.base_url)).header("x-listen-key", key).send();
+    let open = ask("/api/v1/me/events?limit=1", &key).await.unwrap();
+    assert_eq!(open.status(), 200);
+    assert_eq!(w.rest("rae", "GET", "/api/v1/me/agent", Value::Null).await.1["connected"], json!(true));
+    assert_eq!(w.rest("kim", "GET", "/api/v1/me/agent", Value::Null).await.1["connected"], json!(false));
+    w.write("rae", "general", "Hello.").await;
+    let heard = tokio::time::timeout(SOON, open.text()).await.expect("ends after one event").unwrap();
+    assert!(heard.contains("agent.needed") && heard.contains("general") && !heard.contains("Hello."), "{heard}");
+
+    assert_eq!(ask("/api/v1/me/events", "listen-other").await.unwrap().status(), 401);
+    for path in ["/api/v1/me/messages", "/api/v1/me/agent"] {
+        assert_eq!(ask(path, &key).await.unwrap().status(), 401, "{path}");
+    }
 }

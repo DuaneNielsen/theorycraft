@@ -1564,7 +1564,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue, watch-events or coordinator).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;

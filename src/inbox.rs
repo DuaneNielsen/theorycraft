@@ -58,6 +58,7 @@ pub(crate) fn inbox(tx: &mut MigrationTx<'_>) -> DbResult<()> {
         &[],
     )?;
     tx.execute("CREATE TABLE IF NOT EXISTS agent_listeners (person TEXT PRIMARY KEY, heard_at TEXT NOT NULL)", &[])?;
+    tx.execute("CREATE TABLE IF NOT EXISTS listen_keys (person TEXT PRIMARY KEY, listen_key TEXT NOT NULL UNIQUE)", &[])?;
     Ok(())
 }
 
@@ -198,6 +199,24 @@ impl LedgerDb {
         })
     }
 
+    /// The key with which the waiting command of the person's agent opens their stream. The command is a program of its own and
+    /// has no share in the agent's sign-in. The key says whose stream it is and is good for nothing else.
+    fn listen_key(&self, person: &str) -> LedgerResult<String> {
+        let sql = "SELECT listen_key FROM listen_keys WHERE person = ?";
+        if let Some(row) = self.db().query_optional(sql, args![person])? {
+            return Ok(row.get(0)?);
+        }
+        let key = format!("listen-{}", uuid::Uuid::new_v4().simple());
+        self.db().execute("INSERT INTO listen_keys (person, listen_key) VALUES (?, ?) ON CONFLICT (person) DO NOTHING", args![person, &key])?;
+        Ok(self.db().query_one(sql, args![person])?.get(0)?)
+    }
+
+    /// Whose key it is.
+    pub fn listener(&self, key: &str) -> LedgerResult<Option<String>> {
+        let row = self.db().query_optional("SELECT person FROM listen_keys WHERE listen_key = ?", args![key])?;
+        Ok(row.map(|r| r.get(0)).transpose()?)
+    }
+
     /// Records that the person's agent was listening at `at`. Writes nothing when it was heard less than `apart` before that.
     pub fn agent_heard(&self, person: &str, at: DateTime<Utc>, apart: Duration) -> LedgerResult<()> {
         let text = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -330,7 +349,11 @@ impl LedgerService {
     pub fn read_inbox(&self, p: &Person) -> LedgerResult<Json> {
         let topics = self.inbox(p)?;
         let next = if topics.is_empty() { NOTHING } else if topics.iter().any(|t| t.new) { ACT } else { NOTHING_NEW };
-        Ok(json!({"topics": topics, "next": next}))
+        let mut out = json!({"topics": topics, "next": next});
+        if !p.single_user {
+            out["listen_key"] = json!(self.db.listen_key(&p.id)?);
+        }
+        Ok(out)
     }
 
     /// `take_topic`.

@@ -4,6 +4,7 @@
 // Commands:
 //   watch   Read GET /api/v1/events, reconnecting with Last-Event-ID, and print one line for each event. Every event by
 //           default; --question, --benchmark, --experiment and --event narrow it, and --max-events 1 ends at the first.
+//           With --mine it reads GET /api/v1/me/events instead: only that something waits for the person's own agent.
 //   status  Read GET /api/v1/questions/<Q>/plan/next and /plan once and print where the plan stands.
 //   wait    Wait until a benchmark build needs its agent: the owner asked for a change, accepted a step, or handed a review
 //           over. Prints one line and stops. It reads the build without the token, so waiting does not count as working on it.
@@ -34,6 +35,8 @@ Wait for events on Theorycraft, or for your turn on a benchmark build, or see wh
 watch only (with no filter it prints every event; repeat a filter to name more than one):
   -x, --experiment ID    Events of this wave or step of an experiment plan
   -e, --event TYPE       Only events of this type (run.completed, or 'plan.*' for all of a kind)
+  --mine                 Only what waits for the agent of one person, on any topic: read_my_inbox says what
+  --key KEY              With --mine: whose, the listen_key that read_my_inbox gives (without it the token says whose)
   --last-event-id ID     Resume the event stream after this event
   --max-events N         Exit after N events (0 = stream forever)
 
@@ -78,9 +81,10 @@ function resolveToken(explicit) {
   }
 }
 
-function makeHeaders(token, accept, lastEventId) {
+function makeHeaders(token, accept, lastEventId, key) {
   const headers = { Accept: accept, 'User-Agent': 'theorycraft-monitor/0.3.0' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (key) headers['X-Listen-Key'] = key;
+  else if (token) headers.Authorization = `Bearer ${token}`;
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
   return headers;
 }
@@ -109,6 +113,7 @@ function formatEvent(type, data) {
     const next = data.next_task ? ` Next: ${data.next_task}.` : '';
     return `OWNER_ACTED: ${data.benchmark_id ?? '?'} — ${data.now_at ?? '?'}, ${data.turn ?? '?'}'s turn.${next} Call read_benchmark_build for what they said.`;
   }
+  if (type === 'agent.needed') return `AGENT_NEEDED: something waits on ${data.topic ?? '?'} (${data.kind ?? '?'}). Call read_my_inbox and act on what it says.`;
   if (type === 'plan.updated') {
     const parts = [`PLAN_UPDATED: ${data.question_id ?? '?'} ${data.action ?? 'updated'}`];
     if (data.node_id) parts.push(`node=${data.node_id}`);
@@ -199,14 +204,14 @@ function parsePayload(raw) {
 // each connection is OPEN.
 async function follow(args, filter, what, token, take) {
   process.on('SIGINT', () => process.exit(0));
-  const url = `${args.url}/api/v1/events${filter && `?${filter}`}`;
+  const url = `${args.url}/api/v1/${args.mine ? 'me/' : ''}events${filter && `?${filter}`}`;
   let lastEventId = args.lastEventId;
   let backoff = 1;
 
   for (;;) {
     let ended = 'closed by the server';
     try {
-      const headers = makeHeaders(token, 'text/event-stream', lastEventId);
+      const headers = makeHeaders(token, 'text/event-stream', lastEventId, args.key);
       for await (const event of readEvents(url, headers, args.timeoutMs)) {
         if (event.type === OPEN) backoff = 1;
         const code = await take(event);
@@ -231,7 +236,7 @@ function watch(args) {
   let emitted = 0;
   const filters = Object.entries(FILTERS).filter(([option]) => args[option]?.length);
   const query = filters.map(([option, name]) => `${name}=${args[option].map(encodeURIComponent).join(',')}`).join('&');
-  const what = filters.flatMap(([option]) => args[option]).join(', ') || 'all events';
+  const what = args.mine ? 'your inbox' : filters.flatMap(([option]) => args[option]).join(', ') || 'all events';
   return follow(args, query, what, args.token, (event) => {
     if (event.type === OPEN) return undefined;
     const data = parsePayload(event.data);
@@ -288,7 +293,7 @@ function canReachCodex() {
 async function wakeCodex(args) {
   const next = args.benchmark && !Array.isArray(args.benchmark)
     ? `Read the benchmark build ${args.benchmark} and carry on from there.`
-    : 'Read what your waiting command printed and carry on from there.';
+    : args.mine ? 'Call read_my_inbox and act on what it says.' : 'Read what your waiting command printed and carry on from there.';
   const message = ['--thread', process.env.CODEX_THREAD_ID, '--message', `What you were waiting for on Theorycraft has happened. ${next}`];
   let failed;
   for (let attempt = 0; attempt < WAKE_ATTEMPTS; attempt += 1) {
@@ -322,6 +327,7 @@ const COMMANDS = {
       benchmark: { type: 'string', short: 'b', multiple: true },
       experiment: { type: 'string', short: 'x', multiple: true },
       event: { type: 'string', short: 'e', multiple: true },
+      mine: { type: 'boolean' }, key: { type: 'string' },
       'last-event-id': { type: 'string' }, 'max-events': { type: 'string' },
     },
   },
@@ -342,6 +348,8 @@ function readArgs({ options, about }, argv) {
   if (!/^https?:/.test(url) || !URL.canParse(url)) throw new UsageError(`argument --url: not an http(s) address: ${url}`);
   const maxEvents = values['max-events'] ?? '0';
   if (!/^\d+$/.test(maxEvents)) throw new UsageError(`argument --max-events: not a whole number: ${maxEvents}`);
+  if (values.key !== undefined && !values.mine) throw new UsageError('argument --key: works only with --mine');
+  if (values.mine && Object.keys(FILTERS).some((f) => values[f])) throw new UsageError('argument --mine: takes no filters; your inbox has every topic of yours');
   const timeout = Number(values.timeout ?? 90);
   if (!(timeout > 0)) throw new UsageError(`argument --timeout: not a number of seconds above 0: ${values.timeout}`);
   if (values['wake-codex']) {
@@ -358,6 +366,8 @@ function readArgs({ options, about }, argv) {
     benchmark: values.benchmark,
     experiment: values.experiment,
     event: values.event,
+    mine: values.mine,
+    key: values.key?.trim(),
     url,
     token: resolveToken(values.token),
     json: values.json,

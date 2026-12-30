@@ -144,7 +144,7 @@
         "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -327,7 +327,7 @@
         "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -395,7 +395,7 @@
         "BUILD-ITEMS",
         "REST-API"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     }

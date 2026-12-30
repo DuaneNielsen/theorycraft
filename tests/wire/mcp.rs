@@ -313,12 +313,13 @@ async fn resources_list_and_read_skills() {
     let l = env.rpc("resources/list", json!({})).await;
     let res = l["result"]["resources"].as_array().unwrap();
     let uris: Vec<&str> = res.iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris[..10], [
+    assert_eq!(uris[..11], [
         "skill://benchmark-calibration/SKILL.md",
         "skill://build-benchmark/SKILL.md",
         "skill://build-scorer/SKILL.md",
         "skill://collaborate/SKILL.md",
         "skill://configure-benchmark/SKILL.md",
+        "skill://coordinator/SKILL.md",
         "skill://integrate-runner/SKILL.md",
         "skill://issue/SKILL.md",
         "skill://question/SKILL.md",
@@ -356,6 +357,7 @@ async fn resources_openapi_catalog() {
                 "skill://build-scorer/SKILL.md",
                 "skill://collaborate/SKILL.md",
                 "skill://configure-benchmark/SKILL.md",
+                "skill://coordinator/SKILL.md",
                 "skill://integrate-runner/SKILL.md",
                 "skill://issue/SKILL.md",
                 "skill://question/SKILL.md",
@@ -364,7 +366,7 @@ async fn resources_openapi_catalog() {
                 "emcp://openapi"
             ]
         );
-        assert_eq!(res[10]["mimeType"], "application/json");
+        assert_eq!(res[11]["mimeType"], "application/json");
 
         // the openapi catalog lists every REST endpoint
         let r = env.rpc("resources/read", json!({"uri": "emcp://openapi"})).await;

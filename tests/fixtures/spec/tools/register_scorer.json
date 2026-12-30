@@ -118,7 +118,7 @@
         "REST-API",
         "BENCHMARK-REGISTRATION"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     }

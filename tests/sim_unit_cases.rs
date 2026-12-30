@@ -197,6 +197,10 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     let mut answer = server.ask(case["principal"].as_str(), tool, case["args"].clone()).await.unwrap_or_else(|e| refused(&e));
     let after = without_seeded(sim_world::snapshot(&reader));
     sim_plans::move_times(&mut answer, -since);
+    // the server draws a person's key at random, the sim names it after them
+    if answer["listen_key"].as_str().is_some_and(|k| k.starts_with("listen-")) {
+        answer["listen_key"] = json!(format!("listen-{}", case["principal"].as_str().unwrap()));
+    }
     // the sim writes a time in a text as its clock shows it
     for waiting in answer["topics"].as_array_mut().into_iter().flatten().flat_map(|t| t["waiting"].as_array_mut().unwrap()) {
         let words = waiting["about"].as_str().unwrap().split(' ').map(|w| match w.parse::<chrono::DateTime<chrono::Utc>>() {

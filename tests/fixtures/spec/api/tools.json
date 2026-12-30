@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "79de3700b606144c6e605eae0d4b84851a5a16987bbc2657035a94412b23f776",
+  "sim_sha256": "f5b38979b57ff3b726ac4ef2ff7d02f480d5e546032eae636aa9de7236f76da3",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -1614,7 +1614,7 @@
     },
     {
       "name": "get_skill",
-      "doc": "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).",
+      "doc": "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue, watch-events or coordinator).",
       "inputSchema": {
         "type": "object",
         "properties": {

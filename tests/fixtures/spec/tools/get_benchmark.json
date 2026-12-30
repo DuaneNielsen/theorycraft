@@ -405,7 +405,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -543,7 +543,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     },
@@ -789,7 +789,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "6. Research lead: progress across the field",
       "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
     },

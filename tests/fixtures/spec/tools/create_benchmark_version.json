@@ -103,7 +103,7 @@
         "CHALLENGE-FIX",
         "REST-API"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     }

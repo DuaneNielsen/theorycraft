@@ -24,7 +24,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -93,7 +94,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -185,7 +187,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -302,7 +305,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -442,7 +446,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -592,7 +597,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -742,7 +748,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -882,7 +889,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1028,7 +1036,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1170,7 +1179,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1314,7 +1324,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1476,7 +1487,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1644,7 +1656,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1739,7 +1752,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1834,7 +1848,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -1932,7 +1947,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2086,7 +2102,8 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2120,7 +2137,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2191,7 +2209,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2229,7 +2248,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-ben"
       },
       "changes": [],
       "requirements": [
@@ -2277,7 +2297,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-ben"
       },
       "changes": [],
       "requirements": [
@@ -2298,14 +2319,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },
@@ -2348,14 +2370,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },
@@ -2545,14 +2568,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },
@@ -2566,7 +2590,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2671,7 +2696,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2819,7 +2845,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -2840,14 +2867,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -2890,14 +2918,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -2998,14 +3027,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -3123,7 +3153,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -3246,7 +3277,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -3396,7 +3428,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -3718,7 +3751,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -3848,14 +3882,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -3974,14 +4009,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4104,14 +4140,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4230,14 +4267,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4360,14 +4398,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4486,14 +4525,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4616,14 +4656,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4742,14 +4783,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -4872,14 +4914,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -5022,14 +5065,15 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
@@ -5152,7 +5196,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5278,7 +5323,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5299,7 +5345,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5349,7 +5396,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5409,7 +5457,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5491,7 +5540,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5724,7 +5774,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -5979,7 +6030,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -6270,7 +6322,8 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -6352,7 +6405,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -6715,7 +6769,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -6797,7 +6852,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -6954,7 +7010,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7032,7 +7089,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7160,7 +7218,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7242,7 +7301,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7334,7 +7394,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7416,7 +7477,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7494,7 +7556,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7576,7 +7639,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7719,7 +7783,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -7740,7 +7805,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8055,7 +8121,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8380,7 +8447,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8426,7 +8494,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8472,7 +8541,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8591,7 +8661,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8612,7 +8683,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -8662,7 +8734,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -9077,7 +9150,8 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -9506,7 +9580,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -9939,7 +10014,8 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -10588,14 +10664,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "needs change",
       "world": "11. Planning and tracking an experiment",
       "fixture": "fixtures/11-planning-and-tracking-an-experiment.json"
     },
@@ -11252,14 +11329,15 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "needs change",
       "world": "11. Planning and tracking an experiment",
       "fixture": "fixtures/11-planning-and-tracking-an-experiment.json"
     },
@@ -11273,7 +11351,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -11323,7 +11402,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -11729,7 +11809,8 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -11763,7 +11844,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -11834,7 +11916,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -11912,14 +11995,15 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "needs change",
       "world": "12. Tracking an experiment: launching the wave",
       "fixture": "fixtures/12-tracking-an-experiment-launching-the-wave.json"
     },
@@ -12043,14 +12127,15 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running."
+        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
         "AGENT-INBOX",
         "CONNECT-ONCE"
       ],
-      "review": "not reviewed",
+      "review": "needs change",
       "world": "12. Tracking an experiment: launching the wave",
       "fixture": "fixtures/12-tracking-an-experiment-launching-the-wave.json"
     },
@@ -12142,7 +12227,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12237,7 +12323,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12283,7 +12370,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12345,7 +12433,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12407,7 +12496,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12515,7 +12605,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12652,7 +12743,8 @@
       "args": {},
       "result": {
         "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running."
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12698,7 +12790,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12778,7 +12871,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [
@@ -12875,7 +12969,8 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything."
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "listen_key": "listen-rae"
       },
       "changes": [],
       "requirements": [

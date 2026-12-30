@@ -665,8 +665,9 @@ pub fn build_app_with(shared: Shared) -> App {
                     let svc = listened.svc().ok();
                     events::events_sse(ctx, svc, headers, q)
                 }))
-                .route("/api/v1/me/events", get(move |State(ctx): State<CustomHttpContext>, who: Option<Extension<Arc<emcp::Principal>>>, Query(q): Query<me::MyEventsQuery>| {
-                    me::my_events(ctx, mine, who.map(|w| w.0), q.limit)
+                .route("/api/v1/me/events", get(move |State(ctx): State<CustomHttpContext>, who: Option<Extension<Arc<emcp::Principal>>>, headers: HeaderMap, Query(q): Query<me::MyEventsQuery>| {
+                    let key = headers.get("x-listen-key").and_then(|k| k.to_str().ok()).map(str::to_owned);
+                    me::my_events(ctx, mine, who.map(|w| w.0), key, q.limit)
                 }))
                 .with_state(ctx)
                 .route("/api/v1", get(move || {

@@ -62,7 +62,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -92,7 +92,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -234,7 +234,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -401,7 +401,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -593,7 +593,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -758,7 +758,7 @@
       "requirements": [
         "CERTIFICATION"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     }

@@ -137,7 +137,7 @@
         "SERVER-TOOLS",
         "CATALOG-TOP-CI90"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "6. Research lead: progress across the field",
       "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
     },

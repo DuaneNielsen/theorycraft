@@ -50,7 +50,7 @@
       "requirements": [
         "QUESTION-REPO-PAPERS"
       ],
-      "review": "not reviewed",
+      "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     }

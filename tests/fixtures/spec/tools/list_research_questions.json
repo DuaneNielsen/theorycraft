@@ -96,7 +96,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "not reviewed",
+      "review": "approved",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },

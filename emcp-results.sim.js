@@ -2107,7 +2107,7 @@ function inboxOf(s, who) {
   return [...topics.values()];
 }
 // The event that ends the coordinator's command. It goes only to the person's own signed-in stream and never holds their words.
-const listenForMe = (who = 'rae') => backgroundWatch('agent.needed', { command: 'theorycraft-monitor.mjs watch --mine --max-events 1', description: 'anything on Theorycraft that needs you', endpoint: 'GET /api/v1/me/events', filter: (p) => p.for === who });
+const listenForMe = (who = 'rae') => backgroundWatch('agent.needed', { command: 'theorycraft-monitor.mjs watch --mine --key listen-' + who + ' --max-events 1', description: 'anything on Theorycraft that needs you', endpoint: 'GET /api/v1/me/events', filter: (p) => p.for === who });
 const needed = (topic, kind, who = 'rae') => push('agent.needed', { for: who, topic, kind });
 
 // Scene steps: the connecting line, the wake, and a worker on a topic.
@@ -2551,7 +2551,7 @@ AgentSim.define({
       example: {},
       run(s, _a, ctx) {
         const topics = inboxOf(s, me(s, ctx));
-        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.' : 'Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.' };
+        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.' : 'Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.', listen_key: 'listen-' + me(s, ctx) };
       },
     },
     take_topic: {
@@ -3684,11 +3684,11 @@ AgentSim.define({
     },
     get_skill: {
       implements: ["SERVER-TOOLS","SKILLS"],
-      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).",
+      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue, watch-events or coordinator).",
       inputSchema: {"type":"object","properties":{"name":{"type":"string"}},"required":["name"]},
       example: { name: 'integrate-runner' },
       run(s, a = {}, ctx) {
-        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue', 'watch-events'];
+        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue', 'watch-events', 'coordinator'];
         if (!names.includes(a.name)) throw new Error('404 unknown skill: ' + a.name);
         return { name: a.name, uri: 'skill://theorycraft/' + a.name + '/SKILL.md', skills: names };
       },
@@ -4209,8 +4209,8 @@ AgentSim.define({
         '# Coordinating a person\'s work on Theorycraft',
         'The person connected you once and now works in the web app. They click, decide and write there. You are the coordinator: you hear about it, give each topic to a worker, and stay free for the next thing. Do not do long work yourself, and do not ask them to come back to this terminal.',
         '## When you connect',
-        '1. Call `read_my_inbox`. If you are not signed in, sign in first.',
-        '2. Start the one waiting command: `node <plugin>/scripts/theorycraft-monitor.mjs watch --mine --max-events 1` (`<plugin>` is the plugin\'s folder, two above this file). Run it as the watch-events skill says for your app, so that you are woken when it ends. Keep exactly one running; no worker starts one.',
+        '1. Call `read_my_inbox`. If you are not signed in, sign in first. Its `listen_key` is for the waiting command, which has no part in your sign-in: it opens the stream that says something waits, and nothing else.',
+        '2. Start the one waiting command: `node <plugin>/scripts/theorycraft-monitor.mjs watch --mine --key LISTEN_KEY --max-events 1` (`<plugin>` is the plugin\'s folder, two above this file). Run it as the watch-events skill says for your app, so that you are woken when it ends. Keep exactly one running; no worker starts one.',
         '3. Start a worker for each topic in the inbox, say in one line that you are connected, and end your turn.',
         '## Each time the command ends',
         '1. Call `read_my_inbox`. Act on what it says, not on the event line. An empty inbox means nothing to do.',

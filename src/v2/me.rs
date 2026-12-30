@@ -191,19 +191,32 @@ async fn watch(ctx: CustomHttpContext, svc: Arc<LedgerService>, p: Person, agent
 }
 
 /// `GET /api/v1/me/events`: `agent.needed` when something starts to wait for the person's agent, and nothing of anyone
-/// else's. An agent's open stream is what says that it is connected; a page a person has open is not one.
-pub(super) async fn my_events(ctx: CustomHttpContext, shared: Shared, who: Option<Arc<Principal>>, limit: Option<usize>) -> Response {
+/// else's. An agent's open stream is what says that it is connected; a page a person has open is not one. The agent's waiting
+/// command comes with the `listen_key` of `read_my_inbox` in place of a sign-in.
+pub(super) async fn my_events(ctx: CustomHttpContext, shared: Shared, who: Option<Arc<Principal>>, key: Option<String>, limit: Option<usize>) -> Response {
     let who = who.filter(|p| p.authenticated);
     let refuse = |status: StatusCode, code: &str, message: &str| (status, emcp::axum::Json(json!({"error": {"code": code, "message": message}}))).into_response();
+    let Ok(svc) = shared.svc() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "the ledger is not open yet") };
+    if let Some(key) = key.filter(|_| shared.multi_user()) {
+        let db = svc.db.clone();
+        return match tokio::task::spawn_blocking(move || db.listener(&key)).await {
+            Ok(Ok(Some(id))) => stream(ctx, svc, Person { id, single_user: false }, true, limit).await,
+            Ok(Ok(None)) => refuse(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown listen key: take the one read_my_inbox gives"),
+            _ => refuse(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "the ledger could not be read"),
+        };
+    }
     if shared.multi_user() && who.is_none() {
         return refuse(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "not authenticated: sign in first");
     }
     if who.as_ref().is_some_and(|p| p.api_token.is_some()) {
         return refuse(StatusCode::FORBIDDEN, super::handlers::RUNNER_TOKEN_FORBIDDEN, "a runner token has no inbox: sign in as the user instead");
     }
-    let Ok(svc) = shared.svc() else { return refuse(StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "the ledger is not open yet") };
     let agent = !who.as_ref().is_some_and(|p| super::build::is_person(&shared, p));
     let p = Person { id: who.map_or_else(|| LOCAL_USER.into(), |p| p.subject.clone()), single_user: !shared.multi_user() };
+    stream(ctx, svc, p, agent, limit).await
+}
+
+async fn stream(ctx: CustomHttpContext, svc: Arc<LedgerService>, p: Person, agent: bool, limit: Option<usize>) -> Response {
     if agent {
         // before the caller has its answer, so that whoever waits is seen to wait
         heard(&svc, &p, Duration::ZERO).await;
