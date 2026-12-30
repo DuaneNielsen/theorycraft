@@ -35,7 +35,16 @@ impl RouteInfo {
 
 /// The routes mounted by hand (`v2::build_app`'s `http_router`), not through a handler.
 pub fn hand_routes() -> Vec<RouteInfo> {
-    vec![RouteInfo {
+    let mine = RouteInfo {
+        method: "GET".into(),
+        path: "/api/v1/me/events".into(),
+        name: "my_events".into(),
+        tool: None,
+        description: "SSE stream of what needs the signed-in person's agent, and nothing of anyone else's: agent.needed {for, topic, kind} when something starts to wait. While an agent holds it open the app shows the agent as connected. limit ends it after that many events. An agent's waiting command sends the listen_key of read_my_inbox as X-Listen-Key instead of a sign-in; the key opens this stream and nothing else.".into(),
+        write: true,
+        input: json!({"type": "object", "properties": {"limit": {"type": ["integer", "null"]}}}),
+    };
+    vec![mine, RouteInfo {
         method: "GET".into(),
         path: "/api/v1/events".into(),
         name: "events".into(),

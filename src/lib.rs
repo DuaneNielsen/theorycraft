@@ -12,6 +12,7 @@ pub mod db;
 pub mod forgejo_push;
 mod question_repo;
 pub mod github;
+pub mod inbox;
 pub mod inference;
 pub mod metrics;
 pub mod models;

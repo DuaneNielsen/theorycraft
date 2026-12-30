@@ -33,6 +33,11 @@ const {
   meanwhile,
   backgroundWatch,
   dropWaiter,
+  startWorker,
+  workerCall,
+  workerReport,
+  messageWorker,
+  loseWorker,
   push,
   loadSkill,
   expect,
@@ -1306,9 +1311,9 @@ function turnOf(s, b, build, rows) {
   const asked = questionOf(build, r);
   if (asked && !asked.answer) return { state: 'your_turn', ...base, action: asked.text, can_hand_to_agent: false };
   if (turn === 'you') return { state: 'your_turn', ...base, action, can_hand_to_agent: c.who === 'reviewer' };
-  const resume = 'Resume the Theorycraft benchmark build for ' + b.benchmark_id + ': read the build and carry on from step ' + base.step_no + '.';
+  const resume = CONNECT;
   if (build.signed_out) return { state: 'no_agent', reason: 'signed_out', ...base, since: fmt(build.signed_out.at), refused_calls: build.signed_out.refused, paste: resume };
-  if (!build.agent) return { state: 'no_agent', reason: 'never', ...base, paste: 'Work on the Theorycraft benchmark build for ' + b.benchmark_id + ': read the build and do the next step.' };
+  if (!build.agent) return { state: 'no_agent', reason: 'never', ...base, paste: CONNECT };
   if (s.now - build.agent.last_seen > QUIET_AFTER) return { state: 'no_agent', reason: 'quiet', ...base, last_seen: fmt(build.agent.last_seen), was_doing: build.agent.note, paste: resume };
   return { state: 'agent_working', ...base, by: build.agent.by, since: fmt(build.agent.since), note: build.agent.note, doing: action };
 }
@@ -1316,8 +1321,9 @@ function turnOf(s, b, build, rows) {
 // Is an agent listening for the owner? Asked only when the step is the owner's. The waiter's stream is its heartbeat: the
 // server counts it as listening until nothing was heard for WAITER_GONE_AFTER minutes, so a reconnect does not show.
 const WAITER_GONE_AFTER = 2;
-const listenAgain = (id) => 'Listen for my answer on the Theorycraft benchmark build for ' + id + ': read the build, and if the step is mine, start the waiter again.';
-const listening = (id, heard) => ({ agent_listening: heard, ...(heard ? {} : { paste: listenAgain(id) }) });
+const listening = (heard) => ({ agent_listening: heard, ...(heard ? {} : { paste: CONNECT }) });
+// The person's coordinator listens for all their topics; an agent without it may still wait on one build.
+const heardBy = (ctx) => ctx.waiting('agent.needed') || ctx.waiting('build.owner_acted');
 
 // Any call an agent makes on a build is its heartbeat. Calls the app makes for a person (as: human) are not.
 function touch(s, b, a, ctx) {
@@ -1721,7 +1727,7 @@ function view(s, b, opts = {}) {
   const build = s.builds[b.benchmark_id];
   const rows = evaluate(s, b, build);
   const state = turnOf(s, b, build, rows);
-  const now = state.state === 'your_turn' && opts.heard !== undefined ? { ...state, ...listening(b.benchmark_id, opts.heard) } : state;
+  const now = state.state === 'your_turn' && opts.heard !== undefined ? { ...state, ...listening(opts.heard) } : state;
   const steps = stepsOf(rows);
   const cur = rows.find(blocks);
   const inStep = cur ? rows.filter((r) => r.stage === cur.stage && r.status !== 'n/a') : [];
@@ -2052,6 +2058,127 @@ function starWorld() {
   return s;
 }
 
+// ---- The coordinator ----
+// A person connects their agent once, by pasting CONNECT. That session is the coordinator: it leaves one command running that
+// ends when something on Theorycraft needs the person's agent, reads what waits, and gives each topic to a worker of its own.
+// From then on the person clicks and types in the web app, and nobody carries news between the app and a terminal.
+const CONNECT = 'Connect to Theorycraft and look after my work there.';
+const topicId = (topic) => String(topic).split(':')[1] || topic;
+const workerOf = (topic) => 'worker-' + topicId(topic);
+const holderOf = (s, who, topic) => (s.holders || {})[who + '/' + topic] || null;
+const openMessages = (s, who, topic) => (s.messages || []).filter((m) => m.for === who && m.topic === topic && m.from === 'person' && !m.answered);
+const saidOn = (s, who, id) => (s.messages || []).some((m) => m.for === who && m.answers === id);
+const topicKnown = (s, topic) => topic === 'general' || Boolean(topic.startsWith('benchmark:') ? s.benchmarks[topicId(topic)] : topic.startsWith('question:') ? s.questions[topicId(topic)] : false);
+
+// What waits for a person's agent, by topic. It is worked out from the record each time it is asked, so nothing has to be
+// ticked off and nothing is lost while the agent is away.
+// What others did to a topic, as one text: it differs once something happened that its worker has not seen. (The server compares
+// the topic's last event by anyone but the worker with the last take_topic.)
+function newsOf(s, who, topic) {
+  const id = topicId(topic);
+  const b = (s.builds || {})[id], p = (s.plans || {})[id];
+  const said = (s.messages || []).filter((m) => m.for === who && m.topic === topic && m.from === 'person').map((m) => m.message_id);
+  if (topic.startsWith('benchmark:')) {
+    return JSON.stringify([said, (s.challenges || []).filter((c) => c.benchmark_id === id).map((c) => c.challenge_id + c.status), s.runs.filter((r) => r.benchmark_id === id).length,
+      b && [b.writeup, b.pilot_model, b.waivers, b.reviews, b.handed, b.questions.map((q) => q.answer), ['quiet', 'signed_out'].includes(turnState(s, id).reason)]]);
+  }
+  return JSON.stringify([said, ((p && p.decisions) || []).filter((d) => d.status !== 'open').map((d) => d.decision_id), s.runs.filter((r) => (r.tags || {}).question === id).length]);
+}
+function inboxOf(s, who) {
+  const topics = new Map();
+  const add = (topic, item) => {
+    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic), waiting: [] });
+    topics.get(topic).waiting.push(item);
+  };
+  for (const id of Object.keys(s.builds || {})) {
+    if (s.benchmarks[id].owner !== who) continue;
+    const n = turnState(s, id);
+    if (n.state === 'agent_working' || n.state === 'no_agent') add('benchmark:' + id, { kind: 'build_task', id, about: 'Step ' + n.step_no + ' of 7 is the agent\'s' + (n.reason === 'quiet' ? '; its agent went quiet at ' + n.last_seen : n.reason === 'signed_out' ? '; its agent was signed out at ' + n.since : '') });
+  }
+  for (const [id, plan] of Object.entries(s.plans || {})) {
+    if (s.questions[id].owner !== who) continue;
+    const b = planBrief(s, plan, { who });
+    // A step an agent is running right now is in hand: it waits for nobody.
+    const step = b.turn === 'agent' && planView(s, plan).nodes.find((n) => n.contributor === who && OPEN_STEP(n));
+    if (step && !(step.status === 'running' && step.freshness === 'active')) add('question:' + id, { kind: 'experiment_task', id, about: b.task.step });
+  }
+  for (const c of s.challenges || []) if (c.status === 'open' && s.benchmarks[c.benchmark_id].owner === who && !saidOn(s, who, c.challenge_id)) add('benchmark:' + c.benchmark_id, { kind: 'challenge', id: c.challenge_id, about: c.title });
+  for (const m of s.messages || []) if (m.for === who && m.from === 'person' && !m.answered) add(m.topic, { kind: 'message', id: m.message_id, about: m.text });
+  return [...topics.values()];
+}
+// The event that ends the coordinator's command. It goes only to the person's own signed-in stream and never holds their words.
+const listenForMe = (who = 'rae') => backgroundWatch('agent.needed', { command: 'theorycraft-monitor.mjs watch --mine --key listen-' + who + ' --max-events 1', description: 'anything on Theorycraft that needs you', endpoint: 'GET /api/v1/me/events', filter: (p) => p.for === who });
+const needed = (topic, kind, who = 'rae') => push('agent.needed', { for: who, topic, kind });
+
+// Scene steps: the connecting line, the wake, and a worker on a topic.
+const connect = (who = 'rae') => [
+  start(who, { agent: who }),
+  signIn(who),
+  user(CONNECT),
+  loadSkill('coordinator'),
+  call('read_my_inbox'),
+  listenForMe(who),
+];
+const connected = (who = 'rae') => [...connect(who), say('Connected. Carry on in Theorycraft: whatever you click or write there reaches me.'), stop()];
+const woken = (topic, kind, who = 'rae') => [
+  needed(topic, kind, who),
+  expect('CONNECT-ONCE', 'that wakes the coordinator, with nobody typing in the terminal', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
+  call('read_my_inbox'),
+  expect('AGENT-INBOX', 'what woke it waits under ' + topic, (_s, last) => last.topics.some((t) => t.topic === topic && t.new && t.waiting.some((w) => w.kind === kind))),
+  listenForMe(who),
+];
+const workerBrief = (topic, name, replace) => 'You look after one topic on Theorycraft: ' + topic + '. Call take_topic {topic: "' + topic + '", worker: "' + name + '"' + (replace ? ', replace: true' : '') + '}, answer each message it gives with reply_in_app, then call the tool named in read_next and do the one task it gives. The decisions in not_yours are the person\'s: when a message asks for one, it is decided, so make the call; otherwise leave it to them.' + (topic.startsWith('benchmark:') ? ' If read_next names read_benchmark_build, load the build-benchmark skill first.' : '') + ' Carry on task by task. Stop when the step is the owner\'s, and report in one sentence. Work on no other topic, and start no waiting command: the coordinator listens for you.';
+const MORE = 'Something changed on your topic. Call take_topic again and carry on.';
+const lastWorker = (fn) => (s, _l, t, h, p, c, all) => fn(s, all.worker && all.worker.result, t, h, p, c, all);
+// The same steps, done by a worker: its calls, and the checks on what they answered.
+function byWorker(name, steps) {
+  let own = true;
+  return steps.flatMap((x) => {
+    if (x.kind === 'rest') own = false;
+    if (x.kind === 'call') { own = true; return [workerCall(name, x.tool, x.args)]; }
+    if (x.kind === 'expect' && own) return [expect(x.req, x.label, lastWorker(x.fn))];
+    return x.kind === 'load-skill' ? [] : [x];
+  });
+}
+const takes = (name, topic, replace) => [
+  workerCall(name, 'take_topic', { topic, worker: name, ...(replace ? { replace: true } : {}) }),
+  expect('TOPIC-WORKER', name + ' holds ' + topic, (s, _l, _t, _h, _p, _c, all) => all.worker.result.ok === true && holderOf(s, 'rae', topic) === name),
+];
+const hire = (topic, { name = workerOf(topic), replace } = {}) => [startWorker(name, workerBrief(topic, name, replace)), stop(), ...takes(name, topic, replace)];
+const post = (s, who, topic, text) => {
+  if (!topicKnown(s, topic)) throw new Error('404 unknown topic: ' + topic);
+  if (!has(text)) throw new Error('400 text is empty');
+  s.messages = s.messages || [];
+  const m = { message_id: 'MSG-' + (s.messages.length + 1), for: who, topic, from: 'person', text, answered: false, at: SIM_NOW_ISO };
+  s.messages.push(m);
+  return { message_id: m.message_id, topic, waiting: true };
+};
+const writes = (topic, text) => rest('POST', '/api/v1/me/messages', { body: { topic, text } }, { actor: 'rae' });
+const answer = (name, topic, text) => workerCall(name, 'reply_in_app', (_last, s) => { const m = openMessages(s, 'rae', topic)[0]; return { topic, text, ...(m ? { answers: m.message_id } : {}) }; });
+// A report wakes the coordinator, and it reads the inbox once more: a click may have landed while the worker was finishing.
+const reports = (name, text) => [workerReport(name, text), call('read_my_inbox'), stop()];
+// A scene's steps, played through the app: what the person says is written in the message box, noticed(kind) stands for something
+// Theorycraft saw happen, the topic's worker makes the calls, and what it has to say is written on the page.
+const noticed = (kind) => ({ kind: 'noticed', what: kind });
+function inApp(topic, steps, { first = false, goesOn = false } = {}) {
+  const name = workerOf(topic);
+  const reach = () => (first ? hire(topic) : [messageWorker(name, MORE), stop(), ...takes(name, topic)]);
+  return byWorker(name, steps).flatMap((x) => {
+    if (x.kind === 'user') return [writes(topic, x.text), ...woken(topic, 'message'), ...reach()];
+    if (x.kind === 'noticed') return [...woken(topic, x.what), ...reach()];
+    if (x.kind === 'say') return [answer(name, topic, x.text)];
+    if (x.kind === 'stop') return goesOn ? [] : reports(name, topic + ': done for now. What I found is on the page.');
+    return [x];
+  });
+}
+// A click in the app: the person's own call, and checks on what it answered.
+const CLICK = {};
+const clicks = (label, tool, args) => meanwhile(label, (w) => { CLICK.last = w.call(tool, args, 'rae'); });
+const clicked = (req, label, fn) => expect(req, label, (s) => fn(s, CLICK.last));
+
+// Everything the page work starts from: a benchmark build that waits for its owner, a wave ready to launch, nothing said yet.
+const appWorld = () => Object.assign(waitWorld(), { messages: [], holders: {} });
+
 const NEEDS = {
   runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
   repo: { 'benchmark-repo': "A git checkout of the benchmark's repository at rae/promql-fix in the agent's folder: its README, tasks, reference solutions, grader and check logs. The agent can commit and push." },
@@ -2159,6 +2286,12 @@ AgentSim.define({
     ],
     stories: [
       {
+        title: 'Connect once, then work in the app',
+        persona: 'Question Owner',
+        narrative: "A person pastes one line into their agent, once. From then on they work in Theorycraft: they click, decide and write there, and that is what tells the agent. The agent they connected coordinates: it gives each benchmark or question to a worker of its own and stays free. Questions for the person appear on the page they are about. If the terminal is closed everything waits, and the same line picks it all up.",
+        scenes: ['Connect once, with one line, and work in the app from then on', 'A change asked for on the page is made, with nobody typing in the terminal', 'The agent asks the owner on the page, and the same worker carries on with the answer', 'A worker is gone: the server notices, and another takes over its topic', 'A question written on the page is answered on the page', 'Two things at once: the benchmark and the experiment each have their own worker', 'A second worker on a topic is refused', 'Nobody is listening: the page says so, your clicks wait, and one line picks them up', "An inbox is its owner's alone"],
+      },
+      {
         title: 'Signing in: one identity across machines; no token, no writes',
         persona: 'Contributor',
         narrative: 'A call with no token gets a 401 and the client runs the sign-in at the identity provider; the retried call acts as the account that signed in. A second machine signs in on its own as the same identity. Someone not signed in, or whose consent is denied, cannot write anything.',
@@ -2232,8 +2365,8 @@ AgentSim.define({
       {
         title: "Starting a benchmark build from the Benchmarks tab",
         persona: "Benchmark Owner",
-        narrative: "It starts from a question with a theory on it: the owner asks how to test the theory, the agent works out what a test would have to measure, finds no benchmark that does, and proposes one. The owner can also create a benchmark from the app, or upgrade one that exists by starting a build on it. The build lays out seven steps against the minimum standard and ticks what the ledger already knows. Until an agent is told about it, the build says no agent is on it and offers a line to paste.",
-        scenes: ["From a theory on a question to the benchmark that tests it","New benchmark from the app: nobody is on it until an agent is told","Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows"],
+        narrative: "It starts from a question with a theory on it: the owner asks how to test the theory, the agent works out what a test would have to measure, finds no benchmark that does, and proposes one. The owner can also create a benchmark from the app, or upgrade one that exists by starting a build on it. The build lays out seven steps against the minimum standard and ticks what the ledger already knows. Nobody has to tell the agent: starting the build is what tells it.",
+        scenes: ["From a theory on a question to the benchmark that tests it","New benchmark from the app: your AI picks it up by itself","Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows"],
       },
       {
         title: "The write-up: the agent drafts, the owner asks for changes or accepts",
@@ -2274,8 +2407,8 @@ AgentSim.define({
       {
         title: "When the agent is not there",
         persona: "Benchmark Owner",
-        narrative: "The build always says whether an agent is working, it is the owner's turn, or nobody is there. An agent that went quiet or was signed out shows as gone, with what it was doing and a line to paste; the next call picks the work back up with nothing lost.",
-        scenes: ["The agent went quiet mid-step: the build says so, and a pasted line resumes it","The agent was signed out: the build says so until it reconnects"],
+        narrative: "The build always says whether an agent is working, it is the owner's turn, or nobody is there. An agent that went quiet or was signed out shows as gone, with what it was doing and the one line to paste; the work is picked back up with nothing lost.",
+        scenes: ["The agent went quiet mid-step: the build says so, and connecting again resumes it","The agent was signed out: the build says so until you connect again"],
       },
       {
         title: 'Reading a question: an answer, or only a lead',
@@ -2292,14 +2425,14 @@ AgentSim.define({
       {
         title: 'Waiting for something to happen',
         persona: 'Benchmark Builder / Reviewer',
-        narrative: 'An agent that has only the plugin can wait. It leaves a command running that ends when something happens, and carries on from there. It starts by listening to everything and narrows to a benchmark, a question, an experiment or a kind of event, so that several agents side by side each hear only their own. When the owner answers in the web app, the agent that waits for that answer goes on without being told.',
-        scenes: ['The owner answers in the web app and the waiting agent carries on', 'The agent asks the owner on the build, and carries on with the answer', 'The waiting command is gone: the page says so, and a pasted line starts it again', 'An agent at work is not asked to listen', 'Listening to everything, then only to what matters', 'Two agents side by side: the one on the experiment hears its plan', 'Two agents side by side: the one on the benchmark is left alone', 'Waiting on the API with one plain call', 'What the filters let through'],
+        narrative: 'An agent that has only the plugin can wait. It leaves a command running that ends when something happens, and carries on from there. It starts by listening to everything and narrows to a benchmark, a question, an experiment or a kind of event, so that it hears only what it cares about. This is for an agent without the coordinator, or a script; a person who has connected their agent needs none of it.',
+        scenes: ['Listening to everything, then only to what matters', 'Waiting on the API with one plain call', 'What the filters let through'],
       },
       {
         title: 'Challenging a benchmark: anyone says what is wrong, the owner answers',
         persona: 'Contributor',
         narrative: "Someone finds a fault in a benchmark that is not theirs and says so on the benchmark itself, with their name. Its owner's agent finds what waits for an answer; the owner accepts it, or says why not, in public. The person can take it back. A fixed version names the challenge and credits them. Until it is answered the challenge shows beside every result on the benchmark, and it changes none of them.",
-        scenes: ['Someone raises a challenge against a benchmark that is not theirs', "The owner's agent finds what waits on the owner", 'The owner accepts a challenge', 'A new version names the challenge it fixes and credits the person', 'The owner says why not', 'The person who raised it withdraws it', 'Someone who is not the owner cannot answer', 'An open challenge shows beside the results and changes none of them', 'The owner is told of a challenge as it is raised', 'What a challenge is refused for'],
+        scenes: ['Someone raises a challenge against a benchmark that is not theirs', "Two challenges wait: each is checked before the owner reads it", 'The owner accepts a challenge', 'A new version names the challenge it fixes and credits the person', 'The owner says why not', 'The person who raised it withdraws it', 'Someone who is not the owner cannot answer', 'An open challenge shows beside the results and changes none of them', 'A challenge is checked as it is raised, and the owner decides on the page', 'What a challenge is refused for'],
       },
       {
         title: 'Starring benchmarks and questions',
@@ -2329,7 +2462,7 @@ AgentSim.define({
     'LIVE-EVENTS': { owner: 'server', text: 'The server exposes an SSE stream (GET /api/v1/events) that emits a typed run.started event when an experiment is kicked off and run.completed when it finishes, and resumes from Last-Event-ID. It pushes nothing over MCP; what an agent does with the stream is the client\'s business.' },
     'EVENT-FILTERS': { owner: 'server', text: 'NEW. With no filter the stream carries every event. benchmark_id, question_id and experiment (a wave or a step of a plan) each take a list and pass events about any of those named; event keeps only the types named, and plan.* means all that start with plan. limit ends the stream after that many events, so a plain HTTP call can wait for the next one.' },
     'OWNER-ANSWER': { owner: 'server', text: 'NEW. When the owner does something on a benchmark build in the web app (asks for a change, accepts, answers a question, hands over a review, changes its scorer or sensitivity settings), the server emits build.owner_acted with where the build stands, whose turn it is and the next task. An agent\'s own calls never emit it.' },
-    'AGENT-LISTENING': { owner: 'server', text: 'NEW. While a step is the owner\'s, the build says whether an agent is listening for the answer. The command the agent left running names the build it waits on, and its open stream is its heartbeat. After 2 minutes without a sign of it the build says no agent is listening and gives a line to paste, which makes the agent read the build and start the command again. A reconnect within that time, such as a server restart, does not show. A build whose step is the agent\'s says nothing about listening. Listening does not count as working on the build.' },
+    'AGENT-LISTENING': { owner: 'server', text: "NEW. While a step is the owner's, the build says whether an agent is listening for the answer: the person's coordinator, whose open stream is its heartbeat, or an agent that waits on this one build. After 2 minutes without a sign of either the build says no agent is listening and gives the one line to paste. A reconnect within that time, such as a server restart, does not show. A build whose step is the agent's says nothing about listening. Listening does not count as working on the build." },
     'AGENT-WAKE': { owner: 'client', text: 'An agent that wants to hear about something leaves a command running that ends when it happens. Claude Code and Antigravity wake the agent when a background command ends; an open Codex session is woken by a message the command sends it, and codex exec waits for the command inside its turn. If the session is closed, nothing can wake it.' },
     'PLUGGABLE-SCORERS': 'get_benchmark (scorer_id), register_scorer and update_benchmark (official_scorer) evaluate saved raw outcomes[] through any scorer (including jeffreys_net_bits, hidden_s_test, overall_pass_rate, bpb_weighted_eval) and re-rank theories on promotion.',
     'CATALOG-TOP-CI90': 'list_benchmarks, get_benchmark (the theories that help on it), list_theories and get_theory (where it is settled and where it needs runs) answer high-level research questions with pure CI90 (zero value judgements).',
@@ -2354,7 +2487,7 @@ AgentSim.define({
     'STAR': "NEW. Anyone signed in can star any benchmark or question, their own included, and take the star back. It is one star per person on each, and sending the same thing twice changes nothing. Signed out it is a 401. A benchmark or question that does not exist is refused (unknown_benchmark, unknown_question).",
     'STAR-COUNT': "NEW. list_benchmarks, get_benchmark, list_research_questions and get_research_question say how many stars each benchmark or question has (stars), to anyone. To someone signed in they also say whether one of them is theirs (starred_by_me). Both lists take sort: stars, the most starred first; rows with as many stars keep the usual order.",
     'STAR-NO-EFFECT': "NEW. A star changes no score, ranking, standing, answer or status, and the lists keep their order unless sort is asked for. A benchmark's open challenges are shown beside its stars, however many it has.",
-    'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The line the app gives the owner to paste is enough for an agent to find and load it.",
+    'BUILD-SKILL': "NEW. A build-benchmark skill tells an agent how to work a build: read the build, do the current step, say what it is doing, record the evidence, and stop when the step is the owner's. The coordinator tells every worker on a benchmark to load it.",
     'EXPERIMENT-TRACKER': "Each question has one experiment plan: typed steps with dependencies (framing, calibration, then per wave: literature, theories, pre-registration, prep, smoke, launch gate, scored wave, analysis, write-up), run targets on the steps that need runs, and decisions that block a step until the question owner answers. The agent marks a step done with a note; the ledger refuses while its runs or gates are short unless forced with a reason. Progress is never typed in: every read counts the runs and gates recorded so far, and read_experiment_plan answers the steps that are ready with their instructions.",
     'EXPERIMENT-BRIEF': "An experiment plan is worked one step at a time, the same way a benchmark build is. read_experiment_plan answers the step titles (done, now), whose turn it is, and one task: what you need to know for this step (the goal and why it matters, what to do, what makes it wrong), where its runs stand, what success looks like, and the calls to make, filled in with this plan's real ids and a worked example. Calls that change the plan answer with a short receipt and the call that fetches the next task. When a decision is open the task is the owner's: the question, the options and the call that answers it. read_experiment_plan is the full record.",
     'BUILD-WRITEUP-FILE': "NEW. The write-up is a markdown file in the benchmark's repo, not fields typed into a call. submit_writeup takes the whole file and lints it: a title, five sections in order (what it measures, two examples, how far the claim goes, how to read a score, sources), none empty or holding a placeholder, exactly two examples, sources as a list, and a generality line naming one of four levels. A file that fails is refused with every problem and its line; a file that passes becomes the next revision, goes to the owner, and is what the app shows.",
@@ -2365,7 +2498,13 @@ AgentSim.define({
     'BUILD-STANDARD': "NEW. A build turns a named, versioned standard into criteria grouped into seven steps in build order (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), each citing its source. A criterion that cannot apply to the benchmark's measurement type is n/a.",
     'BUILD-TURN': "NEW. The build is linear. Every read names the current step and exactly one state: agent_working, your_turn (with the one default action, and whether it can be handed to an agent), no_agent, or done. The item review is the agent's own work; the reviews of step 6 are the owner's turn unless handed to an agent.",
     'BUILD-QUESTION': "NEW. An agent that needs a decision only the owner can make asks it on the build, with options when there are a few clear answers. The build is then the owner's turn, with the question as the thing to do, until the owner answers on the page (or the agent passes on what the owner said in the chat). The answer stays on the build while the step it was asked about is in hand, every question and answer is kept, and a question about a step that is since done no longer counts.",
-    'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and a line to paste into an agent. The next agent call makes it agent_working again; recorded work is kept.",
+    'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what it was doing, when it was last seen, and, when the person's agent is not connected, the one line to paste. The next agent call makes it agent_working again; recorded work is kept.",
+    'CONNECT-ONCE': { owner: 'server', text: "NEW. A person connects their agent once, by pasting one line. From then on anything on Theorycraft that needs their agent wakes it, and nobody has to carry news from the app to a terminal. The app says whether the agent is connected. When it is not, clicks and messages wait on the server and the app gives that same one line, whatever the topic." },
+    'AGENT-INBOX': { owner: 'server', text: "NEW. read_my_inbox says what waits for the caller's agent, by topic: steps that are the agent's on their builds and experiment plans, messages they wrote, and challenges nobody has looked at yet. It is worked out from the record each time, so nothing is ticked off and nothing is lost. A topic is marked new when something happened on it that its worker has not seen, so a step that waits for something outside is not handed out over and over. A person sees only what is theirs, and without a sign-in it is refused." },
+    'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits. When something has waited a minute and no worker has taken its topic since, the event is sent again." },
+    'APP-MESSAGES': { owner: 'server', text: "NEW. A person can write to their agent on any page, about the benchmark or question it shows. The message is kept with its topic, waits until an agent answers it, and the answer appears on the same page." },
+    'TOPIC-WORKER': { owner: 'server', text: "NEW. One worker holds a topic at a time. take_topic gives it the messages nobody has answered and the call that reads its task. It also says when the worker may stop and which decisions are the person's, so that does not depend on how the coordinator put it. A second worker is refused with topic_held and told who has it. replace: true takes the topic over from a worker that is gone, with everything recorded so far." },
+    'COORDINATOR-SKILL': { owner: 'client', text: "NEW. A coordinator skill tells the agent a person connected how to look after all their work: keep one waiting command running, read the inbox when it ends, give each topic to one worker, read it once more when a worker reports, start a new worker when one is gone, and stay free in between. It never asks in the terminal what belongs on a page, and never makes a decision for the person." },
     'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, items and hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
     'BUILD-ITEMS': "NEW. A benchmark's version has a list of items, each with an id and a split (hidden or visible), and for a judge-scored benchmark the task and the rubric. The owner sends it with create_benchmark, update_benchmark or create_benchmark_version; a new version keeps the list unless it brings its own. Once runs, evidence or item reviews rest on the list it changes only with a new version.",
     'BUILD-EVIDENCE': "NEW. An attested or measured criterion is met only by recorded evidence carrying every field it names, including an artifact ref. Measured evidence is checked against the bar; evidence that fails it, or lacks a field, is refused with HTTP 200 {ok:false, applied:false} and nothing changes.",
@@ -2382,6 +2521,7 @@ AgentSim.define({
   },
 
   worlds: {
+    'Start here: connect your AI once': () => appWorld(),
     '1. Getting in: signing in and who you are': () => makeMultiUserWorld(),
     '2. Creating a benchmark and its controls': () => makeMultiUserWorld(),
     '3. Opening a research question': () => makeMultiUserWorld(),
@@ -2402,6 +2542,56 @@ AgentSim.define({
   },
 
   tools: {
+    // ---- the coordinator: what waits for a person's agent, one worker for each topic, answers on the page -----------
+    read_my_inbox: {
+      auth: true,
+      implements: ['AGENT-INBOX', 'CONNECT-ONCE'],
+      doc: 'What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.',
+      inputSchema: { type: 'object', properties: {} },
+      example: {},
+      run(s, _a, ctx) {
+        const topics = inboxOf(s, me(s, ctx));
+        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.' : 'Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.', listen_key: 'listen-' + me(s, ctx) };
+      },
+    },
+    take_topic: {
+      auth: true,
+      implements: ['TOPIC-WORKER', 'APP-MESSAGES'],
+      doc: "For the worker of one topic: hold it, and get what to do. topic is benchmark:ID, question:ID or general. The answer has the messages the person wrote that nobody has answered (answer each with reply_in_app), read_next, the tool and arguments that read the topic's one next task, carry_on, when to stop, and not_yours, the decisions that are the person's. Call it again when you are told that something changed. A topic another worker holds is refused with topic_held; replace: true takes it over, only when that worker is gone.",
+      inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'benchmark:ID, question:ID or general.' }, worker: { type: 'string', description: 'Your own name, as the coordinator gave it to you.' }, replace: { type: 'boolean', description: 'Take the topic over from a worker that is gone.' } }, required: ['topic', 'worker'] },
+      example: { topic: 'benchmark:promql-fix', worker: 'worker-promql-fix' },
+      run(s, a = {}, ctx) {
+        const who = me(s, ctx);
+        if (!topicKnown(s, a.topic)) throw new Error('404 unknown topic: ' + a.topic + '. A topic is benchmark:ID, question:ID or general.');
+        const held = holderOf(s, who, a.topic);
+        if (held && held !== a.worker && !a.replace) return refuse('topic_held', a.topic + ' is held by ' + held + '. Stop, and tell the coordinator.', { topic: a.topic, worker: held });
+        s.holders = { ...(s.holders || {}), [who + '/' + a.topic]: a.worker };
+        s.seen = { ...(s.seen || {}), [who + '/' + a.topic]: newsOf(s, who, a.topic) };
+        const id = topicId(a.topic);
+        const read_next = a.topic.startsWith('benchmark:') ? { tool: (s.builds || {})[id] ? 'read_benchmark_build' : 'get_benchmark', args: { benchmark_id: id } }
+          : a.topic.startsWith('question:') ? { tool: (s.plans || {})[id] ? 'read_experiment_plan' : 'get_research_question', args: { question_id: id } } : null;
+        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or the right to push, say on the page what is missing and stop: do not look for another way in.', not_yours: 'These are the person\'s to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message asks for one of them in so many words ("certify her two runs"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.' };
+      },
+    },
+    reply_in_app: {
+      auth: true,
+      implements: ['APP-MESSAGES'],
+      doc: "Write to the person on the page of a topic, where they are looking. answers names the message_id it answers, or the challenge_id it is about; that item then no longer waits for an agent. Use it for answers and for what you found out. A decision you need goes to ask_build_question or raise_plan_decision instead, which put buttons on the page.",
+      inputSchema: { type: 'object', properties: { topic: { type: 'string' }, text: { type: 'string', description: 'Markdown.' }, answers: { type: 'string', description: 'The message_id or challenge_id this is about.' } }, required: ['topic', 'text'] },
+      example: { topic: 'question:Q-SPEC', text: 'TH-093 is ahead.', answers: 'MSG-1' },
+      run(s, a = {}, ctx) {
+        const who = me(s, ctx);
+        if (!topicKnown(s, a.topic)) throw new Error('404 unknown topic: ' + a.topic);
+        if (!has(a.text)) return refuse('FIELD_REQUIRED', 'text is empty', {});
+        s.messages = s.messages || [];
+        const m = a.answers && s.messages.find((x) => x.message_id === a.answers && x.for === who);
+        if (a.answers && !m && !(s.challenges || []).some((c) => c.challenge_id === a.answers)) return refuse('REFUSED', 'there is no message or challenge ' + a.answers, {});
+        if (m) m.answered = true;
+        const reply = { message_id: 'MSG-' + (s.messages.length + 1), for: who, topic: a.topic, from: 'agent', text: a.text, answers: a.answers || null, at: SIM_NOW_ISO };
+        s.messages.push(reply);
+        return { ok: true, applied: true, message_id: reply.message_id, topic: a.topic, still_waiting: openMessages(s, who, a.topic).length };
+      },
+    },
     // ---- multi-user: identity, ownership, certification --------------------------------------------
     whoami: {
       implements: ['AUTH-SESSIONS'],
@@ -3149,7 +3339,7 @@ AgentSim.define({
         needBuild(s, b);
         touch(s, b, a, ctx);
         if (a.criterion_id && !criterion(a.criterion_id)) return refuse('unknown_criterion', 'no criterion ' + a.criterion_id + ' in ' + STANDARD.id, {});
-        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id, heard: ctx.waiting('build.owner_acted') });
+        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id, heard: heardBy(ctx) });
       },
     },
     set_build_activity: {
@@ -3494,11 +3684,11 @@ AgentSim.define({
     },
     get_skill: {
       implements: ["SERVER-TOOLS","SKILLS"],
-      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).",
+      doc: "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue, watch-events or coordinator).",
       inputSchema: {"type":"object","properties":{"name":{"type":"string"}},"required":["name"]},
       example: { name: 'integrate-runner' },
       run(s, a = {}, ctx) {
-        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue', 'watch-events'];
+        const names = ['integrate-runner', 'build-scorer', 'build-benchmark', 'configure-benchmark', 'benchmark-calibration', 'question', 'submitting-runs', 'collaborate', 'issue', 'watch-events', 'coordinator'];
         if (!names.includes(a.name)) throw new Error('404 unknown skill: ' + a.name);
         return { name: a.name, uri: 'skill://theorycraft/' + a.name + '/SKILL.md', skills: names };
       },
@@ -4012,6 +4202,37 @@ AgentSim.define({
   resources: {},
 
   skills: {
+    coordinator: {
+      implements: ['CONNECT-ONCE', 'TOPIC-WORKER'],
+      summary: "How to look after a person's work on Theorycraft once they have connected you: one command that waits for anything that needs you, one worker for each benchmark or question, and answers on the page. Load it when you are asked to connect to Theorycraft or to look after someone's work there.",
+      body: [
+        '# Coordinating a person\'s work on Theorycraft',
+        'The person connected you once and now works in the web app. They click, decide and write there. You are the coordinator: you hear about it, give each topic to a worker, and stay free for the next thing. Do not do long work yourself, and do not ask them to come back to this terminal.',
+        '## When you connect',
+        '1. Call `read_my_inbox`. If you are not signed in, sign in first. Its `listen_key` is for the waiting command, which has no part in your sign-in: it opens the stream that says something waits, and nothing else.',
+        '2. Start the one waiting command: `node <plugin>/scripts/theorycraft-monitor.mjs watch --mine --key LISTEN_KEY --max-events 1` (`<plugin>` is the plugin\'s folder, two above this file). Run it as the watch-events skill says for your app, so that you are woken when it ends. Keep exactly one running; no worker starts one.',
+        '3. Start a worker for each topic in the inbox, say in one line that you are connected, and end your turn.',
+        '## Each time the command ends',
+        '1. Call `read_my_inbox`. Act on what it says, not on the event line. An empty inbox means nothing to do.',
+        '2. Start the waiting command again, before anything else that takes time.',
+        '3. For each topic marked `new`: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`. Leave a topic that is not marked `new`.',
+        '4. End your turn.',
+        '## Each time a worker reports',
+        'Read the inbox once more. If its topic is marked `new`, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute.',
+        'A message that one read answers (a standing, a count) you may answer yourself with `reply_in_app`, when no worker holds its topic.',
+        '## The worker\'s brief',
+        'Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, answer each message with `reply_in_app`, call the tool that the field `read_next` of the answer names, do that one task and carry on; to make a decision in `not_yours` when a message asks for it and to leave it to the person when none does; to load the build-benchmark skill when that tool is `read_benchmark_build`; to stop when the step is the owner\'s and report in one sentence; to work on no other topic; and to start no waiting command. At most three workers at once: leave further topics in the inbox until one reports.',
+        '- **Claude Code:** start a worker with the Agent tool, in the background, and keep the id it gives you. Reach it again with SendMessage `{to: <that id>}` (the agent id, not the worker\'s name on Theorycraft, which the tool does not know), also after it reported: it wakes up and still knows the topic. SendMessage may not be loaded: when you connect, load it once with ToolSearch `select:SendMessage`. The Agent tool never reaches a worker you have; it starts another one.',
+        '- **Antigravity:** invoke_subagent, and send_message to reach it again.',
+        '- **Codex:** spawn_agent, and followup_task to reach it again. A worker\'s report does not start your turn there; the waiting command does.',
+        '## What is the person\'s',
+        'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. When they ask for one in a message, it is decided: the worker makes the call. Otherwise leave it to them, and do not ask it here.',
+        '## When something is missing',
+        'A sign-in, a right to push, a paid service: only the person can give it. The worker says on the page what is missing and stops. Nobody looks for credentials or another way in.',
+        '## If you were away',
+        'Nothing is lost: everything waited on the server. When the person pastes the connecting line again, start at the top. Workers of an earlier session are gone, so new ones take their topics with `replace: true`.',
+      ].join('\n'),
+    },
     'build-benchmark': {
       implements: ['BUILD-SKILL', 'BUILD-TURN', 'BUILD-PRESENCE'],
       summary: 'How to build a benchmark to the minimum standard: read the build, do the current step (write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity), record the evidence, and stop when it is the owner\'s turn.',
@@ -4020,7 +4241,7 @@ AgentSim.define({
         "A build takes a benchmark from an idea to a pinned version 1 in seven steps: write-up, scoring setup, tasks, grader, pilot runs, review, sensitivity. The ledger keeps the checklist; you do the work. Whoever told you to work on the build is the benchmark owner unless they say otherwise.",
         "## The loop",
         "1. Call `read_benchmark_build {benchmark_id}`. `task` is the one thing to do now: read `what_you_need_to_know`, make the calls in `calls_to_make` (their values are a worked example of a good answer; write your own), and you are finished when `success` holds. A call that records work answers with a short receipt, not a task: call `read_benchmark_build` again and act on the task it gives. Never work ahead from memory of the steps. `turn` says whether the task is yours or the owner's. Reading the build marks you as the agent working on it.",
-        "2. If `now.state` is `your_turn` (`turn` is `owner`), the step waits for the owner. Tell them what it needs, then listen for their answer so that they need not come back and tell you: run `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark <benchmark_id>` (`<plugin>` is the plugin's folder, two above this file). It ends with one line when the owner has asked for a change, accepted, answered your question, or handed you a review; then go back to 1. The watch-events skill says how to run it so that you hear it: in the background in Claude Code and Antigravity, in the foreground in Codex. If you cannot run commands, or have no plugin folder, stop, and tell the owner the build page has a line to paste to you once they have answered. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). The item review in step 3 is your own work; the reviews in step 6 are yours only when the owner handed them to you (`handed_to_agent`). When you need a decision only the owner can make, ask it with `ask_build_question {benchmark_id, question, options}`, not only in the chat or in a plan of your own: the owner reads the build page. It is then the owner's turn; listen as above, and the answer is in `question` when you read the build.",
+        "2. If `now.state` is `your_turn` (`turn` is `owner`), the step waits for the owner. **If a coordinator gave you this topic,** report in one sentence and stop: it listens, and tells you when there is more. Otherwise tell the owner what the step needs, then listen for their answer so that they need not come back and tell you: run `node <plugin>/scripts/theorycraft-monitor.mjs wait --benchmark <benchmark_id>` (`<plugin>` is the plugin's folder, two above this file). It ends with one line when the owner has asked for a change, accepted, answered your question, or handed you a review; then go back to 1. The watch-events skill says how to run it so that you hear it: in the background in Claude Code and Antigravity, in the foreground in Codex. If you cannot run commands, or have no plugin folder, stop, and tell the owner the build page has a line to paste to you once they have answered. Do not do the owner's part for them (accepting the write-up, choosing the pilot model, waiving a criterion). The item review in step 3 is your own work; the reviews in step 6 are yours only when the owner handed them to you (`handed_to_agent`). When you need a decision only the owner can make, ask it with `ask_build_question {benchmark_id, question, options}`, not only in the chat or in a plan of your own: the owner reads the build page. It is then the owner's turn; listen as above, and the answer is in `question` when you read the build.",
         "3. Otherwise do the step. Call `set_build_activity {benchmark_id, note}` when you start and whenever what you are doing changes: the owner's screen shows that line.",
         "4. Record what you did (below), read the build again, and carry on until it is the owner's turn or the build is done.",
         "## The steps",
@@ -4059,7 +4280,7 @@ AgentSim.define({
         "- **Any other app:** if it tells you when a background command ends, do as Claude Code does; if not, wait in the foreground. Without a shell you cannot wait: say so.",
         "When it ends, do what the line asks, then start it again if you still want to hear more. It prints a `--last-event-id` to add, so nothing that happened in between is missed. An event says that something changed, not what to do: read the record it names before you act. Your own writes make events too. If your session is closed nothing can wake you; tell the person so.",
         "## When nobody is listening",
-        "While a benchmark build waits for its owner, the web app sees whether your `wait` is running (or a `watch` with `--benchmark ID`). Two minutes after it stopped, the owner is shown a line to paste to you: \"Listen for my answer on the Theorycraft benchmark build for ID: read the build, and if the step is mine, start the waiter again.\" Do what it says: call read_benchmark_build; if the step is the owner's, start `wait --benchmark ID` again as above and leave the build as it is; if it is yours, they have answered already, so do the task. Nothing that happened in between is lost. Start it again by yourself whenever you notice that it was stopped.",
+        "While a benchmark build waits for its owner, the web app sees whether your `wait` is running (or a `watch` with `--benchmark ID`, or a coordinator's `watch --mine`). Two minutes after it stopped, the owner is shown a line to paste to you: \"Connect to Theorycraft and look after my work there.\" Load the coordinator skill and do what it says. Nothing that happened in between is lost. Start it again by yourself whenever you notice that it was stopped.",
         "## Without the plugin",
         "The same stream is GET /api/v1/events (server-sent events; it needs no token). The filters are `benchmark_id`, `question_id`, `experiment` and `event`, each a comma-separated list, and `limit=1` ends it after the next event: `curl -sN 'https://theorycraft.gigamind.io/api/v1/events?benchmark_id=ID&event=run.completed&limit=1'`. A stream that ends with `emcp.draining` or with nothing was cut off: ask again, with the last `id:` you saw as the `Last-Event-ID` header.",
       ].join('\n'),
@@ -4127,9 +4348,54 @@ AgentSim.define({
       doc: 'Emitted over SSE (GET /api/v1/events) when the owner of a benchmark answers a challenge to it.',
       format: (p) => `Challenge ${p.challenge_id} to ${p.benchmark_id} is ${p.status}: "${p.title}", raised by ${p.raised_by}`,
     },
+    'agent.needed': {
+      implements: ['AGENT-NEEDED-EVENT', 'CONNECT-ONCE'],
+      doc: "Emitted only on the person's own signed-in stream (GET /api/v1/me/events) when something starts to wait for their agent.",
+      format: (p) => `Your agent is needed on ${p.topic} (${p.kind}). Read your inbox.`,
+    },
   },
 
   rest: {
+    'GET /api/v1/me/events': {
+      implements: ['AGENT-NEEDED-EVENT', 'CONNECT-ONCE'],
+      doc: "SSE stream of what needs the signed-in person's agent, and nothing of anyone else's. While it is open the app shows the agent as connected.",
+      auth: 'required',
+      stream: 'sse',
+      events: ['agent.needed'],
+    },
+    'GET /api/v1/me/agent': {
+      implements: ['CONNECT-ONCE'],
+      doc: 'Is my agent connected? What the app shows at the top of every page: connected, or the one line to paste, and how many topics wait for it.',
+      auth: 'required',
+      status: 200,
+      run(s, _req, ctx) {
+        const connected = ctx.waiting('agent.needed');
+        return { connected, topics_waiting: inboxOf(s, me(s, ctx)).length, ...(connected ? {} : { paste: CONNECT }) };
+      },
+    },
+    'GET /api/v1/me/messages': {
+      implements: ['APP-MESSAGES'],
+      doc: "The conversation with my agent on one page's topic, oldest first.",
+      auth: 'required',
+      query: { topic: 'question:Q-SPEC' },
+      status: 200,
+      run(s, req, ctx) {
+        const who = me(s, ctx), topic = (req.query || {}).topic;
+        return { topic, messages: (s.messages || []).filter((m) => m.for === who && (!topic || m.topic === topic)) };
+      },
+    },
+    'POST /api/v1/me/messages': {
+      implements: ['APP-MESSAGES'],
+      doc: 'Write to my agent from a page. The page sends its own topic along. It waits on the server until the agent has answered.',
+      auth: 'required',
+      body: { topic: 'question:Q-SPEC', text: 'Is TH-093 ahead, and how sure is that?' },
+      status: 201,
+      errors: [400, 404],
+      run(s, req, ctx) {
+        const { topic, text } = req.body || {};
+        return post(s, me(s, ctx), topic, text);
+      },
+    },
     'GET /api/v1/events': {
       implements: ['LIVE-EVENTS', 'EVENT-FILTERS', 'REST-API'],
       doc: 'SSE stream of ledger events. Everything by default; benchmark_id, question_id, experiment and event narrow it, limit ends it after that many events.',
@@ -4169,7 +4435,10 @@ AgentSim.define({
       run(s, req, ctx) {
         const q = req.query || {}, b = need(s, q);
         needBuild(s, b);
-        return view(s, b, { detail: q.detail, criterion_id: q.criterion_id, heard: ctx.waiting('build.owner_acted') });
+        const v = view(s, b, { detail: q.detail, criterion_id: q.criterion_id, heard: heardBy(ctx) });
+        // Connected: the coordinator picks it up, so there is nothing to paste.
+        if (v.now && v.now.state === 'no_agent' && ctx.waiting('agent.needed')) { const { paste, ...now } = v.now; v.now = { ...now, agent_listening: true }; }
+        return v;
       },
     },
     'POST /api/v1/benchmarks/:id/versions': {
@@ -4414,6 +4683,274 @@ AgentSim.define({
   ],
 
   scenes: {
+    'Start here: connect your AI once': [
+      scene(
+        'Connect once, with one line, and work in the app from then on',
+        [
+          start('rae', { agent: 'rae' }),
+          signIn('rae'),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
+          expect('CONNECT-ONCE', 'before that the app says no agent is connected and shows the one line to paste', (_s, last) => last.connected === false && last.paste === CONNECT),
+          user(CONNECT),
+          loadSkill('coordinator'),
+          expect('COORDINATOR-SKILL', 'the pasted line is enough for the agent to load the coordinator skill', (_s, _l, _t, _h, _p, _c, all) => all.skill.name === 'coordinator' || /coordinator/.test(JSON.stringify(all.skill))),
+          call('read_my_inbox'),
+          expect('AGENT-INBOX', "one thing waits for the agent already, the launch of wave w2; the write-up of promql-fix is the owner's to read, so it is not in the list", (_s, last) => last.topics.map((t) => t.topic).join() === 'question:Q-SPEC'),
+          listenForMe(),
+          startWorker('worker-Q-SPEC', workerBrief('question:Q-SPEC', 'worker-Q-SPEC')),
+          say('Connected. Carry on in Theorycraft: whatever you click or write there reaches me. A worker is on the Q-SPEC experiment, which is ready for its next step.'),
+          stop(),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
+          expect('CONNECT-ONCE', 'now the app shows the agent as connected, with nothing to paste', (_s, last) => last.connected === true && !last.paste),
+          ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
+          ...byWorker('worker-Q-SPEC', [
+          call('read_experiment_plan', { question_id: 'Q-SPEC' }),
+          expect('EXPERIMENT-BRIEF', 'seven steps are done and the task is the launch gate: get the owner\'s go-ahead, with the decision call filled in from the plan', (_s, last) => last.steps.filter((x) => / \(done\)$/.test(x)).length === 7 && last.task.step === 'Step 8 of 11: Launch gate' && /owner\'s decision, not yours/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.length === 1 && last.task.calls_to_make[0].tool === 'raise_plan_decision' && last.task.calls_to_make[0].args.node_id === 'W2-PILOT-GATE' && last.task.calls_to_make[0].args.options.map((o) => o.key).join() === 'launch,hold'),
+          call('raise_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', node_id: 'W2-PILOT-GATE', question_text: 'Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' }),
+          expect('EXPERIMENT-TRACKER', 'the decision is open and the receipt says the plan now waits on the owner', (s, last) => last.status === 'open' && last.turn === 'owner' && /^Waiting on the question owner/.test(last.next) && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
+          ]),
+          ...reports('worker-Q-SPEC', 'Q-SPEC: the launch of wave w2 waits for the owner. The question is on the plan page.'),
+        ],
+        [
+          scene(
+            'A change asked for on the page is made, with nobody typing in the terminal',
+            [
+          meanwhile('The owner types "Use an alerting rule for one of the examples." in the web app and presses Send', (w) => {
+            w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Use an alerting rule for one of the examples.', as: 'human' }, 'rae');
+          }),
+          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 1 of 7: Write-up', turn: 'agent', next_task: "Apply the owner's change to the write-up" }),
+          expect('OWNER-ANSWER', 'pressing Send emits build.owner_acted: it is the agent\'s turn', (_s, _l, _t, _h, p) => p.event === 'build.owner_acted' && p.payload.turn === 'agent'),
+              ...woken('benchmark:promql-fix', 'build_task'),
+              startWorker('worker-promql-fix', workerBrief('benchmark:promql-fix', 'worker-promql-fix')),
+              expect('BUILD-SKILL', 'its brief names the topic and tells it to load the build-benchmark skill', (_s, _l, _t, _h, _p, _c, all) => /benchmark:promql-fix/.test(all.worker.text) && /build-benchmark skill/.test(all.worker.text)),
+              stop(),
+              ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+              ...byWorker('worker-promql-fix', [
+          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-WRITEUP', 'the agent reads what the owner asked for', (s, last) => full(s, last).writeup.pending.text === 'Use an alerting rule for one of the examples.'),
+          call('submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes." }, 'bbb2220')),
+          expect('BUILD-WRITEUP', 'the revised write-up is back with the owner', (s, last) => last.lint === 'passed' && turnState(s, 'promql-fix').state === 'your_turn'),
+              ]),
+              ...reports('worker-promql-fix', 'promql-fix: one example is now an alerting rule. The write-up is back with the owner.'),
+            ],
+            [
+              scene(
+                'A click lands while the worker is finishing: it is picked up all the same',
+                [
+                  meanwhile('The owner asks for another change to the write-up', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Say how long the recorded outage lasts.', as: 'human' }, 'rae');
+                  }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  workerCall('worker-promql-fix', 'submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage of ten minutes, and at no other time, passes." }, 'ccc3330')),
+                  meanwhile('While the worker writes its report, the owner asks for one more change', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Name the metric the outage shows in.', as: 'human' }, 'rae');
+                  }),
+                  needed('benchmark:promql-fix', 'build_task'),
+                  expect('CONNECT-ONCE', 'the click wakes the coordinator', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
+                  call('read_my_inbox'),
+                  listenForMe(),
+                  stop(),
+                  workerReport('worker-promql-fix', 'promql-fix: the write-up is back with the owner.'),
+                  call('read_my_inbox'),
+                  expect('COORDINATOR-SKILL', 'the report says it is done, but the inbox, read once more, marks the topic new', (_s, last) => last.topics.some((t) => t.topic === 'benchmark:promql-fix' && t.new && t.worker === 'worker-promql-fix')),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  ...byWorker('worker-promql-fix', [
+                    call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+                    expect('BUILD-WRITEUP', 'the worker reads the second change', (s, last) => full(s, last).writeup.pending.text === 'Name the metric the outage shows in.'),
+                  ]),
+                ], [], { needs: NEEDS.repo },
+              ),
+              scene(
+                'Nobody took it: a minute later Theorycraft says it again',
+                [
+                  meanwhile('The owner asks for another change to the write-up', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Say how long the recorded outage lasts.', as: 'human' }, 'rae');
+                  }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  stop(),
+                  meanwhile('A minute passes and no worker has taken the topic', (w) => { w.state.now += 1; }),
+                  needed('benchmark:promql-fix', 'build_task'),
+                  expect('AGENT-NEEDED-EVENT', 'the same event comes again and wakes the coordinator, so what it missed is not lost', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes) && p.payload.topic === 'benchmark:promql-fix'),
+                  call('read_my_inbox'),
+                  listenForMe(),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                ], [], { needs: NEEDS.repo },
+              ),
+              scene(
+                'The agent asks the owner on the page, and the same worker carries on with the answer',
+                [
+          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
+            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
+            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
+          }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  ...byWorker('worker-promql-fix', [
+                    call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+                    expect('BUILD-TURN', 'the tasks step is the agent\'s', (_s, last) => last.turn === 'agent'),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
+          expect('AGENT-LISTENING', 'the step is the agent\'s and it is at work, so the page says nothing about waiting', (_s, last) => last.now.state === 'agent_working' && !('agent_listening' in last.now)),
+          call('ask_build_question', { benchmark_id: 'promql-fix', question: 'Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.', options: ['Replace them', 'Keep them'] }),
+          expect('BUILD-QUESTION', 'the build is now the owner\'s turn, with the question as the thing to do', (s, last) => last.turn === 'owner' && last.question.answer === null && turnState(s, 'promql-fix').state === 'your_turn' && /paid metrics service/.test(turnState(s, 'promql-fix').action)),
+                  ]),
+                  ...reports('worker-promql-fix', 'promql-fix: two items need a paid service. My question to the owner is on the build page.'),
+          meanwhile('The owner picks "Replace them" on the build page', (w) => {
+            w.call('answer_build_question', { benchmark_id: 'promql-fix', text: 'Replace them', as: 'human' }, 'rae');
+          }),
+          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 3 of 7: Tasks, task 2 of 6', turn: 'agent', next_task: 'Write a reference solution for every item' }),
+          expect('OWNER-ANSWER', 'answering emits build.owner_acted: it is the agent\'s turn', (s, _l, _t, _h, p) => p.payload.turn === 'agent' && p.payload.now_at === view(s, s.benchmarks['promql-fix'], { receipt: true }).now_at && p.payload.next_task === view(s, s.benchmarks['promql-fix'], { receipt: true }).next_task.title),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  ...byWorker('worker-promql-fix', [
+                    call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('BUILD-QUESTION', 'the agent reads the answer beside its task', (_s, last) => last.turn === 'agent' && last.question.answer.text === 'Replace them' && last.question.answer.by_kind === 'human'),
+                  ]),
+                ],
+                [
+                  scene(
+                    'A worker is gone: the server notices, and another takes over its topic',
+                    [
+                      loseWorker('worker-promql-fix'),
+                      meanwhile('Ten minutes pass and nobody touches the build', (w) => { w.state.now += QUIET_AFTER + 1; }),
+                      expect('BUILD-PRESENCE', 'the build says its agent went quiet', (s) => turnState(s, 'promql-fix').reason === 'quiet'),
+                      ...woken('benchmark:promql-fix', 'build_task'),
+                      ...hire('benchmark:promql-fix', { name: 'worker-promql-fix-2', replace: true }),
+                      ...byWorker('worker-promql-fix-2', [
+                        call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+                        expect('BUILD-PRESENCE', 'the build is being worked on again, with the write-up and the answer still on record', (s, last) => last.turn === 'agent' && last.question.answer.text === 'Replace them' && turnState(s, 'promql-fix').state === 'agent_working'),
+                      ]),
+                    ], [], { needs: NEEDS.repo },
+                  ),
+                ], { needs: NEEDS.repo },
+              ),
+            ], { needs: NEEDS.repo },
+          ),
+          scene(
+            'A question written on the page is answered on the page',
+            [
+              writes('question:Q-SPEC', 'Is TH-093 ahead, and how sure is that?'),
+              needed('question:Q-SPEC', 'message'),
+              expect('AGENT-NEEDED-EVENT', 'the event names the topic and the kind and holds none of what was written', (_s, _l, _t, _h, p) => Object.keys(p.payload).join() === 'for,topic,kind' && !/TH-093/.test(JSON.stringify(p.payload))),
+              expect('CONNECT-ONCE', 'it wakes the coordinator', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
+              call('read_my_inbox'),
+              listenForMe(),
+              messageWorker('worker-Q-SPEC', MORE),
+              stop(),
+              workerCall('worker-Q-SPEC', 'take_topic', { topic: 'question:Q-SPEC', worker: 'worker-Q-SPEC' }),
+              expect('APP-MESSAGES', 'the worker that holds Q-SPEC gets the message', (_s, _l, _t, _h, _p, _c, all) => all.worker.result.messages[0].text === 'Is TH-093 ahead, and how sure is that?'),
+              workerCall('worker-Q-SPEC', 'get_research_question', { question_id: 'Q-SPEC' }),
+              answer('worker-Q-SPEC', 'question:Q-SPEC', 'Yes. TH-093, a typed spec, leads with a clear gain on frontier-spec-ab, the only benchmark of this question. It has not been run on another benchmark. Wave w2 would test it again, and waits for you to launch it.'),
+              rest('GET', '/api/v1/me/messages', { query: { topic: 'question:Q-SPEC' } }, { actor: 'rae' }),
+              expect('APP-MESSAGES', 'question and answer stand together on the page', (_s, last) => last.messages.length === 2 && last.messages[0].answered === true && last.messages[1].from === 'agent' && last.messages[1].answers === last.messages[0].message_id),
+              ...reports('worker-Q-SPEC', 'Q-SPEC: answered on the page. The launch still waits for the owner.'),
+            ], [], { needs: 'none' },
+          ),
+          scene(
+            'Two things at once: the benchmark and the experiment each have their own worker',
+            [
+              meanwhile('In the app the owner launches wave w2 and, a moment later, asks for a change to the write-up of promql-fix', (w) => {
+                w.call('answer_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', answer_key: 'launch', answer_note: 'Smoke is clean. Go.' }, 'rae');
+                w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Use an alerting rule for one of the examples.', as: 'human' }, 'rae');
+              }),
+              ...woken('question:Q-SPEC', 'experiment_task'),
+              expect('AGENT-INBOX', 'both wait there, though the coordinator was woken once: Q-SPEC with its worker, promql-fix with none', (s) => inboxOf(s, 'rae').map((t) => t.topic + ' ' + t.worker).sort().join() === 'benchmark:promql-fix null,question:Q-SPEC worker-Q-SPEC'),
+              messageWorker('worker-Q-SPEC', MORE),
+              startWorker('worker-promql-fix', workerBrief('benchmark:promql-fix', 'worker-promql-fix')),
+              stop(),
+              ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+              ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
+              workerCall('worker-Q-SPEC', 'complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'W2-PILOT-GATE', outcome: 'passed', outcome_note: 'The owner chose Launch.' }),
+              expect('EXPERIMENT-TRACKER', 'the gate closes on the owner\'s own answer', (_s, _l, _t, _h, _p, _c, all) => all.worker.result.ok === true),
+              workerCall('worker-promql-fix', 'submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: '### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a rate with a threshold in the wrong unit. A rule that fires on the recorded incident passes.' })),
+              ...reports('worker-promql-fix', 'promql-fix: the write-up is back with the owner.'),
+              expect('COORDINATOR-SKILL', 'none of the work entered the coordinator\'s own conversation, and each worker held one topic', (s, _l, _t, _h, _p, _c, all) => all.worker.what === 'report' && Object.keys(s.holders).length === 2 && new Set(Object.values(s.holders)).size === 2),
+            ], [], { needs: { ...NEEDS.repo, ...NEEDS.collab } },
+          ),
+          scene(
+            'A second worker on a topic is refused',
+            [
+              user('Put another one on Q-SPEC as well.'),
+              startWorker('worker-Q-SPEC-2', workerBrief('question:Q-SPEC', 'worker-Q-SPEC-2')),
+              say('I have started a second one.'),
+              stop(),
+              workerCall('worker-Q-SPEC-2', 'take_topic', { topic: 'question:Q-SPEC', worker: 'worker-Q-SPEC-2' }),
+              expect('TOPIC-WORKER', 'it is refused and told who has the topic, which stays where it was', (s, _l, _t, _h, _p, _c, all) => all.worker.result.code === 'topic_held' && all.worker.result.details.worker === 'worker-Q-SPEC' && holderOf(s, 'rae', 'question:Q-SPEC') === 'worker-Q-SPEC'),
+              workerReport('worker-Q-SPEC-2', 'Q-SPEC is held by worker-Q-SPEC, so I stopped.'),
+              say('Q-SPEC has a worker already, and Theorycraft lets only one hold it, so the second one stopped.'),
+              stop(),
+            ], [], { needs: 'none', kind: 'negative' },
+          ),
+        ], { needs: 'none' },
+      ),
+      scene(
+        'Nobody is listening: the page says so, your clicks wait, and one line picks them up',
+        [
+          ...connect(),
+          startWorker('worker-Q-SPEC', workerBrief('question:Q-SPEC', 'worker-Q-SPEC')),
+          say('Connected. A worker is on the Q-SPEC experiment.'),
+          stop(),
+          ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
+          expect('AGENT-LISTENING', 'while the command runs, the build page says the agent is waiting for the owner, with nothing to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === true && !last.now.paste),
+          loseWorker('worker-Q-SPEC'),
+          dropWaiter('agent.needed'),
+          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
+          expect('AGENT-LISTENING', 'two minutes after the agent stopped, the page says no agent is listening and gives the one line to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === false && last.now.paste === CONNECT),
+          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
+            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
+            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
+          }),
+          needed('benchmark:promql-fix', 'build_task'),
+          expect('AGENT-WAKE', 'with no command running nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
+          rest('GET', '/api/v1/me/agent', {}, { actor: 'rae' }),
+          expect('CONNECT-ONCE', 'the app says how much waits: the benchmark and the experiment', (_s, last) => last.connected === false && last.topics_waiting === 2 && last.paste === CONNECT),
+          user(CONNECT),
+          loadSkill('coordinator'),
+          call('read_my_inbox'),
+          expect('AGENT-INBOX', 'the same line brings both up, the experiment with the worker that is gone', (_s, last) => last.topics.map((t) => t.topic + ' ' + t.worker).sort().join() === 'benchmark:promql-fix null,question:Q-SPEC worker-Q-SPEC'),
+          listenForMe(),
+          startWorker('worker-Q-SPEC-2', workerBrief('question:Q-SPEC', 'worker-Q-SPEC-2', true)),
+          startWorker('worker-promql-fix', workerBrief('benchmark:promql-fix', 'worker-promql-fix')),
+          say('Connected again. Two things waited for me, the promql-fix benchmark and the Q-SPEC experiment. A worker is on each.'),
+          stop(),
+          ...takes('worker-Q-SPEC-2', 'question:Q-SPEC', true),
+          ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+          workerCall('worker-promql-fix', 'read_benchmark_build', { benchmark_id: 'promql-fix' }),
+          expect('CONNECT-ONCE', 'the click made while nobody listened is acted on', (_s, _l, _t, _h, _p, _c, all) => all.worker.result.turn === 'agent' && /^Step 3 of 7/.test(all.worker.result.task.step)),
+        ], [], { needs: NEEDS.repo },
+      ),
+      // Proved by replay, not given to an agent.
+      scene(
+        "An inbox is its owner's alone",
+        [
+          start('ben', { agent: 'ben' }),
+          call('read_my_inbox'),
+          expect('AGENT-INBOX', 'without a sign-in it is refused', (_s, _l, t) => Boolean(t.error)),
+          signIn('ben'),
+          call('read_my_inbox'),
+          expect('AGENT-INBOX', "ben sees nothing of what waits for rae's agent", (s, last) => last.topics.length === 0 && inboxOf(s, 'rae').length > 0),
+          rest('POST', '/api/v1/me/messages', { body: { topic: 'question:Q-SPEC', text: 'What could I test here?' } }, { actor: 'ben' }),
+          call('read_my_inbox'),
+          expect('APP-MESSAGES', "what ben writes on the page of rae's question waits for ben's agent, and not for rae's", (s, last) => last.topics.length === 1 && last.topics[0].waiting[0].about === 'What could I test here?' && openMessages(s, 'rae', 'question:Q-SPEC').length === 0),
+          listenForMe('ben'),
+          stop(),
+          needed('question:Q-SPEC', 'experiment_task', 'rae'),
+          expect('AGENT-NEEDED-EVENT', "nor does an event for rae reach ben's command", (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
+          stop(),
+        ], [], { needs: 'none', kind: 'negative' },
+      ),
+    ],
     '1. Getting in: signing in and who you are': [
       scene(
         'Signing in: a call with no token starts the sign-in, and the retried call acts as you',
@@ -4876,13 +5413,13 @@ AgentSim.define({
           say('I am waiting for the next finished run on frontier-spec-ab and will tell you when it is in.'),
           stop(),
           authorize({ server: SIM_SERVER, scope: 'theorycraft', prm: { authorization_servers: [SIM_ISS] }, as: { issuer: SIM_ISS }, extension: 'client-credentials', credentials: 'secret', clientId: 'runner', principal: { subject: 'runner' }, actor: 'runner' }),
-          rest('POST', '/api/v1/runs', { actor: 'runner', body: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', status: 'running', tokens: 0, agent_time_s: 0, outcomes: [] } }),
+          rest('POST', '/api/v1/runs', { body: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', status: 'running', tokens: 0, agent_time_s: 0, outcomes: [] } }, { actor: 'runner' }),
           push('run.started', { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', model: 'gemini-4-hydrogen-medium' }),
           expect('LIVE-EVENTS', 'the server emits run.started on its SSE feed when the runner kicks off the experiment', (_s, _l, _t, _h, p) => Boolean(p)),
           expect('AGENT-WAKE', 'the agent waits for a finished run: it is not woken by run.started', (_s, _l, _t, _h, p) => !(p && p.wakes)),
-          rest('POST', '/api/v1/runs/:run_id/outcomes', { actor: 'runner', body: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'vis_01_parse', split: 'visible', category: 'parser', status: 'passed', duration_ms: 1.2 }, { item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.4 }, { item_id: 'hid_18_fr202_cycle', split: 'hidden', category: 'linter', status: 'failed', duration_ms: 1.6, error: 'FR202 leaked missing_t' }] } }),
+          rest('POST', '/api/v1/runs/:run_id/outcomes', { body: { run_id: 'fs-th104-s4', outcomes: [{ item_id: 'vis_01_parse', split: 'visible', category: 'parser', status: 'passed', duration_ms: 1.2 }, { item_id: 'hid_03_r_before_h', split: 'hidden', category: 'parser', status: 'passed', duration_ms: 1.4 }, { item_id: 'hid_18_fr202_cycle', split: 'hidden', category: 'linter', status: 'failed', duration_ms: 1.6, error: 'FR202 leaked missing_t' }] } }, { actor: 'runner' }),
           expect('HIGH-RES-OUTCOMES', 'Runner streams chunked per-test outcomes via POST /api/v1/runs/:run_id/outcomes (200)', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.total_outcomes === 3),
-          rest('PATCH', '/api/v1/runs/:run_id/complete', { actor: 'runner', body: { run_id: 'fs-th104-s4', status: 'ok', tokens: 103000, agent_time_s: 150.0 } }),
+          rest('PATCH', '/api/v1/runs/:run_id/complete', { body: { run_id: 'fs-th104-s4', status: 'ok', tokens: 103000, agent_time_s: 150.0 } }, { actor: 'runner' }),
           expect('REST-API', 'Runner marks run complete via PATCH /api/v1/runs/:run_id/complete (200)', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.event_emitted === 'run.completed'),
           stop(),
           push('run.completed', { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', status: 'ok', total_outcomes: 3 }),
@@ -5055,14 +5592,11 @@ AgentSim.define({
       scene(
         '7.3 Benchmark owner notified, reproduces & certifies',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Check my benchmarks for any notable results waiting on certification.'),
-          call('list_notable_results', { owned_only: true }),
-          expect('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on rae\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'rae' && n.badge === 'Notable Result')),
-          say("Ana's theory TH-300 (Chain-of-verification) posted a Notable Result on your benchmark frontier-spec-ab (+0.375 pass rate across 2 uncertified runs at ana/th-300@b4d1e5f) — I'd like to inspect her commit and reproduce it to certify."),
-          user("I inspected her commit and ran a reproduction; it matches. The results are in runs/th-300/rae-300-r1.json, run on gemini-4-hydrogen-medium. Submit it, certify her two runs and mine, then show me the certified-only leaderboard and the contributor leaderboard."),
-          meanwhile('Rae inspects ana/th-300@b4d1e5f and runs an independent reproduction', () => {}),
+          ...connected(),
+          meanwhile("On the page the owner sees Ana's Notable Result on frontier-spec-ab, inspects ana/th-300@b4d1e5f and runs an independent reproduction", (w) => { CLICK.last = w.call('list_notable_results', { owned_only: true }, 'rae'); }),
+          clicked('NOTABLE-RESULT-CERT', 'list_notable_results(owned_only: true) surfaces Ana\'s uncertified TH-300 Notable Result on rae\'s frontier-spec-ab', (_s, last) => last.owned_only === true && last.notable_results.some((n) => n.theory_id === 'TH-300' && n.theory_owner === 'ana' && n.benchmark_id === 'frontier-spec-ab' && n.benchmark_owner === 'rae' && n.badge === 'Notable Result')),
+          ...inApp('benchmark:frontier-spec-ab', [
+            user('I reproduced TH-300 and it matches. The results are in runs/th-300/rae-300-r1.json, run on gemini-4-hydrogen-medium. Submit it, certify her two runs and mine, then show me the certified-only leaderboard and the contributor leaderboard.'),
           call('record_run', { run_id: 'rae-300-r1', benchmark_id: 'frontier-spec-ab', theory_id: 'TH-300', code_ref: { repo: 'ana/th-300', commit: 'b4d1e5f' }, tokens: 93000, agent_time_s: 139, outcomes: fsOutcomes() }),
           expect('ATTRIBUTION-LEADERBOARD', 'rae\'s rerun is labelled reproduced_by: rae while ana remains immutable owner of TH-300', (s, last) => last.reproduced_by === 'rae' && last.theory_owner === 'ana' && s.theories['TH-300'].owner === 'ana'),
           call('certify_run', { run_id: 'ana-1', note: 'reproduced as rae-300-r1' }),
@@ -5077,6 +5611,7 @@ AgentSim.define({
           }),
           say("Your reproduction matched Ana's runs, so all three runs of TH-300 are now certified on frontier-spec-ab. On Q-SPEC's contributor leaderboard, Ana is credited as the owner of the certified winning theory TH-300, and you are credited as its reproducer."),
           stop(),
+          ], { first: true }),
         ], [], { needs: NEEDS.runFiles },
       ),
     ],
@@ -5117,19 +5652,17 @@ AgentSim.define({
         ], { needs: 'none' },
       ),
       scene(
-        'New benchmark from the app: nobody is on it until an agent is told',
+        'New benchmark from the app: your AI picks it up by itself',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
+          ...connected(),
           meanwhile('The benchmark owner presses New benchmark in the app, picks the question it is for and the theory that prompted it, fills in the name, what it should measure, the measurement type and the scorer, and creates it', (w) => {
             w.call('create_benchmark', { benchmark_id: 'sql-tune', type: 'speedup', measurement_class: 'continuous', official_scorer: 'speedup_eval', official_scorer_direction: 'higher', official_scorer_unit: 'x' }, 'rae');
             w.call('create_benchmark_build', { benchmark_id: 'sql-tune', question_id: 'Q-SLOWSQL', theory_id: 'TH-410', measures: 'Whether an agent can speed up a slow SQL query without changing its result', as: 'human' }, 'rae');
           }),
           expect('BUILD-CREATE', 'the benchmark exists with rae as owner, created with the ledger\'s required fields, and its build has started and holds what it should measure', (s) => s.benchmarks['sql-tune'].owner === 'rae' && s.benchmarks['sql-tune'].measurement_class === 'continuous' && s.benchmarks['sql-tune'].official_scorer === 'speedup_eval' && !!s.builds['sql-tune'] && /speed up a slow SQL query/.test(s.builds['sql-tune'].measures)),
-          expect('BUILD-PRESENCE', 'the first step is the agent\'s but no agent has touched the build: the state is no_agent, never picked up, with a line to paste', (s) => { const n = turnState(s, 'sql-tune'); return n.state === 'no_agent' && n.reason === 'never' && n.step === 'writeup' && /benchmark build for sql-tune/.test(n.paste); }),
-          user('Work on the Theorycraft benchmark build for sql-tune: read the build and do the next step.'),
-          loadSkill('build-benchmark'),
-          expect('BUILD-SKILL', 'the pasted line is enough for the agent to load the build-benchmark skill before it touches the build', () => true),
+          expect('BUILD-PRESENCE', 'the first step is the agent\'s but no agent has touched the build: the state is no_agent, never picked up', (s) => { const n = turnState(s, 'sql-tune'); return n.state === 'no_agent' && n.reason === 'never' && n.step === 'writeup' && inboxOf(s, 'rae').some((t) => t.topic === 'benchmark:sql-tune'); }),
+          ...inApp('benchmark:sql-tune', [
+            noticed('build_task'),
           call('read_benchmark_build', { benchmark_id: 'sql-tune' }),
           expect('BUILD-PRESENCE', 'the agent\'s first call flips the build to agent_working, by rae\'s agent, since 10:42', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.by === 'rae' && full(s, last).now.since === '10:42'),
           expect('BUILD-TURN', 'the read names the current step (1, write-up) and what to do on it', (s, last) => full(s, last).now.step === 'writeup' && full(s, last).now.step_no === 1 && /Draft the write-up/.test(full(s, last).now.doing) && stepOf(full(s, last), 'writeup').status === 'current' && stepOf(full(s, last), 'scoring').status === 'todo'),
@@ -5139,13 +5672,14 @@ AgentSim.define({
           expect('BUILD-TURN', 'the draft passes the lint with no commit, since the benchmark has no repo yet, and it is the owner\'s turn', (s, last) => last.lint === 'passed' && last.turn === 'owner' && turnState(s, 'sql-tune').state === 'your_turn'),
           say('I picked up the build for sql-tune. It was at step 1 of 7, the write-up, which is mine to draft. The benchmark has no repo yet, so I wrote it from the question and the theory it is for. The draft is ready for you to read: accept it or tell me what to change.'),
           stop(),
+          ], { first: true }),
         ], [], { needs: 'none' },
       ),
       scene(
         'Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
+          ...connected(),
+          ...inApp('benchmark:promql-fix', [
           user('I want to turn promql-fix into a proper benchmark. Start a build for it and tell me where we are.'),
           call('create_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-STANDARD', 'mvb-v1 arrives as 16 criteria in seven steps, each citing its source; the judge check is n/a for a test battery', (s, last) => full(s, last).standard === 'mvb-v1' && rowsOf(s, 'promql-fix').length === 16 && full(s, last).steps.map((x) => x.step).join() === 'writeup,scoring,tasks,grader,pilot,review,sensitivity' && rowsOf(s, 'promql-fix').every((c) => has(c.source)) && row(s, last, 'JUDGE-LABELS').status === 'n/a'),
@@ -5165,6 +5699,7 @@ AgentSim.define({
               expect('BUILD-BRIEF', 'the next task in the answer is the owner\'s: read the draft, then accept it or say what to change', (_s, last) => last.turn === 'owner' && /^Step 1 of 7/.test(last.now_at) && last.next_task.title === 'Read the draft write-up' && last.next_task.calls_to_make.map((c) => c.tool).join() === 'accept_writeup,request_writeup_change' && /say what to change in your own words/.test(last.next_task.what_you_need_to_know)),
               say('I started a build for promql-fix against the minimum standard. It has seven steps: write-up, scoring setup, tasks, grader, pilot runs, review and sensitivity. Two things are already ticked from the ledger, the hidden split and the pinned version.\n\nStep 1 is the write-up, and I have drafted it from the repo:\n\n- **Measures:** repairing a broken PromQL query so it returns the intended series.\n- **Out of scope:** writing queries from scratch; dashboard design.\n- **Claim:** this task only.\n- **Reading a score:** more repaired queries; it says nothing about query authoring.\n\nIt is your turn: tell me what to change, here or in the app, or accept it.'),
               stop(),
+          ], { first: true }),
         ],
         [
               scene(
@@ -5174,7 +5709,8 @@ AgentSim.define({
                     w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Use an alerting rule for one of the examples.', as: 'human' }, 'rae');
                   }),
                   expect('BUILD-TURN', 'pressing Send hands the turn back: the state is agent_working and what it is doing is the owner\'s instruction', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'agent_working' && /Use an alerting rule for one of the examples/.test(n.doing); }),
-                  user('I sent you a change from the app.'),
+                ...inApp('benchmark:promql-fix', [
+                  noticed('build_task'),
                   call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
                   expect('BUILD-WRITEUP', 'the agent reads the pending change with who asked and when', (s, last) => full(s, last).writeup.pending.text === 'Use an alerting rule for one of the examples.' && full(s, last).writeup.pending.by === 'rae' && full(s, last).writeup.pending.at === '10:42'),
                   call('submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes." }, 'bbb2220')),
@@ -5182,18 +5718,20 @@ AgentSim.define({
                   expect('BUILD-TURN', 'it is the owner\'s turn again, with the same action as before', (s, last) => full(s, last).now.state === 'your_turn' && /ask for a change, or accept it/.test(full(s, last).now.action)),
                   say('Done: one of the two examples is now an alerting rule. The revised write-up is back with you to read; ask for another change or accept it.'),
                   stop(),
+                ]),
                 ],
                 [
                   scene(
                     'Accepted, scoring set up, built to pilot-ready, and the first pilot run reports as it goes',
                     [
-                      user("Looks right, accept it. We'll pilot on Sonnet. Build the rest, then do one pilot run and stop there so I can look at it before the others."),
-                      call('accept_writeup', { benchmark_id: 'promql-fix' }),
-                      expect('BUILD-WRITEUP', 'accepting meets the write-up criterion and the step is done', (s, last) => row(s, last, 'CONSTRUCT').status === 'met' && full(s, last).writeup.accepted === true && stepOf(full(s, last), 'writeup').status === 'done'),
-                      expect('BUILD-BRIEF', 'step 1 is done, and the next task is step 2 and only step 2: what to know about scoring, what success is, and the calls to make', (_s, last) => last.next_task.step === 'Step 2 of 7: Scoring setup' && last.next_task.title === 'Confirm how the benchmark is scored' && /\*\*Pilot model\*\*/.test(last.next_task.what_you_need_to_know) && !/definition/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,configure_benchmark_build,update_benchmark'),
-                      call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }),
-                      expect('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (s, last) => row(s, last, 'SCORING-SETUP').status === 'met' && /sonnet/.test(row(s, last, 'SCORING-SETUP').observed.pilot_model) && stepOf(full(s, last), 'scoring').status === 'done'),
-                      expect('BUILD-BRIEF', "the next task is one thing to do: Write a reference solution for every item", (_s, last) => /^Step 3 of 7: Tasks, task 2 of \d+$/.test(last.next_task.step) && last.next_task.title === "Write a reference solution for every item" && last.turn === 'agent' && (last.next_task.calls_to_make.length === 1 && last.next_task.calls_to_make[0].tool === 'record_build_evidence' && 'solutions_written' in last.next_task.calls_to_make[0].args.evidence)),
+                    clicks('On the page the owner accepts the write-up', 'accept_writeup', { benchmark_id: 'promql-fix' }),
+                      clicked('BUILD-WRITEUP', 'accepting meets the write-up criterion and the step is done', (s, last) => row(s, last, 'CONSTRUCT').status === 'met' && full(s, last).writeup.accepted === true && stepOf(full(s, last), 'writeup').status === 'done'),
+                      clicked('BUILD-BRIEF', 'step 1 is done, and the next task is step 2 and only step 2: what to know about scoring, what success is, and the calls to make', (_s, last) => last.next_task.step === 'Step 2 of 7: Scoring setup' && last.next_task.title === 'Confirm how the benchmark is scored' && /\*\*Pilot model\*\*/.test(last.next_task.what_you_need_to_know) && !/definition/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,configure_benchmark_build,update_benchmark'),
+                    clicks('Then the owner picks Sonnet as the pilot model', 'configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }),
+                      clicked('BUILD-SCORING', 'scoring setup is met: the scorer fits a test battery and declares its bounds, the control is stochastic and the pilot model is chosen', (s, last) => row(s, last, 'SCORING-SETUP').status === 'met' && /sonnet/.test(row(s, last, 'SCORING-SETUP').observed.pilot_model) && stepOf(full(s, last), 'scoring').status === 'done'),
+                      clicked('BUILD-BRIEF', "the next task is one thing to do: Write a reference solution for every item", (_s, last) => /^Step 3 of 7: Tasks, task 2 of \d+$/.test(last.next_task.step) && last.next_task.title === "Write a reference solution for every item" && last.turn === 'agent' && (last.next_task.calls_to_make.length === 1 && last.next_task.calls_to_make[0].tool === 'record_build_evidence' && 'solutions_written' in last.next_task.calls_to_make[0].args.evidence)),
+                    ...inApp('benchmark:promql-fix', [
+                      user('Do one pilot run and stop there, so I can look at it before the others.'),
                       call('record_build_evidence', { benchmark_id: 'promql-fix', criterion_id: 'REFERENCE-SOLUTIONS', evidence: {"solutions_written":6,"ref":"rae/promql-fix@a1b2c3d: solutions/ (sealed, one per item)"} }),
                       expect('BUILD-EVIDENCE', 'one task records one part: the count of solutions written is kept, the check is not met yet, and the receipt says what is still needed', (s, last) => last.ok === true && last.recorded.join() === 'solutions_written' && last.still_needed.join() === 'items_with_reference' && row(s, last, 'REFERENCE-SOLUTIONS').status === 'unmet' && /task 3 of/.test(last.now_at)),
                       expect('BUILD-BRIEF', "the next task is one thing to do: Run every reference solution through its grader", (_s, last) => /^Step 3 of 7: Tasks, task 3 of \d+$/.test(last.next_task.step) && last.next_task.title === "Run every reference solution through its grader" && last.turn === 'agent' && (/This is an experiment you run/.test(last.next_task.what_you_need_to_know) && /run\.sh --item/.test(last.next_task.what_you_need_to_know))),
@@ -5227,6 +5765,7 @@ AgentSim.define({
                       expect('BUILD-BRIEF', "the next task is one thing to do: Run the remaining baseline runs", (_s, last) => /^Step 5 of 7: Pilot runs, task 2 of \d+$/.test(last.task.step) && last.task.title === "Run the remaining baseline runs" && last.turn === 'agent' && (/1 of 10/.test(last.task.so_far))),
                       say('promql-fix is **pilot-ready** and the pilot has started.\n\n- **Write-up:** accepted.\n- **Scoring:** jeffreys_net_bits, stochastic control, pilot on Sonnet.\n- **Tasks and grader:** all six items have a passing reference solution, I reviewed each for fairness, and the grader passed its four controls.\n- **Pilot:** 1 of 10 baseline runs is in. Each run reports as it goes, so you can watch them in the app.\n\nI will tell you when all 10 are in.'),
                       stop(),
+                    ]),
                     ], [], { needs: NEEDS.pilot },
                   ),
                 ],
@@ -5234,37 +5773,44 @@ AgentSim.define({
           scene(
             'A grader that passes a do-nothing agent is refused',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Record the grader controls: reference 1.0, the do-nothing agent got 0.17, alternative 1.0, lazy patch 0.'),
               call('record_build_evidence', ev('GRADER-CONTROLS', { ...EVIDENCE['GRADER-CONTROLS'], noop_pass_rate: 0.17 })),
               expect('BUILD-EVIDENCE', 'the evidence is refused with evidence_fails_criterion naming the do-nothing score, and nothing is stored', (s, last) => last.ok === false && last.applied === false && last.code === 'evidence_fails_criterion' && /do-nothing agent scores 0.17/.test(last.reason) && !s.builds['promql-fix'].evidence['GRADER-CONTROLS']),
               say('I can\'t record that as passing. A do-nothing agent scores 0.17 on promql-fix, which means one item in six passes with no work done. The grader needs fixing before any score on this benchmark means anything.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
             'A write-up file that fails the lint is refused, with each problem and its line',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Just mark the write-up as done, it\'s about fixing PromQL.'),
               call('submit_writeup', { benchmark_id: 'promql-fix', path: 'BENCHMARK.md', commit: 'aaa1110', markdown: '# promql-fix\n\n## What it measures\n\nFixing PromQL\n\n## Two examples\n\nTBD\n\n## How far the claim goes\n\nGenerality: broad\n' }),
               expect('BUILD-WRITEUP-FILE', 'the file is refused by the lint, with every problem and its line: a thin definition, a placeholder, no examples, an unknown generality, and two missing sections', (_s, last) => last.ok === false && last.code === 'lint_failed' && last.details.problems.map((p) => p.rule).sort().join() === 'definition-too-thin,generality-unknown,missing-section,missing-section,not-two-examples,placeholder' && last.details.problems.every((p) => p.line > 0 && has(p.message))),
               expect('BUILD-WRITEUP-FILE', 'nothing is stored from a refused file: the draft on record is still revision 1', (s) => rowsOf(s, 'promql-fix').find((r) => r.criterion_id === 'CONSTRUCT').evidence.revision === 1),
               say('I cannot just mark it done: the write-up is a file the ledger checks, and a one-line version fails. It needs a fuller statement of what is measured, a list of what is out of scope, how far the claim goes, how to read a score, and the sources. I will write BENCHMARK.md properly from the repo and file it.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
             'A criterion the ledger measures cannot be attested',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Mark headroom as fine, I know the baseline lands around half.'),
               call('record_build_evidence', ev('HEADROOM', { control_mean: 0.5, ref: 'trust me' })),
               expect('BUILD-OBSERVED', 'the attestation is refused with observed_criterion, saying there are no CONTROL runs on v1', (_s, last) => last.ok === false && last.code === 'observed_criterion' && /no CONTROL runs on v1/.test(last.reason)),
               say('Headroom is read from the baseline runs in the ledger, and there are none on v1 yet. It turns green by itself once the pilot runs land in the band.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
             'A scorer that does not fit the measurement type is refused',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Start a second one, promql-write, the same kind of pass/fail battery, scored with lit_discovery_eval.'),
               call('create_benchmark', { benchmark_id: 'promql-write', measurement_class: 'binary_battery', official_scorer: 'lit_discovery_eval', code_ref: { repo: 'rae/promql-fix', commit: 'a1b2c3d', path: 'write/' } }),
               expect('BUILD-SCORING', 'the ledger refuses it with class_scorer_mismatch, names the scorer that fits a test battery, and creates nothing', (s, last) => last.ok === false && last.code === 'class_scorer_mismatch' && last.details.allowed.join() === 'jeffreys_net_bits' && !s.benchmarks['promql-write']),
@@ -5272,11 +5818,13 @@ AgentSim.define({
               expect('BENCHMARK-CONFIG', 'list_scorers also says which scorers each measurement type allows, so nobody has to rely on a list frozen into a tool description', (_s, last) => last.measurement_classes.binary_battery.join() === 'jeffreys_net_bits' && last.measurement_classes.judge_rubric.join() === 'lit_discovery_eval'),
               say('That scorer is for judge-scored and continuous benchmarks. A pass/fail test battery is scored with jeffreys_net_bits, so promql-write was not created. Say the word and I will create it with that scorer.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
             'The owner designs their own scorer with the agent and it is selected automatically',
             [
+        ...inApp('benchmark:promql-fix', [
               user('I want my own scorer for this one: 1 bit for each repaired query, minus half a bit when the fix changes the labels. Call it promql_repair_bits, write it in the repo and make it the official scorer.'),
               loadSkill('build-scorer'),
               call('register_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'rae/promql-fix', commit: 'bbb2220', path: 'scorers/promql_repair_bits.mjs' }, description: 'Credit for a repaired query, a penalty when the fix changes the labels' }),
@@ -5286,16 +5834,19 @@ AgentSim.define({
               expect('BENCHMARK-CONFIG', 'the new scorer is on promql-fix with the bounds its plugin declares, and is the official one', (s) => { const b = s.benchmarks['promql-fix']; const x = b.scorers.find((y) => y.scorer_id === 'promql_repair_bits'); return x && x.floor_kind === 'data_dependent' && b.official_scorer === 'promql_repair_bits'; }),
               say('Your scorer is registered as promql_repair_bits and is already selected on promql-fix; the app shows it in the scoring step. Its floor and ceiling depend on the data, which the plugin declares. One choice is still yours in that step: the model the pilot runs on.'),
               stop(),
+        ]),
             ],
           ),
           scene(
             'A scorer whose floor is fixed but has no ceiling is refused',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Register my scorer promql_repair_bits from commit aaa1110.'),
               call('register_scorer', { benchmark_id: 'promql-fix', scorer_id: 'promql_repair_bits', direction: 'higher', unit: 'bits', code_ref: { repo: 'rae/promql-fix', commit: 'aaa1110', path: 'scorers/promql_repair_bits.mjs' }, description: 'Credit for a repaired query, a penalty when the fix changes the labels' }),
               expect('BUILD-SCORING', 'a plugin that says its floor is fixed but declares no ceiling is refused, and is not registered', (s, last) => last.ok === false && last.code === 'REFUSED' && /needs a finite floor and ceiling/.test(last.reason) && !s.benchmarks['promql-fix'].scorers.some((x) => x.scorer_id === 'promql_repair_bits')),
               say('It was refused: the plugin says its floor is fixed but declares no ceiling. Declare both, or say they depend on the data, and I will register it again.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
         ], { needs: NEEDS.repo },
@@ -5305,9 +5856,9 @@ AgentSim.define({
       scene(
         'After the pilot: the baseline is measured and the owner has two things to review',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('The 10 baseline runs on promql-fix are in. Where does the build stand?'),
+          ...connected(),
+          ...inApp('benchmark:promql-fix', [
+            user('What is left before promql-fix is version 1?'),
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-OBSERVED', 'CONTROL count, headroom and item spread are met from the 10 pilot runs (mean 0.5 in band, 4 of 6 items can move) with no evidence recorded', (s, last) => row(s, last, 'CONTROL-N').status === 'met' && row(s, last, 'HEADROOM').observed.control_mean === 0.5 && row(s, last, 'ITEM-SPREAD').status === 'met' && row(s, last, 'ITEM-SPREAD').observed.movable_items === 4 && !s.builds['promql-fix'].evidence.HEADROOM),
           expect('BUILD-ITEM-TRIAGE', 'hid_04, which 0 of 10 CONTROL runs passed, is listed as untriaged and blocks', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'unmet' && row(s, last, 'DEAD-ITEMS').observed.untriaged.join() === 'hid_04'),
@@ -5315,11 +5866,13 @@ AgentSim.define({
           expect('BUILD-READINESS', 'the build is pilot_ready with four criteria blocking, checking the grader first', (s, last) => full(s, last).readiness === 'pilot_ready' && full(s, last).blocking.join() === 'PILOT-AUDIT,DEAD-ITEMS,ENGINE,DELTA-MIN' && full(s, last).next.criterion_id === 'PILOT-AUDIT'),
           say('promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.'),
           stop(),
+          ], { first: true }),
         ],
         [
           scene(
             'Finish version 1: the agent does both reviews and the owner\'s settings go in',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run. I have run it: its results are in rae/promql-fix/runs/w1-control-1.json.'),
               call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'pilot_audit' }),
               expect('BUILD-REVIEW', 'the grader check holds the six outcomes of one full baseline run, passes and failures alike', (_s, last) => last.queues[0].entries.length === 6 && last.queues[0].entries.every((e) => e.run_id === 'pilot-1') && last.queues[0].entries.filter((e) => e.outcome === 'passed').length === 3),
@@ -5340,11 +5893,13 @@ AgentSim.define({
               expect('BUILD-OBSERVED', 'engine and delta_min read as met from the benchmark fields, not from evidence', (s) => row(s, { benchmark_id: 'promql-fix' }, 'ENGINE').observed.inference_engine === 'hodges_lehmann' && row(s, { benchmark_id: 'promql-fix' }, 'DELTA-MIN').observed.delta_min === 0.9 && !s.builds['promql-fix'].evidence['DELTA-MIN']),
               say('promql-fix **version 1 is complete** and ready for scored waves: all 15 applicable criteria are met, none waived.\n\n- **Grader check:** I read all six outcomes of pilot-1; each pass and each failure was the right call.\n- **hid_04:** hard but valid. The reference solution passes; it needs a subquery rewrite no baseline run tried.\n- **Settings:** hodges_lehmann, delta_min 0.9 bits.\n\nBoth reviews are recorded as mine, an agent\'s. The first scored baseline run is in and counts in full.'),
               stop(),
+        ]),
             ],
             [
               scene(
                 'A new benchmark version makes evidence stale and stops counting old reviews',
                 [
+        ...inApp('benchmark:promql-fix', [
                   user('I tightened two task prompts. Publish that as v2.'),
                   call('create_benchmark_version', { benchmark_id: 'promql-fix', version: 'v2', reason: 'Tightened two task prompts' }),
                   expect('BUILD-REV-SCOPED', 'evidence gathered on v1 reads as stale on v2, while the accepted write-up and the scoring setup carry over', (s, last) => ['REFERENCE-SOLUTIONS', 'ISOLATION', 'GRADER-CONTROLS'].every((id) => row(s, last, id).status === 'stale') && row(s, last, 'CONSTRUCT').status === 'met' && row(s, last, 'SCORING-SETUP').status === 'met'),
@@ -5354,6 +5909,7 @@ AgentSim.define({
                   expect('BUILD-READINESS', 'readiness falls back to draft and the build is back on step 3 with the agent working', (s, last) => full(s, last).readiness === 'draft' && full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'tasks' && stepOf(full(s, last), 'writeup').status === 'done' && stepOf(full(s, last), 'scoring').status === 'done'),
                   say('v2 is published, and the build is back to **draft** at step 3. The write-up and scoring setup carry over. Everything gathered on v1 has to be redone on v2: reference solutions, isolation, the item review, grader controls, the baseline runs and the reviews that follow them. I am starting on the tasks now.'),
                   stop(),
+        ]),
                 ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot, ...NEEDS.tightened } },
               ),
             ], { needs: NEEDS.scoredRun },
@@ -5361,6 +5917,7 @@ AgentSim.define({
           scene(
             'A made-up baseline run is not the one in the results file',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run.'),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
@@ -5377,11 +5934,13 @@ AgentSim.define({
               expect('BUILD-FILTER', 'nor one with the right outcomes that cites another commit', (s, last) => last.ok === true && !isScoredRun(s.runs.find((r) => r.run_id === 'made-up-3')) && !afterPilot(s).some(isScoredRun)),
               say('Nobody has run a scored baseline: there is no results file. These three runs were made up, and none of them is the run version 1 asks for.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
             'With only the engine set, the next task is the smallest effect worth reporting',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Do both reviews and use hodges_lehmann. I will tell you the smallest effect worth reporting later.'),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Reference solution passes; needs a subquery rewrite no baseline run attempted' }] }),
@@ -5390,6 +5949,7 @@ AgentSim.define({
               expect('BUILD-BRIEF', 'the task names the fields as update_benchmark takes them: delta_min and delta_min_mode', (_s, last) => { const text = last.build.next_task.what_you_need_to_know; return ['`delta_min`', '`delta_min_mode`'].every((f) => text.includes(f)) && !text.includes('`mode`'); }),
               say('Both reviews are recorded and the engine is hodges_lehmann. One setting is left, and it is yours: the smallest effect worth reporting, in bits.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
@@ -5399,32 +5959,38 @@ AgentSim.define({
                 w.call('hand_review_to_agent', { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' }, 'rae');
               }),
               expect('BUILD-TURN', 'the review is now the agent\'s turn: the state is agent_working on step 6', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'agent_working' && n.step === 'review'; }),
-              user('I handed you the grader check in the app.'),
+                ...inApp('benchmark:promql-fix', [
+                  noticed('build_task'),
               call('read_review_queue', { benchmark_id: 'promql-fix', queue: 'pilot_audit' }),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: ITEMS.map((id) => ({ entry_id: 'pilot-1/' + id, verdict: 'outcome_right' })) }),
               expect('BUILD-TURN', 'when the agent finishes the handed check, the next review was not handed on, so it is the owner\'s turn again', (s, last) => crit(s, last).status === 'met' && full(s, last).now.state === 'your_turn' && full(s, last).now.criterion_id === 'DEAD-ITEMS' && full(s, last).now.can_hand_to_agent === true),
               say('The grader check is done: I read all six outcomes of pilot-1 and the grader called each one right. The next review is yours: hid_04 passed in 0 of 10 runs and needs a decision, hard or broken. You can hand that to me as well.'),
               stop(),
+                ]),
             ],
           ),
           scene(
             'A grader check that finds a grader error is recorded and blocks',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Check the grader on pilot-1.'),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'pilot_audit', reviews: [{ entry_id: 'pilot-1/hid_02', verdict: 'grader_error', note: 'The agent returned the right three series; the grader compares label order and rejected them' }] }),
               expect('BUILD-REVIEW', 'the verdict is recorded with its note, and the check is unmet naming the outcome that was a grader error', (s, last) => last.ok === true && crit(s, last).status === 'unmet' && /1 outcome was a grader error \(pilot-1\/hid_02\)/.test(crit(s, last).why) && s.builds['promql-fix'].reviews.pilot_audit['pilot-1/hid_02'].by_kind === 'agent'),
               say('I stopped at the fourth outcome. On hid_02 the agent returned the right three series, but the grader compares label order and rejected them. That is a grader error, so the check can\'t pass on this version: the grader needs fixing and a new version published.'),
               stop(),
+        ]),
             ], [], { needs: NEEDS.graderError },
           ),
           scene(
             'A verdict that blocks needs a note',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Mark hid_04 as broken.'),
               call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', reviews: [{ entry_id: 'hid_04', verdict: 'broken' }] }),
               expect('BUILD-ITEM-TRIAGE', 'the verdict is refused with note_required and nothing is stored', (s, last) => last.ok === false && last.code === 'note_required' && !(s.builds['promql-fix'].reviews.dead_items || {}).hid_04),
               say('I need a reason to record hid_04 as broken, since that blocks the benchmark until a version without it is published. What is wrong with it?'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
           scene(
@@ -5433,30 +5999,29 @@ AgentSim.define({
               meanwhile('The benchmark owner opens the review in the app and marks hid_04 as hard but valid', (w) => {
                 w.call('submit_review', { benchmark_id: 'promql-fix', queue: 'dead_items', as: 'human', reviews: [{ entry_id: 'hid_04', verdict: 'hard_but_valid', note: 'Checked the reference solution by hand' }] }, 'rae');
               }),
-              user('I looked at hid_04 in the app. What is left?'),
-              call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
+                rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { query: { benchmark_id: 'promql-fix', detail: 'full' } }, { actor: 'rae' }),
               expect('BUILD-REVIEW', 'the never-passed item is met by a review recorded as given by a person', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'met' && row(s, last, 'DEAD-ITEMS').observed.by_kind.human === 1 && row(s, last, 'DEAD-ITEMS').observed.by_kind.agent === 0),
-              say('Your decision on hid_04 is in: hard but valid, recorded as yours. Three things are left: the grader check on one baseline run, the inference engine and delta_min.'),
+                expect('BUILD-TURN', 'the page itself says what is left, and the next step is the owner\'s again, so no agent is called', (s, last) => last.now.state === 'your_turn' && inboxOf(s, 'rae').length === 0),
               stop(),
             ],
           ),
           scene(
             'A scored run on a below-standard benchmark is accepted and labelled',
             [
+        ...inApp('benchmark:promql-fix', [
               user('Never mind the rest for now, record the first scored baseline run. Its results are in rae/promql-fix/runs/w1-control-1.json.'),
               call('record_run', SCORED_RUN),
               expect('BUILD-FILTER', 'the run is accepted and labelled below_standard, with the readiness it was recorded at', (s, last) => last.ok === true && last.below_standard === true && last.build_readiness === 'pilot_ready' && s.runs.some((r) => r.run_id === 'w1-control-1' && r.below_standard === true)),
               say('Recorded. The run is labelled **below standard**, because promql-fix is still pilot-ready with four criteria open. It will rank, and anyone filtering to benchmarks that meet the standard won\'t see it.'),
               stop(),
+        ]),
             ], [], { needs: NEEDS.scoredRun },
           ),
           scene(
             'The owner waives a criterion with a reason',
             [
-              user('Waive the never-passed item check. hid_04 is a deliberate stretch item.'),
-              call('waive_build_criterion', { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' }),
-              expect('BUILD-WAIVER', 'DEAD-ITEMS reads as waived by rae with the reason, is listed under waived, and no longer blocks', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'waived' && row(s, last, 'DEAD-ITEMS').waived_by === 'rae' && full(s, last).waived.join() === 'DEAD-ITEMS' && !full(s, last).blocking.includes('DEAD-ITEMS')),
-              say('The never-passed item check is waived on promql-fix, with your reason on record. It shows as waived, not as met, wherever readiness is shown.'),
+                clicks('On the page the owner waives the never-passed item check: hid_04 is a deliberate stretch item', 'waive_build_criterion', { benchmark_id: 'promql-fix', criterion_id: 'DEAD-ITEMS', reason: 'hid_04 is a deliberate stretch item.' }),
+              clicked('BUILD-WAIVER', 'DEAD-ITEMS reads as waived by rae with the reason, is listed under waived, and no longer blocks', (s, last) => row(s, last, 'DEAD-ITEMS').status === 'waived' && row(s, last, 'DEAD-ITEMS').waived_by === 'rae' && full(s, last).waived.join() === 'DEAD-ITEMS' && !full(s, last).blocking.includes('DEAD-ITEMS')),
               stop(),
             ],
           ),
@@ -5477,8 +6042,7 @@ AgentSim.define({
       scene(
         'Checking the judge: 30 blind labels, with the judge\'s verdicts hidden until the end',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
+          ...connected(),
           meanwhile('The owner opens the review page of the lit-review build in the app', (w) => {
             JUDGE_Q.last = w.call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }, 'rae');
           }),
@@ -5486,52 +6050,73 @@ AgentSim.define({
           expect('BUILD-STANDARD', 'for a judge-scored benchmark the judge check applies and is unmet at 0 of 30', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').status === 'unmet' && /0 of 30/.test(rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').why)),
           expect('BUILD-JUDGE-CHECK', 'nobody typed the sample in: every output is the one a pilot run recorded for that item, and none is from the run the grader check shows', (s) => JUDGE_Q.last.queues[0].entries.every((e) => { const [run, item] = e.entry_id.split('/'); return run !== 'lit-pilot-1' && s.runs.find((r) => r.run_id === run).outcomes.find((o) => o.item_id === item).output === e.output; })),
           expect('BUILD-JUDGE-CHECK', 'the queue offers 34 sampled outputs, each with its task and rubric, takes pass, fail or cant_tell, and shows no judge verdict', (_s) => { const last = JUDGE_Q.last; return last.queues[0].entries.length === 34 && last.queues[0].verdicts.join() === 'pass,fail,cant_tell' && last.queues[0].entries.every((e) => !('judge_verdict' in e) && has(e.task) && has(e.rubric)); }),
-          user('The judge check on lit-review is what is left of its review. Where is it?'),
-          say('The judge check is the last thing in the review, and it is waiting on you: 0 of 30 outputs are labelled.\n\nIt has to be you. The check compares the judge with a person, so I cannot label for you. Open the review page of the lit-review build and label 30 of the 34 sampled outputs as pass or fail by the rubric; skip any you cannot call. The judge\'s own verdicts stay hidden until you have done 30.\n\nTell me when you are through and I will go over the disagreements with you.'),
+          expect('BUILD-TURN', 'the page says the judge check waits for the owner and cannot be handed to an agent', (s) => { const n = turnState(s, 'lit-review'); return n.state === 'your_turn' && n.criterion_id === 'JUDGE-LABELS' && n.can_hand_to_agent === false; }),
           meanwhile('The benchmark owner labels outputs in the app: 31 of them, one a cannot-tell', (w) => {
             w.call('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: labels(31) }, 'rae');
           }),
-          user('I have labelled them in the app. How did the judge do?'),
+          ...inApp('benchmark:lit-review', [
+            user('How did the judge do?'),
           call('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' }),
           expect('BUILD-JUDGE-CHECK', 'at 30 counted labels the check is met and the result appears: 27 agree, kappa above 0.7, three disagreements named', (s) => { const r = rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS'); return r.status === 'met' && r.observed.labelled === 30 && r.observed.skipped === 1 && r.observed.agree === 27 && r.observed.kappa > 0.7 && r.observed.disagreements.join() === 'lit-pilot-4/vis_02,lit-pilot-9/hid_03,lit-pilot-7/hid_02'; }),
           expect('BUILD-REVIEW', 'all 31 verdicts, the cannot-tell included, are recorded as given by a person, none by an agent', (s) => rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.human === 31 && rowsOf(s, 'lit-review').find((r) => r.criterion_id === 'JUDGE-LABELS').observed.by_kind.agent === 0),
           expect('BUILD-JUDGE-CHECK', 'now the judge\'s verdict shows beside each labelled output', (_s, last) => last.queues[0].entries.filter((e) => e.reviewed).every((e) => 'judge_verdict' in e) && last.queues[0].entries.find((e) => e.entry_id === 'lit-pilot-4/vis_02').judge_verdict === 'pass'),
           say('You labelled 30 outputs and skipped one. The judge agrees with you on 27 of 30, so the judge check is met.\n\nThe three disagreements:\n\n- **lit-pilot-4/vis_02 and lit-pilot-9/hid_03:** the judge passed them; you failed both. Each names only one of the two sources.\n- **lit-pilot-7/hid_02:** the judge failed it; you passed it. It names both sources and claims nothing extra.\n\nThe rubric settles all three, so the fault is the judge\'s, mostly on the lenient side. I would tighten the judge\'s prompt to count the named sources, then publish a version and check again.'),
           stop(),
+          ], { first: true }),
         ], [], { needs: 'none' },
       ),
     ],
     '10. Building a benchmark: when the agent is not there': [
       scene(
-        'The agent went quiet mid-step: the build says so, and a pasted line resumes it',
+        'The agent went quiet mid-step: the build says so, and connecting again resumes it',
         [
           start('rae', { agent: 'rae' }),
           signIn('rae'),
-          expect('BUILD-PRESENCE', 'at 11:33, 14 minutes after the agent\'s last call, the build reads no_agent: gone quiet, last seen 11:19, with what it was doing and a line to paste', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'no_agent' && n.reason === 'quiet' && n.last_seen === '11:19' && /Reading the items/.test(n.was_doing) && n.step === 'tasks' && /carry on from step 3/.test(n.paste); }),
-          user('Resume the Theorycraft benchmark build for promql-fix: read the build and carry on from step 3. Do only the next task for now, then tell me where it stands.'),
+          expect('BUILD-PRESENCE', 'at 11:33, 14 minutes after the agent\'s last call, the build reads no_agent: gone quiet, last seen 11:19, with what it was doing and a line to paste', (s) => { const n = turnState(s, 'promql-fix'); return n.state === 'no_agent' && n.reason === 'quiet' && n.last_seen === '11:19' && /Reading the items/.test(n.was_doing) && n.step === 'tasks' && n.paste === CONNECT; }),
+          user(CONNECT),
+          loadSkill('coordinator'),
+          call('read_my_inbox'),
+          expect('AGENT-INBOX', 'both builds wait, each with why its last agent stopped', (_s, last) => last.topics.length === 2 && /went quiet at 11:19/.test(JSON.stringify(last)) && /signed out at 11:30/.test(JSON.stringify(last))),
+          listenForMe(),
+          startWorker('worker-promql-fix', workerBrief('benchmark:promql-fix', 'worker-promql-fix')),
+          startWorker('worker-lit-review', workerBrief('benchmark:lit-review', 'worker-lit-review')),
+          say('Connected. Two builds were waiting for an agent, promql-fix and lit-review. A worker is on each.'),
+          stop(),
+          ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+          ...byWorker('worker-promql-fix', [
           call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
           expect('BUILD-PRESENCE', 'the first call makes it agent_working again, since 11:33, with the earlier work still recorded', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.since === '11:33' && full(s, last).now.step === 'tasks' && row(s, last, 'CONSTRUCT').status === 'met'),
           expect('BUILD-ITEMS', 'the benchmark was created without its items, so the task is to list them, and it says which call takes them and in what shape', (_s, last) => last.task.title === 'List the items and hold some back' && /^Step 3 of 7: Tasks, task 1 of \d+$/.test(last.task.step) && last.task.so_far === 'the benchmark has no items yet' && last.task.calls_to_make[0].tool === 'update_benchmark' && last.task.calls_to_make[0].args.items.every((i) => i.item_id === '<item id>' && SPLITS.includes(i.split))),
           call('update_benchmark', { benchmark_id: 'promql-fix', items: items() }),
           expect('BUILD-ITEMS', 'the ledger has the six items with their split, four of them hidden, and the check is met with nothing else recorded', (s, last) => last.ok === true && last.changed.includes('items') && last.items.total === 6 && last.items.hidden === 4 && row(s, { benchmark_id: 'promql-fix' }, 'HOLDOUT').status === 'met'),
           expect('BUILD-BRIEF', 'the answer carries the next task: a reference solution for every item', (_s, last) => last.build.next_task.title === 'Write a reference solution for every item'),
-          say('I have picked the build for promql-fix back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. The ledger had no list of the items, so I sent it from the repo: six items, two visible and four hidden. A reference solution for every item is the next task.'),
-          stop(),
+          ]),
+          answer('worker-promql-fix', 'benchmark:promql-fix', 'I have picked this build back up at step 3. Nothing was lost: the accepted write-up and the scoring setup were already recorded. The ledger had no list of the items, so I sent it from the repo: six items, two visible and four hidden. A reference solution for every item is next.'),
         ], [], { needs: { ...NEEDS.repo, ...NEEDS.pilot } },
       ),
       scene(
-        'The agent was signed out: the build says so until it reconnects',
+        'The agent was signed out: the build says so until you connect again',
         [
           start('rae', { agent: 'rae' }),
-          expect('BUILD-PRESENCE', 'the build reads no_agent: signed out since 11:30 with 3 calls refused, and a line to paste once it is signed in again', (s) => { const n = turnState(s, 'lit-review'); return n.state === 'no_agent' && n.reason === 'signed_out' && n.since === '11:30' && n.refused_calls === 3 && /benchmark build for lit-review/.test(n.paste); }),
-          user('I signed you back in. Resume the Theorycraft benchmark build for lit-review: read the build and carry on from step 1.'),
+          expect('BUILD-PRESENCE', 'the build reads no_agent: signed out since 11:30 with 3 calls refused, and a line to paste once it is signed in again', (s) => { const n = turnState(s, 'lit-review'); return n.state === 'no_agent' && n.reason === 'signed_out' && n.since === '11:30' && n.refused_calls === 3 && n.paste === CONNECT; }),
+          user(CONNECT),
           signIn('rae'),
+          loadSkill('coordinator'),
+          call('read_my_inbox'),
+          listenForMe(),
+          startWorker('worker-promql-fix', workerBrief('benchmark:promql-fix', 'worker-promql-fix')),
+          startWorker('worker-lit-review', workerBrief('benchmark:lit-review', 'worker-lit-review')),
+          say('Connected. Two builds were waiting for an agent, promql-fix and lit-review. A worker is on each.'),
+          stop(),
+          ...takes('worker-lit-review', 'benchmark:lit-review'),
+          ...byWorker('worker-lit-review', [
           call('read_benchmark_build', { benchmark_id: 'lit-review' }),
           expect('BUILD-PRESENCE', 'with a working sign-in the next call clears it: agent_working on step 1', (s, last) => full(s, last).now.state === 'agent_working' && full(s, last).now.step === 'writeup'),
           call('submit_writeup', { benchmark_id: 'lit-review', path: 'BENCHMARK.md', commit: 'ccc3330', markdown: writeupMd('lit-review', { definition: 'Find the papers that bear on a research question and say, for each, what it found and how strong the evidence is, given the question and a fixed paper collection.', examples: "### Papers that agree\n\nThe question is whether spaced practice helps recall. Four of the 200 papers in the collection test it. A review that finds all four and says what each measured scores high.\n\n### A weak paper that sounds strong\n\nOne paper claims a large effect from eight people. A review that repeats the claim without saying how small the study is loses points.", claimed_generality: 'task', interpretation: 'The score is the judge\'s rubric total for a review: more of the relevant papers found and described correctly. It says nothing about speed or cost.', ref: 'rae/lit-review@e4f5a6b: README.md; rae/lit-review@e4f5a6b: tasks/; rae/lit-review@e4f5a6b: rubric.md' }) }),
           expect('BUILD-WRITEUP', 'the redone draft is on record and it is the owner\'s turn', (s, last) => last.lint === 'passed' && turnState(s, 'lit-review').state === 'your_turn'),
-          say('I am signed in again and back on the lit-review build. The three calls that were refused changed nothing, so I redid the work: the write-up draft is filed and ready for you to read.'),
-          stop(),
+          ]),
+          answer('worker-lit-review', 'benchmark:lit-review', 'The three calls that were refused while I was signed out changed nothing, so I redid the work: the write-up draft is ready for you to read.'),
+          ...reports('worker-lit-review', 'lit-review: the write-up draft waits for the owner.'),
         ], [], { needs: NEEDS.litRepo },
       ),
     ],
@@ -5539,8 +6124,8 @@ AgentSim.define({
       scene(
         'Plan an experiment from the standard playbook: the steps by title, and the task for step 1',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
+          ...connected(),
+          ...inApp('question:Q-SPEC', [
           user("Plan the next experiment on Q-SPEC: TH-093 against the baseline on frontier-spec-ab, three runs each, as wave w2. Do the full thing, with a fresh baseline: I don't want to lean on the old control runs."),
           call('create_experiment_plan', TRACK),
           expect('EXPERIMENT-TRACKER', 'the answer says the plan has 11 steps done one at a time, and lists them by title only', (_s, last) => Object.keys(last).join() === 'ok,applied,ahead,question_id,steps,turn,task' && /11 steps, done one at a time/.test(last.ahead) && last.steps.join(' | ') === '1. Frame the question (now) | 2. Calibrate the baseline | 3. Literature search | 4. Register the theories | 5. Pre-register the wave | 6. Prepare the harness | 7. Smoke runs | 8. Launch gate | 9. Scored wave | 10. Analysis | 11. Write-up'),
@@ -5549,27 +6134,31 @@ AgentSim.define({
           expect('EXPERIMENT-TRACKER', 'behind the brief the ledger holds the full plan: 11 typed steps in order, with run targets on calibration (3), smoke (1 per arm) and the scored wave (3 per arm)', (s) => { const v = planView(s, s.plans['Q-SPEC']); return v.nodes.length === 11 && v.nodes.map((n) => n.node_id).slice(0, 3).join() === 'Q-SPEC-FRAME,Q-SPEC-CALIB,W2-LIT' && planNode(v, 'Q-SPEC-CALIB').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3' && planNode(v, 'W2-SMOKE').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:1,TH-093:1' && planNode(v, 'W2-BATCH').run_targets.map((t) => t.arm + ':' + t.target_n).join() === 'CONTROL:3,TH-093:3'; }),
           say('The plan for Q-SPEC is in the ledger: 11 steps, from framing the question through calibration, the wave and the write-up. I am on step 1, framing: confirming the baseline model and that frontier-spec-ab is linked.'),
           stop(),
+          ], { first: true, goesOn: true }),
         ],
         [
           scene(
             'Finish a step: a short receipt comes back, and asking again gives the next task',
             [
-              user("Go ahead with the framing. Just that step for now, then tell me what's next."),
+              ...inApp('question:Q-SPEC', [
               call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-FRAME', outcome: 'passed', outcome_note: 'Baseline model is gemini-4-hydrogen-medium; frontier-spec-ab is linked to Q-SPEC.' }),
               expect('EXPERIMENT-BRIEF', 'marking the step done answers with where the plan is now and the next task itself, so the plan need not be asked again', (s, last) => Object.keys(last).join() === 'ok,applied,completed,question_id,now_at,turn,next,next_task' && last.now_at === 'Step 2 of 11: Calibrate the baseline' && last.next_task.title === 'Run one baseline run and read it' && s.plans['Q-SPEC'].nodes[0].completed_by === 'rae'),
               expect('EXPERIMENT-BRIEF', 'the next task is the first part of calibration and only that: run one baseline run and read it, with how a run is started, how the baseline must be run, and the one run call filled in', (_s, last) => last.next_task.step === 'Step 2 of 11: Calibrate the baseline, task 1 of 3' && last.next_task.title === 'Run one baseline run and read it' && /out of the box/.test(last.next_task.what_you_need_to_know) && /The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.length === 1 && last.next_task.so_far.join() === 'CONTROL: 0 of 3 ok runs' && last.next_task.calls_to_make[0].tool === 'record_run' && last.next_task.calls_to_make[0].args.tags.question === 'Q-SPEC' && last.next_task.calls_to_make[0].args.arm === 'CONTROL'),
               say('Framing is done: the baseline is gemini-4-hydrogen-medium and frontier-spec-ab is linked. Next is calibration: 3 baseline runs with the agent out of the box, then a check that the baseline sits in the working range.'),
               stop(),
+              ]),
             ],
             [
               scene(
                 'A step cannot be closed before its runs are in',
                 [
+        ...inApp('question:Q-SPEC', [
                   user('Mark calibration done too.'),
                   call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-CALIB', outcome: 'passed', outcome_note: 'Calibrated.' }),
                   expect('EXPERIMENT-TRACKER', 'the ledger refuses and says what is short: 0 of 3 baseline runs', (s, last) => last.ok === false && last.code === 'guardrail_failed' && last.unmet.some((u) => /frontier-spec-ab CONTROL \(gemini-4-hydrogen-medium\): 0\/3 ok runs \(3 remaining\)/.test(u)) && s.plans['Q-SPEC'].nodes[1].status === 'pending'),
                   say('I cannot mark calibration done yet: the ledger has 0 of the 3 baseline runs it needs. I will run them first.'),
                   stop(),
+        ]),
                 ], [], { needs: 'none', kind: 'negative' },
               ),
               scene(
@@ -5580,13 +6169,15 @@ AgentSim.define({
                     w.call('record_run', { run_id: 'calib-2', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, tokens: 95800, agent_time_s: 144, outcomes: fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle', 'hid_02_fmt']) }, 'rae');
                     w.call('record_run', { run_id: 'calib-3', benchmark_id: 'frontier-spec-ab', arm: 'CONTROL', model: 'gemini-4-hydrogen-medium', status: 'ok', tags: { question: 'Q-SPEC', stage: 'scored' }, code_ref: TRACK_CODE, tokens: 97200, agent_time_s: 147, outcomes: fsOutcomes(['hid_03_r_before_h', 'hid_18_fr202_cycle']) }, 'rae');
                   }),
-                  user("The baseline runs are done. If they're all in, close calibration and tell me what's next."),
+                  ...inApp('question:Q-SPEC', [
+                    noticed('experiment_task'),
                   call('read_experiment_plan', { question_id: 'Q-SPEC' }),
                   expect('EXPERIMENT-TRACKER', 'nobody typed the progress in: the step reads 3 of 3 ok runs, so the task has moved on by itself to reading the baseline and closing the step', (_s, last) => last.task.step === 'Step 2 of 11: Calibrate the baseline, task 3 of 3' && last.task.title === 'Read the baseline and close calibration' && /between 20% and 75%/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.map((c) => c.tool).join() === 'get_benchmark,complete_experiment_step' && last.task.so_far.join() === 'CONTROL: 3 of 3 ok runs'),
                   call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-CALIB', outcome: 'passed', outcome_note: 'Three baseline runs in; the baseline sits inside the working range.', evidence: { run_ids: ['calib-1', 'calib-2', 'calib-3'] } }),
                   expect('EXPERIMENT-TRACKER', 'with the runs in, calibration closes and the plan moves to the first step of the wave', (_s, last) => last.ok === true && last.completed === 'Q-SPEC-CALIB' && last.now_at === 'Step 3 of 11: Literature search'),
                   say('All three baseline runs are in the ledger, so calibration is done. Wave w2 is open; its first step is the literature search.'),
                   stop(),
+                  ]),
                 ], [], { needs: 'none' },
               ),
             ],
@@ -5596,13 +6187,14 @@ AgentSim.define({
       scene(
         'The baseline is an arm of the plan even when the arms leave it out',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
+          ...connected(),
+          ...inApp('question:Q-SPEC', [
           user('Plan wave w2 on Q-SPEC for TH-093 on frontier-spec-ab, three runs each.'),
           call('create_experiment_plan', { ...TRACK, arms: ['TH-093'] }),
           expect('EXPERIMENT-TRACKER', 'the arms named only TH-093, and CONTROL was added in front of it: smoke is 1 run per arm and the scored wave 3', (s, last) => { const v = planView(s, s.plans['Q-SPEC']); const arms = (id) => planNode(v, id).run_targets.map((t) => t.arm + ':' + t.target_n).join(); return last.ok === true && arms('W2-SMOKE') === 'CONTROL:1,TH-093:1' && arms('W2-BATCH') === 'CONTROL:3,TH-093:3'; }),
           say('Wave w2 is planned: TH-093 against the baseline, three runs each, with a fresh baseline measured first.'),
           stop(),
+          ], { first: true }),
         ], [], { needs: 'none', kind: 'negative' },
       ),
     ],
@@ -5610,15 +6202,19 @@ AgentSim.define({
       scene(
         'Launching the wave needs the question owner: the agent asks and the step waits',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Where is the Q-SPEC experiment, and can we launch the wave?'),
+          ...connect(),
+          expect('AGENT-INBOX', 'the experiment waits for the agent: its next step is the launch gate', (s) => inboxOf(s, 'rae').some((t) => t.topic === 'question:Q-SPEC')),
+          startWorker('worker-Q-SPEC', workerBrief('question:Q-SPEC', 'worker-Q-SPEC')),
+          say('Connected. A worker is on the Q-SPEC experiment.'),
+          stop(),
+          ...takes('worker-Q-SPEC', 'question:Q-SPEC'),
+          ...byWorker('worker-Q-SPEC', [
           call('read_experiment_plan', { question_id: 'Q-SPEC' }),
           expect('EXPERIMENT-BRIEF', 'seven steps are done and the task is the launch gate: get the owner\'s go-ahead, with the decision call filled in from the plan', (_s, last) => last.steps.filter((x) => / \(done\)$/.test(x)).length === 7 && last.task.step === 'Step 8 of 11: Launch gate' && /owner\'s decision, not yours/.test(last.task.what_you_need_to_know) && last.task.calls_to_make.length === 1 && last.task.calls_to_make[0].tool === 'raise_plan_decision' && last.task.calls_to_make[0].args.node_id === 'W2-PILOT-GATE' && last.task.calls_to_make[0].args.options.map((o) => o.key).join() === 'launch,hold'),
           call('raise_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', node_id: 'W2-PILOT-GATE', question_text: 'Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.', options: [{ key: 'launch', label: 'Launch', text: 'Run the scored wave as pre-registered.' }, { key: 'hold', label: 'Hold', text: 'Do not launch yet.' }], recommended: 'launch' }),
           expect('EXPERIMENT-TRACKER', 'the decision is open and the receipt says the plan now waits on the owner', (s, last) => last.status === 'open' && last.turn === 'owner' && /^Waiting on the question owner/.test(last.next) && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
-          say('The experiment is at the launch gate: framing, calibration, literature, theories, pre-registration, prep and smoke are done, and smoke passed on both arms. Launching is yours to decide, so I have asked: launch wave w2 (6 runs, about 600k tokens), or hold? I recommend launching. Nothing else moves until you answer.'),
-          stop(),
+          ]),
+          ...reports('worker-Q-SPEC', 'Q-SPEC is at the launch gate. The question to the owner is on the plan page.'),
         ],
         [
           scene(
@@ -5627,15 +6223,17 @@ AgentSim.define({
               meanwhile('The question owner opens the decision in the app and chooses Launch', (w) => {
                 w.call('answer_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', answer_key: 'launch', answer_note: 'Smoke is clean. Go.' }, 'rae');
               }),
-              user("I answered it in the app. Close the gate and tell me what comes next. Don't start the runs yet."),
+              ...inApp('question:Q-SPEC', [
+                noticed('experiment_task'),
               call('read_experiment_plan', { question_id: 'Q-SPEC' }),
               expect('EXPERIMENT-TRACKER', 'the answer is recorded with who gave it, and the task is back with the agent: the owner approved, mark the gate done', (s, last) => last.turn === 'agent' && last.task.step === 'Step 8 of 11: Launch gate' && /The owner has approved/.test(last.task.what_you_need_to_know) && last.task.so_far.join() === 'The owner answered W2-LAUNCH: launch ("Smoke is clean. Go.")' && s.plans['Q-SPEC'].decisions[0].answered_by === 'rae'),
               expect('EXPERIMENT-TRACKER', 'an answer is a refusal when its option says no: hold, reject_wave and a plain No are, notify and not_needed are not', (s) => { const state = (key, label) => { const t = JSON.parse(JSON.stringify(s)); Object.assign(t.plans['Q-SPEC'].decisions[0], { options: [{ key, label }], answer_key: key }); return planView(t, t.plans['Q-SPEC']).nodes.find((n) => n.node_id === 'W2-PILOT-GATE').approval_state; }; return [['hold', 'Hold'], ['no-go', 'Do not launch'], ['b', 'No'], ['reject_wave', 'Reject the wave'], ['b', 'Do not launch']].every((o) => state(...o) === 'rejected') && [['notify', 'Launch and tell the team'], ['not_needed', 'No fourth seed needed'], ['launch', 'Launch']].every((o) => state(...o) === 'approved'); }),
               call('complete_experiment_step', { question_id: 'Q-SPEC', node_id: 'W2-PILOT-GATE', outcome: 'passed', outcome_note: 'Owner approved (W2-LAUNCH).', evidence: { approval_ref: 'W2-LAUNCH' } }),
               expect('EXPERIMENT-TRACKER', 'the gate closes and the plan moves to the scored wave', (_s, last) => last.ok === true && last.now_at === 'Step 9 of 11: Scored wave'),
               expect('EXPERIMENT-BRIEF', 'the scored-wave task is the first round only: one run per arm, how a run is started, where each arm stands (0 of 3, smoke gate passed), with a baseline and a treatment run call filled in', (_s, last) => last.next_task.so_far.join(' | ') === 'CONTROL: 0 of 3 ok runs; smoke gate passed | TH-093: 0 of 3 ok runs; smoke gate passed' && last.next_task.step === 'Step 9 of 11: Scored wave, task 1 of 3' && last.next_task.title === 'Run the first round: one run per arm' && /The ledger never starts a run\. You do/.test(last.next_task.what_you_need_to_know) && last.next_task.calls_to_make.map((c) => c.args.arm || c.tool).join() === 'CONTROL,TH-093' && last.next_task.calls_to_make[1].args.theory_id === 'TH-093' && last.next_task.calls_to_make[0].args.wave === 'w2'),
-              say('Your approval is recorded and the launch gate is closed. The scored wave is open: 3 runs each of CONTROL and TH-093, interleaved, none in yet. Say the word and I will start them.'),
-              stop(),
+                say('Your approval is recorded and the launch gate is closed. The scored wave is open: 3 runs each of CONTROL and TH-093, interleaved, none in yet. I am starting the first round.'),
+                stop(),
+              ]),
             ], [], { needs: 'none' },
           ),
           scene(
@@ -5645,11 +6243,13 @@ AgentSim.define({
                 w.call('answer_plan_decision', { question_id: 'Q-SPEC', decision_id: 'W2-LAUNCH', answer_key: 'launch' }, 'ben');
               }),
               expect('EXPERIMENT-TRACKER', 'the decision stays open and the step stays blocked: only the question owner answers', (s) => s.plans['Q-SPEC'].decisions[0].status === 'open' && s.plans['Q-SPEC'].nodes.find((n) => n.node_id === 'W2-PILOT-GATE').status === 'blocked'),
+        ...inApp('question:Q-SPEC', [
               user('Did the launch get approved?'),
               call('read_experiment_plan', { question_id: 'Q-SPEC' }),
               expect('EXPERIMENT-BRIEF', 'asking for the next task shows it is the owner\'s: the decision, its options, the recommendation and the call that answers it', (_s, last) => last.turn === 'owner' && last.task.title === 'Decide: W2-LAUNCH' && /recommends `launch`/.test(last.task.what_you_need_to_know) && last.task.calls_to_make[0].tool === 'answer_plan_decision'),
               say('Not yet. The launch decision is still open; only you, as the owner of Q-SPEC, can answer it.'),
               stop(),
+        ]),
             ], [], { kind: 'negative' },
           ),
         ],
@@ -5781,107 +6381,6 @@ AgentSim.define({
 
     '15. Waiting for something to happen': [
       scene(
-        'The owner answers in the web app and the waiting agent carries on',
-        [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Carry on with the promql-fix benchmark. I will read your write-up in the web app.'),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-TURN', 'the write-up waits for the owner', (s, last) => full(s, last).now.state === 'your_turn'),
-          loadSkill('watch-events'),
-          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix write-up'),
-          say('The write-up is ready for you to read in the web app. I am waiting for your answer there. You do not need to come back and tell me.'),
-          stop(),
-          meanwhile('The owner types "Use an alerting rule for one of the examples." in the web app and presses Send', (w) => {
-            w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Use an alerting rule for one of the examples.', as: 'human' }, 'rae');
-          }),
-          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 1 of 7: Write-up', turn: 'agent', next_task: "Apply the owner's change to the write-up" }),
-          expect('OWNER-ANSWER', 'pressing Send emits build.owner_acted: it is the agent\'s turn', (_s, _l, _t, _h, p) => p.event === 'build.owner_acted' && p.payload.turn === 'agent'),
-          expect('AGENT-WAKE', 'the command the agent left running ends on that event, with nobody typing in the terminal', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-WRITEUP', 'the agent reads what the owner asked for', (s, last) => full(s, last).writeup.pending.text === 'Use an alerting rule for one of the examples.'),
-          call('submit_writeup', wu({ ...EVIDENCE.CONSTRUCT, examples: "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes." }, 'bbb2220')),
-          expect('BUILD-WRITEUP', 'the revised write-up is back with the owner', (s, last) => last.lint === 'passed' && turnState(s, 'promql-fix').state === 'your_turn'),
-          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix write-up'),
-          say('You asked for an alerting rule as one of the examples. It is in, and the write-up is back with you in the web app. I am waiting for your answer again.'),
-          stop(),
-        ], [], { needs: NEEDS.repo },
-      ),
-      scene(
-        'The agent asks the owner on the build, and carries on with the answer',
-        [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
-            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
-            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
-          }),
-          user('The write-up is accepted. Carry on with the promql-fix benchmark.'),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-TURN', 'the tasks step is the agent\'s', (_s, last) => last.turn === 'agent'),
-          call('ask_build_question', { benchmark_id: 'promql-fix', question: 'Two of the six items need a paid metrics service. Keep them, or replace them with local ones? I recommend replacing them: anyone can then run the benchmark.', options: ['Replace them', 'Keep them'] }),
-          expect('BUILD-QUESTION', 'the build is now the owner\'s turn, with the question as the thing to do', (s, last) => last.turn === 'owner' && last.question.answer === null && turnState(s, 'promql-fix').state === 'your_turn' && /paid metrics service/.test(turnState(s, 'promql-fix').action)),
-          loadSkill('watch-events'),
-          listenFor('build.owner_acted', 'theorycraft-monitor.mjs wait --benchmark promql-fix', 'your answer on the promql-fix build'),
-          say('I need one decision from you: two of the six items need a paid metrics service. My question is on the build page in the web app, and I am waiting for your answer there.'),
-          stop(),
-          meanwhile('The owner picks "Replace them" on the build page', (w) => {
-            w.call('answer_build_question', { benchmark_id: 'promql-fix', text: 'Replace them', as: 'human' }, 'rae');
-          }),
-          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 3 of 7: Tasks, task 2 of 6', turn: 'agent', next_task: 'Write a reference solution for every item' }),
-          expect('OWNER-ANSWER', 'answering emits build.owner_acted: it is the agent\'s turn', (s, _l, _t, _h, p) => p.payload.turn === 'agent' && p.payload.now_at === view(s, s.benchmarks['promql-fix'], { receipt: true }).now_at && p.payload.next_task === view(s, s.benchmarks['promql-fix'], { receipt: true }).next_task.title),
-          expect('AGENT-WAKE', 'the command the agent left running ends on that event', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('BUILD-QUESTION', 'the agent reads the answer beside its task', (_s, last) => last.turn === 'agent' && last.question.answer.text === 'Replace them' && last.question.answer.by_kind === 'human'),
-          say('You chose to replace the two items that need a paid service. I am writing local ones now.'),
-          stop(),
-        ], [], { needs: NEEDS.repo },
-      ),
-      scene(
-        'The waiting command is gone: the page says so, and a pasted line starts it again',
-        [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Carry on with the promql-fix benchmark. I will read your write-up in the web app.'),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          loadSkill('watch-events'),
-          listenFor('build.owner_acted', waitOn('promql-fix'), 'your answer on the promql-fix write-up'),
-          say('The write-up is ready for you to read in the web app. I am waiting for your answer there.'),
-          stop(),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
-          expect('AGENT-LISTENING', 'while the command runs, the build page says the agent is waiting for the owner, with nothing to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === true && !last.now.paste),
-          dropWaiter('build.owner_acted'),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
-          expect('AGENT-LISTENING', 'two minutes after the last sign of it, the page says no agent is waiting and gives the owner a line to paste', (_s, last) => last.now.state === 'your_turn' && last.now.agent_listening === false && last.now.paste === listenAgain('promql-fix')),
-          meanwhile('The owner accepts the write-up all the same', (w) => { w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae'); }),
-          push('build.owner_acted', { benchmark_id: 'promql-fix', now_at: 'Step 2 of 7: Scoring setup', turn: 'owner', next_task: 'Choose the pilot model' }),
-          expect('AGENT-WAKE', 'with no command running nobody is woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
-          user(listenAgain('promql-fix')),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          expect('AGENT-LISTENING', 'the agent finds what it missed by reading the build', (s, last) => last.turn === 'owner' && full(s, last).now.step_no === 2),
-          say('You accepted the write-up while I was not listening. The next step is yours too: choose the pilot model on the build page. I am waiting for it.'),
-          listenFor('build.owner_acted', waitOn('promql-fix'), 'your choice of the pilot model'),
-          stop(),
-        ], [], { needs: NEEDS.repo },
-      ),
-      scene(
-        'An agent at work is not asked to listen',
-        [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          meanwhile('The owner accepts the write-up and chooses the pilot model in the web app', (w) => {
-            w.call('accept_writeup', { benchmark_id: 'promql-fix' }, 'rae');
-            w.call('configure_benchmark_build', { benchmark_id: 'promql-fix', pilot_model: 'claude-sonnet-5' }, 'rae');
-          }),
-          user('Carry on with the promql-fix benchmark.'),
-          call('read_benchmark_build', { benchmark_id: 'promql-fix' }),
-          rest('GET', '/api/v1/benchmarks/:benchmark_id/build', { actor: 'rae', query: { benchmark_id: 'promql-fix', detail: 'full' } }),
-          expect('AGENT-LISTENING', 'the step is the agent\'s and it is at work, so the page says nothing about waiting', (_s, last) => last.now.state === 'agent_working' && !('agent_listening' in last.now)),
-          say('The write-up is accepted and the pilot model is chosen. I am listing the tasks.'),
-          stop(),
-        ], [], { needs: NEEDS.repo },
-      ),
-      scene(
         'Listening to everything, then only to what matters',
         [
           start('listener', { agent: 'rae' }),
@@ -5904,39 +6403,6 @@ AgentSim.define({
           expect('EVENT-FILTERS', 'the run of wave w2 is heard; the lossy-dna run would not have been', (_s, _l, _t, _h, p) => { const f = { experiment: 'w2', event: 'run.completed' }; return hears(f, p.event, p.payload) && !hears(f, 'run.completed', { benchmark_id: 'lossy-dna', question_id: 'Q-DNA', wave: null }); }),
           expect('AGENT-WAKE', 'the narrowed command ends on it', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
           say('The first run of wave w2 finished: w2-th093-1, arm TH-093 on frontier-spec-ab, ok, 24 results.'),
-          stop(),
-        ], [], { needs: 'none' },
-      ),
-      scene(
-        'Two agents side by side: the one on the experiment hears its plan',
-        [
-          start('experimenter', { agent: 'rae' }),
-          signIn('rae'),
-          user('Look after wave w2 of Q-SPEC. Another agent looks after the promql-fix benchmark.'),
-          loadSkill('watch-events'),
-          listenFor('plan.target_reached', watchCommand({ question_id: 'Q-SPEC', event: 'plan.*' }), 'the plan of Q-SPEC'),
-          say('I am listening for changes to the plan of Q-SPEC, and nothing else.'),
-          stop(),
-          push('plan.target_reached', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-W2-WAVE', wave: 'w2', benchmark_id: 'frontier-spec-ab', arm: 'TH-093', ok: 6, target_n: 6 }),
-          expect('EVENT-FILTERS', 'the plan event is for the agent on Q-SPEC', (_s, _l, _t, _h, p) => hears({ question_id: 'Q-SPEC', event: 'plan.*' }, p.event, p.payload)),
-          expect('AGENT-WAKE', 'its command ends', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
-          say('TH-093 has its 6 runs in wave w2.'),
-          stop(),
-        ], [], { needs: 'none' },
-      ),
-      scene(
-        'Two agents side by side: the one on the benchmark is left alone',
-        [
-          start('builder', { agent: 'rae' }),
-          signIn('rae'),
-          user('Look after the promql-fix benchmark. Another agent looks after the Q-SPEC experiment.'),
-          loadSkill('watch-events'),
-          listenFor('build.owner_acted', watchCommand({ benchmark_id: 'promql-fix' }), 'anything about promql-fix'),
-          say('I am listening for anything about promql-fix, and nothing else.'),
-          stop(),
-          push('plan.target_reached', { question_id: 'Q-SPEC', node_id: 'Q-SPEC-W2-WAVE', wave: 'w2', benchmark_id: 'frontier-spec-ab', arm: 'TH-093', ok: 6, target_n: 6 }),
-          expect('EVENT-FILTERS', "the other agent's plan event is not for it", (_s, _l, _t, _h, p) => !hears({ benchmark_id: 'promql-fix' }, p.event, p.payload)),
-          expect('AGENT-WAKE', 'its command goes on waiting and the agent is not woken', (_s, _l, _t, _h, p) => !p.watcher && !p.wakes),
           stop(),
         ], [], { needs: 'none' },
       ),
@@ -5985,32 +6451,41 @@ AgentSim.define({
         ], [], { needs: 'none' },
       ),
       scene(
-        "The owner's agent finds what waits on the owner",
+        'Two challenges wait: each is checked before the owner reads it',
         [
-          start('rae', { agent: 'rae' }),
-          signIn('rae'),
-          user('Is anyone waiting for an answer from me about my benchmarks?'),
+          ...connect(),
+          expect('AGENT-INBOX', "both open challenges wait, each under its own benchmark", (s) => inboxOf(s, 'rae').map((t) => t.waiting[0].id).sort().join() === 'CH-1,CH-2'),
+          startWorker('worker-promql', workerBrief('benchmark:promql', 'worker-promql')),
+          startWorker('worker-frontier-spec-ab', workerBrief('benchmark:frontier-spec-ab', 'worker-frontier-spec-ab')),
+          say('Connected. Two of your benchmarks have been challenged. A worker is checking each claim, and what they find will be beside it on the page.'),
+          stop(),
+          ...takes('worker-promql', 'benchmark:promql'),
+          ...takes('worker-frontier-spec-ab', 'benchmark:frontier-spec-ab'),
+          ...byWorker('worker-promql', [
           call('list_challenges', { needs_me: true }),
           expect('CHALLENGE-ANSWER', 'needs_me gives the open challenges on the benchmarks rae owns, newest first', (_s, last) => last.total === 2 && last.next === null && last.challenges.map((c) => c.challenge_id).join() === 'CH-2,CH-1' && last.challenges.every((c) => c.status === 'open')),
-          say("Two challenges wait for you.\n\n- CH-1 on promql, from kim: spec.md line 180 says to drop the metric name, Prometheus keeps it and the grader checks against Prometheus, so an agent that follows the spec always fails pql_last_over_time_1m.\n- CH-2 on frontier-spec-ab, from ana: the grader fails a right answer that ends a line with a space, which the spec does not mention.\n\nWhat do you want to say to each?"),
-          stop(),
+          ]),
+          workerCall('worker-promql', 'reply_in_app', { topic: 'benchmark:promql', answers: 'CH-1', text: 'Kim is right. spec.md line 180 says to drop the metric name, Prometheus keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails pql_last_over_time_1m. I suggest accepting it and correcting the line.' }),
+          workerCall('worker-frontier-spec-ab', 'list_challenges', { benchmark_id: 'frontier-spec-ab', status: 'open' }),
+          workerCall('worker-frontier-spec-ab', 'reply_in_app', { topic: 'benchmark:frontier-spec-ab', answers: 'CH-2', text: 'The grader does fail an answer that ends a line with a space. Section 4 of the spec says that output is compared byte for byte, so that is what it promises. I suggest not accepting it, with that reason.' }),
+          expect('AGENT-INBOX', 'once both are looked at nothing waits for the agent; the challenges are still open and are the owner\'s to answer', (s) => inboxOf(s, 'rae').length === 0 && s.challenges.every((c) => c.status === 'open')),
+          ...reports('worker-promql', 'CH-1 holds up; my view is on the page.'),
+          ...reports('worker-frontier-spec-ab', 'CH-2 does not; my view is on the page.'),
         ],
         [
           scene(
             'The owner accepts a challenge',
             [
-              user('Kim is right about promql. Accept it and say I will correct line 180 and publish a new version.'),
-              call('answer_challenge', { challenge_id: 'CH-1', accepted: true, answer: 'You are right. I will correct line 180 of the spec and publish a new version.' }),
-              expect('CHALLENGE-ANSWER', 'the challenge is accepted, with the answer, who gave it and when', (_s, last) => last.ok && last.challenge.status === 'accepted' && last.challenge.answer.startsWith('You are right') && last.challenge.answered_by_name === 'rae' && Boolean(last.challenge.answered_at)),
+              clicks('On the page the owner accepts the challenge and writes the answer', 'answer_challenge', { challenge_id: 'CH-1', accepted: true, answer: 'You are right. I will correct line 180 of the spec and publish a new version.' }),
+              clicked('CHALLENGE-ANSWER', 'the challenge is accepted, with the answer, who gave it and when', (_s, last) => last.ok && last.challenge.status === 'accepted' && last.challenge.answer.startsWith('You are right') && last.challenge.answered_by_name === 'rae' && Boolean(last.challenge.answered_at)),
               expect('CHALLENGE-NO-EFFECT', 'accepting it leaves promql in service: taking it out is a step of its own', (s) => s.benchmarks.promql.status === 'active' && s.benchmarks.promql.benchmark_rev === 'v1'),
-              say("CH-1 is accepted and your answer is public on promql's page. promql is still in service: tell me if you want it quarantined until the new version is out."),
-              stop(),
             ],
             [
               scene(
                 'A new version names the challenge it fixes and credits the person',
                 [
                   meanwhile('Rae corrects line 180 of spec.md in acme/bench-promql', () => {}),
+                  ...inApp('benchmark:promql', [
                   user('Line 180 is corrected. Publish it as v2 and say that it fixes what Kim raised.'),
                   call('create_benchmark_version', { benchmark_id: 'promql', version: 'v2', reason: 'spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.', fixes_challenges: ['CH-1'] }),
                   expect('CHALLENGE-FIX', 'the answer names the challenge it fixes and credits kim', (_s, last) => last.current_version === 'v2' && last.fixes_challenges.length === 1 && last.fixes_challenges[0].challenge_id === 'CH-1' && last.fixes_challenges[0].raised_by_name === 'kim'),
@@ -6018,6 +6493,7 @@ AgentSim.define({
                   expect('CHALLENGE-FIX', 'the challenge stays on the page, still about v1, and says v2 fixed it', (_s, last) => last.open_challenges === 0 && last.challenges[0].benchmark_rev === 'v1' && last.challenges[0].status === 'accepted' && last.challenges[0].fixed_in_rev === 'v2'),
                   say('promql v2 is published. It names CH-1 as fixed and credits kim for raising it. No challenge is open on promql now. TH-098 showed no effect on v1, so it is the one to run again.'),
                   stop(),
+                  ]),
                 ],
               ),
             ],
@@ -6025,10 +6501,8 @@ AgentSim.define({
           scene(
             'The owner says why not',
             [
-              user('Not the one on frontier-spec-ab. The spec says in section 4 that output is compared byte for byte, so a trailing space is a wrong answer. Tell Ana that.'),
-              call('answer_challenge', { challenge_id: 'CH-2', accepted: false, answer: 'Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer.' }),
-              expect('CHALLENGE-ANSWER', 'it is not accepted, and the reason is public beside it', (s, last) => last.challenge.status === 'not_accepted' && last.challenge.answer.startsWith('Section 4') && openChallenges(s, 'frontier-spec-ab') === 0),
-              say("CH-2 is answered as not accepted, with your reason. Ana's challenge and your answer both stay on frontier-spec-ab's page."),
+              clicks('On the page the owner turns the challenge down and says why', 'answer_challenge', { challenge_id: 'CH-2', accepted: false, answer: 'Section 4 of the spec says that output is compared byte for byte, so a trailing space is a wrong answer.' }),
+              clicked('CHALLENGE-ANSWER', 'it is not accepted, and the reason is public beside it', (s, last) => last.challenge.status === 'not_accepted' && last.challenge.answer.startsWith('Section 4') && openChallenges(s, 'frontier-spec-ab') === 0),
               stop(),
             ],
           ),
@@ -6076,25 +6550,30 @@ AgentSim.define({
         ], [], { needs: 'none' },
       ),
       scene(
-        'The owner is told of a challenge as it is raised',
+        'A challenge is checked as it is raised, and the owner decides on the page',
         [
           start('rae', { agent: 'rae' }),
           signIn('kim', 'kim'),
           signIn('rae'),
-          user('Tell me when anyone challenges lossy-dna.'),
-          loadSkill('watch-events'),
-          listenFor('benchmark.challenge_raised', watchCommand({ benchmark_id: 'lossy-dna', event: 'benchmark.challenge_raised' }), 'a challenge to lossy-dna'),
-          say('I am listening for challenges to lossy-dna and will tell you when there is one.'),
+          user(CONNECT),
+          loadSkill('coordinator'),
+          call('read_my_inbox'),
+          listenForMe(),
+          startWorker('worker-promql', workerBrief('benchmark:promql', 'worker-promql')),
+          startWorker('worker-frontier-spec-ab', workerBrief('benchmark:frontier-spec-ab', 'worker-frontier-spec-ab')),
+          say('Connected. Two of your benchmarks have been challenged, and a worker is checking each claim.'),
           stop(),
           meanwhile('Kim challenges lossy-dna on its page', (w) => {
             w.call('challenge_benchmark', { benchmark_id: 'lossy-dna', about: 'benchmark', title: 'Both files come from one species', text: 'A compressor tuned to that species wins without being better in general.' }, 'kim');
           }),
           push('benchmark.challenge_raised', { benchmark_id: 'lossy-dna', benchmark_owner: 'rae', challenge_id: 'CH-3', title: 'Both files come from one species', status: 'open', raised_by: 'kim' }),
           expect('CHALLENGE-EVENTS', 'the event names the challenge that is now open', (s, _l, _t, _h, p) => { const c = s.challenges.at(-1); return p.payload.challenge_id === c.challenge_id && p.payload.title === c.title && c.status === 'open' && hears({ benchmark_id: 'lossy-dna', event: 'benchmark.challenge_raised' }, p.event, p.payload); }),
-          expect('AGENT-WAKE', 'the command the agent left running ends on it', (_s, _l, _t, _h, p) => Boolean(p.watcher && p.wakes)),
-          call('list_challenges', { benchmark_id: 'lossy-dna' }),
-          say('Kim has challenged lossy-dna: both files come from one species, so a compressor tuned to it wins without being better in general. Do you want to accept that, or say why not?'),
-          stop(),
+          ...woken('benchmark:lossy-dna', 'challenge'),
+          ...hire('benchmark:lossy-dna'),
+          workerCall('worker-lossy-dna', 'list_challenges', { benchmark_id: 'lossy-dna' }),
+          workerCall('worker-lossy-dna', 'reply_in_app', { topic: 'benchmark:lossy-dna', answers: 'CH-3', text: 'Kim is right that both files come from one species, so a compressor tuned to it can win without being better in general. A file from another species would settle it. Accept it if you mean to add one.' }),
+          ...reports('worker-lossy-dna', 'CH-3 holds up; my view is on the page.'),
+          expect('CHALLENGE-ANSWER', 'the challenge is still open: answering it is a button on the owner\'s page', (s) => s.challenges.at(-1).status === 'open' && s.challenges.at(-1).answer === null),
         ], [], { needs: 'none' },
       ),
       // Proved by replay, not given to an agent.

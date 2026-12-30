@@ -53,7 +53,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Append only: a new step goes last, with a number above the one before it. The journal is compared with this list by
 /// position, so a branch that lands second renumbers its step: a step put in front of one a ledger already has stops that
 /// ledger from opening.
-pub static MIGRATIONS: [Migration; 34] = [
+pub static MIGRATIONS: [Migration; 35] = [
     Migration::new(1, "ledger_schema", ledger_schema),
     Migration::new(2, "legacy_run_stage", backfill_run_stage),
     Migration::new(3, "theory_owners", backfill_theory_owners),
@@ -88,6 +88,7 @@ pub static MIGRATIONS: [Migration; 34] = [
     Migration::new(44, "benchmark_challenges", crate::challenges::benchmark_challenges),
     Migration::new(45, "build_waiters", crate::waiters::build_waiters),
     Migration::new(46, "stars", crate::stars::stars),
+    Migration::new(47, "inbox", crate::inbox::inbox),
 ];
 
 /// Migration 42: an append-only history of the changes to a run's theory, each with the theory before it. Expand-only: a
@@ -1061,6 +1062,12 @@ impl From<DbError> for TxError {
     fn from(e: DbError) -> Self {
         TxError::Db(e)
     }
+}
+
+/// For an insert under the next free number, read in the same transaction: that the number is taken can only mean another
+/// server took it meanwhile, so the transaction runs again.
+pub(crate) fn number_taken(e: DbError) -> DbError {
+    if matches!(e, DbError::UniqueViolation) { DbError::Retryable } else { e }
 }
 
 impl From<LedgerError> for TxError {

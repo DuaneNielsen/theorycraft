@@ -39,7 +39,7 @@
         "OPEN-SUBMISSION",
         "ATTRIBUTION-LEADERBOARD"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },

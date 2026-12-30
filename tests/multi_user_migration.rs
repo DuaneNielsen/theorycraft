@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use emcp_ledger::db::{LedgerDb, MIGRATIONS};
+use emcp_ledger::inbox::Person;
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
 use emcp_ledger::stars::Kind;
@@ -158,6 +159,29 @@ fn the_server_before_stars_runs_on_a_ledger_that_has_them() {
     old.execute("DELETE FROM questions WHERE question_id = 'Q2'", &[]).unwrap();
     assert_eq!(new.stars(Kind::Question, None).unwrap().of("Q1"), (1, None));
     assert_eq!(new.set_star(Kind::Question, "Q2", "ana", true).unwrap(), None, "no such question any more");
+}
+
+/// The same for the inbox: the server from before it goes on changing what its topics are about.
+#[test]
+fn the_server_before_the_inbox_runs_on_a_ledger_that_has_one() {
+    let before = MIGRATIONS.iter().position(|m| m.identity().1 == "inbox").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("rolling.sqlite");
+    let old = backend::empty_database(&path);
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("INSERT INTO questions (question_id, title, question, status, created_at, owner) VALUES ('Q1', 'T', 'Q?', 'open', '2026-12-01', 'rae')", &[]).unwrap();
+
+    let new = Arc::new(LedgerDb::from_db(backend::empty_database(&path)).unwrap());
+    let ledger = LedgerService::new(new, Arc::new(ScorerEngine::new("scorers")));
+    let rae = Person { id: "rae".into(), single_user: false };
+    ledger.write_to_agent(&rae, "question:Q1", "What next?").unwrap();
+    assert_eq!(ledger.take_topic(&rae, "question:Q1", "w1", false).unwrap()["ok"], true);
+
+    old.migrate(&MIGRATIONS[..before]).unwrap();
+    old.execute("DELETE FROM questions WHERE question_id = 'Q1'", &[]).unwrap();
+    // her words are kept, and reading them does not fail on the question that is gone
+    let inbox = ledger.read_inbox(&rae).unwrap();
+    assert_eq!((&inbox["topics"][0]["worker"], &inbox["topics"][0]["waiting"][0]["about"]), (&json!("w1"), &json!("What next?")));
 }
 
 /// Builds a ledger in the schema before multi-user: today's tables with the new columns dropped, holding a question,

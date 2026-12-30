@@ -196,7 +196,7 @@
         "QUESTION-DISCOVERY",
         "RESEARCH-SEARCH"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },

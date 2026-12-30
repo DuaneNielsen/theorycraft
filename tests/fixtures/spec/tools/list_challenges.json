@@ -2,67 +2,6 @@
   "tool": "list_challenges",
   "cases": [
     {
-      "id": "list_challenges-34e5d059-1",
-      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:04:00.000Z",
-      "setup": [],
-      "args": {
-        "needs_me": true
-      },
-      "result": {
-        "challenges": [
-          {
-            "challenge_id": "CH-2",
-            "benchmark_rev": "v1",
-            "item_id": null,
-            "evidence_url": null,
-            "status": "open",
-            "raised_by": "ana",
-            "raised_at": "2026-12-15T16:05:00Z",
-            "answer": null,
-            "answered_at": null,
-            "fixed_in_rev": null,
-            "benchmark_id": "frontier-spec-ab",
-            "about": "grader",
-            "title": "The grader fails a right answer over a trailing space",
-            "text": "The formatter check compares line by line. An answer that is right but ends a line with a space fails, and the spec says nothing about trailing spaces.",
-            "raised_by_name": "ana",
-            "answered_by_name": null
-          },
-          {
-            "challenge_id": "CH-1",
-            "benchmark_rev": "v1",
-            "item_id": "pql_last_over_time_1m",
-            "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
-            "status": "open",
-            "raised_by": "kim",
-            "raised_at": "2026-12-14T09:30:00Z",
-            "answer": null,
-            "answered_at": null,
-            "fixed_in_rev": null,
-            "benchmark_id": "promql",
-            "about": "item",
-            "title": "The spec asks for the wrong answer on last_over_time",
-            "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
-            "raised_by_name": "kim",
-            "answered_by_name": null
-          }
-        ],
-        "total": 2,
-        "next": null
-      },
-      "changes": [],
-      "requirements": [
-        "CHALLENGE-RAISE",
-        "CHALLENGE-ANSWER"
-      ],
-      "review": "not reviewed",
-      "world": "16. Challenging a benchmark",
-      "fixture": "fixtures/16-challenging-a-benchmark.json"
-    },
-    {
       "id": "list_challenges-b0f1ae4a-1",
       "scene": "16. Challenging a benchmark::The person who raised it withdraws it",
       "session": "kim",
@@ -134,71 +73,6 @@
             "about": "item",
             "title": "The spec asks for the wrong answer on last_over_time",
             "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
-            "raised_by_name": "kim",
-            "answered_by_name": null
-          }
-        ],
-        "total": 1,
-        "next": null
-      },
-      "changes": [],
-      "requirements": [
-        "CHALLENGE-RAISE",
-        "CHALLENGE-ANSWER"
-      ],
-      "review": "not reviewed",
-      "world": "16. Challenging a benchmark",
-      "fixture": "fixtures/16-challenging-a-benchmark.json"
-    },
-    {
-      "id": "list_challenges-8db00889-1",
-      "scene": "16. Challenging a benchmark::The owner is told of a challenge as it is raised",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:13:00.000Z",
-      "setup": [
-        {
-          "op": "add",
-          "path": "/challenges/2",
-          "value": {
-            "challenge_id": "CH-3",
-            "benchmark_id": "lossy-dna",
-            "benchmark_rev": "v1",
-            "about": "benchmark",
-            "item_id": null,
-            "title": "Both files come from one species",
-            "text": "A compressor tuned to that species wins without being better in general.",
-            "evidence_url": null,
-            "status": "open",
-            "raised_by": "kim",
-            "raised_at": "2026-12-16T19:00:00Z",
-            "answer": null,
-            "answered_by": null,
-            "answered_at": null,
-            "fixed_in_rev": null
-          }
-        }
-      ],
-      "args": {
-        "benchmark_id": "lossy-dna"
-      },
-      "result": {
-        "challenges": [
-          {
-            "challenge_id": "CH-3",
-            "benchmark_id": "lossy-dna",
-            "benchmark_rev": "v1",
-            "about": "benchmark",
-            "item_id": null,
-            "title": "Both files come from one species",
-            "text": "A compressor tuned to that species wins without being better in general.",
-            "evidence_url": null,
-            "status": "open",
-            "raised_by": "kim",
-            "raised_at": "2026-12-16T19:00:00Z",
-            "answer": null,
-            "answered_at": null,
-            "fixed_in_rev": null,
             "raised_by_name": "kim",
             "answered_by_name": null
           }

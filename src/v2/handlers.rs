@@ -1564,7 +1564,7 @@ impl Handler for GetSkill {
     type Input = GetSkillIn;
     type Output = Value;
     const NAME: &'static str = "get_skill";
-    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue or watch-events).";
+    const DESCRIPTION: &'static str = "Load a progressive operational skill document (integrate-runner, build-scorer, configure-benchmark, submitting-runs, question, benchmark-calibration, collaborate, issue, watch-events or coordinator).";
     const SESSION: SessionUse = SessionUse::None;
     async fn call(&self, _ctx: &RequestContext, i: GetSkillIn) -> AppResult<Value> {
         let (summary, body) = get_skill_body(&i.name).ok_or_else(|| AppError::not_found(format!("unknown skill: {}", i.name)))?;
@@ -1666,6 +1666,7 @@ pub fn register(b: emcp::AppBuilder, sh: &Shared) -> (emcp::AppBuilder, Vec<&'st
     let b = super::benchmark::register(b, sh);
     let b = super::challenge::register(b, sh);
     let b = super::star::register(b, sh);
+    let b = super::me::register(b, sh);
     let b = super::question::register(b, sh);
     let b = super::search::register(b, sh);
     let b = super::plan::register(b, sh);

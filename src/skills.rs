@@ -11,6 +11,7 @@ const SUBMITTING_RUNS_MD: &str = include_str!("../plugins/theorycraft/skills/sub
 const QUESTION_MD: &str = include_str!("../plugins/theorycraft/skills/question/SKILL.md");
 const BENCHMARK_CALIBRATION_MD: &str = include_str!("../plugins/theorycraft/skills/benchmark-calibration/SKILL.md");
 const COLLABORATE_MD: &str = include_str!("../plugins/theorycraft/skills/collaborate/SKILL.md");
+const COORDINATOR_MD: &str = include_str!("../plugins/theorycraft/skills/coordinator/SKILL.md");
 const WATCH_EVENTS_MD: &str = include_str!("../plugins/theorycraft/skills/watch-events/SKILL.md");
 const ISSUE_MD: &str = include_str!("../plugins/theorycraft/skills/issue/SKILL.md");
 
@@ -27,7 +28,7 @@ fn parse_skill_md(raw: &'static str) -> (&'static str, &'static str) {
 }
 
 /// Every shipped skill by name (what get_skill answers and the framework's skill resources).
-pub const SKILL_NAMES: [&str; 10] = [
+pub const SKILL_NAMES: [&str; 11] = [
     "integrate-runner",
     "build-scorer",
     "build-benchmark",
@@ -38,6 +39,7 @@ pub const SKILL_NAMES: [&str; 10] = [
     "collaborate",
     "issue",
     "watch-events",
+    "coordinator",
 ];
 
 const HTTP_METHODS: [&str; 5] = ["GET", "POST", "PATCH", "PUT", "DELETE"];
@@ -87,6 +89,7 @@ pub fn get_skill_body(name: &str) -> Option<(&'static str, &'static str)> {
         "benchmark-calibration" => Some(parse_skill_md(BENCHMARK_CALIBRATION_MD)),
         "collaborate" => Some(parse_skill_md(COLLABORATE_MD)),
         "issue" => Some(parse_skill_md(ISSUE_MD)),
+        "coordinator" => Some(parse_skill_md(COORDINATOR_MD)),
         "watch-events" => Some(parse_skill_md(WATCH_EVENTS_MD)),
         _ => None,
     }

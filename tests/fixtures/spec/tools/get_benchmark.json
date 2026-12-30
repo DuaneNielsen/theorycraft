@@ -405,7 +405,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -543,7 +543,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     },
@@ -789,7 +789,7 @@
         "STAR-COUNT",
         "STAR-NO-EFFECT"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "6. Research lead: progress across the field",
       "fixture": "fixtures/6-research-lead-progress-across-the-field.json"
     },
@@ -930,196 +930,6 @@
             "more": "Call get_theory { theory_id: \"TH-098\" } for what it claims and its runs."
           }
         ]
-      },
-      "changes": [],
-      "requirements": [
-        "BENCHMARK-CONFIG",
-        "CONTROLS-VARIANCE",
-        "PLUGGABLE-SCORERS",
-        "BENCH-VERSIONING",
-        "CHALLENGE-RAISE",
-        "CHALLENGE-NO-EFFECT",
-        "STAR-COUNT",
-        "STAR-NO-EFFECT"
-      ],
-      "review": "not reviewed",
-      "world": "16. Challenging a benchmark",
-      "fixture": "fixtures/16-challenging-a-benchmark.json"
-    },
-    {
-      "id": "get_benchmark-3a921d6e-1",
-      "scene": "16. Challenging a benchmark::The owner's agent finds what waits on the owner > The owner accepts a challenge > A new version names the challenge it fixes and credits the person",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:20:00.000Z",
-      "setup": [
-        {
-          "op": "replace",
-          "path": "/benchmarks/promql/benchmark_rev",
-          "value": "v2",
-          "was": "v1"
-        },
-        {
-          "op": "add",
-          "path": "/benchmarks/promql/versions/1",
-          "value": {
-            "version": "v2",
-            "status": "active",
-            "parent_version": "v1",
-            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
-          }
-        },
-        {
-          "op": "replace",
-          "path": "/benchmarks/promql/status_reason",
-          "value": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
-          "was": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
-        },
-        {
-          "op": "add",
-          "path": "/benchmarks/promql/prior_flawed_rev",
-          "value": "v1"
-        },
-        {
-          "op": "replace",
-          "path": "/challenges/0/status",
-          "value": "accepted",
-          "was": "open"
-        },
-        {
-          "op": "replace",
-          "path": "/challenges/0/answer",
-          "value": "You are right. I will correct line 180 of the spec and publish a new version.",
-          "was": null
-        },
-        {
-          "op": "replace",
-          "path": "/challenges/0/answered_by",
-          "value": "rae",
-          "was": null
-        },
-        {
-          "op": "replace",
-          "path": "/challenges/0/answered_at",
-          "value": "2026-12-16T19:00:00Z",
-          "was": null
-        },
-        {
-          "op": "replace",
-          "path": "/challenges/0/fixed_in_rev",
-          "value": "v2",
-          "was": null
-        }
-      ],
-      "args": {
-        "benchmark_id": "promql"
-      },
-      "result": {
-        "benchmark_id": "promql",
-        "type": "oracle_conformance",
-        "benchmark_rev": "v2",
-        "versions": [
-          {
-            "version": "v1",
-            "status": "active",
-            "reason": "739 Prometheus cases (v1 spec has unverified 3/3 failure wall)."
-          },
-          {
-            "version": "v2",
-            "status": "active",
-            "parent_version": "v1",
-            "reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does."
-          }
-        ],
-        "status": "active",
-        "status_reason": "spec.md line 180 now keeps the metric name on last_over_time, as Prometheus does.",
-        "official_scorer": "oracle_pass_rate",
-        "measurement_class": null,
-        "inference_engine": "welch_t",
-        "control_type": "stochastic",
-        "delta_min": null,
-        "delta_min_mode": "absolute",
-        "scorers": [
-          {
-            "scorer_id": "oracle_pass_rate",
-            "direction": "higher",
-            "unit": "ratio",
-            "description": "Prometheus v3.13.5 conformance pass rate",
-            "code_ref": {
-              "repo": "acme/scorers",
-              "commit": "9c8d7e6",
-              "path": "oracle_pass_rate.mjs"
-            }
-          }
-        ],
-        "owner": "rae",
-        "code_ref": null,
-        "run_count": 6,
-        "open_challenges": 0,
-        "challenges": [
-          {
-            "challenge_id": "CH-1",
-            "benchmark_rev": "v1",
-            "item_id": "pql_last_over_time_1m",
-            "evidence_url": "https://forge.example/acme/bench-promql/spec.md#L180",
-            "status": "accepted",
-            "raised_by": "kim",
-            "raised_at": "2026-12-14T09:30:00Z",
-            "answer": "You are right. I will correct line 180 of the spec and publish a new version.",
-            "answered_at": "2026-12-16T19:00:00Z",
-            "fixed_in_rev": "v2",
-            "benchmark_id": "promql",
-            "about": "item",
-            "title": "The spec asks for the wrong answer on last_over_time",
-            "text": "spec.md line 180 says to drop the metric name. Prometheus v3.13.5 keeps it, and the grader checks against Prometheus, so an agent that follows the spec always fails this item.",
-            "raised_by_name": "kim",
-            "answered_by_name": "rae"
-          }
-        ],
-        "stars": 0,
-        "starred_by_me": false,
-        "scorer_id": "oracle_pass_rate",
-        "is_official_scorer": true,
-        "other_scorers": [
-          {
-            "scorer_id": "jeffreys_net_bits",
-            "what_it_does": "Jeffreys surprisal: each flip against the baseline counts by how surprising it is, in bits. A pass on an item the baseline rarely passes counts for more; a regression counts against.",
-            "try": "Call get_benchmark { benchmark_id: \"promql\", scorer_id: \"jeffreys_net_bits\" } for the ranking this scorer gives on the outcomes already saved. The ledger does the scoring; there is no need to read the runs. Nothing changes."
-          }
-        ],
-        "questions": [],
-        "baseline": [
-          {
-            "model": "gemini-4-hydrogen-medium",
-            "n_ok": 0,
-            "variance_band": "missing"
-          },
-          {
-            "model": "gemini-4-neon-medium",
-            "n_ok": 0,
-            "variance_band": "missing"
-          },
-          {
-            "model": "gpt-6-luna",
-            "n_ok": 0,
-            "variance_band": "missing"
-          }
-        ],
-        "gates": [],
-        "rerun_candidates": [
-          {
-            "theory_id": "TH-098",
-            "old_verdict": "NOISE"
-          }
-        ],
-        "model": "gemini-4-hydrogen-medium",
-        "certified_only": false,
-        "control_n": 0,
-        "theories_sorted_by": "a clear gain first, then the size of the change against the control",
-        "theories_total": 0,
-        "theories_offset": 0,
-        "theories_next": null,
-        "theories": []
       },
       "changes": [],
       "requirements": [

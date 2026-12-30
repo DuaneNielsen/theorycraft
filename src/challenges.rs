@@ -7,7 +7,7 @@ use emcp::db::{DbResult, DbTx, MigrationTx, Row, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
-use crate::db::{LedgerDb, TxResult, args, now_iso8601};
+use crate::db::{LedgerDb, TxResult, args, now_iso8601, number_taken};
 use crate::models::{LedgerResult, refused};
 use crate::service::display_name;
 
@@ -199,7 +199,8 @@ impl LedgerDb {
                     (challenge_id, seq, benchmark_id, benchmark_rev, about, item_id, title, body, evidence_url, status, raised_by, raised_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
                 args![&id, seq, &c.benchmark_id, rev, c.about.as_str(), c.item_id.as_deref(), &c.title, &c.text, c.evidence_url.as_deref(), raised_by, &now],
-            )?;
+            )
+            .map_err(number_taken)?;
             Ok(read(tx, &id)?.expect("just written"))
         })
     }

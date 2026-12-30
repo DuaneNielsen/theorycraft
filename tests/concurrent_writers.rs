@@ -6,7 +6,10 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use emcp_ledger::db::LedgerDb;
+use emcp_ledger::inbox::Person;
 use emcp_ledger::models::{BenchmarkRecord, OutcomeRecord, RunProvenance, RunRecord, ScorerRecord, TheoryRecord};
+use emcp_ledger::scorers::ScorerEngine;
+use emcp_ledger::service::LedgerService;
 use emcp_ledger::stars::Kind;
 
 #[path = "support/backend.rs"]
@@ -185,4 +188,34 @@ fn challenges_raised_on_two_colours_all_land_under_their_own_ids() {
     let ids: std::collections::BTreeSet<String> = b.into_iter().chain(g).collect();
     assert_eq!(ids.len(), 50, "every challenge has an id of its own");
     assert_eq!(green.list_challenges(None, None).unwrap().len(), 50);
+}
+
+#[test]
+fn a_topic_taken_on_two_colours_at_once_has_one_worker_and_every_message_its_own_id() {
+    const N: usize = 10;
+    let (_t, blue, green) = colours();
+    let person = |i: usize| Person { id: format!("person-{i}"), single_user: false };
+    let start = Barrier::new(2);
+    let work = |db: &Arc<LedgerDb>, worker: &str| {
+        let ledger = LedgerService::new(db.clone(), Arc::new(ScorerEngine::new("scorers")));
+        start.wait();
+        (0..N).map(|i| {
+            ledger.write_to_agent(&person(i), "general", worker).unwrap();
+            ledger.take_topic(&person(i), "general", worker, false).unwrap()["ok"] == true
+        }).collect::<Vec<bool>>()
+    };
+    let (b, g) = thread::scope(|s| {
+        let (b, g) = (s.spawn(|| work(&blue, "blue")), s.spawn(|| work(&green, "green")));
+        (b.join().unwrap(), g.join().unwrap())
+    });
+    let mut ids = Vec::new();
+    for i in 0..N {
+        assert!(b[i] ^ g[i], "topic {i}: blue got it: {}, green got it: {}", b[i], g[i]);
+        let said = blue.app_messages(&person(i).id, None).unwrap();
+        assert_eq!(said.len(), 2, "topic {i}");
+        ids.extend(said.into_iter().map(|m| m.message_id));
+    }
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 2 * N, "{ids:?}");
 }

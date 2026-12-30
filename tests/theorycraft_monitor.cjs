@@ -410,3 +410,32 @@ test('--wake-codex does not start where it could not reach Codex, and says what 
   assert.deepStrictEqual(srv.seen, []);
   assert.deepStrictEqual(codex.calls(), []);
 });
+
+test('watch --mine listens to the inbox of the key, without the token, and says to read it', LIMIT, async (t) => {
+  const srv = await fake(t, [(res) => open(res).write('event: agent.needed\ndata: {"for":"rae","topic":"benchmark:b1","kind":"message"}\n\n')]);
+  const run = start(t, ['watch', '--mine', '--key', 'listen-1', '--max-events', '1', '--url', srv.url], { THEORYCRAFT_TOKEN: 'secret' });
+  const { code, out } = await run.done;
+  assert.strictEqual(code, 0);
+  assert.strictEqual(out, 'AGENT_NEEDED: something waits on benchmark:b1 (message). Call read_my_inbox and act on what it says.\n');
+  assert.strictEqual(srv.seen[0].url, '/api/v1/me/events');
+  assert.strictEqual(srv.seen[0].headers['x-listen-key'], 'listen-1');
+  assert.strictEqual(srv.seen[0].headers.authorization, undefined);
+});
+
+test('watch --mine stops at an unknown key, and takes no filter', LIMIT, async (t) => {
+  const srv = await fake(t, [json({ error: 'unknown listen key' }, 401)]);
+  const refused = await start(t, ['watch', '--mine', '--key', 'old', '--url', srv.url]).done;
+  assert.strictEqual(refused.code, 1);
+  assert.match(refused.err, /HTTP 401 watching your inbox/);
+  for (const args of [['watch', '--mine', '--benchmark', 'b1'], ['watch', '--key', 'listen-1']]) {
+    assert.strictEqual((await start(t, args).done).code, 2, args.join(' '));
+  }
+});
+
+test('--wake-codex on watch --mine tells the session to read its inbox', LIMIT, async (t) => {
+  const codex = fakeCodex(t);
+  const srv = await fake(t, [(res) => open(res).write('event: agent.needed\ndata: {"for":"rae","topic":"general","kind":"message"}\n\n')]);
+  const r = await start(t, ['watch', '--mine', '--key', 'listen-1', '--max-events', '1', '--wake-codex', '--url', srv.url], codex.env).done;
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(codex.calls()[0].at(-1), /Call read_my_inbox/);
+});

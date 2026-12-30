@@ -88,7 +88,7 @@
         "BENCHMARK-REGISTRATION",
         "BUILD-ITEMS"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -126,7 +126,7 @@
         "BENCHMARK-REGISTRATION",
         "BUILD-ITEMS"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "2. Creating a benchmark and its controls",
       "fixture": "fixtures/2-creating-a-benchmark-and-its-controls.json"
     },
@@ -237,95 +237,6 @@
         "BUILD-ITEMS"
       ],
       "review": "not reviewed",
-      "world": "8. Building a benchmark: starting the build",
-      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
-    },
-    {
-      "id": "create_benchmark-c70bb34a-1",
-      "scene": "8. Building a benchmark: starting the build::Start a build on an existing benchmark: the steps appear and the ledger fills in what it knows > A scorer that does not fit the measurement type is refused",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:24:00.000Z",
-      "setup": [
-        {
-          "op": "add",
-          "path": "/builds/promql-fix",
-          "value": {
-            "standard": "mvb-v1",
-            "evidence": {
-              "CONSTRUCT": {
-                "definition": "Repairing a broken PromQL query so it returns the intended series",
-                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
-                "claimed_generality": "task",
-                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
-                "ref": "rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md",
-                "repo": "rae/promql-fix",
-                "commit": "aaa1110",
-                "path": "BENCHMARK.md",
-                "markdown": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n",
-                "benchmark_rev": "v1",
-                "recorded_by": "rae",
-                "revision": 1
-              }
-            },
-            "history": [
-              {
-                "criterion_id": "CONSTRUCT",
-                "revision": 1,
-                "by": "rae",
-                "at": 642
-              }
-            ],
-            "waivers": {},
-            "reviews": {},
-            "handed": {},
-            "questions": [],
-            "writeup": {
-              "accepted": false,
-              "pending": null
-            },
-            "agent": {
-              "by": "rae",
-              "since": 642,
-              "last_seen": 642,
-              "note": ""
-            },
-            "signed_out": null,
-            "measures": null,
-            "pilot_model": null
-          }
-        }
-      ],
-      "args": {
-        "benchmark_id": "promql-write",
-        "measurement_class": "binary_battery",
-        "official_scorer": "lit_discovery_eval",
-        "code_ref": {
-          "repo": "rae/promql-fix",
-          "commit": "a1b2c3d",
-          "path": "write/"
-        }
-      },
-      "result": {
-        "ok": false,
-        "applied": false,
-        "code": "class_scorer_mismatch",
-        "reason": "lit_discovery_eval cannot be the official scorer of a binary_battery benchmark",
-        "details": {
-          "measurement_class": "binary_battery",
-          "official_scorer": "lit_discovery_eval",
-          "allowed": [
-            "jeffreys_net_bits"
-          ]
-        }
-      },
-      "changes": [],
-      "requirements": [
-        "OWNERSHIP",
-        "BENCHMARK-REGISTRATION",
-        "BUILD-ITEMS"
-      ],
-      "review": "changed since approval",
       "world": "8. Building a benchmark: starting the build",
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     }

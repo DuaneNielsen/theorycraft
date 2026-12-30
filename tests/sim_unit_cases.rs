@@ -40,13 +40,14 @@ use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, s
 
 /// How many cases each world has, by the number in front of its name.
 const WORLDS: &[(&str, usize)] =
-    &[("1", 11), ("2", 14), ("3", 8), ("4", 22), ("5", 5), ("6", 2), ("7", 22), ("8", 39), ("9", 28), ("10", 4), ("11", 6), ("12", 5), ("13", 3), ("14", 14), ("15", 9), ("16", 21), ("17", 20)];
+    &[("0", 22), ("1", 11), ("2", 14), ("3", 8), ("4", 22), ("5", 5), ("6", 2), ("7", 19), ("8", 29), ("9", 23), ("10", 3), ("11", 10), ("12", 6), ("13", 3), ("14", 14), ("15", 0), ("16", 23), ("17", 20)];
 /// Cases run at once, each on a server of its own.
 const WORKERS: usize = 6;
 
 /// The number of the world a case starts in.
 fn world_of(case: &Value) -> &str {
-    case["world"].as_str().unwrap().split('.').next().unwrap()
+    let (number, _) = case["world"].as_str().unwrap().split_once('.').unwrap_or(("0", ""));
+    number
 }
 
 /// Every case, each with its tool.
@@ -106,6 +107,7 @@ const BY_ID: &[(&str, Option<&str>)] = &[
     ("/results", Some("benchmark_id")),
     ("/settled_on", Some("benchmark_id")),
     ("/needs_runs_on", Some("benchmark_id")),
+    ("/topics", Some("topic")),
 ];
 
 /// An answer with the lists of `BY_ID` as maps by id.
@@ -195,6 +197,18 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     let mut answer = server.ask(case["principal"].as_str(), tool, case["args"].clone()).await.unwrap_or_else(|e| refused(&e));
     let after = without_seeded(sim_world::snapshot(&reader));
     sim_plans::move_times(&mut answer, -since);
+    // the server draws a person's key at random, the sim names it after them
+    if answer["listen_key"].as_str().is_some_and(|k| k.starts_with("listen-")) {
+        answer["listen_key"] = json!(format!("listen-{}", case["principal"].as_str().unwrap()));
+    }
+    // the sim writes a time in a text as its clock shows it
+    for waiting in answer["topics"].as_array_mut().into_iter().flatten().flat_map(|t| t["waiting"].as_array_mut().unwrap()) {
+        let words = waiting["about"].as_str().unwrap().split(' ').map(|w| match w.parse::<chrono::DateTime<chrono::Utc>>() {
+            Ok(at) => format!("{:02}:{:02}", (at - midnight).num_minutes() / 60, (at - midnight).num_minutes() % 60),
+            Err(_) => w.to_string(),
+        });
+        waiting["about"] = json!(words.collect::<Vec<_>>().join(" "));
+    }
     let mut expected = world.clone();
     patch(&mut expected, &case["changes"]);
 

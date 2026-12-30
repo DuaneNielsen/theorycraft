@@ -16,7 +16,7 @@
       "requirements": [
         "OWNERSHIP"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -35,7 +35,7 @@
       "requirements": [
         "OWNERSHIP"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -54,7 +54,7 @@
       "requirements": [
         "OWNERSHIP"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -109,7 +109,7 @@
       "requirements": [
         "OWNERSHIP"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -138,7 +138,7 @@
       "requirements": [
         "OWNERSHIP"
       ],
-      "review": "changed since approval",
+      "review": "approved",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     }

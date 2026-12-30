@@ -321,6 +321,19 @@ fn in_hand(plan: &PlanView, at: &Place, i: usize) -> (String, &'static str, Valu
     }
 }
 
+/// The step that waits for the agent of `who`, as the brief names it. None when it is the owner's turn, when the step is
+/// another's, or when an agent is running it right now.
+pub fn waits_for_agent(plan: &PlanView, who: Option<&str>) -> Option<String> {
+    let at = place(plan, who);
+    let i = at.now?;
+    let n = at.own[i];
+    if who.is_some() && n.contributor.as_deref() != who || n.status == "running" && n.freshness == "active" {
+        return None;
+    }
+    let (_, turn, task) = in_hand(plan, &at, i);
+    (turn == "agent").then(|| task["step"].as_str().unwrap_or_default().to_string())
+}
+
 /// What a read of the plan answers: the reader's steps, whose turn it is and the one task in hand.
 pub fn brief(plan: &PlanView, who: Option<&str>) -> Map<String, Value> {
     let at = place(plan, who);

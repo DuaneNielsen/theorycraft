@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use emcp::CustomHttpContext;
-use emcp::axum::Router;
+use emcp::axum::{Extension, Router};
 use emcp::axum::extract::{Query, State};
 use emcp::axum::http::HeaderMap;
 use emcp::axum::routing::get;
@@ -38,6 +38,7 @@ mod build;
 mod challenge;
 mod events;
 pub mod handlers;
+mod me;
 mod plan;
 mod question;
 pub mod refusal;
@@ -658,10 +659,15 @@ pub fn build_app_with(shared: Shared) -> App {
             let oapi_alias = flags.clone();
             let auth_shared = flags.clone();
             let listened = flags.clone();
+            let mine = flags.clone();
             Router::new()
                 .route("/api/v1/events", get(move |State(ctx): State<CustomHttpContext>, headers: HeaderMap, Query(q): Query<events::EventsQuery>| {
                     let svc = listened.svc().ok();
                     events::events_sse(ctx, svc, headers, q)
+                }))
+                .route("/api/v1/me/events", get(move |State(ctx): State<CustomHttpContext>, who: Option<Extension<Arc<emcp::Principal>>>, headers: HeaderMap, Query(q): Query<me::MyEventsQuery>| {
+                    let key = headers.get("x-listen-key").and_then(|k| k.to_str().ok()).map(str::to_owned);
+                    me::my_events(ctx, mine, who.map(|w| w.0), key, q.limit)
                 }))
                 .with_state(ctx)
                 .route("/api/v1", get(move || {

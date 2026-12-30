@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 mod backend;
 
 const B: &str = "promql-fix";
-const PASTE: &str = "Listen for my answer on the Theorycraft benchmark build for promql-fix: read the build, and if the step is mine, start the waiter again.";
+const PASTE: &str = "Connect to Theorycraft and look after my work there.";
 
 /// One database, and as many copies of the server on it as a test starts.
 struct Live(Arc<TestDb>);
@@ -167,6 +167,28 @@ async fn one_copy_hears_the_waiter_and_the_other_says_so() {
     assert_eq!((listening(&blue).await, listening(&green).await), (LISTENING, LISTENING));
 }
 
+/// The person's agent listens for everything of theirs, so it listens for this build as well, and picks up a step nobody has.
+#[tokio::test]
+async fn the_connected_agent_counts_on_every_build_and_every_copy() {
+    let live = Live::new();
+    let (blue, green) = (live.copy().await, live.copy().await);
+    let bench = json!({"benchmark_id": B, "type": "spec_fidelity", "version": "v1", "official_scorer": "overall_pass_rate", "official_scorer_direction": "higher"});
+    assert_eq!(blue.rest().post("/api/v1/benchmarks", &bench, None).await.0, 201);
+    assert_eq!(blue.rest().post(&format!("/api/v1/benchmarks/{B}/build"), &json!({}), None).await.0, 201);
+    let first = now(&green).await;
+    assert_eq!((&first["state"], &first["paste"], first.get("agent_listening")), (&json!("no_agent"), &json!(PASTE), None), "{first}");
+    let mine = SseClient::connect(&format!("{}/api/v1/me/events", blue.base_url), None).await;
+    let first = now(&green).await;
+    assert_eq!((&first["state"], first.get("paste"), &first["agent_listening"]), (&json!("no_agent"), None, &json!(true)), "{first}");
+    hand_to_owner(&blue).await;
+    live.sql().execute("UPDATE build_waiters SET owner_since = '2026-01-01T00:00:00Z'", &[]).unwrap();
+    assert_eq!((listening(&blue).await, listening(&green).await), (LISTENING, LISTENING));
+    drop(mine);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    live.sql().execute("UPDATE agent_listeners SET heard_at = '2026-01-01T00:00:00Z'", &[]).unwrap();
+    assert_eq!((listening(&blue).await, listening(&green).await), (gone(), gone()));
+}
+
 #[tokio::test]
 async fn a_restart_of_the_copy_that_holds_the_waiter_does_not_show() {
     let live = Live::new();
@@ -241,7 +263,7 @@ fn two_minutes_without_a_sign_is_gone_and_a_new_turn_has_two_minutes() {
             .unwrap();
         blue.note_turn(&blue.build_state(blue.build_bench(B, None).unwrap()).unwrap().unwrap()).unwrap();
     };
-    let said = || green.listening(&green.build_state(green.build_bench(B, None).unwrap()).unwrap().unwrap()).unwrap();
+    let said = || green.listening(&green.build_state(green.build_bench(B, None).unwrap()).unwrap().unwrap(), true).unwrap();
     let heard = |apart: i64| blue.db.waiter_heard(B, clock::now(), chrono::Duration::seconds(apart)).unwrap();
     let (yes, soon, no) = (Some(json!({"agent_listening": true})), Some(json!({"agent_listening": null})), Some(json!({"agent_listening": false, "paste": PASTE})));
 

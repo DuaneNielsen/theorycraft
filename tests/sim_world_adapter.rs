@@ -85,13 +85,13 @@ async fn every_starting_state_loads_and_reads_back_as_the_same_sim_state() {
     let classified: BTreeSet<&str> = COVERED.iter().copied().chain(UNCOVERED.iter().map(|(k, _)| *k)).collect();
     let (mut keys, mut differences) = (BTreeSet::new(), Vec::new());
     let worlds = sim_world::fixtures();
-    assert_eq!(worlds.len(), 17, "a starting state per world");
+    assert_eq!(worlds.len(), 18, "a starting state per world");
     for (name, mut fixture) in worlds {
         // every top-level key of the sim state is either covered or named as uncovered, never silently skipped
         let own: BTreeSet<String> = fixture.as_object().unwrap().keys().cloned().collect();
         assert!(own.iter().all(|k| classified.contains(k.as_str())), "{name}: the fixture's top-level keys against COVERED and UNCOVERED");
-        // a world whose state has no plans or gates starts with none
-        for (key, none) in [("plans", json!({})), ("gates", json!([]))] {
+        // a world whose state has no plans, gates, messages or workers starts with none
+        for (key, none) in [("plans", json!({})), ("gates", json!([])), ("messages", json!([])), ("holders", json!({}))] {
             fixture.as_object_mut().unwrap().entry(key).or_insert(none);
         }
         keys.extend(own);
@@ -99,6 +99,8 @@ async fn every_starting_state_loads_and_reads_back_as_the_same_sim_state() {
         assert_eq!(snapshot.as_object().unwrap().keys().map(String::as_str).collect::<BTreeSet<_>>(), COVERED.iter().copied().collect::<BTreeSet<_>>());
         differences.extend(diff(&covered(&fixture), &covered(&snapshot)).into_iter().map(|d| (name.clone(), d)));
     }
+    // no world starts with a worker that has seen something
+    keys.insert("seen".into());
     assert_eq!(keys.iter().map(String::as_str).collect::<BTreeSet<_>>(), classified, "a key no fixture has any more");
     let unlisted: Vec<String> = differences
         .iter()

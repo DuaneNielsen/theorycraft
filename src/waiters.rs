@@ -8,8 +8,9 @@ use serde_json::{Value as Json, json};
 
 use crate::build_standard::{BuildState, quiet};
 use crate::db::{LedgerDb, args};
+use crate::inbox::CONNECT;
 use crate::models::LedgerResult;
-use crate::service::LedgerService;
+use crate::service::{LOCAL_USER, LedgerService};
 
 /// A waiter is gone once nothing was heard of it for this many minutes. A step that became the owner's gets as long before
 /// it is said that nobody listens, because the agent is still starting its waiter.
@@ -64,9 +65,18 @@ impl LedgerService {
     }
 
     /// What `now` says of a waiter while the step is the owner's: agent_listening is true, false with the line to paste, or
-    /// null while it is too early to say. None on any other step.
-    pub fn listening(&self, state: &BuildState) -> LedgerResult<Option<Json>> {
-        if !state.waits_for_owner() {
+    /// null while it is too early to say. The owner's own agent, connected for everything of theirs, listens too; it also
+    /// picks up a step nobody works on. None on any other step.
+    pub fn listening(&self, state: &BuildState, single_user: bool) -> LedgerResult<Option<Json>> {
+        let turn = state.turn_now();
+        if turn["state"] != "your_turn" && turn["state"] != "no_agent" {
+            return Ok(None);
+        }
+        let owner = if single_user { Some(LOCAL_USER) } else { state.bench.owner.as_deref() };
+        if owner.map(|o| self.db.agent_connected(o)).transpose()? == Some(true) {
+            return Ok(Some(json!({"agent_listening": true})));
+        }
+        if turn["state"] == "no_agent" {
             return Ok(None);
         }
         let id = &state.bench.id;
@@ -77,8 +87,7 @@ impl LedgerService {
         } else if lately(owner_since) {
             json!({"agent_listening": null})
         } else {
-            let paste = format!("Listen for my answer on the Theorycraft benchmark build for {id}: read the build, and if the step is mine, start the waiter again.");
-            json!({"agent_listening": false, "paste": paste})
+            json!({"agent_listening": false, "paste": CONNECT})
         }))
     }
 }
