@@ -120,6 +120,9 @@ const WRITES: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/forgejo/pulls/theorycraft/Q1/1", "get_pull_request"),
     ("POST", "/api/v1/forgejo/pulls/theorycraft/Q1/1/merge", "merge_pull_request"),
     ("POST", "/api/v1/issues", "report_issue"),
+    ("GET", "/api/v1/me/agent", "my_agent"),
+    ("GET", "/api/v1/me/messages", "my_messages"),
+    ("POST", "/api/v1/me/messages", "write_to_agent"),
 ];
 
 /// The MCP tools among the writes (the rest are REST-only).
@@ -134,6 +137,7 @@ const WRITE_TOOLS: &[&str] = &[
     "record_build_evidence", "request_writeup_change", "accept_writeup", "waive_build_criterion",
     "submit_review", "hand_review_to_agent", "ask_build_question", "answer_build_question",
     "challenge_benchmark", "answer_challenge", "withdraw_challenge", "star",
+    "read_my_inbox", "take_topic", "reply_in_app",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).

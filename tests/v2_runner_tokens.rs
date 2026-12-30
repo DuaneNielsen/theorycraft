@@ -85,6 +85,9 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/forgejo/push-token", "get_repo_push_token"),
     ("POST", "/api/v1/forgejo/pulls/theorycraft/Q1/1/merge", "merge_pull_request"),
     ("POST", "/api/v1/issues", "report_issue"),
+    ("GET", "/api/v1/me/agent", "my_agent"),
+    ("GET", "/api/v1/me/messages", "my_messages"),
+    ("POST", "/api/v1/me/messages", "write_to_agent"),
 ];
 
 /// The refused writes that are MCP tools, with arguments that would apply for the benchmark's owner.
@@ -121,6 +124,9 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("answer_challenge", json!({"challenge_id": "CH-1", "accepted": true, "answer": "By token"})),
         ("withdraw_challenge", json!({"challenge_id": "CH-1"})),
         ("star", json!({"benchmark_id": "bm", "starred": true})),
+        ("read_my_inbox", json!({})),
+        ("take_topic", json!({"topic": "general", "worker": "by token"})),
+        ("reply_in_app", json!({"topic": "general", "text": "By token"})),
     ]
 }
 
