@@ -25,7 +25,7 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// and another copy may have taken the click.
 const TICK: Duration = Duration::from_secs(15);
 /// Events that come close together are one reading of the inbox.
-const SETTLE: Duration = Duration::from_millis(200);
+const SETTLE: Duration = Duration::from_secs(1);
 /// What waited this long without a worker taking its topic is said again.
 const AGAIN: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_secs(30);
