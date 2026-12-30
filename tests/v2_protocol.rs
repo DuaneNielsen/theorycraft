@@ -525,7 +525,8 @@ async fn probe(base: &str, method: &str, path: &str) -> (u16, bool) {
     }
     let r = req.send().await.unwrap();
     let st = r.status().as_u16();
-    if path == "/api/v1/events" {
+    // a stream has no end to read to
+    if ["/api/v1/events", "/api/v1/me/events"].contains(&path) {
         return (st, false);
     }
     let body = r.text().await.unwrap_or_default();

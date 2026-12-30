@@ -107,6 +107,7 @@ const BY_ID: &[(&str, Option<&str>)] = &[
     ("/results", Some("benchmark_id")),
     ("/settled_on", Some("benchmark_id")),
     ("/needs_runs_on", Some("benchmark_id")),
+    ("/topics", Some("topic")),
 ];
 
 /// An answer with the lists of `BY_ID` as maps by id.
@@ -196,6 +197,14 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     let mut answer = server.ask(case["principal"].as_str(), tool, case["args"].clone()).await.unwrap_or_else(|e| refused(&e));
     let after = without_seeded(sim_world::snapshot(&reader));
     sim_plans::move_times(&mut answer, -since);
+    // the sim writes a time in a text as its clock shows it
+    for waiting in answer["topics"].as_array_mut().into_iter().flatten().flat_map(|t| t["waiting"].as_array_mut().unwrap()) {
+        let words = waiting["about"].as_str().unwrap().split(' ').map(|w| match w.parse::<chrono::DateTime<chrono::Utc>>() {
+            Ok(at) => format!("{:02}:{:02}", (at - midnight).num_minutes() / 60, (at - midnight).num_minutes() % 60),
+            Err(_) => w.to_string(),
+        });
+        waiting["about"] = json!(words.collect::<Vec<_>>().join(" "));
+    }
     let mut expected = world.clone();
     patch(&mut expected, &case["changes"]);
 

@@ -1064,6 +1064,12 @@ impl From<DbError> for TxError {
     }
 }
 
+/// For an insert under the next free number, read in the same transaction: that the number is taken can only mean another
+/// server took it meanwhile, so the transaction runs again.
+pub(crate) fn number_taken(e: DbError) -> DbError {
+    if matches!(e, DbError::UniqueViolation) { DbError::Retryable } else { e }
+}
+
 impl From<LedgerError> for TxError {
     fn from(e: LedgerError) -> Self {
         TxError::Ledger(e)

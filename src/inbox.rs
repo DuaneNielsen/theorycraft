@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::build_standard::quiet;
 use crate::challenges::Status;
-use crate::db::{LedgerDb, args, now_iso8601};
+use crate::db::{LedgerDb, args, now_iso8601, number_taken};
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
 
@@ -160,7 +160,8 @@ impl LedgerDb {
             tx.execute(
                 "INSERT INTO app_messages (message_id, seq, person, topic, sender, body, answers, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 args![&id, seq, person, topic, sender, text, answers, &now],
-            )?;
+            )
+            .map_err(number_taken)?;
             if let Some(answers) = answers {
                 tx.execute(
                     "UPDATE app_messages SET answered_at = ? WHERE message_id = ? AND person = ? AND sender = 'person' AND answered_at IS NULL",

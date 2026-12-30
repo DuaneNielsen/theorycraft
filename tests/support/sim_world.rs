@@ -435,11 +435,24 @@ fn seed_inbox(world: &mut SimWorld, fixture: &Value) {
         let taken = world.service.take_topic(&who, topic, worker.as_str().unwrap(), true).unwrap();
         assert_eq!(taken["ok"], json!(true), "/holders/{key}: {taken}");
         let seen: Value = serde_json::from_str(fixture["seen"][key].as_str().unwrap()).unwrap();
-        if seen != sim_news(fixture, person, topic) {
+        if untimed(seen) != untimed(sim_news(fixture, person, topic)) {
             let sql = "UPDATE topic_workers SET seen = 'something else' WHERE person = ? AND topic = ?";
             world.service.db.db().execute(sql, &[person.into(), topic.into()]).unwrap();
         }
     }
+}
+
+/// Without the times of its parts: a test may have moved those of the state.
+fn untimed(mut v: Value) -> Value {
+    match &mut v {
+        Value::Object(o) => {
+            o.remove("at");
+            o.values_mut().for_each(|x| *x = untimed(x.take()));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| *x = untimed(x.take())),
+        _ => {}
+    }
+    v
 }
 
 /// The sim's newsOf: what a worker of the topic is compared with.
@@ -456,7 +469,12 @@ fn sim_news(s: &Value, person: &str, topic: &str) -> Value {
         list("challenges").iter().filter(of_it).map(|c| json!(format!("{}{}", c["challenge_id"].as_str().unwrap(), c["status"].as_str().unwrap()))).collect();
     let b = &s["builds"][id];
     let build = b.is_object().then(|| {
-        let gone = !b["signed_out"].is_null() || b["agent"]["last_seen"].as_i64().is_some_and(|at| s["now"].as_i64().unwrap() - at > 10);
+        let silent = match &b["agent"]["last_seen"] {
+            Value::Number(at) => s["now"].as_i64().unwrap() - at.as_i64().unwrap(),
+            Value::String(at) => (emcp_ledger::clock::now() - at.parse::<DateTime<Utc>>().unwrap()).num_minutes(),
+            _ => 0,
+        };
+        let gone = !b["signed_out"].is_null() || silent > 10;
         json!([b["writeup"], b["pilot_model"], b["waivers"], b["reviews"], b["handed"], b["questions"].as_array().unwrap().iter().map(|q| q["answer"].clone()).collect::<Vec<_>>(), gone])
     });
     json!([said, challenges, list("runs").iter().filter(of_it).count(), build])
