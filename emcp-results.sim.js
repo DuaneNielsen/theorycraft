@@ -2127,7 +2127,7 @@ const woken = (topic, kind, who = 'rae') => [
   expect('AGENT-INBOX', 'what woke it waits under ' + topic, (_s, last) => last.topics.some((t) => t.topic === topic && t.new && t.waiting.some((w) => w.kind === kind))),
   listenForMe(who),
 ];
-const workerBrief = (topic, name, replace) => 'You look after one topic on Theorycraft: ' + topic + '. Call take_topic {topic: "' + topic + '", worker: "' + name + '"' + (replace ? ', replace: true' : '') + '}, answer each message it gives with reply_in_app, then call the tool named in read_next and do the one task it gives. The decisions in not_yours are the person\'s: never make one.' + (topic.startsWith('benchmark:') ? ' If read_next names read_benchmark_build, load the build-benchmark skill first.' : '') + ' Carry on task by task. Stop when the step is the owner\'s, and report in one sentence. Work on no other topic, and start no waiting command: the coordinator listens for you.';
+const workerBrief = (topic, name, replace) => 'You look after one topic on Theorycraft: ' + topic + '. Call take_topic {topic: "' + topic + '", worker: "' + name + '"' + (replace ? ', replace: true' : '') + '}, answer each message it gives with reply_in_app, then call the tool named in read_next and do the one task it gives. The decisions in not_yours are the person\'s: make one only when a message asks for that very thing.' + (topic.startsWith('benchmark:') ? ' If read_next names read_benchmark_build, load the build-benchmark skill first.' : '') + ' Carry on task by task. Stop when the step is the owner\'s, and report in one sentence. Work on no other topic, and start no waiting command: the coordinator listens for you.';
 const MORE = 'Something changed on your topic. Call take_topic again and carry on.';
 const lastWorker = (fn) => (s, _l, t, h, p, c, all) => fn(s, all.worker && all.worker.result, t, h, p, c, all);
 // The same steps, done by a worker: its calls, and the checks on what they answered.
@@ -2570,7 +2570,7 @@ AgentSim.define({
         const id = topicId(a.topic);
         const read_next = a.topic.startsWith('benchmark:') ? { tool: (s.builds || {})[id] ? 'read_benchmark_build' : 'get_benchmark', args: { benchmark_id: id } }
           : a.topic.startsWith('question:') ? { tool: (s.plans || {})[id] ? 'read_experiment_plan' : 'get_research_question', args: { question_id: id } } : null;
-        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists.', not_yours: 'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks the person makes. Say what you found and what you recommend; never make one for them.' };
+        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists.', not_yours: 'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks the person makes. Say what you found and what you recommend. Make one only when they asked you in a message for that very thing.' };
       },
     },
     reply_in_app: {
@@ -4226,7 +4226,7 @@ AgentSim.define({
         '- **Antigravity:** invoke_subagent, and send_message to reach it again.',
         '- **Codex:** spawn_agent, and followup_task to reach it again. A worker\'s report does not start your turn there; the waiting command does.',
         '## What is the person\'s',
-        'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. Never make one for them, and do not ask it here.',
+        'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. Make one only when they ask you in a message for that very thing, and do not ask it here.',
         '## If you were away',
         'Nothing is lost: everything waited on the server. When the person pastes the connecting line again, start at the top. Workers of an earlier session are gone, so new ones take their topics with `replace: true`.',
       ].join('\n'),

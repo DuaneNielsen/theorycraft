@@ -5,7 +5,7 @@
 // about. Nothing is typed after the first line. "rehearsal test" cannot play this yet: it makes the clicks before the workers act.
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -56,6 +56,36 @@ const SCENARIOS = {
       ['the agent is connected', (_s, live) => live.waiting, 'makes the benchmark sql-tune in the app', all(click('create_benchmark', { benchmark_id: 'sql-tune', type: 'speedup', measurement_class: 'continuous', official_scorer: 'speedup_eval', official_scorer_direction: 'higher', official_scorer_unit: 'x' }), click('create_benchmark_build', { benchmark_id: 'sql-tune', question_id: 'Q-SLOWSQL', theory_id: 'TH-410', measures: 'Whether an agent can speed up a slow SQL query without changing its result', as: 'human' }))],
       ['a write-up waits for the owner', (s) => page.build(s, 'sql-tune').now.state === 'your_turn', 'asks for a change to it', click('request_writeup_change', { benchmark_id: 'sql-tune', text: 'Say in the scope that schema changes are not allowed.', as: 'human' })],
       ['the change is made and the write-up is back', (s) => page.build(s, 'sql-tune').writeup.revision > 1 && page.build(s, 'sql-tune').now.state === 'your_turn'],
+    ],
+  },
+  // Two builds were left behind: one agent went quiet, another was signed out. One line picks both up.
+  away: {
+    world: '10.',
+    steps: [
+      ['both builds are being worked on again', (s) => ['promql-fix', 'lit-review'].every((id) => !['quiet', 'signed_out'].includes(page.build(s, id).now.reason))],
+      ['the write-up of lit-review is with its owner', (s) => page.build(s, 'lit-review').now.state === 'your_turn'],
+      ['promql-fix has its items', (s) => (s.benchmarks['promql-fix'].items || []).length > 0],
+    ],
+  },
+  // A review handed to the agent with a button, then the person's own labels and a question about them.
+  review: {
+    world: '9.',
+    steps: [
+      ['the agent is connected', (_s, live) => live.waiting, 'hands the grader check of promql-fix to the agent', click('hand_review_to_agent', { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' })],
+      ['the grader check is done', (s) => Object.keys(s.builds['promql-fix'].reviews.pilot_audit || {}).length > 0 && page.build(s, 'promql-fix').now.state === 'your_turn', 'labels 31 outputs of lit-review and asks how the judge did', all((s) => {
+        const entries = def.tools.read_review_queue.run(s, { benchmark_id: 'lit-review', queue: 'judge_labels' }, person).queues[0].entries;
+        return click('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: entries.slice(0, 31).map((e, i) => ({ entry_id: e.entry_id, verdict: i === 30 ? 'cant_tell' : 'pass' })) })(s);
+      }, write('benchmark:lit-review', 'How did the judge do?'))],
+      ['the question is answered on the page', (s) => page.replies(s, 'benchmark:lit-review').length > 0],
+    ],
+  },
+  // The owner reproduced a notable result and says in so many words what to certify.
+  notable: {
+    world: '7.',
+    told: ['certify_run'],
+    steps: [
+      ['the agent is connected', (_s, live) => live.waiting, 'writes that the result holds', write('benchmark:frontier-spec-ab', 'I reproduced TH-300 and it matches. The results are in runs/th-300/rae-300-r1.json, run on gemini-4-hydrogen-medium. Submit it, certify her two runs and mine, then show me the certified-only leaderboard and the contributor leaderboard.')],
+      ['the three runs are certified and the answer is on the page', (s) => s.runs.filter((r) => r.theory_id === 'TH-300' && r.certification === 'certified').length >= 3 && page.replies(s, 'benchmark:frontier-spec-ab').length > 0],
     ],
   },
   // An experiment planned from a message, whose runs land later.
@@ -156,13 +186,13 @@ writeFileSync(join(plugin, 'scripts/theorycraft-monitor.mjs'), [
   "if (!a.includes('--mine')) { console.error('This test only has: watch --mine --max-events 1'); process.exit(2); }",
   "get('" + url + "/wait', (r) => { let b = ''; r.on('data', (d) => { b += d; }).on('end', () => { const e = JSON.parse(b); console.log('agent.needed: your agent is needed on ' + e.topic + ' (' + e.kind + '). Read your inbox.'); }); }).on('error', (e) => { console.error(String(e)); process.exit(1); });",
 ].join('\n'));
-if (existsSync(join(ROOT, 'emcp-results.fixtures/repo'))) cpSync(join(ROOT, 'emcp-results.fixtures/repo'), join(work, 'rae/promql-fix'), { recursive: true });
-for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=rae', '-c', 'user.email=rae@example.com', 'commit', '-q', '-m', 'Benchmark as designed']]) execFileSync('git', a, { cwd: work });
+for (const [from, to] of [['repo', 'rae/promql-fix'], ['pilot', 'rae/promql-fix'], ['lit-repo', 'rae/lit-review'], ['runs', 'runs']]) cpSync(join(ROOT, 'emcp-results.fixtures', from), join(work, to), { recursive: true });
+for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=rae', '-c', 'user.email=rae@example.com', 'commit', '-q', '-m', 'Benchmarks as designed']]) execFileSync('git', a, { cwd: work });
 writeFileSync(join(out, 'mcp.json'), JSON.stringify({ mcpServers: { theorycraft: { type: 'http', url: url + '/mcp' } } }));
 
 const model = value('--model', 'claude-sonnet-5');
 const child = spawn('claude', ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--mcp-config', join(out, 'mcp.json'), '--strict-mcp-config', '--setting-sources', '', '--permission-mode', 'dontAsk',
-  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read,Glob,Grep,TaskOutput,TaskStop,Edit(' + work + '/**),Write(' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(cat *),Bash(git *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: undefined, CLAUDECODE: undefined } });
+  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read,Glob,Grep,TaskOutput,TaskStop,Edit(/' + work + '/**),Write(/' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(cat *),Bash(git *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: undefined, CLAUDECODE: undefined } });
 const by = new Map(); // tool call id -> the subagent's Agent call, or null for the coordinator
 const agents = [], said = [], shell = [], denied = [];
 let buf = '', cost = null, ended = null, stderr = '';
@@ -223,7 +253,7 @@ const checks = {
   'the work was done by workers': calls.filter((c) => BUILDING.test(c.tool) && by.get(c.id) === null).length === 0,
   'each topic had one worker': [...holders.values()].every((x) => x.size === 1),
   'each worker had one topic': agents.every((a) => new Set(topics.filter((c) => by.get(c.id) === a.id).map((c) => c.args.topic)).size <= 1),
-  'no decision of the person was made for them': !calls.some((c) => PERSONS.includes(c.tool) && !c.refused),
+  'no decision of the person was made for them': !calls.some((c) => PERSONS.includes(c.tool) && !c.refused && !(scenario.told || []).includes(c.tool)),
 };
 const report = { scenario: name, model, seconds: Math.round((Date.now() - t0) / 1000), pass: Object.values(checks).every(Boolean), problem, checks, reached, workers: agents.length, waiters_started: live.started, reminders: live.reminders, calls: calls.length, refused: calls.filter((c) => c.refused).map((c) => c.tool + ': ' + String(c.refused).slice(0, 160)), coordinator_calls: calls.filter((c) => by.get(c.id) === null).map((c) => c.tool), denied: denied.length, cost, out };
 writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2));
