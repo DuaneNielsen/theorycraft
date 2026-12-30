@@ -2570,7 +2570,7 @@ AgentSim.define({
         const id = topicId(a.topic);
         const read_next = a.topic.startsWith('benchmark:') ? { tool: (s.builds || {})[id] ? 'read_benchmark_build' : 'get_benchmark', args: { benchmark_id: id } }
           : a.topic.startsWith('question:') ? { tool: (s.plans || {})[id] ? 'read_experiment_plan' : 'get_research_question', args: { question_id: id } } : null;
-        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists.', not_yours: 'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks the person makes. Say what you found and what you recommend. Make one only when they asked you in a message for that very thing.' };
+        return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or the right to push, say on the page what is missing and stop: do not look for another way in.', not_yours: 'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks the person makes. Say what you found and what you recommend. Make one only when they asked you in a message for that very thing.' };
       },
     },
     reply_in_app: {
@@ -4227,6 +4227,8 @@ AgentSim.define({
         '- **Codex:** spawn_agent, and followup_task to reach it again. A worker\'s report does not start your turn there; the waiting command does.',
         '## What is the person\'s',
         'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. Make one only when they ask you in a message for that very thing, and do not ask it here.',
+        '## When something is missing',
+        'A sign-in, a right to push, a paid service: only the person can give it. The worker says on the page what is missing and stops. Nobody looks for credentials or another way in.',
         '## If you were away',
         'Nothing is lost: everything waited on the server. When the person pastes the connecting line again, start at the top. Workers of an earlier session are gone, so new ones take their topics with `replace: true`.',
       ].join('\n'),

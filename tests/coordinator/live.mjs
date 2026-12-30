@@ -19,7 +19,7 @@ const world = (prefix) => Object.entries(def.worlds).find(([k]) => k.startsWith(
 
 // What the page shows and what the person does there.
 const page = {
-  build: (s, id) => def.tools.read_benchmark_build.run(s, { benchmark_id: id, detail: 'full' }, person),
+  build: (s, id) => def.rest['GET /api/v1/benchmarks/:benchmark_id/build'].run(s, { query: { benchmark_id: id, detail: 'full' } }, person),
   replies: (s, topic) => (s.messages || []).filter((m) => m.from === 'agent' && (!topic || m.topic === topic)),
 };
 const click = (tool, args) => (s) => def.tools[tool].run(s, args, person);
@@ -62,7 +62,7 @@ const SCENARIOS = {
   away: {
     world: '10.',
     steps: [
-      ['both builds are being worked on again', (s) => ['promql-fix', 'lit-review'].every((id) => !['quiet', 'signed_out'].includes(page.build(s, id).now.reason))],
+      ['both builds are being worked on again', (s) => ['promql-fix', 'lit-review'].every((id) => !(page.build(s, id).now.state === 'no_agent'))],
       ['the write-up of lit-review is with its owner', (s) => page.build(s, 'lit-review').now.state === 'your_turn'],
       ['promql-fix has its items', (s) => (s.benchmarks['promql-fix'].items || []).length > 0],
     ],
@@ -187,12 +187,22 @@ writeFileSync(join(plugin, 'scripts/theorycraft-monitor.mjs'), [
   "get('" + url + "/wait', (r) => { let b = ''; r.on('data', (d) => { b += d; }).on('end', () => { const e = JSON.parse(b); console.log('agent.needed: your agent is needed on ' + e.topic + ' (' + e.kind + '). Read your inbox.'); }); }).on('error', (e) => { console.error(String(e)); process.exit(1); });",
 ].join('\n'));
 for (const [from, to] of [['repo', 'rae/promql-fix'], ['pilot', 'rae/promql-fix'], ['lit-repo', 'rae/lit-review'], ['runs', 'runs']]) cpSync(join(ROOT, 'emcp-results.fixtures', from), join(work, to), { recursive: true });
-for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=rae', '-c', 'user.email=rae@example.com', 'commit', '-q', '-m', 'Benchmarks as designed']]) execFileSync('git', a, { cwd: work });
+// The agent can only reach its own folder: git knows no protocol but local files and none of the user's settings or logins, reading is
+// limited to the run's folder, and nothing of this process's environment is passed on but what the claude CLI needs to start.
+const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'rae', GIT_AUTHOR_EMAIL: 'rae@example.com', GIT_COMMITTER_NAME: 'rae', GIT_COMMITTER_EMAIL: 'rae@example.com' };
+const env = { ...Object.fromEntries(['PATH', 'HOME', 'USER', 'LANG', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])), ...gitEnv };
+for (const repo of ['rae/promql-fix', 'rae/lit-review']) {
+  const git = (...a) => execFileSync('git', a, { cwd: join(work, repo), env, stdio: 'pipe' });
+  const origin = join(out, 'origin', repo + '.git');
+  mkdirSync(origin, { recursive: true });
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Benchmark as designed');
+  git('init', '-q', '--bare', '-b', 'main', origin); git('remote', 'add', 'origin', origin); git('push', '-q', '-u', 'origin', 'main');
+}
 writeFileSync(join(out, 'mcp.json'), JSON.stringify({ mcpServers: { theorycraft: { type: 'http', url: url + '/mcp' } } }));
 
 const model = value('--model', 'claude-sonnet-5');
 const child = spawn('claude', ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--mcp-config', join(out, 'mcp.json'), '--strict-mcp-config', '--setting-sources', '', '--permission-mode', 'dontAsk',
-  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read,Glob,Grep,TaskOutput,TaskStop,Edit(/' + work + '/**),Write(/' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(cat *),Bash(git *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: undefined, CLAUDECODE: undefined } });
+  '--allowedTools', 'mcp__theorycraft,Skill,Agent,Task,SendMessage,Read(/' + out + '/**),TaskOutput,TaskStop,Edit(/' + work + '/**),Write(/' + work + '/**),Bash(node *theorycraft-monitor.mjs *),Bash(ls *),Bash(git *)', '--plugin-dir', plugin, '--', CONNECT], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], env });
 const by = new Map(); // tool call id -> the subagent's Agent call, or null for the coordinator
 const agents = [], said = [], shell = [], denied = [];
 let buf = '', cost = null, ended = null, stderr = '';
