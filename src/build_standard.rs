@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Review};
 use crate::db::now_iso8601;
+use crate::inbox::CONNECT;
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
 use crate::service::{LedgerService, MEASUREMENT_CLASSES};
 
@@ -854,7 +855,7 @@ impl BuildState {
     /// Whose turn it is, or that nobody is there: agent_working, your_turn, no_agent or done.
     fn now(&self, current: Option<&Row>) -> Value {
         let Some(r) = current else { return json!({"state": "done", "text": "All seven steps are done."}) };
-        let (c, id, build) = (r.criterion, &self.bench.id, &self.build);
+        let (c, build) = (r.criterion, &self.build);
         let mut owners = self.owners_turn(c);
         let mut action = r.why.clone();
         if c.id == "CONSTRUCT" {
@@ -874,13 +875,11 @@ impl BuildState {
         } else if owners {
             json!({"state": "your_turn", "action": action, "can_hand_to_agent": c.who == Who::Reviewer})
         } else {
-            let resume = format!("Resume the Theorycraft benchmark build for {id}: read the build and carry on from step {step}.");
             match (&build.signed_out, &build.agent) {
-                (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "paste": resume}),
-                (None, None) => json!({"state": "no_agent", "reason": "never",
-                    "paste": format!("Work on the Theorycraft benchmark build for {id}: read the build and do the next step.")}),
+                (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "paste": CONNECT}),
+                (None, None) => json!({"state": "no_agent", "reason": "never", "paste": CONNECT}),
                 (None, Some(a)) if quiet(&a.last_seen, self.now, QUIET_AFTER) => {
-                    json!({"state": "no_agent", "reason": "quiet", "last_seen": a.last_seen, "was_doing": a.note, "paste": resume})
+                    json!({"state": "no_agent", "reason": "quiet", "last_seen": a.last_seen, "was_doing": a.note, "paste": CONNECT})
                 }
                 (None, Some(a)) => json!({"state": "agent_working", "by": a.by, "since": a.since, "note": a.note, "doing": action}),
             }
@@ -889,9 +888,19 @@ impl BuildState {
         out
     }
 
+    /// Whose turn it is on the step in hand.
+    pub fn turn_now(&self) -> Value {
+        self.now(self.rows().iter().find(|r| r.blocks()))
+    }
+
     /// Whether the step in hand is the owner's.
     pub fn waits_for_owner(&self) -> bool {
-        self.now(self.rows().iter().find(|r| r.blocks()))["state"] == "your_turn"
+        self.turn_now()["state"] == "your_turn"
+    }
+
+    /// Whether the pilot has the control runs it needs. Who recorded them may be anyone.
+    pub fn pilot_runs_in(&self) -> bool {
+        !self.row(criterion("CONTROL-N").expect("a criterion of the standard")).blocks()
     }
 
     /// The agent's last question to the owner, while the check it was asked about is still the one in hand.

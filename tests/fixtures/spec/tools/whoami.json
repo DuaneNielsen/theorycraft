@@ -23,7 +23,7 @@
       "requirements": [
         "AUTH-SESSIONS"
       ],
-      "review": "approved",
+      "review": "not reviewed",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -56,7 +56,7 @@
       "requirements": [
         "AUTH-SESSIONS"
       ],
-      "review": "approved",
+      "review": "not reviewed",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -89,7 +89,7 @@
       "requirements": [
         "AUTH-SESSIONS"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -115,7 +115,7 @@
       "requirements": [
         "AUTH-SESSIONS"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     },
@@ -148,7 +148,7 @@
       "requirements": [
         "AUTH-SESSIONS"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "1. Getting in: signing in and who you are",
       "fixture": "fixtures/1-getting-in-signing-in-and-who-you-are.json"
     }

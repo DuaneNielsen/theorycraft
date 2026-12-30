@@ -412,6 +412,8 @@ pub struct LedgerService {
     /// The event sink: every emitted event is queued here, in order and without loss, for the forwarder that publishes
     /// it to the framework event stream (unset: events are dropped).
     event_sink: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<SseEvent>>,
+    /// Said when a person wrote to their agent. No event of the ledger tells of it: what they write is theirs.
+    inbox: tokio::sync::broadcast::Sender<()>,
     /// Where the repo and commit a signed-in caller names are checked (multi-user phase 1); `Unchecked` by default.
     code_host: Arc<dyn CodeHost>,
     /// The other code hosts (a GitLab such as a self-hosted one, `app.code_hosts`); a signed-in caller's repo on a host not
@@ -512,6 +514,7 @@ impl LedgerService {
             db,
             scorers,
             event_sink: std::sync::OnceLock::new(),
+            inbox: tokio::sync::broadcast::channel(16).0,
             code_host: Arc::new(Unchecked),
             code_hosts: Vec::new(),
             run_code_hosts: None,
@@ -1048,6 +1051,14 @@ impl LedgerService {
     /// Installs the ordered event sink (once).
     pub fn set_event_sink(&self, tx: tokio::sync::mpsc::UnboundedSender<SseEvent>) {
         let _ = self.event_sink.set(tx);
+    }
+
+    pub(crate) fn inbox_changed(&self) {
+        let _ = self.inbox.send(());
+    }
+
+    pub(crate) fn inbox_changes(&self) -> tokio::sync::broadcast::Receiver<()> {
+        self.inbox.subscribe()
     }
 
     /// Tells the pages that show this benchmark to read it again.

@@ -83,6 +83,12 @@ name = "v2_stars"
 path = "tests/v2_stars.rs"
 test = false
 
+# What waits for a person's agent; one process per test like v2_auth.
+[[test]]
+name = "v2_inbox"
+path = "tests/v2_inbox.rs"
+test = false
+
 # EMCP marketplace plugin hosting and SEP-2640 skills-over-MCP; one process per test like v2_auth.
 [[test]]
 name = "v2_marketplace"

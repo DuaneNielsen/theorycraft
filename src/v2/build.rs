@@ -28,10 +28,13 @@ const AHEAD: &str = "A build is seven steps, done one at a time. A step can hold
 /// REST call with a token of a web app in `app.person_clients`. An agent calls over MCP or with any other bearer token.
 pub(super) fn build_caller(ctx: &RequestContext, sh: &Shared) -> BuildCaller {
     let p = ctx.principal();
-    let browser = !p.authenticated
-        || p.claims.get(crate::web_auth::WEB_IS_NEW_USER_CLAIM).is_some()
-        || sh.is_person_client(&p.claims);
+    let browser = !p.authenticated || is_person(sh, p);
     BuildCaller { who: p.subject.clone(), person: ctx.protocol == Protocol::Rest && browser, single_user: !sh.multi_user() }
+}
+
+/// Whether a sign-in is a person's in a web app, not an agent's.
+pub(super) fn is_person(sh: &Shared, p: &emcp::Principal) -> bool {
+    p.claims.get(crate::web_auth::WEB_IS_NEW_USER_CLAIM).is_some() || sh.is_person_client(&p.claims)
 }
 
 pub(super) type Refused = Value;
@@ -203,8 +206,11 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     let (state, full) = (state_of(s, c, id)?, i.detail.as_deref() == Some("full"));
     let mut view = state.view(full, one);
     if full
-        && let (Some(now), Some(Value::Object(listening))) = (view.get_mut("now").and_then(Value::as_object_mut), s.listening(&state)?)
+        && let (Some(now), Some(Value::Object(listening))) = (view.get_mut("now").and_then(Value::as_object_mut), s.listening(&state, c.single_user)?)
     {
+        if listening["agent_listening"] == true {
+            now.remove("paste");
+        }
         now.extend(listening);
     }
     Ok(Value::Object(view))

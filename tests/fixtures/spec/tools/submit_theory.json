@@ -39,7 +39,7 @@
         "OPEN-SUBMISSION",
         "ATTRIBUTION-LEADERBOARD"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "4. Adding a theory to a question and tracking progress",
       "fixture": "fixtures/4-adding-a-theory-to-a-question-and-tracking-progress.json"
     },
@@ -83,7 +83,7 @@
         "OPEN-SUBMISSION",
         "ATTRIBUTION-LEADERBOARD"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
       "fixture": "fixtures/7-collaborating-on-a-question-forgejo-paper-dump-shared-plan.json"
     },

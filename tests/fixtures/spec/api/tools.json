@@ -1,6 +1,63 @@
 {
-  "sim_sha256": "124a3f319b8a998988d52cab7d51653f62c5a209562a864bdefdc4e4b835ffc5",
+  "sim_sha256": "79de3700b606144c6e605eae0d4b84851a5a16987bbc2657035a94412b23f776",
   "tools": [
+    {
+      "name": "read_my_inbox",
+      "doc": "What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "take_topic",
+      "doc": "For the worker of one topic: hold it, and get what to do. topic is benchmark:ID, question:ID or general. The answer has the messages the person wrote that nobody has answered (answer each with reply_in_app), read_next, the tool and arguments that read the topic's one next task, carry_on, when to stop, and not_yours, the decisions that are the person's. Call it again when you are told that something changed. A topic another worker holds is refused with topic_held; replace: true takes it over, only when that worker is gone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "benchmark:ID, question:ID or general."
+          },
+          "worker": {
+            "type": "string",
+            "description": "Your own name, as the coordinator gave it to you."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Take the topic over from a worker that is gone."
+          }
+        },
+        "required": [
+          "topic",
+          "worker"
+        ]
+      }
+    },
+    {
+      "name": "reply_in_app",
+      "doc": "Write to the person on the page of a topic, where they are looking. answers names the message_id it answers, or the challenge_id it is about; that item then no longer waits for an agent. Use it for answers and for what you found out. A decision you need goes to ask_build_question or raise_plan_decision instead, which put buttons on the page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "answers": {
+            "type": "string",
+            "description": "The message_id or challenge_id this is about."
+          }
+        },
+        "required": [
+          "topic",
+          "text"
+        ]
+      }
+    },
     {
       "name": "whoami",
       "doc": "Which identity this session acts as, and what it owns: {identity, issuer, authenticated, multi_user, session, owns {questions, benchmarks}}. With multi-user on and no token, identity is null: sign in (any write answers 401 and starts the sign-in). (REST: GET /api/v1/whoami)",

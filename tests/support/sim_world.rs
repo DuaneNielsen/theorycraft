@@ -72,13 +72,14 @@ pub mod sim_builds;
 pub mod sim_plans;
 
 /// The top-level sim state keys [`SimWorld::snapshot`] gives back.
-pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "challenges", "gates", "github", "identities", "plans", "questionRepos", "questions", "runs", "stars", "theories", "theoryLogs"];
+pub const COVERED: &[&str] = &["benchmarks", "builds", "certifications", "challenges", "gates", "github", "holders", "identities", "messages", "plans", "questionRepos", "questions", "runs", "stars", "theories", "theoryLogs"];
 
 /// The top-level sim state keys this adapter neither loads nor snapshots, each with why.
 pub const UNCOVERED: &[(&str, &str)] = &[
     ("pluginMeta", "the sim's stand-in for what a scorer plugin in the owner's repo declares; the code host answers with a file that says so"),
     ("logSeq", "the sim's counter for theory log ids; the server allocates its own ids"),
     ("multiUser", "the sim's mode switch; the adapter always seeds as signed-in callers and refuses a fixture without it"),
+    ("seen", "what a topic's worker had seen, as the sim's own text; seeded with the holders, and the server keeps a fingerprint of its own"),
     ("now", "the sim's build clock in minutes since midnight; a case sets the server clock from its own 'now' (clock::fixed)"),
 ];
 
@@ -94,7 +95,9 @@ pub fn fixtures() -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = fixture_files()
         .into_iter()
         .map(|p| {
-            let name = p.file_stem().unwrap().to_str().unwrap().split('-').next().unwrap().to_string();
+            let number = p.file_stem().unwrap().to_str().unwrap().split('-').next().unwrap();
+            // the world before the numbered ones
+            let name = if number == "start" { "0" } else { number }.to_string();
             (name, serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap())
         })
         .collect();
@@ -409,7 +412,54 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     sim_builds::load(&world.service.db, fixture);
     seed_challenges(&mut world, &fixture["challenges"]);
     seed_stars(&mut world, &fixture["stars"]);
+    seed_inbox(&mut world, fixture);
     world
+}
+
+/// The messages between the people and their agents, and the workers that hold topics. A worker that had seen everything on its
+/// topic takes it on the ledger as it now stands; for one that had not, what it saw is made to be something else.
+fn seed_inbox(world: &mut SimWorld, fixture: &Value) {
+    for (i, m) in fixture.get("messages").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let what = format!("/messages/{i}");
+        known_keys(m, &["message_id", "for", "topic", "from", "text", "answers", "answered", "at"], &what);
+        let answered = (m["answered"] == json!(true)).then(|| text(m, "at", &what).to_string());
+        let mut values: Vec<emcp::db::Value> = ["message_id", "for", "topic", "from", "text", "at"].iter().map(|k| text(m, k, &what).into()).collect();
+        values.extend([m["answers"].as_str().map(str::to_owned).into(), answered.into(), (i as i64 + 1).into()]);
+        let sql = "INSERT INTO app_messages (message_id, person, topic, sender, body, sent_at, answers, answered_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        world.service.db.db().execute(sql, &values).unwrap_or_else(|e| panic!("{what}: {e}"));
+        world.direct_writes.push(format!("{what} (written at its own time: INSERT INTO app_messages)"));
+    }
+    for (key, worker) in fixture.get("holders").and_then(Value::as_object).into_iter().flatten() {
+        let (person, topic) = key.split_once('/').unwrap();
+        let who = emcp_ledger::inbox::Person { id: person.into(), single_user: false };
+        let taken = world.service.take_topic(&who, topic, worker.as_str().unwrap(), true).unwrap();
+        assert_eq!(taken["ok"], json!(true), "/holders/{key}: {taken}");
+        let seen: Value = serde_json::from_str(fixture["seen"][key].as_str().unwrap()).unwrap();
+        if seen != sim_news(fixture, person, topic) {
+            let sql = "UPDATE topic_workers SET seen = 'something else' WHERE person = ? AND topic = ?";
+            world.service.db.db().execute(sql, &[person.into(), topic.into()]).unwrap();
+        }
+    }
+}
+
+/// The sim's newsOf: what a worker of the topic is compared with.
+fn sim_news(s: &Value, person: &str, topic: &str) -> Value {
+    let (kind, id) = topic.split_once(':').unwrap_or((topic, topic));
+    let list = |key: &str| s[key].as_array().cloned().unwrap_or_default();
+    let said: Vec<Value> = list("messages").iter().filter(|m| m["for"] == person && m["topic"] == topic && m["from"] == "person").map(|m| m["message_id"].clone()).collect();
+    if kind != "benchmark" {
+        let decided: Vec<Value> = s["plans"][id]["decisions"].as_array().into_iter().flatten().filter(|d| d["status"] != "open").map(|d| d["decision_id"].clone()).collect();
+        return json!([said, decided, list("runs").iter().filter(|r| r["tags"]["question"] == id).count()]);
+    }
+    let of_it = |x: &&Value| x["benchmark_id"] == id;
+    let challenges: Vec<Value> =
+        list("challenges").iter().filter(of_it).map(|c| json!(format!("{}{}", c["challenge_id"].as_str().unwrap(), c["status"].as_str().unwrap()))).collect();
+    let b = &s["builds"][id];
+    let build = b.is_object().then(|| {
+        let gone = !b["signed_out"].is_null() || b["agent"]["last_seen"].as_i64().is_some_and(|at| s["now"].as_i64().unwrap() - at > 10);
+        json!([b["writeup"], b["pilot_model"], b["waivers"], b["reviews"], b["handed"], b["questions"].as_array().unwrap().iter().map(|q| q["answer"].clone()).collect::<Vec<_>>(), gone])
+    });
+    json!([said, challenges, list("runs").iter().filter(of_it).count(), build])
 }
 
 /// The challenges to the benchmarks, written as they stand: each has its own time, and one may be answered already.
@@ -869,6 +919,20 @@ pub fn snapshot(service: &LedgerService) -> Value {
             let text = |i: usize| r.get::<String>(i).unwrap();
             json!({"kind": text(0), "id": text(1), "starred_by": text(2), "starred_at": text(3)})
         }).collect::<Vec<Value>>(),
+        "messages": db.db().query("SELECT message_id, person, topic, sender, body, answers, answered_at IS NOT NULL, sent_at FROM app_messages ORDER BY seq", &[]).unwrap().iter().map(|r| {
+            let text = |i: usize| r.get::<String>(i).unwrap();
+            let mut m = json!({"message_id": text(0), "for": text(1), "topic": text(2), "from": text(3), "text": text(4), "at": text(7)});
+            if m["from"] == "person" {
+                m["answered"] = json!(r.get::<bool>(6).unwrap());
+            } else {
+                m["answers"] = json!(r.get::<Option<String>>(5).unwrap());
+            }
+            m
+        }).collect::<Vec<Value>>(),
+        "holders": db.db().query("SELECT person, topic, worker FROM topic_workers", &[]).unwrap().iter().map(|r| {
+            let text = |i: usize| r.get::<String>(i).unwrap();
+            (format!("{}/{}", text(0), text(1)), json!(text(2)))
+        }).collect::<Map<String, Value>>(),
         "certifications": certified.into_iter().map(|(_, _, c)| c).collect::<Vec<Value>>(),
         "identities": identities,
     });

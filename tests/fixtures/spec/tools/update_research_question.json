@@ -68,7 +68,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -133,7 +133,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -224,7 +224,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -297,7 +297,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -333,7 +333,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     },
@@ -369,7 +369,7 @@
         "QUESTION-BENCHMARKS",
         "OWNER-CONFIG"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "3. Opening a research question",
       "fixture": "fixtures/3-opening-a-research-question.json"
     }

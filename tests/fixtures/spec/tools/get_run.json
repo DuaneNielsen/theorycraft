@@ -148,7 +148,7 @@
         "HIGH-RES-OUTCOMES",
         "REST-API"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     },
@@ -213,7 +213,7 @@
         "HIGH-RES-OUTCOMES",
         "REST-API"
       ],
-      "review": "changed since approval",
+      "review": "not reviewed",
       "world": "5. Reviewing a benchmark",
       "fixture": "fixtures/5-reviewing-a-benchmark.json"
     }
