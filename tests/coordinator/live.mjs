@@ -6,29 +6,21 @@
 // (examples/sim_world.rs). The agent gets the plugin as it ships, one typed line and a folder with the code. A script plays the
 // person in the app, with their browser session: each click waits until the page shows what it is about. Nothing is typed after
 // the first line. Between agent and server stands a relay that signs the agent's calls in and writes them down.
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ROOT, pause, startWorld } from './world.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const { loadSim } = await import(pathToFileURL(join(process.env.REHEARSAL_DIR, 'build.mjs')));
 const value = (flag, or) => { const i = process.argv.indexOf(flag); return i < 0 ? or : process.argv[i + 1]; };
 const { def } = loadSim(join(ROOT, 'emcp-results.sim.js'));
 const CONNECT = 'Connect to Theorycraft and look after my work there.';
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The person's browser. A click is the REST route of its tool.
 const REST = Object.fromEntries(Object.entries(def.tools).map(([name, t]) => [name, /\(REST: (\w+) (\/\S+?)\)/.exec(t.doc)?.slice(1)]));
-async function web(method, path, body, who = 'rae') {
-  const r = await fetch(origin + path, { method, headers: { 'content-type': 'application/json', cookie: 'tc_session=session-of-' + who, 'sec-fetch-site': 'same-origin' }, body: body && JSON.stringify(body) });
-  const out = JSON.parse(await r.text() || 'null');
-  if (!r.ok || (out && out.ok === false)) throw new Error('the click was refused: ' + method + ' ' + path + ' ' + r.status + ' ' + JSON.stringify(out).slice(0, 300));
-  return out;
-}
 const click = (tool, args, who) => () => {
   const [method, path] = REST[tool];
   return web(method, path.replace(/[{:](\w+)}?/g, (_, k) => encodeURIComponent(args[k])), method === 'GET' ? undefined : args, who);
@@ -125,33 +117,7 @@ mkdirSync(out, { recursive: true });
 const t0 = Date.now();
 const log = (kind, x) => { const line = { t: Math.round((Date.now() - t0) / 1000), kind, ...x }; appendFileSync(join(out, 'journal.jsonl'), JSON.stringify(line) + '\n'); if (kind !== 'call') console.log(String(line.t).padStart(4) + 's ' + kind + ' ' + (x.text || JSON.stringify(x))); };
 
-// The server, on the scenario's world. sim_scene.mjs moves the world's times to the present.
-const player = join(ROOT, 'tests/crucible/sim_scene.mjs');
-const ask = (...a) => JSON.parse(execFileSync(process.execPath, [player, ...a], { encoding: 'utf8', maxBuffer: 1 << 28 }));
-const start = ask('world', ask('list').find((s) => s.world.startsWith(scenario.world)).scene);
-if (scenario.start) scenario.start(start.fixture);
-const home = join(out, 'server'), fixture = join(home, 'fixture.json'), target = process.env.CARGO_TARGET_DIR || join(ROOT, 'target');
-const helper = join(target, 'debug/examples/sim_world');
-mkdirSync(home, { recursive: true });
-writeFileSync(fixture, JSON.stringify(start.fixture));
-const started = [];
-process.on('exit', () => started.forEach((p) => p.kill()));
-async function up(label, command, args, ready, env = {}) {
-  const file = join(home, label + '.log'), fd = openSync(file, 'w');
-  const p = spawn(command, args, { cwd: ROOT, stdio: ['ignore', fd, fd], env: { PATH: process.env.PATH, HOME: home, ...env } });
-  started.push(p);
-  for (;;) {
-    const found = ready.exec(readFileSync(file, 'utf8'));
-    if (found) return found[1];
-    if (p.exitCode !== null) throw new Error(label + ' did not start: ' + readFileSync(file, 'utf8').slice(-2000));
-    await pause(50);
-  }
-}
-const outside = await up('world', helper, ['scene', fixture, home, ROOT, ...start.subjects], /ready on (\S+)/);
-const origin = 'http://' + await up('server', join(target, 'debug/emcp-ledger-v2'), ['--config', join(home, 'server.yaml')], /"addr":"([^"]+)"/, { THEORYCRAFT_FORGEJO_URL: outside });
-const token = JSON.parse(readFileSync(join(home, 'tokens.json'), 'utf8')).rae;
-// What the ledger holds, in the sim's shape.
-const held = async () => JSON.parse((await promisify(execFile)(helper, ['snapshot', fixture, home], { maxBuffer: 1 << 28 })).stdout).state;
+const { origin, tokens, held, web } = await startWorld(join(out, 'server'), scenario.world, scenario.start);
 
 // The relay. The agent's sign-in is on /mcp only: the waiting command has to bring its key.
 const live = { waiting: false, waiters: 0, most: 0, started: 0, heard: 0 };
@@ -176,7 +142,7 @@ const relay = createServer(async (req, res) => {
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !['host', 'connection', 'content-length', 'accept-encoding'].includes(k)));
-    if (req.url === '/mcp') headers.authorization = 'Bearer ' + token;
+    if (req.url === '/mcp') headers.authorization = 'Bearer ' + tokens.rae;
     const r = await fetch(origin + req.url, { method: req.method, headers, body: body.length ? body : undefined, signal: gone.signal });
     res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'application/json' });
     if (listens && r.ok) {

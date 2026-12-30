@@ -2186,3 +2186,35 @@ tr.run-row-running {
 tr.run-row-running:hover {
   background: rgba(56, 189, 248, 0.14);
 }
+
+/* The person's own agent, on a benchmark's and a question's page */
+.agent-box {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-size: 12.5px;
+}
+.agent-box.hidden { display: none; }
+.agent-status { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.agent-paste code { user-select: all; overflow-wrap: anywhere; }
+.agent-messages { max-height: 320px; overflow-y: auto; margin: 8px 0; }
+.agent-message { padding: 6px 8px; margin-bottom: 6px; border-radius: var(--radius-sm); }
+.agent-message.from-you { background: var(--accent-soft); }
+.agent-message.from-agent { border: 1px solid var(--border-subtle); }
+.agent-message-head { font-size: 11px; }
+.agent-message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.agent-form { display: flex; gap: 8px; align-items: flex-end; }
+.agent-form textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+.agent-error:not(:empty) { margin-top: 6px; color: #fca5a5; }

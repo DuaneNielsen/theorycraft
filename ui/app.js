@@ -1902,6 +1902,7 @@ async function renderQuestionsView() {
       <button type="button" class="ghost-btn" data-q-fold-all style="margin-left:10px;font-size:11.5px;padding:3px 9px;">Fold All</button>
       <button type="button" class="ghost-btn" data-q-expand-all style="margin-left:4px;font-size:11.5px;padding:3px 9px;">Expand All</button>`;
 
+    keepAgentFocus();
     container.innerHTML = shownQuestions
       .map((q) => {
         const rawQBenches = q.benchmark_ids || [];
@@ -2450,6 +2451,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
 
         return `${questionCardHeadHtml(q, { isCollapsed, nBenches: qBenches.length, bestHeaderHtml, baselineChipHtml, planLinkHtml })}
           <div class="question-body${isCollapsed ? ' hidden' : ''}">
+          ${focused ? agentBoxHtml(`question:${q.question_id}`) : ''}
           ${questionBenchmarksHtml(benchChips)}
           ${questionBenchmarkCorrelationsHtml(qLift && qLift.benchmark_correlations, { master: ladderMaster, rows: ladderRows })}
           <div class="table-scroll">
@@ -2515,6 +2517,7 @@ function questionBenchmarkCorrelationsHtml(corr, ladder) {
         </article>`;
       })
       .join('');
+    mountAgentBoxes(container);
     applyQuestionSearch();
   } catch (err) {
     container.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
@@ -3254,6 +3257,7 @@ async function renderBenchmarkDetailPane(benchId) {
     </div>
   </div>`;
 
+  keepAgentFocus();
   pane.innerHTML = `
     <div class="detail-header">
       <div>
@@ -3270,6 +3274,7 @@ async function renderBenchmarkDetailPane(benchId) {
       <button class="icon-btn" type="button" data-close-bench-detail aria-label="Close">✕</button>
     </div>
     ${bench.still_being_built ? `<div class="detail-section"><div class="detail-box">${esc(bench.still_being_built)}</div></div>` : ''}
+    ${agentBoxHtml(`benchmark:${bench.benchmark_id}`)}
     ${measurementSection}
     ${modelsControlSection}
 
@@ -3295,6 +3300,124 @@ async function renderBenchmarkDetailPane(benchId) {
 
     ${rerunHtml}
   `;
+  mountAgentBoxes(pane);
+}
+
+// --- The person's own agent, on the page of a benchmark and of a question ---
+//
+// Whether it is connected, the line to paste when it is not, and the conversation about this page. Only for someone signed in
+// (or on a ledger without accounts). A page is drawn again on every event, so the box is one element that is put back each
+// time: what the person is writing stays.
+
+const agentBoxes = new Map();
+const AGENT_POLL_MS = 5000;
+
+const agentBoxHtml = (topic) => `<div data-agent-box="${esc(topic)}"></div>`;
+
+function agentStatusHtml(agent) {
+  if (agent.connected) return '<span class="status-pill status-active">Your agent is connected</span>';
+  return `<span class="status-pill">Your agent is not connected</span>
+    <span class="agent-paste">Paste this into it: <code>${esc(agent.paste || '')}</code>
+    <button type="button" class="ghost-btn" data-agent-copy="${esc(agent.paste || '')}">Copy</button></span>`;
+}
+
+function agentMessagesHtml(messages) {
+  if (!messages.length) return '<div class="muted agent-empty">Nothing written here yet.</div>';
+  return messages.map((m) => `<div class="agent-message from-${m.from === 'agent' ? 'agent' : 'you'}">
+      <div class="muted agent-message-head">${m.from === 'agent' ? 'Your agent' : 'You'} · ${fmtIsoShort(m.at)}</div>
+      <div class="agent-message-text">${esc(m.text)}</div>
+    </div>`).join('');
+}
+
+function newAgentBox(topic) {
+  const el = document.createElement('section');
+  el.className = 'agent-box hidden';
+  el.dataset.agentTopic = topic;
+  el.setAttribute('aria-label', 'Your agent');
+  el.innerHTML = `<div class="agent-status" role="status"></div>
+    <div class="agent-messages" role="log" aria-label="Messages with your agent"></div>
+    <form class="agent-form">
+      <textarea rows="2" aria-label="Message to your agent" placeholder="Ask your agent, or tell it what to do"></textarea>
+      <button type="submit" class="ghost-btn">Send</button>
+    </form>
+    <div class="agent-error" role="alert"></div>`;
+  const [form, text, error] = ['form', 'textarea', '.agent-error'].map((s) => el.querySelector(s));
+  const send = form.querySelector('button');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const words = text.value.trim();
+    if (!words || send.disabled) return;
+    send.disabled = true;
+    error.textContent = '';
+    try {
+      await apiPost('/api/v1/me/messages', { topic, text: words });
+      text.value = '';
+      await refreshAgentBox(el);
+    } catch (err) {
+      error.textContent = `Not sent: ${err.message}`;
+    } finally {
+      send.disabled = false;
+    }
+  });
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  el.addEventListener('click', async (e) => {
+    const copy = e.target.closest('[data-agent-copy]');
+    if (copy) copy.textContent = (await copyText(copy.dataset.agentCopy)) === false ? 'Select and copy it' : 'Copied';
+  });
+  return el;
+}
+
+// Puts html in el only when it changed, so that a selection or a pressed button in it stays.
+function setHtmlOnce(el, html) {
+  if (el.shownHtml === html) return false;
+  el.shownHtml = html;
+  el.innerHTML = html;
+  return true;
+}
+
+async function refreshAgentBox(el) {
+  try {
+    const [agent, { messages }] = await Promise.all([
+      apiGet('/api/v1/me/agent'),
+      apiGet(`/api/v1/me/messages?topic=${encodeURIComponent(el.dataset.agentTopic)}`),
+    ]);
+    setHtmlOnce(el.querySelector('.agent-status'), agentStatusHtml(agent));
+    const log = el.querySelector('.agent-messages');
+    if (setHtmlOnce(log, agentMessagesHtml(messages || []))) log.scrollTop = log.scrollHeight;
+    el.classList.remove('hidden');
+  } catch (err) {
+    // signed out: there is no agent to speak of. Anything else is tried again.
+    if (err.status === 401) el.classList.add('hidden');
+  }
+}
+
+function mountAgentBoxes(root) {
+  for (const place of root.querySelectorAll?.('[data-agent-box]') || []) {
+    const topic = place.dataset.agentBox;
+    const known = agentBoxes.get(topic);
+    const el = known || newAgentBox(topic);
+    agentBoxes.set(topic, el);
+    place.replaceWith(el);
+    if (el.hadFocus) el.querySelector('textarea').focus();
+    refreshAgentBox(el);
+  }
+}
+
+// Before a page is drawn again: which box is being written in.
+function keepAgentFocus() {
+  for (const el of agentBoxes.values()) el.hadFocus = el.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA';
+}
+
+function pollAgentBoxes() {
+  setInterval(() => {
+    if (document.hidden) return;
+    for (const el of agentBoxes.values()) if (el.isConnected && !el.classList.contains('hidden')) refreshAgentBox(el);
+  }, AGENT_POLL_MS);
 }
 
 // --- View 3: Theories (Summary + Relevant Benchmarks Accordion) ---
@@ -5437,6 +5560,7 @@ async function init() {
   bindEvents();
   bindConnect();
   connectSse();
+  pollAgentBoxes();
   try {
     await loadMetadata();
     await applyRoute(route);
