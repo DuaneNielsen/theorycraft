@@ -2105,10 +2105,21 @@ function newsOf(s, who, topic) {
   }
   return JSON.stringify([said, ((p && p.decisions) || []).filter((d) => d.status !== 'open').map((d) => d.decision_id), s.runs.filter((r) => (r.tags || {}).question === id).length]);
 }
+// What a topic that is left as it is is compared with: the news, and everything done on it. Nobody works on it, so whoever did
+// that, it is a change. That its agent went quiet is none.
+function standOf(s, who, topic) {
+  const id = topicId(topic), b = (s.builds || {})[id], p = (s.plans || {})[id];
+  if (topic.startsWith('benchmark:')) {
+    return JSON.stringify([newsOf(s, who, topic).replace(/(true|false)\]\]$/, ']]'), b && [turnState(s, id).step_no, b.evidence]]);
+  }
+  return JSON.stringify([newsOf(s, who, topic), p && [p.nodes, p.edges, p.targets]]);
+}
+const leftOn = (s, who, topic) => { const l = (s.left || {})[who + '/' + topic]; return l && l.seen === standOf(s, who, topic) ? { reason: l.reason, at: l.at } : null; };
 function inboxOf(s, who) {
   const topics = new Map();
   const add = (topic, item) => {
-    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic), waiting: [] });
+    const left = leftOn(s, who, topic);
+    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: !left && (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic), ...(left ? { left } : {}), waiting: [] });
     topics.get(topic).waiting.push(item);
   };
   for (const id of Object.keys(s.builds || {})) {
@@ -2523,9 +2534,10 @@ AgentSim.define({
     'BUILD-PRESENCE': "NEW. An agent's calls on a build are its heartbeat. When the current step is the agent's and no agent has ever called, none has called for 10 minutes, or its sign-in expired, the state is no_agent with the reason, what is unmet on the step, what it was doing, when it was last seen, and, when the person's agent is not connected, the one line to paste. The next agent call makes it agent_working again; recorded work is kept.",
     'CONNECT-ONCE': { owner: 'server', text: "NEW. A person connects their agent once, by pasting one line. From then on anything on Theorycraft that needs their agent wakes it, and nobody has to carry news from the app to a terminal. The app says whether the agent is connected. When it is not, clicks and messages wait on the server and the app gives that same one line, whatever the topic." },
     'AGENT-INBOX': { owner: 'server', text: "NEW. read_my_inbox says what waits for the caller's agent, by topic: steps that are the agent's on their builds and experiment plans, messages they wrote, and challenges nobody has looked at yet. It is worked out from the record each time, so nothing is ticked off and nothing is lost. A topic is marked new when something happened on it that its worker has not seen, so a step that waits for something outside is not handed out over and over. A person sees only what is theirs, and without a sign-in it is refused." },
-    'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits. When something has waited a minute and no worker has taken its topic since, the event is sent again." },
+    'AGENT-NEEDED-EVENT': { owner: 'server', text: "NEW. When something starts to wait for a person's agent the server emits agent.needed on that person's own signed-in stream (GET /api/v1/me/events), and on no other. It names the topic and the kind and never holds what the person wrote. A worker that goes quiet for 10 minutes on a step that is the agent's counts as something that waits. When something has waited a minute and no worker has taken its topic since, the event is sent again, and then less and less often: after 4 more minutes, after 16, and then once an hour. A topic its agent leaves as it is sends none." },
     'APP-MESSAGES': { owner: 'server', text: "NEW. A person can write to their agent on any page, about the benchmark or question it shows. The message is kept with its topic, waits until an agent answers it, and the answer appears on the same page." },
     'TOPIC-WORKER': { owner: 'server', text: "NEW. One worker holds a topic at a time. take_topic gives it the messages nobody has answered and the call that reads its task. It also says when the worker may stop and which decisions are the person's, so that does not depend on how the coordinator put it. A second worker is refused with topic_held and told who has it. replace: true takes the topic over from a worker that is gone, with everything recorded so far." },
+    'TOPIC-LEFT': { owner: 'server', text: "NEW. The agent can say that it leaves a topic as it is, and why (leave_topic). The topic stays in the inbox, but is not marked new and wakes nobody until something on it changes or the person writes there. That time passes, or that its agent went quiet, is no change. The page of the topic shows that it was left, since when and why. A message the person wrote is answered first, and a worker that takes the topic picks it up again." },
     'COORDINATOR-SKILL': { owner: 'client', text: "NEW. A coordinator skill tells the agent a person connected how to look after all their work: keep one waiting command running, read the inbox when it ends, give each topic to one worker, read it once more when a worker reports, start a new worker when one is gone, and stay free in between. It never asks in the terminal what belongs on a page, and never makes a decision for the person." },
     'BUILD-OBSERVED': "NEW. A criterion the ledger can measure (scoring setup, items and hidden split, pinned code, CONTROL count and operating band, item spread, inference engine, delta_min) is observed from the ledger on every read and cannot be attested.",
     'BUILD-ITEMS': "NEW. A benchmark's version has a list of items, each with an id and a split (hidden or visible), and for a judge-scored benchmark the task and the rubric. The owner sends it with create_benchmark, update_benchmark or create_benchmark_version; a new version keeps the list unless it brings its own. Once runs, evidence or item reviews rest on the list it changes only with a new version.",
@@ -2568,12 +2580,12 @@ AgentSim.define({
     read_my_inbox: {
       auth: true,
       implements: ['AGENT-INBOX', 'CONNECT-ONCE'],
-      doc: 'What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.',
+      doc: 'What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen; left, on a topic you leave as it is, says why. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.',
       inputSchema: { type: 'object', properties: {} },
       example: {},
       run(s, _a, ctx) {
         const topics = inboxOf(s, me(s, ctx));
-        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.' : 'Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.', listen_key: 'listen-' + me(s, ctx) };
+        return { topics, next: topics.length ? topics.some((t) => t.new) ? 'Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.' : 'Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.' : 'Nothing waits for you. Keep your waiting command running.', listen_key: 'listen-' + me(s, ctx) };
       },
     },
     take_topic: {
@@ -2589,10 +2601,29 @@ AgentSim.define({
         if (held && held !== a.worker && !a.replace) return refuse('topic_held', a.topic + ' is held by ' + held + '. Stop, and tell the coordinator.', { topic: a.topic, worker: held });
         s.holders = { ...(s.holders || {}), [who + '/' + a.topic]: a.worker };
         s.seen = { ...(s.seen || {}), [who + '/' + a.topic]: newsOf(s, who, a.topic) };
+        if (s.left) delete s.left[who + '/' + a.topic];
         const id = topicId(a.topic);
         const read_next = a.topic.startsWith('benchmark:') ? { tool: (s.builds || {})[id] ? 'read_benchmark_build' : 'get_benchmark', args: { benchmark_id: id } }
           : a.topic.startsWith('question:') ? { tool: (s.plans || {})[id] ? 'read_experiment_plan' : 'get_research_question', args: { question_id: id } } : null;
         return { ok: true, topic: a.topic, worker: a.worker, ...(held && held !== a.worker ? { taken_over_from: held } : {}), messages: openMessages(s, who, a.topic).map(({ message_id, text }) => ({ message_id, text })), read_next, carry_on: 'After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner\'s, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or the right to push, say on the page what is missing and stop: do not look for another way in.', not_yours: 'These are the person\'s to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message asks for one of them in so many words ("certify her two runs"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.' };
+      },
+    },
+    leave_topic: {
+      auth: true,
+      implements: ['TOPIC-LEFT'],
+      doc: 'Say that a topic in the inbox stays as it is, and why: the person told you to leave it, or it waits for something that Theorycraft does not see. It stays in the inbox, but is not marked new and wakes nobody until something on it changes or the person writes there, and its page shows them your reason. A message on it is answered first, with reply_in_app. take_topic picks it up again. A topic you have no worker free for is not one to leave.',
+      inputSchema: { type: 'object', properties: { topic: { type: 'string', description: 'benchmark:ID, question:ID or general.' }, reason: { type: 'string', description: 'Why, in one sentence. The person reads it on the page.' } }, required: ['topic', 'reason'] },
+      example: { topic: 'question:Q-SPEC', reason: 'You said to leave it until the new model is out.' },
+      run(s, a = {}, ctx) {
+        const who = me(s, ctx);
+        if (!topicKnown(s, a.topic)) throw new Error('404 unknown topic: ' + a.topic + '. A topic is benchmark:ID, question:ID or general.');
+        if (!has(a.reason)) return refuse('FIELD_REQUIRED', 'reason is empty: the person reads on the page why you leave it', { field: 'reason' });
+        const open = openMessages(s, who, a.topic).map((m) => m.message_id);
+        if (open.length) return refuse('message_waits', 'the person wrote on ' + a.topic + ' and has no answer yet: answer with reply_in_app first', { topic: a.topic, message_ids: open });
+        const there = inboxOf(s, who).find((t) => t.topic === a.topic);
+        if (!there) return refuse('nothing_waits', 'nothing waits for you on ' + a.topic + ', so there is nothing to leave', { topic: a.topic });
+        s.left = { ...(s.left || {}), [who + '/' + a.topic]: { reason: a.reason.trim(), at: SIM_NOW_ISO, seen: standOf(s, who, a.topic) } };
+        return { ok: true, applied: true, topic: a.topic, reason: a.reason.trim(), waiting: there.waiting, next: 'It stays in your inbox and is not marked new until something on it changes or the person writes there. Its page shows your reason. Keep your waiting command running.' };
       },
     },
     reply_in_app: {
@@ -4240,8 +4271,10 @@ AgentSim.define({
         '3. For each topic marked `new`: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`. Leave a topic that is not marked `new`.',
         '4. End your turn.',
         '## Each time a worker reports',
-        'Read the inbox once more. If its topic is marked `new`, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute.',
+        'Read the inbox once more. If its topic is marked `new`, something came in while it was finishing: tell the worker, as above. If not, end your turn; there is nothing to add to the report. If something is missed all the same, Theorycraft sends the event again after a minute, and then less and less often, down to once an hour.',
         'A message that one read answers (a standing, a count) you may answer yourself with `reply_in_app`, when no worker holds its topic.',
+        '## A topic that stays as it is',
+        'When the person tells you to leave a topic, or it waits for something that Theorycraft does not see, answer what they wrote on it and call `leave_topic {topic, reason}` with the reason in one sentence. It stays in your inbox, but it is not marked `new` and wakes nobody until something on it changes or they write there, and its page shows them that you left it and why. Do not only decide it for yourself: Theorycraft then goes on waking you for it. A topic you have no worker free for is not left; it stays marked `new`.',
         '## The worker\'s brief',
         'Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, answer each message with `reply_in_app`, call the tool that the field `read_next` of the answer names, do that one task and carry on; to make a decision in `not_yours` when a message asks for it and to leave it to the person when none does; to load the build-benchmark skill when that tool is `read_benchmark_build`; to stop when the step is the owner\'s and report in one sentence; to work on no other topic; and to start no waiting command. At most three workers at once: leave further topics in the inbox until one reports.',
         '- **Claude Code:** start a worker with the Agent tool, in the background, and keep the id it gives you. Reach it again with SendMessage `{to: <that id>}` (the agent id, not the worker\'s name on Theorycraft, which the tool does not know), also after it reported: it wakes up and still knows the topic. SendMessage may not be loaded: when you connect, load it once with ToolSearch `select:SendMessage`. The Agent tool never reaches a worker you have; it starts another one.',
@@ -4397,13 +4430,13 @@ AgentSim.define({
     },
     'GET /api/v1/me/messages': {
       implements: ['APP-MESSAGES'],
-      doc: "The conversation with my agent on one page's topic, oldest first.",
+      doc: "The conversation with my agent on one page's topic, oldest first, and whether my agent leaves the topic as it is, since when and why.",
       auth: 'required',
       query: { topic: 'question:Q-SPEC' },
       status: 200,
       run(s, req, ctx) {
         const who = me(s, ctx), topic = (req.query || {}).topic;
-        return { topic, messages: (s.messages || []).filter((m) => m.for === who && (!topic || m.topic === topic)) };
+        return { topic, messages: (s.messages || []).filter((m) => m.for === who && (!topic || m.topic === topic)), left: topic ? leftOn(s, who, topic) : null };
       },
     },
     'POST /api/v1/me/messages': {
@@ -4803,6 +4836,33 @@ AgentSim.define({
                   messageWorker('worker-promql-fix', MORE),
                   stop(),
                   ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                ], [], { needs: NEEDS.repo },
+              ),
+              scene(
+                'The owner says to leave it: the topic stays as it is, wakes nobody, and is new again once they write there',
+                [
+                  meanwhile('The owner asks for another change to the write-up', (w) => {
+                    w.call('request_writeup_change', { benchmark_id: 'promql-fix', text: 'Say how long the recorded outage lasts.', as: 'human' }, 'rae');
+                  }),
+                  ...woken('benchmark:promql-fix', 'build_task'),
+                  user('Leave promql-fix for now. I want to look up the outage first.'),
+                  call('leave_topic', { topic: 'benchmark:promql-fix', reason: 'You want to look up the outage first.' }),
+                  expect('TOPIC-LEFT', 'the topic is left as it is, and the answer says what waits on it', (_s, last) => last.ok === true && last.waiting[0].kind === 'build_task'),
+                  say('I leave promql-fix as it is until something on it changes or you write there. Its page says so.'),
+                  stop(),
+                  meanwhile('An hour passes and nobody touches the build', (w) => { w.state.now += 60; }),
+                  expect('TOPIC-LEFT', 'it still waits in the inbox, but time alone does not make it new, so nothing is sent', (s) => inboxOf(s, 'rae').some((t) => t.topic === 'benchmark:promql-fix' && !t.new && t.left.reason === 'You want to look up the outage first.')),
+                  rest('GET', '/api/v1/me/messages', { query: { topic: 'benchmark:promql-fix' } }, { actor: 'rae' }),
+                  expect('TOPIC-LEFT', 'the page of the benchmark says that it was left, and why', (_s, last) => last.left.reason === 'You want to look up the outage first.' && Boolean(last.left.at)),
+                  writes('benchmark:promql-fix', 'It lasted ten minutes. Go on.'),
+                  ...woken('benchmark:promql-fix', 'message'),
+                  messageWorker('worker-promql-fix', MORE),
+                  stop(),
+                  ...takes('worker-promql-fix', 'benchmark:promql-fix'),
+                  rest('GET', '/api/v1/me/messages', { query: { topic: 'benchmark:promql-fix' } }, { actor: 'rae' }),
+                  expect('TOPIC-LEFT', 'a worker has it again, and the page no longer says that it was left', (_s, last) => last.left === null),
+                  answer('worker-promql-fix', 'benchmark:promql-fix', 'Thank you. I put the ten minutes in the write-up.'),
+                  ...reports('worker-promql-fix', 'promql-fix: picked up again, with the ten minutes from the owner.'),
                 ], [], { needs: NEEDS.repo },
               ),
               scene(

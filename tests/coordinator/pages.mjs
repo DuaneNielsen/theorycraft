@@ -100,10 +100,15 @@ await type('A half-written se');
 await see(box() + '.wasHere = true');
 await agent('reply_in_app', { topic: 'benchmark:promql', text: 'Yes, line 180 is wrong.', answers: messages[0].message_id });
 await until('the answer appears without a reload', says('.from-agent', 'Yes, line 180 is wrong.'));
+// left as it is: the page says so and why, until something changes
+await agent('leave_topic', { topic: 'benchmark:promql', reason: 'You want to look at <i>line 180</i> first.' });
+await until('the page says that the topic was left, and why', says('.agent-left', 'You want to look at <i>line 180</i> first.'));
+await shot('left');
 // an event of the ledger draws the page again
 await see('document.querySelector("#benchmark-detail-pane h3").old = true');
 await web('POST', '/api/v1/benchmarks/promql/challenges', { about: 'benchmark', title: 'Another', text: 'How I know.' }, 'kim');
 await until('the page was drawn again', '!document.querySelector("#benchmark-detail-pane h3").old');
+await until('somebody challenged it, so it is not left any more', box('.agent-left') + '?.innerText === ""');
 await type('ntence');
 assert.equal(await see(box('textarea') + '.value'), 'A half-written sentence', 'what is being written stays, and so does the cursor');
 console.log('ok   a half-written message outlives a redraw');
@@ -118,7 +123,7 @@ await until('a message on it is kept', says('.from-you', 'Which theory is ahead?
 await shot('question');
 const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'new MutationObserver((_, o) => { if (document.documentElement) { document.documentElement.dataset.agentBox = "own"; o.disconnect(); } }).observe(document, { childList: true })' });
 await open('/?question=Q-SPEC&own=1');
-await until('a page with its own box gets no second one', 'document.documentElement.dataset.agentBox === "own" && !!document.querySelector("[data-question-card] .question-body") && !document.querySelector(".agent-box, [data-agent-box]:not(html)")');
+await until('a page with its own box gets no second one', 'document.documentElement?.dataset.agentBox === "own" && !!document.querySelector("[data-question-card] .question-body") && !document.querySelector(".agent-box, [data-agent-box]:not(html)")');
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 console.log('all held; pictures in ' + out);
 process.exit(0);

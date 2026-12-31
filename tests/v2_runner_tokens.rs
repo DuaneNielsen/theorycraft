@@ -126,6 +126,7 @@ fn refused_tool_calls() -> Vec<(&'static str, Value)> {
         ("star", json!({"benchmark_id": "bm", "starred": true})),
         ("read_my_inbox", json!({})),
         ("take_topic", json!({"topic": "general", "worker": "by token"})),
+        ("leave_topic", json!({"topic": "general", "reason": "by token"})),
         ("reply_in_app", json!({"topic": "general", "text": "By token"})),
     ]
 }

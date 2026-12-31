@@ -41,6 +41,7 @@ ledger opened outside the framework, as in the tests, applies it in `LedgerDb::f
 | 40 | outcome_output | `outcomes.output`: the text a judge graded, which a build's judge check samples |
 | 45 | build_waiters | `build_waiters`: when a waiting agent was last heard on a build, and since when the step is the owner's |
 | 46 | stars | `stars`: one row per person per starred benchmark or question |
+| 48 | topics_left | `topics_left`: the topics an agent leaves as they are, and why; `agent_told`: what a person's agent was told and how often |
 
 - Step 1 is `CREATE TABLE/INDEX IF NOT EXISTS` plus `add_column_if_missing` for every column added since the tables were
   created (an older SQLite file gains what it lacks; today's file is unchanged). Booleans are BOOLEAN on new ledgers and

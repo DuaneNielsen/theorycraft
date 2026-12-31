@@ -118,7 +118,11 @@ const run = (code) => vm.runInContext(code, ctx);
 
 (async () => {
   // 1. Service worker and index.html cache versions bumped to v52; Runs toolbar has new controls.
-  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v56';/);
+  assert.match(swJs, /const CACHE_NAME = 'theorycraft-v57';/);
+  // The page of a topic its agent leaves as it is says so, and why; any other page says nothing about it.
+  assert.equal(run('agentLeftHtml(null)'), '');
+  const left = run(`agentLeftHtml({ reason: 'You said <b>later</b>.', at: '2026-12-31T19:00:00Z' })`);
+  assert.ok(left.includes('Your agent leaves this as it is') && left.includes('You said &lt;b&gt;later&lt;/b&gt;.'), left);
   assert.match(html, /\/styles\.css\?v=52/);
   assert.match(html, /\/app\.js\?v=52/);
   assert.ok(html.includes('id="runs-question"'), 'Runs toolbar has question filter');

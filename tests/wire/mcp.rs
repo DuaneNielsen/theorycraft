@@ -121,7 +121,7 @@ async fn tools_list_names_and_schemas() {
     want.extend(["challenge_benchmark", "answer_challenge", "withdraw_challenge", "list_challenges"]);
     want.push("star");
     // the inbox of a person's agent
-    want.extend(["read_my_inbox", "take_topic", "reply_in_app"]);
+    want.extend(["read_my_inbox", "take_topic", "leave_topic", "reply_in_app"]);
     // the review queues of a build
     want.extend(["read_review_queue", "submit_review", "hand_review_to_agent"]);
     want.sort();

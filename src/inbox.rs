@@ -1,8 +1,9 @@
 //! What waits for a person's agent, by topic, and the conversation between the two in the app. A topic is a benchmark, a
 //! question or `general`. What waits is worked out from the ledger on every read, so nothing has to be ticked off and
 //! nothing is lost while no agent is there. Kept here are only the messages, which worker holds a topic with what it had
-//! seen when it last took it, and when the person's agent was last heard listening (src/v2/me.rs).
-use std::collections::{BTreeMap, BTreeSet};
+//! seen when it last took it, which topics the agent leaves as they are and why, and when the person's agent was last heard
+//! listening and what it was told (src/v2/me.rs).
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use emcp::db::{DbResult, MigrationTx, Row, Value};
@@ -23,8 +24,9 @@ const GONE_AFTER: i64 = 2;
 
 const CARRY_ON: &str = "After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner's, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or the right to push, say on the page what is missing and stop: do not look for another way in.";
 const NOT_YOURS: &str = "These are the person's to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message asks for one of them in so many words (\"certify her two runs\"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.";
-const ACT: &str = "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.";
-const NOTHING_NEW: &str = "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.";
+const ACT: &str = "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.";
+const NOTHING_NEW: &str = "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.";
+const LEFT: &str = "It stays in your inbox and is not marked new until something on it changes or the person writes there. Its page shows your reason. Keep your waiting command running.";
 const NOTHING: &str = "Nothing waits for you. Keep your waiting command running.";
 
 /// Migration 47: the messages, the workers of topics and the listening agents. Expand-only: tables of their own, which a
@@ -62,6 +64,33 @@ pub(crate) fn inbox(tx: &mut MigrationTx<'_>) -> DbResult<()> {
     Ok(())
 }
 
+/// Migration 48: the topics an agent leaves as they are, and what a person's agent was told and how often. Expand-only:
+/// tables of their own, which a server from before them neither reads nor writes.
+pub(crate) fn topics_left(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS topics_left (
+            person TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            left_at TEXT NOT NULL,
+            seen TEXT NOT NULL,
+            PRIMARY KEY (person, topic)
+        )",
+        &[],
+    )?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS agent_told (
+            person TEXT NOT NULL,
+            item TEXT NOT NULL,
+            times INTEGER NOT NULL,
+            told_at TEXT NOT NULL,
+            PRIMARY KEY (person, item)
+        )",
+        &[],
+    )?;
+    Ok(())
+}
+
 /// Whose inbox it is.
 #[derive(Debug, Clone)]
 pub struct Person {
@@ -93,12 +122,31 @@ pub struct Waiting {
     pub about: String,
 }
 
+/// That the agent leaves a topic as it is, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Left {
+    pub reason: String,
+    pub at: String,
+    /// The topic as it stood then ([`Stand::left`]).
+    #[serde(skip)]
+    seen: String,
+}
+
+/// How often something that waits was said to the person's agent, and when last.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Said {
+    pub times: i64,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Topic {
     pub topic: String,
     pub worker: Option<String>,
-    /// Something happened that the topic's worker has not seen.
+    /// Something happened that the topic's worker has not seen. Never while the topic is left as it is.
     pub new: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<Left>,
     pub waiting: Vec<Waiting>,
     #[serde(skip)]
     pub taken_at: Option<String>,
@@ -111,6 +159,9 @@ struct Stand {
     news: String,
     /// Since when its agent is quiet or signed out.
     quiet: Option<String>,
+    /// What a topic that is left as it is is compared with: the news, and everything done on it. Nobody works on it, so
+    /// whoever did that, it is a change; that its agent went quiet is none.
+    left: String,
     waiting: Vec<Waiting>,
 }
 
@@ -120,6 +171,10 @@ struct Held {
     taken_at: String,
     seen: String,
     seen_quiet: Option<String>,
+}
+
+fn digest(of: &Json) -> String {
+    Sha256::digest(of.to_string()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn message_row(r: &Row) -> DbResult<Message> {
@@ -195,7 +250,45 @@ impl LedgerDb {
                 args![person, topic, worker, &now, &stand.news, stand.quiet.as_deref(), replace],
             )?;
             let holder: String = tx.query_one(sql, args![person, topic])?.get(0)?;
+            if holder == worker {
+                tx.execute("DELETE FROM topics_left WHERE person = ? AND topic = ?", args![person, topic])?;
+            }
             Ok(if holder == worker { Ok(before.filter(|held| held != worker)) } else { Err(holder) })
+        })
+    }
+
+    fn topics_left(&self, person: &str) -> LedgerResult<BTreeMap<String, Left>> {
+        let rows = self.db().query("SELECT topic, reason, left_at, seen FROM topics_left WHERE person = ?", args![person])?;
+        let left = |r: &Row| Ok((r.get("topic")?, Left { reason: r.get("reason")?, at: r.get("left_at")?, seen: r.get("seen")? }));
+        Ok(rows.iter().map(left).collect::<DbResult<_>>()?)
+    }
+
+    /// What the agent's waiting command was told, by item. The command ends with each event and is started again, so how
+    /// often something was said is kept here and not with the stream.
+    pub fn agent_told(&self, person: &str) -> LedgerResult<HashMap<String, Said>> {
+        let rows = self.db().query("SELECT item, times, told_at FROM agent_told WHERE person = ?", args![person])?;
+        let mut out = HashMap::new();
+        for r in &rows {
+            // a time that cannot be read is as good as not told
+            if let Ok(at) = DateTime::parse_from_rfc3339(&r.get::<String>("told_at")?) {
+                out.insert(r.get("item")?, Said { times: r.get("times")?, at: at.to_utc() });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Keeps what the agent was told in place of what was kept before.
+    pub fn keep_agent_told(&self, person: &str, told: &HashMap<String, Said>) -> LedgerResult<()> {
+        self.tx(|tx| {
+            tx.execute("DELETE FROM agent_told WHERE person = ?", args![person])?;
+            for (item, said) in told {
+                tx.execute(
+                    "INSERT INTO agent_told (person, item, times, told_at) VALUES (?, ?, ?, ?)
+                     ON CONFLICT (person, item) DO UPDATE SET times = excluded.times, told_at = excluded.told_at",
+                    args![person, item, said.times, said.at.to_rfc3339_opts(SecondsFormat::Secs, true)],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -256,6 +349,7 @@ impl LedgerService {
     fn stand(&self, p: &Person, topic: &str, said: &[Message], mine: bool) -> LedgerResult<Stand> {
         let (mut waiting, mut quiet_since) = (Vec::new(), None);
         let theirs: Vec<&Message> = said.iter().filter(|m| m.answered.is_some()).collect();
+        let mut done = Vec::new();
         let mut news = vec![json!(theirs.iter().map(|m| &m.message_id).collect::<Vec<_>>())];
         match named(topic).filter(|_| mine) {
             Some(("benchmark", id)) => {
@@ -263,6 +357,7 @@ impl LedgerService {
                     && let Some(state) = self.build_state(self.build_bench(id, None)?)?
                 {
                     let (now, b) = (state.turn_now(), &state.build);
+                    done.push(json!([now["step_no"], b.history.len()]));
                     if matches!(now["state"].as_str(), Some("agent_working" | "no_agent")) {
                         let mut about = format!("Step {} of 7 is the agent's", now["step_no"]);
                         match now["reason"].as_str() {
@@ -291,6 +386,7 @@ impl LedgerService {
                 if let Some(step) = crate::plan_brief::waits_for_agent(&plan, (!p.single_user).then_some(p.id.as_str())) {
                     waiting.push(Waiting { kind: "experiment_task", id: id.into(), about: step });
                 }
+                done.push(json!([plan.revision, waiting.last()]));
                 let answered: Vec<_> = plan.decisions.iter().filter(|d| d.status != "open").map(|d| &d.decision_id).collect();
                 // the runs of a step, once they are all in: who records them may be anyone
                 let runs_in = |n: &&crate::planner::PlanNodeView| !n.run_targets.is_empty() && n.run_targets.iter().all(|t| t.observed.ok >= t.target_n);
@@ -299,8 +395,7 @@ impl LedgerService {
             _ => {}
         }
         waiting.extend(theirs.iter().filter(|m| m.answered == Some(false)).map(|m| Waiting { kind: "message", id: m.message_id.clone(), about: m.text.clone() }));
-        let news = Sha256::digest(json!(news).to_string()).iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Stand { news, quiet: quiet_since, waiting })
+        Ok(Stand { left: digest(&json!([news, done])), news: digest(&json!(news)), quiet: quiet_since, waiting })
     }
 
     fn owned_topics(&self, p: &Person) -> LedgerResult<Vec<String>> {
@@ -314,7 +409,7 @@ impl LedgerService {
         for m in self.db.app_messages(&p.id, None)? {
             said.entry(m.topic.clone()).or_default().push(m);
         }
-        let mut held = self.db.topic_holders(&p.id)?;
+        let (mut held, mut left) = (self.db.topic_holders(&p.id)?, self.db.topics_left(&p.id)?);
         // only a build, an open challenge or a plan can wait: most of what a person owns has none
         let builds = self.db.list_builds()?;
         let challenged: BTreeSet<String> = self.db.list_challenges(None, Some(Status::Open))?.into_iter().map(|c| c.benchmark_id).collect();
@@ -337,10 +432,11 @@ impl LedgerService {
                 continue;
             }
             let held = held.remove(&topic);
+            let left = left.remove(&topic).filter(|l| l.seen == stand.left);
             // an agent that is back is no news
-            let new = held.as_ref().is_none_or(|h| h.seen != stand.news || stand.quiet.is_some() && h.seen_quiet != stand.quiet);
+            let new = left.is_none() && held.as_ref().is_none_or(|h| h.seen != stand.news || stand.quiet.is_some() && h.seen_quiet != stand.quiet);
             let (worker, taken_at) = held.map(|h| (h.worker, h.taken_at)).unzip();
-            out.push(Topic { topic, worker, new, waiting: stand.waiting, taken_at });
+            out.push(Topic { topic, worker, new, left, waiting: stand.waiting, taken_at });
         }
         Ok(out)
     }
@@ -390,6 +486,41 @@ impl LedgerService {
             out["taken_over_from"] = json!(before);
         }
         Ok(out)
+    }
+
+    /// `leave_topic`.
+    pub fn leave_topic(&self, p: &Person, topic: &str, reason: &str) -> LedgerResult<Json> {
+        self.topic_known(topic)?;
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Ok(refused("FIELD_REQUIRED", "reason is empty: the person reads on the page why you leave it", json!({"field": "reason"})));
+        }
+        let said = self.db.app_messages(&p.id, Some(topic))?;
+        let mine = self.owned_topics(p)?.iter().any(|t| t == topic);
+        // read before it is written down: what happens in between is a change
+        let stand = self.stand(p, topic, &said, mine)?;
+        let open: Vec<&str> = said.iter().filter(|m| m.answered == Some(false)).map(|m| m.message_id.as_str()).collect();
+        if !open.is_empty() {
+            return Ok(refused("message_waits", format!("the person wrote on {topic} and has no answer yet: answer with reply_in_app first"), json!({"topic": topic, "message_ids": open})));
+        }
+        if stand.waiting.is_empty() {
+            return Ok(refused("nothing_waits", format!("nothing waits for you on {topic}, so there is nothing to leave"), json!({"topic": topic})));
+        }
+        self.db.db().execute(
+            "INSERT INTO topics_left (person, topic, reason, left_at, seen) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (person, topic) DO UPDATE SET reason = excluded.reason, left_at = excluded.left_at, seen = excluded.seen",
+            args![&p.id, topic, reason, now_iso8601(), &stand.left],
+        )?;
+        Ok(json!({"ok": true, "applied": true, "topic": topic, "reason": reason, "waiting": stand.waiting, "next": LEFT}))
+    }
+
+    /// Whether the person's agent leaves a topic as it is, for its page.
+    pub fn topic_left(&self, p: &Person, topic: &str) -> LedgerResult<Option<Left>> {
+        // the page asks every few seconds, and most topics are not left
+        let Some(left) = self.db.topics_left(&p.id)?.remove(topic) else { return Ok(None) };
+        let mine = self.owned_topics(p)?.iter().any(|t| t == topic);
+        let stand = self.stand(p, topic, &self.db.app_messages(&p.id, Some(topic))?, mine)?;
+        Ok(Some(left).filter(|l| l.seen == stand.left && !stand.waiting.is_empty()))
     }
 
     /// `reply_in_app`.

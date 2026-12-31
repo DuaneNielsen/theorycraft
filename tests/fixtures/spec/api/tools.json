@@ -1,9 +1,9 @@
 {
-  "sim_sha256": "ac7a213ab67442a40b73d5a9d474bef0fba06ae0c64c186bc392bcaf9c339e2c",
+  "sim_sha256": "d4c861161550e98572835e0bd7e71d1f98fab74ce5cdd632df45f9585dc70d48",
   "tools": [
     {
       "name": "read_my_inbox",
-      "doc": "What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.",
+      "doc": "What on Theorycraft waits for you, the agent of the signed-in person, by topic: a benchmark build or an experiment plan whose next step is yours, a message the person wrote in the app, a challenge to one of their benchmarks nobody has looked at. Each topic says which worker holds it, if one does, and new says whether anything happened on it that this worker has not seen; left, on a topic you leave as it is, says why. Call it when you connect and each time your waiting command ends. Give each topic to a worker of its own; the worker calls take_topic. Nothing listed: nothing to do, whatever woke you.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -31,6 +31,27 @@
         "required": [
           "topic",
           "worker"
+        ]
+      }
+    },
+    {
+      "name": "leave_topic",
+      "doc": "Say that a topic in the inbox stays as it is, and why: the person told you to leave it, or it waits for something that Theorycraft does not see. It stays in the inbox, but is not marked new and wakes nobody until something on it changes or the person writes there, and its page shows them your reason. A message on it is answered first, with reply_in_app. take_topic picks it up again. A topic you have no worker free for is not one to leave.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "benchmark:ID, question:ID or general."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in one sentence. The person reads it on the page."
+          }
+        },
+        "required": [
+          "topic",
+          "reason"
         ]
       }
     },

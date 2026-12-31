@@ -137,7 +137,7 @@ const WRITE_TOOLS: &[&str] = &[
     "record_build_evidence", "request_writeup_change", "accept_writeup", "waive_build_criterion",
     "submit_review", "hand_review_to_agent", "ask_build_question", "answer_build_question",
     "challenge_benchmark", "answer_challenge", "withdraw_challenge", "star",
-    "read_my_inbox", "take_topic", "reply_in_app",
+    "read_my_inbox", "take_topic", "leave_topic", "reply_in_app",
 ];
 
 /// A raw MCP tools/call POST (the testkit client panics on a 401).
