@@ -99,8 +99,8 @@ async fn every_starting_state_loads_and_reads_back_as_the_same_sim_state() {
         assert_eq!(snapshot.as_object().unwrap().keys().map(String::as_str).collect::<BTreeSet<_>>(), COVERED.iter().copied().collect::<BTreeSet<_>>());
         differences.extend(diff(&covered(&fixture), &covered(&snapshot)).into_iter().map(|d| (name.clone(), d)));
     }
-    // no world starts with a worker that has seen something
-    keys.insert("seen".into());
+    // no world starts with a worker that has seen something, or with a topic that was left
+    keys.extend(["seen".into(), "left".into()]);
     assert_eq!(keys.iter().map(String::as_str).collect::<BTreeSet<_>>(), classified, "a key no fixture has any more");
     let unlisted: Vec<String> = differences
         .iter()

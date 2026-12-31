@@ -80,6 +80,7 @@ pub const UNCOVERED: &[(&str, &str)] = &[
     ("logSeq", "the sim's counter for theory log ids; the server allocates its own ids"),
     ("multiUser", "the sim's mode switch; the adapter always seeds as signed-in callers and refuses a fixture without it"),
     ("seen", "what a topic's worker had seen, as the sim's own text; seeded with the holders, and the server keeps a fingerprint of its own"),
+    ("left", "the topics an agent leaves as they are, each with the sim's own text of how it stood; seeded, and the server keeps a fingerprint of its own"),
     ("now", "the sim's build clock in minutes since midnight; a case sets the server clock from its own 'now' (clock::fixed)"),
 ];
 
@@ -438,6 +439,19 @@ fn seed_inbox(world: &mut SimWorld, fixture: &Value) {
         if untimed(seen) != untimed(sim_news(fixture, person, topic)) {
             let sql = "UPDATE topic_workers SET seen = 'something else' WHERE person = ? AND topic = ?";
             world.service.db.db().execute(sql, &[person.into(), topic.into()]).unwrap();
+        }
+    }
+    for (key, left) in fixture.get("left").and_then(Value::as_object).into_iter().flatten() {
+        let (person, topic) = key.split_once('/').unwrap();
+        let who = emcp_ledger::inbox::Person { id: person.into(), single_user: false };
+        let done = world.service.leave_topic(&who, topic, left["reason"].as_str().unwrap()).unwrap();
+        if done["code"] == "message_waits" {
+            // the person wrote there after it was left: it is not how it was
+            let sql = "INSERT INTO topics_left (person, topic, reason, left_at, seen) VALUES (?, ?, ?, ?, 'something else')";
+            let values = [person.into(), topic.into(), left["reason"].as_str().unwrap().into(), left["at"].as_str().unwrap().into()];
+            world.service.db.db().execute(sql, &values).unwrap();
+        } else {
+            assert_eq!(done["ok"], json!(true), "/left/{key}: {done}");
         }
     }
 }

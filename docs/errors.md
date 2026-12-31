@@ -104,6 +104,9 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `challenge_closed` | answer_challenge / withdraw_challenge: the challenge is answered or withdrawn already (details.status); create_benchmark_version: an earlier version fixed it (details.fixed_in_rev) |
 | `unknown_challenge` | answer_challenge / withdraw_challenge: no challenge of that id; create_benchmark_version: fixes_challenges names one that is not on the benchmark; details.challenge_id |
 | `item_unknown` | challenge_benchmark: that version of the benchmark has no such item; details.benchmark_rev and details.item_id |
+| `topic_held` | take_topic: another worker holds the topic; `details.worker` |
+| `message_waits` | leave_topic: the person wrote on the topic and nobody has answered; `details.message_ids` |
+| `nothing_waits` | leave_topic: nothing waits for the agent on the topic |
 | `REFUSED` | any other validation refusal (fallback) |
 
 The STATUS_CITED_*, STATUS_NEEDS_SCORED_CELL, STATUS_NO_WINNING_CELL and DELTA_MIN_* refusals come from the hygiene and

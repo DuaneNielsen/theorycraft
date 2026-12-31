@@ -24,7 +24,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -187,7 +187,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -446,7 +446,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -597,7 +597,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -748,7 +748,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -889,7 +889,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1036,7 +1036,502 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "Start here: connect your AI once",
+      "fixture": "fixtures/start-here-connect-your-ai-once.json"
+    },
+    {
+      "id": "read_my_inbox-84450933-1",
+      "scene": "Start here: connect your AI once::Connect once, with one line, and work in the app from then on > A change asked for on the page is made, with nobody typing in the terminal > The owner says to leave it: the topic stays as it is, wakes nobody, and is new again once they write there",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:50:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/examples",
+          "value": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
+          "was": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails."
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/revision",
+          "value": 2,
+          "was": 1
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/repo",
+          "value": "rae/promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/commit",
+          "value": "bbb2220"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/path",
+          "value": "BENCHMARK.md"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/markdown",
+          "value": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/history/0",
+          "value": {
+            "criterion_id": "CONSTRUCT",
+            "revision": 2,
+            "by": "rae",
+            "at": 642
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/pending",
+          "value": {
+            "text": "Say how long the recorded outage lasts.",
+            "by": "rae",
+            "at": "10:42"
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/7/status",
+          "value": "blocked",
+          "was": "pending"
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/decisions/0",
+          "value": {
+            "decision_id": "W2-LAUNCH",
+            "question_id": "Q-SPEC",
+            "node_id": "W2-PILOT-GATE",
+            "question_text": "Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.",
+            "options": [
+              {
+                "key": "launch",
+                "label": "Launch",
+                "text": "Run the scored wave as pre-registered."
+              },
+              {
+                "key": "hold",
+                "label": "Hold",
+                "text": "Do not launch yet."
+              }
+            ],
+            "recommended": "launch",
+            "status": "open",
+            "answer_key": null,
+            "answer_note": null,
+            "answered_by": null,
+            "answered_at": null,
+            "created_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1question:Q-SPEC",
+          "value": "worker-Q-SPEC"
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1benchmark:promql-fix",
+          "value": "worker-promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/question:Q-SPEC": "[[],[],5]",
+            "rae/benchmark:promql-fix": "[[],[],0,[{\"accepted\":false,\"pending\":{\"text\":\"Use an alerting rule for one of the examples.\",\"by\":\"rae\",\"at\":\"10:42\"}},null,{},{},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 1 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "Start here: connect your AI once",
+      "fixture": "fixtures/start-here-connect-your-ai-once.json"
+    },
+    {
+      "id": "read_my_inbox-84450933-2",
+      "scene": "Start here: connect your AI once::Connect once, with one line, and work in the app from then on > A change asked for on the page is made, with nobody typing in the terminal > The owner says to leave it: the topic stays as it is, wakes nobody, and is new again once they write there",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T10:05:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/examples",
+          "value": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
+          "was": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails."
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/revision",
+          "value": 2,
+          "was": 1
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/repo",
+          "value": "rae/promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/commit",
+          "value": "bbb2220"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/path",
+          "value": "BENCHMARK.md"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/markdown",
+          "value": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/history/0",
+          "value": {
+            "criterion_id": "CONSTRUCT",
+            "revision": 2,
+            "by": "rae",
+            "at": 642
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/pending",
+          "value": {
+            "text": "Say how long the recorded outage lasts.",
+            "by": "rae",
+            "at": "10:42"
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/now",
+          "value": 702,
+          "was": 642
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/7/status",
+          "value": "blocked",
+          "was": "pending"
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/decisions/0",
+          "value": {
+            "decision_id": "W2-LAUNCH",
+            "question_id": "Q-SPEC",
+            "node_id": "W2-PILOT-GATE",
+            "question_text": "Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.",
+            "options": [
+              {
+                "key": "launch",
+                "label": "Launch",
+                "text": "Run the scored wave as pre-registered."
+              },
+              {
+                "key": "hold",
+                "label": "Hold",
+                "text": "Do not launch yet."
+              }
+            ],
+            "recommended": "launch",
+            "status": "open",
+            "answer_key": null,
+            "answer_note": null,
+            "answered_by": null,
+            "answered_at": null,
+            "created_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages/0",
+          "value": {
+            "message_id": "MSG-1",
+            "for": "rae",
+            "topic": "benchmark:promql-fix",
+            "from": "person",
+            "text": "It lasted ten minutes. Go on.",
+            "answered": false,
+            "at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1question:Q-SPEC",
+          "value": "worker-Q-SPEC"
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1benchmark:promql-fix",
+          "value": "worker-promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/question:Q-SPEC": "[[],[],5]",
+            "rae/benchmark:promql-fix": "[[],[],0,[{\"accepted\":false,\"pending\":{\"text\":\"Use an alerting rule for one of the examples.\",\"by\":\"rae\",\"at\":\"10:42\"}},null,{},{},{},[],false]]"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/left",
+          "value": {
+            "rae/benchmark:promql-fix": {
+              "reason": "You want to look up the outage first.",
+              "at": "2026-12-16T19:00:00Z",
+              "seen": "[\"[[],[],0,[{\\\"accepted\\\":false,\\\"pending\\\":{\\\"text\\\":\\\"Say how long the recorded outage lasts.\\\",\\\"by\\\":\\\"rae\\\",\\\"at\\\":\\\"10:42\\\"}},null,{},{},{},[],]]\",[1,{\"CONSTRUCT\":{\"definition\":\"Repairing a broken PromQL query so it returns the intended series\",\"examples\":\"### A label that is not there\\n\\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\\n\\n### An alerting rule that never fires\\n\\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\",\"claimed_generality\":\"task\",\"interpretation\":\"A higher score means more repaired queries; it says nothing about query authoring\",\"ref\":\"rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\",\"repo\":\"rae/promql-fix\",\"commit\":\"bbb2220\",\"path\":\"BENCHMARK.md\",\"markdown\":\"# promql-fix\\n\\n## What it measures\\n\\nRepairing a broken PromQL query so it returns the intended series\\n\\n## Two examples\\n\\n### A label that is not there\\n\\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\\n\\n### An alerting rule that never fires\\n\\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\\n\\n## How far the claim goes\\n\\nGenerality: task\\n\\n## How to read a score\\n\\nA higher score means more repaired queries; it says nothing about query authoring\\n\\n## Sources\\n\\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\\n\",\"benchmark_rev\":\"v1\",\"recorded_by\":\"rae\",\"revision\":2}}]]"
+            }
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 1 of 7 is the agent's; its agent went quiet at 10:42"
+              },
+              {
+                "kind": "message",
+                "id": "MSG-1",
+                "about": "It lasted ten minutes. Go on."
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "Start here: connect your AI once",
+      "fixture": "fixtures/start-here-connect-your-ai-once.json"
+    },
+    {
+      "id": "read_my_inbox-84450933-3",
+      "scene": "Start here: connect your AI once::Connect once, with one line, and work in the app from then on > A change asked for on the page is made, with nobody typing in the terminal > The owner says to leave it: the topic stays as it is, wakes nobody, and is new again once they write there",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T10:16:00.000Z",
+      "setup": [
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/examples",
+          "value": "### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.",
+          "was": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails."
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/revision",
+          "value": 2,
+          "was": 1
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/repo",
+          "value": "rae/promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/commit",
+          "value": "bbb2220"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/path",
+          "value": "BENCHMARK.md"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/evidence/CONSTRUCT/markdown",
+          "value": "# promql-fix\n\n## What it measures\n\nRepairing a broken PromQL query so it returns the intended series\n\n## Two examples\n\n### A label that is not there\n\nThe query sums errors by a label the metric does not have. A query that returns the errors per instance passes.\n\n### An alerting rule that never fires\n\nThe rule compares a total with a rate. A rule that fires on the recorded outage, and at no other time, passes.\n\n## How far the claim goes\n\nGenerality: task\n\n## How to read a score\n\nA higher score means more repaired queries; it says nothing about query authoring\n\n## Sources\n\n- rae/promql-fix@a1b2c3d:docs/CONSTRUCT.md\n"
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/history/0",
+          "value": {
+            "criterion_id": "CONSTRUCT",
+            "revision": 2,
+            "by": "rae",
+            "at": 642
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/builds/promql-fix/writeup/pending",
+          "value": {
+            "text": "Say how long the recorded outage lasts.",
+            "by": "rae",
+            "at": "10:42"
+          },
+          "was": null
+        },
+        {
+          "op": "replace",
+          "path": "/now",
+          "value": 702,
+          "was": 642
+        },
+        {
+          "op": "replace",
+          "path": "/plans/Q-SPEC/nodes/7/status",
+          "value": "blocked",
+          "was": "pending"
+        },
+        {
+          "op": "add",
+          "path": "/plans/Q-SPEC/decisions/0",
+          "value": {
+            "decision_id": "W2-LAUNCH",
+            "question_id": "Q-SPEC",
+            "node_id": "W2-PILOT-GATE",
+            "question_text": "Launch wave w2: 3 scored runs each of CONTROL and TH-093 on frontier-spec-ab? Smoke passed on both arms. About 100k tokens a run, so about 600k in all. Baseline is inside the working range.",
+            "options": [
+              {
+                "key": "launch",
+                "label": "Launch",
+                "text": "Run the scored wave as pre-registered."
+              },
+              {
+                "key": "hold",
+                "label": "Hold",
+                "text": "Do not launch yet."
+              }
+            ],
+            "recommended": "launch",
+            "status": "open",
+            "answer_key": null,
+            "answer_note": null,
+            "answered_by": null,
+            "answered_at": null,
+            "created_at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages/0",
+          "value": {
+            "message_id": "MSG-1",
+            "for": "rae",
+            "topic": "benchmark:promql-fix",
+            "from": "person",
+            "text": "It lasted ten minutes. Go on.",
+            "answered": true,
+            "at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages/1",
+          "value": {
+            "message_id": "MSG-2",
+            "for": "rae",
+            "topic": "benchmark:promql-fix",
+            "from": "agent",
+            "text": "Thank you. I put the ten minutes in the write-up.",
+            "answers": "MSG-1",
+            "at": "2026-12-16T19:00:00Z"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1question:Q-SPEC",
+          "value": "worker-Q-SPEC"
+        },
+        {
+          "op": "add",
+          "path": "/holders/rae~1benchmark:promql-fix",
+          "value": "worker-promql-fix"
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/question:Q-SPEC": "[[],[],5]",
+            "rae/benchmark:promql-fix": "[[\"MSG-1\"],[],0,[{\"accepted\":false,\"pending\":{\"text\":\"Say how long the recorded outage lasts.\",\"by\":\"rae\",\"at\":\"10:42\"}},null,{},{},{},[],true]]"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/left",
+          "value": {}
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": false,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 1 of 7 is the agent's; its agent went quiet at 10:42"
+              }
+            ]
+          }
+        ],
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1179,7 +1674,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1487,7 +1982,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1656,7 +2151,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1752,7 +2247,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1947,7 +2442,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2102,7 +2597,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2137,7 +2632,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2209,7 +2704,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2297,7 +2792,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-ben"
       },
       "changes": [],
@@ -2370,7 +2865,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2696,7 +3191,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2918,7 +3413,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3153,7 +3648,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3428,7 +3923,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3751,7 +4246,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3882,7 +4377,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4140,7 +4635,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4398,7 +4893,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4656,7 +5151,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4914,7 +5409,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5196,7 +5691,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5536,7 +6031,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6214,7 +6709,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6584,7 +7079,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6657,7 +7152,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6801,7 +7296,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7291,7 +7786,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7583,7 +8078,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7666,7 +8161,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8113,7 +8608,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8350,7 +8845,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8562,7 +9057,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8738,7 +9233,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8900,7 +9395,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9382,7 +9877,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9755,7 +10250,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9802,7 +10297,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9922,7 +10417,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9995,7 +10490,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10411,7 +10906,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10841,7 +11336,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11275,7 +11770,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11925,7 +12420,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -12590,7 +13085,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -12663,7 +13158,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13070,7 +13565,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13105,7 +13600,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13256,7 +13751,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13388,7 +13883,7 @@
             ]
           }
         ],
-        "next": "Nothing new: the worker of each topic has seen everything on it. Keep your waiting command running.",
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13488,7 +13983,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13631,7 +14126,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13866,7 +14361,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14051,7 +14546,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14132,7 +14627,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14230,7 +14725,7 @@
             ]
           }
         ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything.",
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "listen_key": "listen-rae"
       },
       "changes": [],

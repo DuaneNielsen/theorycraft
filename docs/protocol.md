@@ -9,7 +9,7 @@ Error contract: [errors.md](errors.md). Storage and PostgreSQL: [postgres.md](po
   itself (`service`, `db`, `stats`, `advice`, `scorers`) is plain library code the handlers call.
 - **Handlers** (`handlers.rs`): one definition per operation, served on its `/api/v1` REST path and verb
   (`tool_with_rest(H, PATCH, "/api/v1/runs/{run_id}/complete")`, path parameters merged into the input) and as an MCP tool.
-  The MCP tools are exactly the 77 of the rehearsal sim (`emcp-results.sim.js`), with its descriptions and parameters;
+  The MCP tools are exactly the 78 of the rehearsal sim (`emcp-results.sim.js`), with its descriptions and parameters;
   `tests/sim_tool_list.rs` holds a running server's tools/list against it. Every other operation is REST only, for the web app
   and for scripts: the one-field benchmark routes (`PATCH /api/v1/benchmarks/{benchmark_id}/status`, `/official-scorer`,
   `/delta-min`, `/inference-engine`, `/class`, `/control-type`; the tool is `update_benchmark`), the leaderboards, the controls

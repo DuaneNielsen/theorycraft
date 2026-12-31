@@ -260,3 +260,62 @@ async fn the_key_of_an_inbox_opens_its_stream_and_nothing_else() {
         assert_eq!(ask(path, &key).await.unwrap().status(), 401, "{path}");
     }
 }
+
+/// Seen live on 31 December: the owner told the agent to leave Q5, so no worker took it, and it was said again every minute.
+#[tokio::test]
+async fn a_topic_left_as_it_is_wakes_nobody_until_something_on_it_changes() {
+    let w = World::start().await;
+    w.done("rae", "POST", "/api/v1/theories/submit", json!({"theory_id": "TH-1", "name": "A theory", "question_id": "Q1"})).await;
+    w.tool("rae", "create_experiment_plan", json!({"question_id": "Q1"})).await;
+    let leave = |reason: &'static str| json!({"topic": "question:Q1", "reason": reason});
+    let page = async || w.rest("rae", "GET", "/api/v1/me/messages?topic=question:Q1", Value::Null).await.1["left"].clone();
+    assert_eq!((w.inbox("rae").await[0]["new"].clone(), page().await), (json!(true), Value::Null));
+
+    let left = w.tool("rae", "leave_topic", leave("Rae said to leave Q1 for now.")).await;
+    assert_eq!((&left["ok"], &left["topic"]), (&json!(true), &json!("question:Q1")), "{left}");
+    let inbox = w.tool("rae", "read_my_inbox", json!({})).await;
+    let topic = &inbox["topics"][0];
+    assert_eq!((&topic["new"], &topic["worker"], waits(topic)), (&json!(false), &Value::Null, vec![("experiment_task", "Q1")]), "{inbox}");
+    assert_eq!(topic["left"]["reason"], json!("Rae said to leave Q1 for now."), "{inbox}");
+    assert!(inbox["next"].as_str().unwrap().starts_with("Nothing new"), "{inbox}");
+    assert_eq!(page().await, topic["left"], "the page of the topic says that it was left and why");
+
+    // the owner writes there: it is new again, and says so at once
+    let mut stream = w.stream("rae").await;
+    let said = w.write("rae", "question:Q1", "Go on with it after all.").await;
+    assert_eq!(stream.needed(SOON).await, Some(json!({"for": "rae", "topic": "question:Q1", "kind": "message"})));
+    let topic = w.inbox("rae").await.remove(0);
+    assert_eq!((&topic["new"], topic.get("left"), page().await), (&json!(true), None, Value::Null));
+    let unread = w.tool("rae", "leave_topic", leave("Later.")).await;
+    assert_eq!((&unread["ok"], &unread["code"], &unread["details"]["message_ids"]), (&json!(false), &json!("message_waits"), &json!([said])), "{unread}");
+
+    // left again, then somebody changes the plan
+    w.tool("rae", "reply_in_app", json!({"topic": "question:Q1", "text": "I will.", "answers": said})).await;
+    assert_eq!(w.tool("rae", "leave_topic", leave("It waits for the new model.")).await["ok"], json!(true));
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(false));
+    let plan = w.tool("rae", "read_experiment_plan", json!({"question_id": "Q1", "detail": "full"})).await;
+    let step = plan["nodes"].as_array().unwrap().iter().find(|n| n["status"] != "done").unwrap()["node_id"].clone();
+    w.tool("rae", "update_experiment_step", json!({"question_id": "Q1", "node_id": step, "title": "Another title"})).await;
+    assert_eq!((w.inbox("rae").await[0]["new"].clone(), page().await), (json!(true), Value::Null));
+
+    // a worker that takes it ends the leaving too
+    w.tool("rae", "leave_topic", leave("Later.")).await;
+    w.tool("rae", "take_topic", json!({"topic": "question:Q1", "worker": "worker-Q1"})).await;
+    let topic = w.inbox("rae").await.remove(0);
+    assert_eq!((&topic["worker"], topic.get("left"), page().await), (&json!("worker-Q1"), None, Value::Null));
+
+    let refused = async |topic: &str, reason: &str| w.tool("rae", "leave_topic", json!({"topic": topic, "reason": reason})).await["code"].clone();
+    assert_eq!(refused("question:Q1", " ").await, json!("FIELD_REQUIRED"));
+    assert_eq!(refused("benchmark:plain", "Nothing to do.").await, json!("nothing_waits"));
+    assert_eq!(w.call("rae", "leave_topic", json!({"topic": "question:none", "reason": "x"})).await["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn a_build_left_as_it_is_is_new_again_with_a_challenge() {
+    let w = World::start().await;
+    w.tool("rae", "create_benchmark_build", json!({"benchmark_id": "bm"})).await;
+    w.tool("rae", "leave_topic", json!({"topic": "benchmark:bm", "reason": "The owner is rewriting the spec."})).await;
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(false));
+    w.done("kim", "POST", "/api/v1/benchmarks/bm/challenges", json!({"about": "benchmark", "title": "Wrong key", "text": "How I know."})).await;
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(true));
+}

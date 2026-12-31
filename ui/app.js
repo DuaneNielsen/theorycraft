@@ -3345,12 +3345,21 @@ function agentMessagesHtml(messages) {
     </div>`).join('');
 }
 
+// That the agent leaves this page's topic as it is, and why.
+function agentLeftHtml(left) {
+  if (!left) return '';
+  return `<b>Your agent leaves this as it is</b> <span class="muted">since ${fmtIsoShort(left.at)}</span>
+    <div class="agent-left-reason">${esc(left.reason)}</div>
+    <div class="muted">It comes back to it when something here changes or you write to it.</div>`;
+}
+
 function newAgentBox(topic) {
   const el = document.createElement('section');
   el.className = 'agent-box hidden';
   el.dataset.agentTopic = topic;
   el.setAttribute('aria-label', 'Your agent');
   el.innerHTML = `<div class="agent-status" role="status"></div>
+    <div class="agent-left" role="status"></div>
     <div class="agent-messages" role="log" aria-label="Messages with your agent"></div>
     <form class="agent-form">
       <textarea rows="2" aria-label="Message to your agent" placeholder="Ask your agent, or tell it what to do"></textarea>
@@ -3399,11 +3408,12 @@ function setHtmlOnce(el, html) {
 async function refreshAgentBox(el) {
   try {
     if (!(await hasPerson())) return;
-    const [agent, { messages }] = await Promise.all([
+    const [agent, { messages, left }] = await Promise.all([
       apiGet('/api/v1/me/agent'),
       apiGet(`/api/v1/me/messages?topic=${encodeURIComponent(el.dataset.agentTopic)}`),
     ]);
     setHtmlOnce(el.querySelector('.agent-status'), agentStatusHtml(agent));
+    setHtmlOnce(el.querySelector('.agent-left'), agentLeftHtml(left));
     const log = el.querySelector('.agent-messages');
     if (setHtmlOnce(log, agentMessagesHtml(messages || []))) log.scrollTop = log.scrollHeight;
     el.classList.remove('hidden');
