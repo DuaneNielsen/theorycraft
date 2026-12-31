@@ -23,7 +23,7 @@ Name the topic and the worker. Tell it to call `take_topic {topic, worker}`, ans
 - **Antigravity:** invoke_subagent, and send_message to reach it again.
 - **Codex:** spawn_agent, and followup_task to reach it again. A worker's report does not start your turn there; the waiting command does.
 ## What is the person's
-Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. When they ask for one in a message, it is decided: the worker makes the call. Otherwise leave it to them, and do not ask it here.
+Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. A worker that waits for their approval for anything, publishing included, must ask on the page with `ask_build_question` (for an experiment, `raise_plan_decision`) and never just stop. When they ask for one in a message, it is decided: the worker makes the call. Otherwise leave it to them, and do not ask it here.
 ## When something is missing
 A sign-in, a right to push, a paid service: only the person can give it. The worker says on the page what is missing and stops. Nobody looks for credentials or another way in.
 ## If you were away

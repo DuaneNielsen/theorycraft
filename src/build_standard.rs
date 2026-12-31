@@ -852,7 +852,8 @@ impl BuildState {
         }
     }
 
-    /// Whose turn it is, or that nobody is there: agent_working, your_turn, no_agent or done.
+    /// Whose turn it is, or that nobody is there: agent_working, your_turn, no_agent or done. Each says what is unmet: with
+    /// no agent there, `action` is what waits for one.
     fn now(&self, current: Option<&Row>) -> Value {
         let Some(r) = current else { return json!({"state": "done", "text": "All seven steps are done."}) };
         let (c, build) = (r.criterion, &self.build);
@@ -876,10 +877,10 @@ impl BuildState {
             json!({"state": "your_turn", "action": action, "can_hand_to_agent": c.who == Who::Reviewer})
         } else {
             match (&build.signed_out, &build.agent) {
-                (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "paste": CONNECT}),
-                (None, None) => json!({"state": "no_agent", "reason": "never", "paste": CONNECT}),
+                (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "action": action, "paste": CONNECT}),
+                (None, None) => json!({"state": "no_agent", "reason": "never", "action": action, "paste": CONNECT}),
                 (None, Some(a)) if quiet(&a.last_seen, self.now, QUIET_AFTER) => {
-                    json!({"state": "no_agent", "reason": "quiet", "last_seen": a.last_seen, "was_doing": a.note, "paste": CONNECT})
+                    json!({"state": "no_agent", "reason": "quiet", "last_seen": a.last_seen, "was_doing": a.note, "action": action, "paste": CONNECT})
                 }
                 (None, Some(a)) => json!({"state": "agent_working", "by": a.by, "since": a.since, "note": a.note, "doing": action}),
             }
