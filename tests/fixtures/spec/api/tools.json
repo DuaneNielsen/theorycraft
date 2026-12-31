@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "904282f5de4da0ecddccbb00f38a65a3a4b46f6a18d9df3d872e37141f3b992f",
+  "sim_sha256": "b1bfc55d0ec581e6c34fc39e1501556ee4a188af8d0231bcad400be186b7153d",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -781,7 +781,7 @@
     },
     {
       "name": "update_benchmark",
-      "doc": "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. description corrects the text that says what the benchmark tests: it needs a reason and changes nothing else, and get_benchmark keeps the old text (description_history). official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or item reviews rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
+      "doc": "Benchmark owner only (not_owner): change a benchmark. Send only what changes. status takes it out of service or back (active, quarantined, invalidated, saturated) and needs a reason. description corrects the text that says what the benchmark tests: it needs a reason and changes nothing else, and get_benchmark keeps the old text (description_history). official_scorer makes a scorer the one the benchmark is ranked by, and every theory is re-ranked at once: a scorer the ledger has (list_scorers) or one you registered with register_scorer; get_benchmark with scorer_id shows the ranking it would give before you switch. inference_engine chooses how runs are turned into an interval (welch_t, hodges_lehmann, cluster_bootstrap, or the 1-sample twins hodges_lehmann_1sample and cluster_bootstrap_1sample for a deterministic control). delta_min pre-registers the smallest effect worth reporting (null clears it), with delta_min_mode absolute (in the scorer's unit, the default) or relative (a fraction of the control median). code_ref {repo, commit, path?} says where the benchmark's code is, for a benchmark created before it had any, or to point it at a new commit; it is checked on its code host (code_not_found). items is the list of the version's items, each {item_id, split}: a benchmark build counts against it. Once runs, evidence or the check of its items rest on the list it changes only with a new version (items_in_use). reason says why, and is kept with the change. The answer says what changed and who it was done as. (REST: PATCH /api/v1/benchmarks/{benchmark_id})",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -1388,7 +1388,7 @@
     },
     {
       "name": "submit_review",
-      "doc": "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
+      "doc": "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send findings [{criterion, severity, note}] instead: the verdict follows from them, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -1417,8 +1417,7 @@
             "items": {
               "type": "object",
               "required": [
-                "entry_id",
-                "verdict"
+                "entry_id"
               ],
               "properties": {
                 "entry_id": {
@@ -1427,11 +1426,37 @@
                 },
                 "verdict": {
                   "type": "string",
-                  "description": "item_review: fair, unfair. pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell."
+                  "description": "pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell. On item_review leave it out: it follows from findings."
                 },
                 "note": {
                   "type": "string",
-                  "description": "Why. Required for unfair, grader_error, infra_error, hard_but_valid and broken."
+                  "description": "Why. Required for grader_error, infra_error, hard_but_valid and broken."
+                },
+                "findings": {
+                  "type": "array",
+                  "description": "item_review only: what is wrong with the item, [] when nothing is. A severe or major finding makes it unfair; with only minor or nit it is fair.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "criterion",
+                      "severity",
+                      "note"
+                    ],
+                    "properties": {
+                      "criterion": {
+                        "type": "string",
+                        "description": "The criterion it fails: task_says_enough, accepts_right_answers, rejects_wrong_answers, measures_what_it_says."
+                      },
+                      "severity": {
+                        "type": "string",
+                        "description": "How bad it is: severe, major, minor, nit. Severe and major make the item unfair."
+                      },
+                      "note": {
+                        "type": "string",
+                        "description": "What you saw. For severe and major, which realistic answer goes wrong."
+                      }
+                    }
+                  }
                 }
               }
             }

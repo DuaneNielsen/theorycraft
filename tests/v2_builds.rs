@@ -154,8 +154,8 @@ async fn an_agent_that_signs_in_again_is_no_longer_signed_out() {
 #[tokio::test]
 async fn an_agent_that_stops_leaves_what_is_unmet_on_the_page() {
     let s = world(9).await;
-    let note = "Question 1: the tests require a label the task never names.";
-    let reviews = json!([{"entry_id": "hid_01", "verdict": "unfair", "note": note}, {"entry_id": "hid_02", "verdict": "unfair", "note": "Question 3"}]);
+    let note = "The tests require a label the task never names.";
+    let reviews = json!([judged("hid_01", "task_says_enough", "severe", note), judged("hid_02", "rejects_wrong_answers", "major", "Doing nothing passes.")]);
     let sent = s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": reviews})).await;
     assert_eq!(sent["recorded"], 2, "{sent}");
     let unmet = json!("2 items to fix or drop: hid_01, hid_02");
@@ -170,6 +170,114 @@ async fn an_agent_that_stops_leaves_what_is_unmet_on_the_page() {
     assert_eq!(is_gone("signed_out", now(&s, B).await), (true, unmet.clone()));
     db.update_build(B, |b| Ok((b.signed_out, b.agent) = (None, None))).unwrap();
     assert_eq!(is_gone("never", now(&s, B).await), (true, unmet));
+}
+
+/// What is sent for an item with one finding.
+fn judged(id: &str, criterion: &str, severity: &str, note: &str) -> Value {
+    json!({"entry_id": id, "findings": [{"criterion": criterion, "severity": severity, "note": note}]})
+}
+
+/// The four criteria and the severities an item is judged by, as the server returns them.
+fn item_criteria() -> Value {
+    serde_json::from_str(include_str!("../src/item_criteria.json")).unwrap()
+}
+
+/// Whether a text says each criterion and each severity in the words of the data.
+fn says_the_criteria(text: &str) {
+    let data = item_criteria();
+    let list = |key: &str| data[key].as_array().unwrap().clone();
+    let said = list("criteria").into_iter().flat_map(|c| [c["name"].clone(), c["passes"].clone(), c["fails"].clone()]);
+    for said in said.chain(list("severities").into_iter().map(|s| s["means"].clone())) {
+        assert!(text.contains(said.as_str().unwrap()), "{said} is missing: {text}");
+    }
+}
+
+/// The check says what it assesses, in the same words in the task, in the queue and as data.
+#[tokio::test]
+async fn the_check_that_every_item_is_fair_names_its_four_criteria_and_the_severities() {
+    let s = world(9).await;
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    db.update_build(B, |b| Ok(drop(b.reviews.get_mut("item_review").unwrap().remove("hid_02")))).unwrap();
+    let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "criterion_id": "ITEM-REVIEW"})).await;
+    assert_eq!((&read["task"]["title"], &read["criterion"]["title"]), (&json!("Check every item is fair"), &json!("Check every item is fair")), "{read}");
+    let queue = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "item_review"})).await["queues"][0].clone();
+    for said in [&read["task"], &queue] {
+        assert_eq!((&said["criteria"], &said["severities"]), (&item_criteria()["criteria"], &item_criteria()["severities"]), "{said}");
+    }
+    says_the_criteria(read["task"]["what_you_need_to_know"].as_str().unwrap());
+    says_the_criteria(queue["how_to_review"]["what_you_need_to_know"].as_str().unwrap());
+    let other = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "dead_items"})).await["queues"][0].clone();
+    assert!(other.get("criteria").is_none() && other.get("severities").is_none(), "only this check has them: {other}");
+}
+
+/// Severe and major make an item unfair, minor and nit do not, whatever verdict was sent along.
+#[tokio::test]
+async fn only_severe_and_major_findings_make_an_item_unfair() {
+    let s = world(9).await;
+    let send = |review: Value| s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": [review]}));
+    let entry = async |id: &str| {
+        let read = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "item_review"})).await;
+        read["queues"][0]["entries"].as_array().unwrap().iter().find(|e| e["entry_id"] == id).unwrap().clone()
+    };
+    for (severity, verdict) in [("severe", "unfair"), ("major", "unfair"), ("minor", "fair"), ("nit", "fair")] {
+        let sent = send(judged("hid_01", "accepts_right_answers", severity, "What was seen.")).await;
+        assert_eq!(sent["unfair"], if verdict == "unfair" { json!(["hid_01"]) } else { json!([]) }, "{sent}");
+        let read = entry("hid_01").await;
+        assert_eq!(read["verdict"], verdict, "{severity}: {read}");
+        assert_eq!(read["findings"], json!([{"criterion": "accepts_right_answers", "severity": severity, "note": "What was seen."}]), "{read}");
+    }
+    let mut called_unfair = judged("hid_01", "task_says_enough", "nit", "A typo.");
+    called_unfair["verdict"] = json!("unfair");
+    send(called_unfair).await;
+    assert_eq!(entry("hid_01").await["verdict"], "fair");
+    for fair in [json!({"entry_id": "hid_01", "findings": []}), json!({"entry_id": "hid_01", "verdict": "fair"})] {
+        assert_eq!(send(fair).await["applied"], true);
+        let read = entry("hid_01").await;
+        assert_eq!((&read["verdict"], &read["findings"]), (&json!("fair"), &json!([])), "{read}");
+    }
+
+    // one of each: only the severe one is work
+    let minor = "Only an answer in Latin is rejected.";
+    send(judged("hid_01", "accepts_right_answers", "minor", minor)).await;
+    let mut two = judged("hid_02", "rejects_wrong_answers", "severe", "Doing nothing passes.");
+    two["findings"].as_array_mut().unwrap().push(json!({"criterion": "task_says_enough", "severity": "nit", "note": "A typo."}));
+    let task = send(two).await["next_task"].clone();
+    is_the_fixing_task(&task, "Fix or drop the unfair items", &[("hid_02", "severe, \"The grader rejects wrong answers\": Doing nothing passes.")]);
+    let finding = json!({"criterion": "rejects_wrong_answers", "severity": "severe", "note": "Doing nothing passes."});
+    assert_eq!(task["items_to_fix"], json!([{"item_id": "hid_02", "note": null, "findings": [finding]}]), "{task}");
+    assert!(!task.to_string().contains(minor) && !task.to_string().contains("A typo."), "{task}");
+}
+
+/// A new unfair verdict says which criterion failed and how badly. One given before that was asked stays as it is.
+#[tokio::test]
+async fn an_unfair_verdict_without_a_finding_is_refused_and_an_old_one_still_counts() {
+    let s = world(9).await;
+    let send = |review: Value| s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": [review]}));
+    let bare = send(json!({"entry_id": "hid_01", "verdict": "unfair", "note": "Not good."})).await;
+    assert_eq!((&bare["code"], &bare["details"]["entry_id"]), (&json!("finding_required"), &json!("hid_01")), "{bare}");
+    for id in ["task_says_enough", "accepts_right_answers", "rejects_wrong_answers", "measures_what_it_says", "severe", "major", "minor", "nit"] {
+        assert!(bare["reason"].as_str().unwrap().contains(id), "{id}: {bare}");
+    }
+    for (review, code) in [
+        (judged("hid_01", "is_nice", "severe", "x"), "unknown_criterion"),
+        (judged("hid_01", "task_says_enough", "huge", "x"), "unknown_severity"),
+        (judged("hid_01", "task_says_enough", "severe", " "), "note_required"),
+        (json!({"entry_id": "hid_01"}), "unknown_verdict"),
+    ] {
+        let r = send(review).await;
+        assert_eq!(r["code"], code, "{r}");
+    }
+
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    db.update_build(B, |b| {
+        let old = b.reviews.get_mut("item_review").unwrap().get_mut("hid_01").unwrap();
+        (old.verdict, old.note) = ("unfair".into(), Some("Question 1: no label is named.".into()));
+        Ok(())
+    })
+    .unwrap();
+    let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await;
+    is_the_fixing_task(&read["task"], "Fix or drop the unfair items", &[("hid_01", "Question 1: no label is named.")]);
+    assert_eq!(read["task"]["items_to_fix"], json!([{"item_id": "hid_01", "note": "Question 1: no label is named.", "findings": []}]), "{read}");
 }
 
 /// The task that fixes what a review found: it names each item with its note, and ends with the corrected version published.
@@ -194,16 +302,18 @@ async fn once_every_item_is_reviewed_the_task_is_to_fix_the_unfair_ones_and_publ
     let db = LedgerDb::open(s.db_file()).unwrap();
     db.update_build(B, |b| Ok(drop(b.reviews.get_mut("item_review").unwrap().remove("hid_02")))).unwrap();
     let unfair = |id: &str, note: &str| {
-        s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": [{"entry_id": id, "verdict": "unfair", "note": note}]}))
+        s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": [judged(id, "task_says_enough", "severe", note)]}))
     };
-    let items = [("hid_01", "Question 1: the task never names the label."), ("hid_02", "Question 3: doing nothing passes.")];
+    let notes = ["The task never names the label.", "The task never names the format."];
+    let lines = notes.map(|n| format!("severe, \"The task says enough\": {n}"));
+    let items = [("hid_01", lines[0].as_str()), ("hid_02", lines[1].as_str())];
 
-    let first = unfair(items[0].0, items[0].1).await;
-    assert!(first["next"].as_str().unwrap().starts_with("This review is not finished: 5 of 6 items reviewed"), "{first}");
+    let first = unfair(items[0].0, notes[0]).await;
+    assert!(first["next"].as_str().unwrap().starts_with("This check is not finished: 5 of 6 items checked"), "{first}");
     let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await;
-    assert_eq!(read["task"]["title"], "Review every item", "{read}");
+    assert_eq!(read["task"]["title"], "Check every item is fair", "{read}");
 
-    let last = unfair(items[1].0, items[1].1).await;
+    let last = unfair(items[1].0, notes[1]).await;
     assert_eq!((&last["turn"], &last["next"]), (&json!("agent"), &json!("Your next task is in next_task.")), "{last}");
     is_the_fixing_task(&last["next_task"], "Fix or drop the unfair items", &items);
     let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await;
@@ -218,7 +328,7 @@ async fn once_every_item_is_reviewed_the_task_is_to_fix_the_unfair_ones_and_publ
     let published = s.call("rae", "create_benchmark_version", json!({"benchmark_id": B, "version": "v2", "reason": "Fixed hid_01 and hid_02"})).await;
     assert_eq!(published["current_version"], "v2", "{published}");
     let review = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "criterion_id": "ITEM-REVIEW"})).await;
-    assert_eq!(review["criterion"]["why"], "0 of 6 items reviewed", "{review}");
+    assert_eq!(review["criterion"]["why"], "0 of 6 items checked", "{review}");
     assert_ne!(review["task"]["title"], "Fix or drop the unfair items", "{review}");
 }
 
@@ -241,19 +351,19 @@ async fn a_never_passed_item_found_broken_is_the_agents_to_fix_and_publish() {
     assert_eq!(now.get("doing").or(now.get("action")), Some(&json!("1 item to fix or drop: hid_04")), "{now}");
 }
 
-/// A recorded verdict is read back with its note, over MCP and as the page reads it; one given without a note has none.
+/// A recorded verdict is read back with its findings, over MCP and as the page reads it.
 #[tokio::test]
-async fn the_review_queue_returns_the_note_of_each_verdict() {
+async fn the_review_queue_returns_the_findings_of_each_verdict() {
     let s = world(9).await;
-    let note = "Question 1: the tests require a label the task never names.";
-    let review = json!([{"entry_id": "hid_01", "verdict": "unfair", "note": note}]);
-    s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": review})).await;
+    let review = json!([judged("hid_01", "task_says_enough", "severe", "The tests require a label the task never names.")]);
+    s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": review.clone()})).await;
     let over_mcp = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "item_review"})).await;
     let page = rest(&s, Via::Nobody, "GET", &format!("/api/v1/benchmarks/{B}/build/reviews/item_review"), None).await;
     for read in [over_mcp, page] {
         let entries = read["queues"][0]["entries"].as_array().unwrap();
         let of = |id: &str| entries.iter().find(|e| e["entry_id"] == id).unwrap();
-        assert_eq!((&of("hid_01")["verdict"], &of("hid_01")["note"]), (&json!("unfair"), &json!(note)), "{read}");
+        assert_eq!((&of("hid_01")["verdict"], &of("hid_01")["note"]), (&json!("unfair"), &Value::Null), "{read}");
+        assert_eq!((&of("hid_01")["findings"], &of("vis_01")["findings"]), (&review[0]["findings"], &json!([])), "{read}");
         assert_eq!((&of("vis_01")["verdict"], of("vis_01").get("note")), (&json!("fair"), Some(&Value::Null)), "{read}");
     }
 }
@@ -623,7 +733,7 @@ const FROM_NOTHING: [&str; 16] = [
     "3 of 7: Tasks, task 2 of 6 > Write a reference solution for every item",
     "3 of 7: Tasks, task 3 of 6 > Run every reference solution through its grader",
     "3 of 7: Tasks, task 4 of 6 > Check the answers cannot be reached",
-    "3 of 7: Tasks, task 6 of 6 > Review every item",
+    "3 of 7: Tasks, task 6 of 6 > Check every item is fair",
     "4 of 7: Grader, task 1 of 4 > Grader control 1 of 4: the reference solution passes",
     "4 of 7: Grader, task 2 of 4 > Grader control 2 of 4: a do-nothing agent fails",
     "4 of 7: Grader, task 3 of 4 > Grader control 3 of 4: a valid alternative passes",
@@ -745,7 +855,7 @@ async fn a_person_who_changes_what_the_build_reads_has_acted_on_it() {
     assert_eq!(acts(), 4, "an agent's change and a refused one are not the owner's");
 }
 
-/// The item review is the agent's own work, so its queue says so; a question makes the step in hand the owner's turn.
+/// Checking the items is the agent's own work, so its queue says so; a question makes the step in hand the owner's turn.
 #[tokio::test]
 async fn an_agent_asks_the_owner_on_the_build() {
     let s = world(10).await;

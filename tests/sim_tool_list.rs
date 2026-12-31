@@ -110,6 +110,24 @@ fn an_agent_is_told_to_fix_push_and_publish_without_asking() {
     }
 }
 
+/// The criteria are said in the same words in the data the server returns, in the skill and in the simulator.
+#[test]
+fn the_criteria_of_a_fair_item_are_the_same_words_everywhere() {
+    let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
+    let data: Value = serde_json::from_str(&read("src/item_criteria.json")).unwrap();
+    let (skill, sim) = (read("plugins/theorycraft/skills/build-benchmark/SKILL.md"), read("emcp-results.sim.js"));
+    let entries = ["criteria", "severities"].into_iter().flat_map(|k| data[k].as_array().unwrap());
+    for said in entries.flat_map(|e| ["id", "name", "passes", "fails", "means"].into_iter().filter_map(|k| e[k].as_str())) {
+        assert!(skill.contains(said), "the skill does not say: {said}");
+        assert!(sim.contains(said), "the sim does not say: {said}");
+    }
+    for file in ["src/build_tasks.json", "src/build_standard.rs", "src/v2/review.rs", "emcp-results.sim.js", "plugins/theorycraft/skills/build-benchmark/SKILL.md"] {
+        for gone in ["Review every item", "items reviewed", "item review"] {
+            assert!(!read(file).contains(gone), "{file} still says {gone:?}");
+        }
+    }
+}
+
 /// What only the person can decide is asked on the page.
 #[test]
 fn a_decision_of_the_persons_is_asked_on_the_page() {

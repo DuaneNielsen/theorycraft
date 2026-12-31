@@ -6,6 +6,7 @@
 //! writes the row in one transaction, so two callers working on one build do not lose each other's change.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use emcp::JsonSchema;
 use emcp::db::{DbResult, DbTx, MigrationTx, Row, Value};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -82,10 +83,24 @@ pub struct Waiver {
     pub reason: String,
 }
 
+/// One problem of an item: the criterion it fails and how bad that is, both named in src/item_criteria.json.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Finding {
+    /// The criterion it fails: task_says_enough, accepts_right_answers, rejects_wrong_answers, measures_what_it_says.
+    pub criterion: String,
+    /// How bad it is: severe, major, minor, nit. Severe and major make the item unfair.
+    pub severity: String,
+    /// What you saw. For severe and major, which realistic answer goes wrong.
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub verdict: String,
     pub note: Option<String>,
+    /// What is wrong with an item, of the check that every item is fair. A verdict from before findings has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
     pub by: String,
     /// human or agent.
     pub by_kind: String,
