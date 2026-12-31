@@ -172,9 +172,12 @@ async fn an_agent_that_stops_leaves_what_is_unmet_on_the_page() {
     assert_eq!(is_gone("never", now(&s, B).await), (true, unmet));
 }
 
+/// What an agent says it did to judge an item.
+const TRIED: &str = "Ran a second right answer, sorted the other way: the grader passed it.";
+
 /// What is sent for an item with one finding.
 fn judged(id: &str, criterion: &str, severity: &str, note: &str) -> Value {
-    json!({"entry_id": id, "findings": [{"criterion": criterion, "severity": severity, "note": note}]})
+    json!({"entry_id": id, "note": TRIED, "findings": [{"criterion": criterion, "severity": severity, "note": note}]})
 }
 
 /// The four criteria and the severities an item is judged by, as the server returns them.
@@ -230,7 +233,7 @@ async fn only_severe_and_major_findings_make_an_item_unfair() {
     called_unfair["verdict"] = json!("unfair");
     send(called_unfair).await;
     assert_eq!(entry("hid_01").await["verdict"], "fair");
-    for fair in [json!({"entry_id": "hid_01", "findings": []}), json!({"entry_id": "hid_01", "verdict": "fair"})] {
+    for fair in [json!({"entry_id": "hid_01", "note": TRIED, "findings": []}), json!({"entry_id": "hid_01", "note": TRIED, "verdict": "fair"})] {
         assert_eq!(send(fair).await["applied"], true);
         let read = entry("hid_01").await;
         assert_eq!((&read["verdict"], &read["findings"]), (&json!("fair"), &json!([])), "{read}");
@@ -244,7 +247,7 @@ async fn only_severe_and_major_findings_make_an_item_unfair() {
     let task = send(two).await["next_task"].clone();
     is_the_fixing_task(&task, "Fix or drop the unfair items", &[("hid_02", "severe, \"The grader rejects wrong answers\": Doing nothing passes.")]);
     let finding = json!({"criterion": "rejects_wrong_answers", "severity": "severe", "note": "Doing nothing passes."});
-    assert_eq!(task["items_to_fix"], json!([{"item_id": "hid_02", "note": null, "findings": [finding]}]), "{task}");
+    assert_eq!(task["items_to_fix"], json!([{"item_id": "hid_02", "note": TRIED, "findings": [finding]}]), "{task}");
     assert!(!task.to_string().contains(minor) && !task.to_string().contains("A typo."), "{task}");
 }
 
@@ -278,6 +281,129 @@ async fn an_unfair_verdict_without_a_finding_is_refused_and_an_old_one_still_cou
     let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await;
     is_the_fixing_task(&read["task"], "Fix or drop the unfair items", &[("hid_01", "Question 1: no label is named.")]);
     assert_eq!(read["task"]["items_to_fix"], json!([{"item_id": "hid_01", "note": "Question 1: no label is named.", "findings": []}]), "{read}");
+}
+
+/// Seen live on 31 December: an agent sent findings [] for every item in one call, and nothing showed what it had judged.
+#[tokio::test]
+async fn an_agent_says_of_each_item_what_it_tried_and_a_person_need_not() {
+    let s = world(9).await;
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    db.update_build(B, |b| Ok(b.reviews.get_mut("item_review").unwrap().retain(|id, _| id.starts_with("vis")))).unwrap();
+    let send = |reviews: Value| s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": reviews}));
+    let queue = async || s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "item_review"})).await["queues"][0].clone();
+
+    let said = json!({"entry_id": "hid_01", "note": TRIED, "findings": []});
+    let mut unsaid = judged("hid_02", "task_says_enough", "severe", "The task never names the label.");
+    unsaid.as_object_mut().unwrap().remove("note");
+    for silent in [
+        json!({"entry_id": "hid_02", "findings": []}),
+        json!({"entry_id": "hid_02", "note": " ", "findings": []}),
+        json!({"entry_id": "hid_02", "verdict": "fair"}),
+        unsaid,
+    ] {
+        let refused = send(json!([said, silent])).await;
+        assert_eq!((&refused["code"], &refused["details"]["entry_id"]), (&json!("note_required"), &json!("hid_02")), "{refused}");
+        let reason = refused["reason"].as_str().unwrap();
+        for part in ["hid_02 needs a note", "one sentence", "tried or read", "also when findings is []"] {
+            assert!(reason.contains(part), "{part}: {reason}");
+        }
+    }
+    let read = queue().await;
+    assert_eq!(read["pending"], 4, "a refused call records none of its items: {read}");
+    let then = read["how_to_review"]["then"].as_str().unwrap();
+    assert!(then.contains("entry_id, note, findings") && then.contains("one sentence"), "{then}");
+    let task = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await["task"].clone();
+    let text = task["what_you_need_to_know"].as_str().unwrap();
+    for part in ["one by one", "Every item gets a `note`", "in a call of its own", "Name only what you did for that item"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // the example says the same: one item in a call, a fair one and an unfair one
+    let sends: Vec<&Value> = task["calls_to_make"].as_array().unwrap().iter().filter(|c| c["tool"] == "submit_review").collect();
+    assert_eq!(sends.len(), 2, "{task}");
+    for send in sends {
+        let reviews = send["args"]["reviews"].as_array().unwrap();
+        assert_eq!(reviews.len(), 1, "{send}");
+        assert!(reviews[0]["note"].as_str().unwrap().starts_with("EXAMPLE: "), "{send}");
+    }
+
+    assert_eq!(send(json!([said])).await["recorded"], 1);
+    // a person's click carries no note: from the page, which says so itself, and from a listed web app
+    let click = json!({"benchmark_id": B, "queue": "item_review", "as": "human", "reviews": [{"entry_id": "hid_02", "verdict": "fair"}]});
+    assert_eq!(s.call("rae", "submit_review", click).await["by_kind"], "human");
+    let path = format!("/api/v1/benchmarks/{B}/build/reviews/item_review");
+    let click = json!({"reviews": [{"entry_id": "hid_03", "verdict": "fair"}, judged("hid_04", "task_says_enough", "nit", "A typo.")]});
+    let clicked = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(click)).await;
+    assert_eq!((&clicked["recorded"], &clicked["by_kind"]), (&json!(2), &json!("human")), "{clicked}");
+
+    let entries = queue().await["entries"].clone();
+    let note = |id: &str| entries.as_array().unwrap().iter().find(|e| e["entry_id"] == id).unwrap()["note"].clone();
+    assert_eq!((note("hid_01"), note("hid_02")), (json!(TRIED), Value::Null));
+    // the visible items were judged before a note was asked for, and still count
+    assert_eq!(note("vis_01"), Value::Null);
+    let check = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "criterion_id": "ITEM-REVIEW"})).await;
+    assert_eq!(check["criterion"]["status"], "met", "{check}");
+}
+
+/// Seen live on 31 December: the owner had chosen the pilot model, and the agent stopped to ask whether the tasks may be sent
+/// to its provider. A choice made where the page says so covers it; any other choice does not.
+#[tokio::test]
+async fn the_choice_of_the_pilot_model_covers_sending_the_tasks_only_when_the_page_said_so() {
+    let s = world(9).await;
+    let path = format!("/api/v1/benchmarks/{B}/build");
+    let choose = |body: Value| rest(&s, Via::Client("rae", "theorycraft-studio"), "PATCH", &path, Some(body));
+    let full = || rest(&s, Via::Nobody, "GET", "/api/v1/benchmarks/promql-fix/build?detail=full", None);
+    let pilot = async || {
+        let task = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await["task"].clone();
+        assert_eq!(task["title"], "Run one baseline run and read it", "{task}");
+        task["what_you_need_to_know"].as_str().unwrap().to_string()
+    };
+    let asks = |text: &str| text.contains("**Ask before the first run.**") && text.contains("ask_build_question") && !text.contains("The owner chose the pilot model");
+
+    // what the page shows where the owner chooses
+    let page = full().await;
+    let notice = page["pilot_model_notice"].as_str().unwrap_or_else(|| panic!("no notice: {page}")).to_string();
+    for part in ["hidden", "provider", "account"] {
+        assert!(notice.contains(part), "{part}: {notice}");
+    }
+    assert_eq!(page["pilot_model_choice"], Value::Null, "the choice is from before the notice: {page}");
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    db.update_build(B, |b| Ok(b.pilot_model = None)).unwrap();
+    let scoring = full().await["task"].clone();
+    assert!(scoring["what_you_need_to_know"].as_str().unwrap().contains(&notice), "{scoring}");
+
+    // a choice on a page that does not say it showed the notice; no run of this model is in, so the pilot is next
+    assert_eq!(choose(json!({"pilot_model": "claude-opus-5"})).await["applied"], true);
+    assert!(asks(&pilot().await), "{}", pilot().await);
+    assert_eq!(full().await["pilot_model_choice"], Value::Null);
+
+    assert_eq!(choose(json!({"pilot_model": "claude-opus-5", "pilot_model_notice_shown": true})).await["applied"], true);
+    let choice = full().await["pilot_model_choice"].clone();
+    assert_eq!((&choice["model"], &choice["by"], &choice["notice"]), (&json!("claude-opus-5"), &json!("rae"), &json!(notice)), "{choice}");
+    let text = pilot().await;
+    for part in ["The owner chose the pilot model", "`rae`", "`claude-opus-5`", choice["at"].as_str().unwrap(), notice.as_str(), "If your own app asks for approval"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("Ask before the first run"), "{text}");
+
+    // an agent that sends the same model, or restates the purpose, takes nothing back; its own choice covers nothing
+    let agent = |more: Value| {
+        let mut args = json!({"benchmark_id": B});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.call("rae", "configure_benchmark_build", args)
+    };
+    agent(json!({"pilot_model": "claude-opus-5"})).await;
+    agent(json!({"measures": "Fixing PromQL"})).await;
+    assert_eq!(full().await["pilot_model_choice"], choice);
+    agent(json!({"pilot_model": "claude-haiku-5", "pilot_model_notice_shown": true})).await;
+    assert!(asks(&pilot().await), "{}", pilot().await);
+    assert_eq!(full().await["pilot_model_choice"], Value::Null);
+    // the app may say itself that a person chose
+    agent(json!({"pilot_model": "claude-haiku-5", "pilot_model_notice_shown": true, "as": "human"})).await;
+    assert_eq!(full().await["pilot_model_choice"]["model"], "claude-haiku-5");
+    // a server from before the choice was kept writes only the model
+    db.update_build(B, |b| Ok(b.pilot_model = Some("claude-opus-5".into()))).unwrap();
+    assert!(asks(&pilot().await), "{}", pilot().await);
+    assert_eq!(full().await["pilot_model_choice"], Value::Null);
 }
 
 /// The task that fixes what a review found: it names each item with its note, and ends with the corrected version published.
@@ -362,7 +488,7 @@ async fn the_review_queue_returns_the_findings_of_each_verdict() {
     for read in [over_mcp, page] {
         let entries = read["queues"][0]["entries"].as_array().unwrap();
         let of = |id: &str| entries.iter().find(|e| e["entry_id"] == id).unwrap();
-        assert_eq!((&of("hid_01")["verdict"], &of("hid_01")["note"]), (&json!("unfair"), &Value::Null), "{read}");
+        assert_eq!((&of("hid_01")["verdict"], &of("hid_01")["note"]), (&json!("unfair"), &json!(TRIED)), "{read}");
         assert_eq!((&of("hid_01")["findings"], &of("vis_01")["findings"]), (&review[0]["findings"], &json!([])), "{read}");
         assert_eq!((&of("vis_01")["verdict"], of("vis_01").get("note")), (&json!("fair"), Some(&Value::Null)), "{read}");
     }
@@ -664,7 +790,7 @@ async fn build_from_nothing(s: &Server, id: &str, judged: bool) -> Vec<String> {
     trail.push(task_after(&call("record_build_evidence", evidence("REFERENCE-SOLUTIONS", json!({"solutions_written": 5}))).await));
     trail.push(task_after(&call("record_build_evidence", evidence("REFERENCE-SOLUTIONS", json!({"items_with_reference": 5}))).await));
     trail.push(task_after(&call("record_build_evidence", evidence("ISOLATION", json!({"how_checked": "Looked from inside the sandbox"}))).await));
-    let fair: Vec<Value> = ids.iter().map(|id| json!({"entry_id": id, "verdict": "fair"})).collect();
+    let fair: Vec<Value> = ids.iter().map(|id| json!({"entry_id": id, "note": TRIED, "verdict": "fair"})).collect();
     trail.push(task_after(&call("submit_review", json!({"queue": "item_review", "reviews": fair})).await));
     for (control, rate) in [("oracle_pass_rate", 1), ("noop_pass_rate", 0), ("valid_alternative_pass_rate", 1), ("lazy_patch_pass_rate", 0)] {
         trail.push(task_after(&call("record_build_evidence", evidence("GRADER-CONTROLS", json!({control: rate}))).await));

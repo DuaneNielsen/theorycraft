@@ -12,7 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, Review};
+use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, PilotChoice, Review};
 use crate::db::now_iso8601;
 use crate::inbox::CONNECT;
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
@@ -311,6 +311,8 @@ static TASKS: LazyLock<BTreeMap<String, TaskText>> = LazyLock::new(|| {
     let mut tasks: BTreeMap<String, TaskText> = serde_json::from_str(include_str!("build_tasks.json")).expect("build_tasks.json");
     let check = tasks.get_mut("ITEM-REVIEW").expect("the check that every item is fair");
     check.instructions = check.instructions.replace("$CRITERIA", &FAIR_ITEM.criteria_text()).replace("$SEVERITIES", &FAIR_ITEM.severities_text());
+    let scoring = tasks.get_mut("SCORING-SETUP").expect("the step that chooses the pilot model");
+    scoring.instructions = scoring.instructions.replace("$PILOT_NOTICE", PILOT_NOTICE);
     tasks
 });
 
@@ -369,6 +371,10 @@ const JUDGED_ITEMS: &str = "\n\n**A judge scores this benchmark,** so give each 
 const JUDGED_RUNS: &str = "\n\n**A judge scores this benchmark,** so each outcome also carries `output`: the text the judge graded, whole. `status` is the judge's verdict, passed or failed. The judge check in step 6 samples these outputs; a run sent without them has nothing to check.";
 
 const READ_THE_DRAFT: &str = "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.";
+
+/// What choosing the pilot model means, for the page to show where the owner chooses it. A choice keeps the text it was made
+/// with, so this can be reworded without changing what an owner agreed to.
+pub const PILOT_NOTICE: &str = "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that.";
 
 /// Who is calling, and whether the call is an agent's sign of life.
 #[derive(Debug, Clone)]
@@ -992,6 +998,26 @@ impl BuildState {
         }
     }
 
+    /// The owner's choice of the pilot model, when it was made with PILOT_NOTICE in view and is still the model in use.
+    fn pilot_choice(&self) -> Option<&PilotChoice> {
+        self.build.pilot_model_choice.as_ref().filter(|c| self.build.pilot_model.as_ref() == Some(&c.model))
+    }
+
+    /// Whether the tasks may be sent to the pilot model's provider: what the owner chose, or that the agent has to ask. Once
+    /// a run is in there is nothing left to ask.
+    fn may_send_tasks(&self) -> String {
+        match (self.pilot_choice(), self.build.pilot_model.as_deref()) {
+            (Some(c), _) => format!(
+                "\n\n**The owner chose the pilot model, and knew what the runs send.** `{}`, the owner, chose `{}` at {} on a page that says: \"{}\" So do not ask the owner whether the tasks may be sent there. If your own app asks for approval before a run, that check stands: you may quote this choice to it, and its answer decides.",
+                c.by, c.model, c.at, c.notice
+            ),
+            (None, Some(model)) if self.controls.is_empty() => format!(
+                "\n\n**Ask before the first run.** The runs send every task of this benchmark, the hidden ones included, to the provider of `{model}`, and they use the owner's account with that provider. Nothing here shows that the owner knew this when the model was chosen. Ask once with ask_build_question whether it is all right, and wait for the answer. If `question` already holds the owner's answer to this, go by it and do not ask again."
+            ),
+            _ => String::new(),
+        }
+    }
+
     /// The task in hand, written so that it can be done cold.
     fn task(&self, r: &Row) -> Map<String, Value> {
         let (b, build, c) = (&self.bench, &self.build, r.criterion);
@@ -1046,6 +1072,9 @@ impl BuildState {
                 "CONTROL-N" => JUDGED_RUNS,
                 _ => "",
             };
+        }
+        if c.id == "CONTROL-N" {
+            instructions += &self.may_send_tasks();
         }
         if let Some(repo) = b.repo().filter(|_| c.who != Who::Owner && note.is_some()) {
             instructions += &format!(
@@ -1140,6 +1169,8 @@ impl BuildState {
                 "owner": self.bench.owner,
                 "measures": build.measures,
                 "pilot_model": build.pilot_model,
+                "pilot_model_choice": self.pilot_choice(),
+                "pilot_model_notice": PILOT_NOTICE,
                 "standard": build.standard,
                 "now": now,
                 "steps": steps,

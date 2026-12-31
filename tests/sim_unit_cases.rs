@@ -40,7 +40,7 @@ use sim_world::{COVERED, Difference, diff, keyed_for_comparison, path_matches, s
 
 /// How many cases each world has, by the number in front of its name.
 const WORLDS: &[(&str, usize)] =
-    &[("0", 26), ("1", 11), ("2", 14), ("3", 8), ("4", 22), ("5", 5), ("6", 2), ("7", 19), ("8", 32), ("9", 23), ("10", 3), ("11", 10), ("12", 6), ("13", 3), ("14", 14), ("15", 0), ("16", 23), ("17", 20)];
+    &[("0", 26), ("1", 11), ("2", 14), ("3", 8), ("4", 22), ("5", 5), ("6", 2), ("7", 19), ("8", 40), ("9", 23), ("10", 3), ("11", 10), ("12", 6), ("13", 3), ("14", 14), ("15", 0), ("16", 23), ("17", 20)];
 /// Cases run at once, each on a server of its own.
 const WORKERS: usize = 6;
 
@@ -165,7 +165,8 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     let mut world = worlds[world_of(case)].clone();
     patch(&mut world, &case["setup"]);
     // The server runs on the real clock and says how long ago a step was touched: seed the sim's times as seen from now.
-    let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds());
+    // One second back, so that what the server writes is later than all of it, also within the same second.
+    let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds() - 1);
     let mut seed = world.clone();
     sim_plans::move_state_times(&mut seed, since);
     // The build's clock is another: minutes since the sim's midnight, and the world says what minute it is.
