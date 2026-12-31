@@ -384,6 +384,10 @@ async fn the_choice_of_the_pilot_model_covers_sending_the_tasks_only_when_the_pa
         assert!(text.contains(part), "{part}: {text}");
     }
     assert!(!text.contains("Ask before the first run"), "{text}");
+    // seen live on 31 December: the calls named an example model, and the agent wrote its runner for that one
+    let task = full().await["task"].clone();
+    assert_eq!(task["calls_to_make"][0]["args"]["model"], "claude-opus-5", "{task}");
+    assert!(text.contains("--model claude-opus-5") && !task.to_string().contains("claude-sonnet-5") && !task.to_string().contains("$MODEL"), "{task}");
 
     // an agent that sends the same model, or restates the purpose, takes nothing back; its own choice covers nothing
     let agent = |more: Value| {

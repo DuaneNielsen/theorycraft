@@ -488,6 +488,16 @@ impl Row {
     }
 }
 
+/// Puts `value` where the strings of `v` say `mark`.
+fn fill_in(v: &mut Value, mark: &str, value: &str) {
+    match v {
+        Value::String(s) => *s = s.replace(mark, value),
+        Value::Array(a) => a.iter_mut().for_each(|x| fill_in(x, mark, value)),
+        Value::Object(o) => o.values_mut().for_each(|x| fill_in(x, mark, value)),
+        _ => {}
+    }
+}
+
 /// The verdict of a review of items that an item cannot keep.
 fn cannot_stay(c: &Criterion) -> Option<&'static str> {
     match c.id {
@@ -1028,6 +1038,10 @@ impl BuildState {
         let mut instructions = text.instructions.clone();
         let mut calls: Value =
             serde_json::from_str(&text.calls.to_string().replace("$B", &b.id)).expect("a benchmark id needs no escape in JSON");
+        // the agent runs the model it reads here, so it is the owner's and never an example
+        let model = build.pilot_model.as_deref().unwrap_or("<the pilot model the owner chose>");
+        fill_in(&mut calls, "$MODEL", model);
+        instructions = instructions.replace("$MODEL", model);
         let mut note = Some(CALLS_NOTE);
         if let Some(verdict) = cannot_stay(c).filter(|_| !fix.is_empty()) {
             let items: Vec<String> = fix.iter().map(|(id, r)| FAIR_ITEM.wrong(id, r)).collect();
