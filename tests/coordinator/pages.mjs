@@ -123,7 +123,7 @@ await until('a message on it is kept', says('.from-you', 'Which theory is ahead?
 await shot('question');
 const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'new MutationObserver((_, o) => { if (document.documentElement) { document.documentElement.dataset.agentBox = "own"; o.disconnect(); } }).observe(document, { childList: true })' });
 await open('/?question=Q-SPEC&own=1');
-await until('a page with its own box gets no second one', 'document.documentElement.dataset.agentBox === "own" && !!document.querySelector("[data-question-card] .question-body") && !document.querySelector(".agent-box, [data-agent-box]:not(html)")');
+await until('a page with its own box gets no second one', 'document.documentElement?.dataset.agentBox === "own" && !!document.querySelector("[data-question-card] .question-body") && !document.querySelector(".agent-box, [data-agent-box]:not(html)")');
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 console.log('all held; pictures in ' + out);
 process.exit(0);

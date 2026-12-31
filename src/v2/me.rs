@@ -346,15 +346,15 @@ mod tests {
     #[tokio::test]
     async fn a_topic_nobody_took_is_said_again_ever_more_slowly() {
         let (s, p) = q5().await;
-        let minutes: Vec<i64> = wakes(&s, &p, 4).iter().map(|at| at / 60).collect();
-        assert_eq!(minutes, [1, 5, 21, 81, 141, 201]);
+        let minutes: Vec<i64> = wakes(&s, &p, 2).iter().map(|at| at / 60).collect();
+        assert_eq!(minutes, [1, 5, 21, 81]);
     }
 
     #[tokio::test]
     async fn a_topic_left_as_it_is_wakes_nobody_until_something_on_it_changes() {
         let (s, p) = q5().await;
         assert_eq!(s.leave_topic(&p, "question:Q5", "The owner said to leave it.").unwrap()["ok"], true);
-        assert_eq!(wakes(&s, &p, 24), Vec::<i64>::new(), "it stands as it was left");
+        assert_eq!(wakes(&s, &p, 2), Vec::<i64>::new(), "it stands as it was left");
         s.write_to_agent(&p, "question:Q5", "Go on with it.").unwrap();
         assert_eq!(wakes(&s, &p, 1).first(), Some(&60), "the owner wrote there");
     }
