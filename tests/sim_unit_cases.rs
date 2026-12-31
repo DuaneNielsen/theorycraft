@@ -165,7 +165,8 @@ async fn run(worlds: &BTreeMap<String, Value>, tool: &str, case: &Value) -> Vec<
     let mut world = worlds[world_of(case)].clone();
     patch(&mut world, &case["setup"]);
     // The server runs on the real clock and says how long ago a step was touched: seed the sim's times as seen from now.
-    let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds());
+    // One second back, so that what the server writes is later than all of it, also within the same second.
+    let since = chrono::Duration::seconds((clock::now() - sim_plans::sim_now()).num_seconds() - 1);
     let mut seed = world.clone();
     sim_plans::move_state_times(&mut seed, since);
     // The build's clock is another: minutes since the sim's midnight, and the world says what minute it is.
