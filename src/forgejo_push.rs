@@ -13,7 +13,9 @@
 //!   `{org}`, by the service itself. No other name is ever made there, and one that exists is never changed.
 //! - Ensures personal repo `<username>/{repo}` exists by forking `{upstream_owner}/{upstream_repo}` into
 //!   `<username>`'s namespace.
-//! - Revokes all previous `tc-push-*` tokens for `<username>` so at most one push token is active per user.
+//! - Leaves the push tokens `<username>` already holds alone until they expire: several agents of one person push at the
+//!   same time. Forgejo gives an access token no expiry of its own, so the time is in the token's name (`tc-push-exp<unix>-*`)
+//!   and this server ends it: a mint deletes the caller's expired ones, and `sweep_expired_push_tokens` everybody's.
 //! - Mints a short-lived token scoped strictly to `["write:repository"]` (default 4h, clamped 1..=12h)
 //!   and emits exactly one `tracing::info!` audit line (`user`, `repo`, `upstream_repo`, `expires_at`,
 //!   `token_id`) — never logging admin credentials or minted token values.
@@ -40,6 +42,7 @@ pub const DEFAULT_TTL_HOURS: u32 = 4;
 pub const MIN_TTL_HOURS: u32 = 1;
 pub const MAX_TTL_HOURS: u32 = 12;
 pub const TOKEN_NAME_PREFIX: &str = "tc-push-";
+const SWEEP_EVERY: Duration = Duration::from_secs(600);
 pub const DEFAULT_FORGEJO_HTTP_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_REPORT_ISSUE_TIMEOUT_SECS: u64 = 15;
 
@@ -555,6 +558,31 @@ struct ForgejoTeam {
     name: String,
 }
 
+/// Whether a token is a push token whose time, which its name holds, is over. One that names no time counts as over.
+fn push_token_expired(name: &str, now: i64) -> bool {
+    let Some(rest) = name.strip_prefix(TOKEN_NAME_PREFIX) else { return false };
+    let until = rest.strip_prefix("exp").and_then(|r| r.split('-').next()).and_then(|t| t.parse::<i64>().ok());
+    until.is_none_or(|t| t <= now)
+}
+
+/// Ends push tokens when their time is over, for as long as the server runs: every ten minutes, the first time after one.
+/// None when this server mints none.
+pub fn sweep_expired_push_tokens() -> Option<tokio::task::JoinHandle<()>> {
+    let provisioner = ForgejoPushProvisioner::new(ForgejoPushConfig::from_env().ok()?).ok()?;
+    Some(tokio::spawn(async move {
+        let mut wait = Duration::from_secs(60);
+        loop {
+            tokio::time::sleep(wait).await;
+            wait = SWEEP_EVERY;
+            match provisioner.remove_expired_push_tokens().await {
+                Ok(0) => {}
+                Ok(removed) => tracing::info!(removed, "expired push tokens removed"),
+                Err(error) => tracing::warn!(%error, "expired push tokens were not removed"),
+            }
+        }
+    }))
+}
+
 #[derive(Deserialize)]
 struct ForgejoToken {
     id: i64,
@@ -980,8 +1008,8 @@ impl ForgejoPushProvisioner {
             },
         }
 
-        // 4. Revoke all previous `tc-push-*` tokens for this user (at most 1 active push token per user).
-        self.revoke_existing_push_tokens(&username).await?;
+        // 4. Delete this user's expired push tokens. A live one may be another agent's: it stays.
+        self.remove_expired_push_tokens_of(&username, Utc::now().timestamp()).await?;
 
         // 5. Mint a fresh short-lived `write:repository`-only token.
         let ttl_hours = req.ttl_hours.unwrap_or(DEFAULT_TTL_HOURS).clamp(MIN_TTL_HOURS, MAX_TTL_HOURS);
@@ -1439,36 +1467,58 @@ impl ForgejoPushProvisioner {
         }
     }
 
-    async fn revoke_existing_push_tokens(&self, username: &str) -> Result<(), ForgejoPushError> {
-        let user_enc = encode_project_path(username);
-        let list_url = format!("{}/api/v1/users/{user_enc}/tokens", self.cfg.base_url);
-        let resp = self
-            .apply_sudo_auth(self.client.get(&list_url), username)
-            .send()
-            .await
-            .map_err(|e| Self::forgejo_send_err("Forgejo list user tokens", e))?;
-        let status = resp.status().as_u16();
-        if status != 200 {
-            return Err(Self::forgejo_status_err("Forgejo list user tokens", status));
+    /// Deletes everybody's expired push tokens and says how many there were. A user whose tokens cannot be read or deleted
+    /// is logged and left for the next time.
+    pub async fn remove_expired_push_tokens(&self) -> Result<usize, ForgejoPushError> {
+        let now = Utc::now().timestamp();
+        let mut removed = 0;
+        for user in self.list_admin_users().await? {
+            match self.remove_expired_push_tokens_of(&user.login, now).await {
+                Ok(n) => removed += n,
+                Err(error) => tracing::warn!(user = %user.login, %error, "expired push tokens were not removed"),
+            }
         }
-        let tokens: Vec<ForgejoToken> = resp
-            .json()
-            .await
-            .map_err(|e| Self::forgejo_decode_err("Forgejo list user tokens", e))?;
+        Ok(removed)
+    }
 
-        for tok in tokens.into_iter().filter(|t| t.name.starts_with(TOKEN_NAME_PREFIX)) {
+    async fn remove_expired_push_tokens_of(&self, username: &str, now: i64) -> Result<usize, ForgejoPushError> {
+        const PAGE: usize = 50;
+        let user_enc = encode_project_path(username);
+        let mut expired = Vec::new();
+        for page in 1..=20 {
+            let list_url = format!("{}/api/v1/users/{user_enc}/tokens?limit={PAGE}&page={page}", self.cfg.base_url);
+            let resp = self
+                .apply_sudo_auth(self.client.get(&list_url), username)
+                .send()
+                .await
+                .map_err(|e| Self::forgejo_send_err("Forgejo list user tokens", e))?;
+            let status = resp.status().as_u16();
+            if status != 200 {
+                return Err(Self::forgejo_status_err("Forgejo list user tokens", status));
+            }
+            let tokens: Vec<ForgejoToken> = resp
+                .json()
+                .await
+                .map_err(|e| Self::forgejo_decode_err("Forgejo list user tokens", e))?;
+            let last = tokens.len() < PAGE;
+            expired.extend(tokens.into_iter().filter(|t| push_token_expired(&t.name, now)));
+            if last {
+                break;
+            }
+        }
+        for tok in &expired {
             let del_url = format!("{}/api/v1/users/{user_enc}/tokens/{}", self.cfg.base_url, tok.id);
             let del_resp = self
                 .apply_sudo_auth(self.client.delete(del_url), username)
                 .send()
                 .await
-                .map_err(|e| Self::forgejo_send_err("Forgejo delete previous push token", e))?;
+                .map_err(|e| Self::forgejo_send_err("Forgejo delete expired push token", e))?;
             let dst = del_resp.status().as_u16();
             if !matches!(dst, 200 | 204 | 404) {
-                return Err(Self::forgejo_status_err("Forgejo delete previous push token", dst));
+                return Err(Self::forgejo_status_err("Forgejo delete expired push token", dst));
             }
         }
-        Ok(())
+        Ok(expired.len())
     }
 
     async fn create_user_token(&self, username: &str, token_name: &str) -> Result<ForgejoToken, ForgejoPushError> {

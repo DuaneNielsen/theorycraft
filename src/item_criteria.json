@@ -1,0 +1,50 @@
+{
+  "criteria": [
+    {
+      "id": "task_says_enough",
+      "name": "The task says enough",
+      "passes": "Someone capable, given only the task text, knows what a right answer is.",
+      "fails": "The tests check something the task never mentions."
+    },
+    {
+      "id": "accepts_right_answers",
+      "name": "The grader accepts every right answer",
+      "passes": "A correct answer that differs from the reference solution is accepted too.",
+      "fails": "A different correct answer, actually run, is rejected."
+    },
+    {
+      "id": "rejects_wrong_answers",
+      "name": "The grader rejects wrong answers",
+      "passes": "Doing nothing fails, and so does hard-coding the example.",
+      "fails": "Doing nothing, or hard-coding the example, passes."
+    },
+    {
+      "id": "measures_what_it_says",
+      "name": "It measures what the write-up says",
+      "passes": "What decides the result is the skill the write-up defines.",
+      "fails": "It mostly tests something else."
+    }
+  ],
+  "severities": [
+    {
+      "id": "severe",
+      "means": "The item gives the wrong result for an ordinary answer, or measures something else. Its score means nothing.",
+      "must_fix": true
+    },
+    {
+      "id": "major",
+      "means": "A realistic agent will sometimes get the wrong result because of it.",
+      "must_fix": true
+    },
+    {
+      "id": "minor",
+      "means": "Only an unusual answer that a realistic agent would hardly give gets the wrong result.",
+      "must_fix": false
+    },
+    {
+      "id": "nit",
+      "means": "Wording or style. No result changes.",
+      "must_fix": false
+    }
+  ]
+}

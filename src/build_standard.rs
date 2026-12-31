@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Review};
+use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, Review};
 use crate::db::now_iso8601;
 use crate::inbox::CONNECT;
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
@@ -156,7 +156,7 @@ pub const CRITERIA: &[Criterion] = &[
         kind: "review",
         who: Who::Builder,
         source: "SWE-bench Verified 2024",
-        title: "Every item was reviewed for underspecification and for tests that reject valid solutions",
+        title: "Check every item is fair",
         queue: Some("item_review"),
         fields: &[],
         parts: &[],
@@ -307,8 +307,60 @@ impl Criterion {
     }
 }
 
-static TASKS: LazyLock<BTreeMap<String, TaskText>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("build_tasks.json")).expect("build_tasks.json"));
+static TASKS: LazyLock<BTreeMap<String, TaskText>> = LazyLock::new(|| {
+    let mut tasks: BTreeMap<String, TaskText> = serde_json::from_str(include_str!("build_tasks.json")).expect("build_tasks.json");
+    let check = tasks.get_mut("ITEM-REVIEW").expect("the check that every item is fair");
+    check.instructions = check.instructions.replace("$CRITERIA", &FAIR_ITEM.criteria_text()).replace("$SEVERITIES", &FAIR_ITEM.severities_text());
+    tasks
+});
+
+/// What an item is judged on, and how bad a problem can be.
+pub static FAIR_ITEM: LazyLock<FairItem> = LazyLock::new(|| serde_json::from_str(include_str!("item_criteria.json")).expect("item_criteria.json"));
+
+#[derive(Deserialize, Serialize)]
+pub struct FairItem {
+    pub criteria: Vec<ItemCriterion>,
+    pub severities: Vec<Severity>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ItemCriterion {
+    pub id: String,
+    pub name: String,
+    pub passes: String,
+    pub fails: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Severity {
+    pub id: String,
+    pub means: String,
+    pub must_fix: bool,
+}
+
+impl FairItem {
+    pub fn criteria_text(&self) -> String {
+        let line = |(i, c): (usize, &ItemCriterion)| format!("{}. **{}** (`{}`). Passes: {} Fails: {}", i + 1, c.name, c.id, c.passes, c.fails);
+        self.criteria.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    pub fn severities_text(&self) -> String {
+        self.severities.iter().map(|s| format!("- `{}`: {}", s.id, s.means)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The findings that make an item unfair.
+    pub fn must_fix<'a>(&self, findings: &'a [Finding]) -> Vec<&'a Finding> {
+        findings.iter().filter(|f| self.severities.iter().any(|s| s.must_fix && s.id == f.severity)).collect()
+    }
+
+    /// An item that cannot stay, with what is wrong with it: a line for each finding to fix, or the note of a verdict without.
+    fn wrong(&self, item: &str, r: &Review) -> String {
+        let name = |id: &str| self.criteria.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+        let line = |f: &Finding| format!("- `{item}`: {}, \"{}\": {}", f.severity, name(&f.criterion), f.note);
+        let lines: Vec<String> = self.must_fix(&r.findings).into_iter().map(line).collect();
+        if lines.is_empty() { format!("- `{item}`: {}", r.note.as_deref().unwrap_or_default()) } else { lines.join("\n") }
+    }
+}
 
 const CALLS_NOTE: &str = "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing.";
 
@@ -428,6 +480,22 @@ impl Row {
         o.extend(self.rest.clone());
         out
     }
+}
+
+/// The verdict of a review of items that an item cannot keep.
+fn cannot_stay(c: &Criterion) -> Option<&'static str> {
+    match c.id {
+        "ITEM-REVIEW" => Some("unfair"),
+        "DEAD-ITEMS" => Some("broken"),
+        _ => None,
+    }
+}
+
+/// The work that is left on these items; None when there is none.
+pub fn fix_or_drop(items: &[(String, &Review)]) -> Option<String> {
+    let ids: Vec<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
+    let noun = if ids.len() == 1 { "item" } else { "items" };
+    (!ids.is_empty()).then(|| format!("{} {noun} to fix or drop: {}", ids.len(), ids.join(", ")))
 }
 
 /// How the entries of a review queue stand on the current version.
@@ -598,6 +666,17 @@ impl BuildState {
         QueueState { entries, reviews: self.reviews_on(queue) }
     }
 
+    /// The items that cannot stay as they are, each with the note that says why, once a review of items has every verdict:
+    /// from then on they are work for the agent. Empty while the review goes on, and for every other check.
+    pub fn to_fix(&self, c: &Criterion) -> Vec<(String, &Review)> {
+        let (Some(verdict), Some(queue)) = (cannot_stay(c), c.queue) else { return Vec::new() };
+        let q = self.queue(queue);
+        if !q.open().is_empty() {
+            return Vec::new();
+        }
+        q.with_verdict(verdict).into_iter().map(|id| (id.to_string(), q.reviews[id])).collect()
+    }
+
     /// The verdicts given in a queue on the current version, by entry.
     fn reviews_on(&self, queue: &str) -> BTreeMap<&str, &Review> {
         let given = self.build.reviews.get(queue).into_iter().flatten();
@@ -623,7 +702,7 @@ impl BuildState {
     }
 
     /// Whether anything on this version was measured on the items it has, runs aside: evidence about the tasks or the
-    /// grader, or an item review.
+    /// grader, or a check that an item is fair.
     pub fn rests_on_items(&self) -> bool {
         let scoped = || CRITERIA.iter().filter(|c| c.rev_scoped);
         let evidence = |id: &str| self.build.evidence.get(id).is_some_and(|e| e["benchmark_rev"] == json!(self.bench.rev));
@@ -684,11 +763,10 @@ impl BuildState {
             }
             "ITEM-REVIEW" => {
                 let q = self.queue("item_review");
-                let unfair = q.with_verdict("unfair");
-                let why = if !unfair.is_empty() {
-                    Some(format!("unfair items still in this version: {}", unfair.join(", ")))
+                let why = if q.entries.is_empty() || !q.open().is_empty() {
+                    Some(format!("{} of {} items checked", q.reviewed(), q.entries.len()))
                 } else {
-                    (q.entries.is_empty() || !q.open().is_empty()).then(|| format!("{} of {} items reviewed", q.reviewed(), q.entries.len()))
+                    fix_or_drop(&self.to_fix(c))
                 };
                 (Value::Object(q.observed()), why)
             }
@@ -727,12 +805,8 @@ impl BuildState {
             }
             "DEAD-ITEMS" => {
                 let q = self.queue("dead_items");
-                let (open, broken) = (q.open(), q.with_verdict("broken"));
-                let why = if !open.is_empty() {
-                    Some(format!("untriaged: {}", open.join(", ")))
-                } else {
-                    (!broken.is_empty()).then(|| format!("broken items still in this version: {}", broken.join(", ")))
-                };
+                let open = q.open();
+                let why = if open.is_empty() { fix_or_drop(&self.to_fix(c)) } else { Some(format!("untriaged: {}", open.join(", "))) };
                 let mut observed = q.observed();
                 observed.insert("never_passed".into(), json!(p.dead));
                 observed.insert("untriaged".into(), json!(open));
@@ -857,7 +931,7 @@ impl BuildState {
     fn now(&self, current: Option<&Row>) -> Value {
         let Some(r) = current else { return json!({"state": "done", "text": "All seven steps are done."}) };
         let (c, build) = (r.criterion, &self.build);
-        let mut owners = self.owners_turn(c);
+        let mut owners = self.owners_turn(c) && self.to_fix(c).is_empty();
         let mut action = r.why.clone();
         if c.id == "CONSTRUCT" {
             action = Some(if let Some(p) = &build.writeup.pending {
@@ -921,13 +995,19 @@ impl BuildState {
     /// The task in hand, written so that it can be done cold.
     fn task(&self, r: &Row) -> Map<String, Value> {
         let (b, build, c) = (&self.bench, &self.build, r.criterion);
-        let whole = &TASKS[c.id];
+        let fix = self.to_fix(c);
+        let whole = &TASKS[if fix.is_empty() { c.id } else { "FIX-ITEMS" }];
         let text = whole.parts.get(self.part_at(c)).unwrap_or(whole);
         let mut title = text.title.clone();
         let mut instructions = text.instructions.clone();
         let mut calls: Value =
             serde_json::from_str(&text.calls.to_string().replace("$B", &b.id)).expect("a benchmark id needs no escape in JSON");
         let mut note = Some(CALLS_NOTE);
+        if let Some(verdict) = cannot_stay(c).filter(|_| !fix.is_empty()) {
+            let items: Vec<String> = fix.iter().map(|(id, r)| FAIR_ITEM.wrong(id, r)).collect();
+            title = title.replace("$VERDICT", verdict);
+            instructions = instructions.replace("$ITEMS", &items.join("\n"));
+        }
         if c.id == "CONSTRUCT" {
             let from = |mark: &str| instructions.find(mark).expect("the write-up task has this heading");
             let (what_to_do, the_file) = (from("**What to do.**"), from("**The file.**"));
@@ -978,6 +1058,13 @@ impl BuildState {
         }
         if let Some(note) = note {
             out.insert("calls_note".into(), json!(note));
+        }
+        if !fix.is_empty() {
+            let of = |(id, r): &(String, &Review)| json!({"item_id": id, "note": r.note, "findings": FAIR_ITEM.must_fix(&r.findings)});
+            out.insert("items_to_fix".into(), fix.iter().map(of).collect());
+        }
+        if c.id == "ITEM-REVIEW" || !fix.is_empty() {
+            out.extend(object(json!(*FAIR_ITEM)));
         }
         out
     }

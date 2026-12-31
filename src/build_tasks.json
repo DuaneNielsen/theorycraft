@@ -121,7 +121,7 @@
   },
   "HOLDOUT": {
     "title": "List the items and hold some back",
-    "instructions": "**Goal.** Tell the ledger which items this version has, and compute the score on items the agent under test, and the people tuning it, never see. Anything visible during development gets tuned to, deliberately or not, so a score on visible items measures fit to those items and not the skill. Everything after this task is counted against the list: reference solutions, reviews, pilot runs.\n\n**What to do.**\n1. If the items are not written yet, write them, push them to the benchmark's repo, and attach the repo if it is not attached (`code_ref` in the same call). Give each item an id that will not change. Hidden items belong in a private repo. If the benchmark has no repo yet, call get_repo_push_token with `new_private_repo: \"<name>\"`: it makes a private repo in your own account and answers with its `repo_url` and a short-lived token to push with. Cite that `repo_url` in `code_ref`.\n2. Split them. Visible items are the ones a developer may read and debug against. Hidden items are held back: the same kind and difficulty, drawn the same way.\n3. Send the whole list with update_benchmark: `items`, one `{item_id, split}` per item, `split` being `\"hidden\"` or `\"visible\"`. Take the ids and the split from the repo; do not make them up.\n4. Use the same ids and splits in the outcomes your runner reports. The scorer uses only the hidden ones when a run has any.\n5. Keep hidden items and their tests out of the agent's sandbox and out of public repositories.\n\n**If the list changes later,** publish a version (create_benchmark_version) with the new list as its `items`, so runs from before and after are never mixed. A version published without `items` keeps the list it had.\n\n**Rule of thumb.** Hold back at least half. If the benchmark is small (under about 30 items), hide all but a handful kept as examples.",
+    "instructions": "**Goal.** Tell the ledger which items this version has, and compute the score on items the agent under test, and the people tuning it, never see. Anything visible during development gets tuned to, deliberately or not, so a score on visible items measures fit to those items and not the skill. Everything after this task is counted against the list: reference solutions, the check that every item is fair, pilot runs.\n\n**What to do.**\n1. If the items are not written yet, write them, push them to the benchmark's repo, and attach the repo if it is not attached (`code_ref` in the same call). Give each item an id that will not change. Hidden items belong in a private repo. If the benchmark has no repo yet, call get_repo_push_token with `new_private_repo: \"<name>\"`: it makes a private repo in your own account and answers with its `repo_url` and a short-lived token to push with. Cite that `repo_url` in `code_ref`.\n2. Split them. Visible items are the ones a developer may read and debug against. Hidden items are held back: the same kind and difficulty, drawn the same way.\n3. Send the whole list with update_benchmark: `items`, one `{item_id, split}` per item, `split` being `\"hidden\"` or `\"visible\"`. Take the ids and the split from the repo; do not make them up.\n4. Use the same ids and splits in the outcomes your runner reports. The scorer uses only the hidden ones when a run has any.\n5. Keep hidden items and their tests out of the agent's sandbox and out of public repositories.\n\n**If the list changes later,** publish a version (create_benchmark_version) with the new list as its `items`, so runs from before and after are never mixed. A version published without `items` keeps the list it had.\n\n**Rule of thumb.** Hold back at least half. If the benchmark is small (under about 30 items), hide all but a handful kept as examples.",
     "done_when": "The ledger has the list of items in this version, and at least one is hidden.",
     "calls": [
       {
@@ -170,9 +170,9 @@
     ]
   },
   "ITEM-REVIEW": {
-    "title": "Review every item",
-    "instructions": "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and ask four questions:\n1. **Is it specified?** Could a capable engineer, given only the task text, know what a correct answer is? Fail it if the tests check a name, a format or a behaviour the task never mentions.\n2. **Do the tests accept every correct answer?** Think of a second valid solution and run it through the grader; the repo may already hold second solutions you can use. Fail it only if a valid answer really is rejected. A doubt you have not tested is not a finding: test it before you give a verdict.\n3. **Do the tests reject wrong answers?** Fail it if doing nothing, or hard-coding the example, would pass.\n4. **Is it what the write-up says we measure?** Fail it if it mostly tests something else, or is a different kind of task from the write-up's two examples.\n\n**Verdicts.**\n- `fair`: all four hold.\n- `unfair`: with a note saying which question it failed and what you saw that shows it. An unfair item is fixed or dropped, and a new version published. It cannot stay, so do not give this verdict on a hunch.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.\n\n**When an item is unfair.** Work out its fix, or drop it. When you wait for the person's approval, for these fixes, for publishing the new version or for anything else, ask on the page with `ask_build_question` and never just stop: say which items, what you changed and what you recommend.",
-    "done_when": "Every item in this version is reviewed and none is still marked unfair.",
+    "title": "Check every item is fair",
+    "instructions": "**Goal.** Remove items that fail agents for the wrong reason. When people audited a sample of SWE-bench, most items had a problem: the task did not say enough to know what was wanted, or the tests rejected correct solutions that differed from the original fix. Items like that add noise no number of runs removes, and they punish the better systems most.\n\n**What to do.** Open the queue with read_review_queue (queue `item_review`) and take the items one at a time. For each, read the task exactly as the agent gets it, then the tests, then the reference solution, and judge it on four criteria:\n$CRITERIA\n\nTest before you report: a doubt you have not tried out is not a finding. For the second criterion, run another correct answer through the grader; the repo may already hold some.\n\n**Findings.** Each problem is one finding: the `criterion` it fails, its `severity`, and a `note` with what you saw. For the severity ask one thing: would it change the score of an agent that really might take this benchmark?\n$SEVERITIES\n\nFor severe and major, say in the note which realistic answer goes wrong. Do not fix minor or nit, and do not raise a severity to be safe.\n\n**What follows from them.** An item with a severe or major finding is unfair, and has to be fixed or dropped. An item with only minor or nit findings, or none, is fair: send `findings: []` when you found nothing. Minor and nit stay as a note on the item, and nobody has to act on them.\n\nGo item by item. Do not sample: bad items are not evenly spread, and one source often contributes most of them.\n\n**Judge them all first.** Judge every item before you fix anything. If some are unfair, the next task names them: fix or drop them, and publish the corrected version.",
+    "done_when": "Every item in this version is judged on the four criteria.",
     "calls": [
       {
         "tool": "read_review_queue",
@@ -189,17 +189,48 @@
           "reviews": [
             {
               "entry_id": "<entry id from the queue>",
-              "verdict": "<your choice, for example fair>",
-              "note": "EXAMPLE: The task says what output is wanted; the tests accept any answer that produces it."
+              "findings": []
             },
             {
               "entry_id": "<entry id from the queue>",
-              "verdict": "<your choice, for example unfair>",
-              "note": "EXAMPLE: Question 1: the tests require a field name the task never mentions."
+              "findings": [
+                {
+                  "criterion": "<your choice, for example task_says_enough>",
+                  "severity": "<your choice, for example severe>",
+                  "note": "EXAMPLE: The tests require a field name the task never mentions, so an answer that names the field sensibly fails."
+                }
+              ]
             }
           ]
         },
         "note": "One entry per item. Send them as you go or in batches."
+      }
+    ]
+  },
+  "FIX-ITEMS": {
+    "title": "Fix or drop the $VERDICT items",
+    "instructions": "**Goal.** Publish a corrected version of the benchmark without these faults. Every item has its verdict, so this version is judged: do not give the verdicts again. They stay with this version, and the new one starts with none.\n\n**The items, and what is wrong with each.**\n$ITEMS\n\n**What to do.** All of it is your own work, from the first fix to the published version. Decide ordinary details yourself: how to fix an item, whether to drop it, names, wording.\n1. Work on a branch of the benchmark's repo. Correct what is named above and nothing else: the task text when it leaves out something the tests check, the tests when they reject a right answer or pass a wrong one. Drop an item that tests something other than what the write-up says, or that is not worth its repair.\n2. Test every item you changed: its reference solution passes, doing nothing fails, and a second valid solution passes.\n3. Check all items again on the branch, also those you did not touch. Judge each on the four criteria; they and the severities are listed with this task. Fix what is severe or major. Do not fix minor or nit, and do not raise a severity to be safe.\n4. Commit and push as you go, and keep the logs: the new version asks for the same proof again. When all items hold, bring the branch into the main branch and push that.\n5. Publish. Point the benchmark at the new commit with update_benchmark (`code_ref`), then call create_benchmark_version with a `reason` that names each item and what you did to it. When you dropped or added an item, send the whole new list as `items`.\n\n**What you need not ask.** Committing, pushing to the build's own repository and getting a token with `get_repo_push_token` are part of this work: never ask for them. Only a push that was refused for lack of access goes to the owner. Publishing the corrected version is part of it too, unless the owner put publishing on hold. If they did, get everything ready first and then ask once, with `ask_build_question`.",
+    "done_when": "create_benchmark_version has published a version in which every item above is fixed or dropped. Then read the build again: it gives the next task, on the new version.",
+    "calls": [
+      {
+        "tool": "update_benchmark",
+        "args": {
+          "benchmark_id": "$B",
+          "code_ref": {
+            "repo": "<owner/repo>",
+            "commit": "<commit>"
+          }
+        },
+        "note": "The commit that has the fixes, pushed."
+      },
+      {
+        "tool": "create_benchmark_version",
+        "args": {
+          "benchmark_id": "$B",
+          "version": "<next version>",
+          "reason": "EXAMPLE: Fixed hid_01 (the task now names the label the tests look for) and dropped hid_02 (it tested something else)."
+        },
+        "note": "Add items, the whole new list, when you dropped or added one."
       }
     ]
   },
@@ -541,8 +572,8 @@
   },
   "DEAD-ITEMS": {
     "title": "Decide on the items no baseline run passed",
-    "instructions": "**Goal.** Tell hard items from broken ones. An item that no baseline run passed in 10 tries is either a real stretch or cannot be passed at all, and the scores look identical either way. Until someone looks, it is treated as broken.\n\n**What to do.** Open the queue with read_review_queue (queue `dead_items`). For each item:\n1. Run its reference solution through the grader again. If it fails now, the item is broken.\n2. Read two or three of the failed attempts. Did they fail on the task itself, or on something outside it (setup, a flaky test, a missing file)?\n3. Read the task as the agent gets it. Is the thing the tests check actually asked for?\n\n**Verdicts.**\n- `hard_but_valid`: with a note saying why you believe it can be done (the reference passes; the attempts failed on the substance).\n- `broken`: with a note saying what is wrong.\n\nA broken item is fixed or dropped and a new version published. A hard-but-valid item stays: a few of those are what leaves room for better systems.",
-    "done_when": "Every never-passed item has a verdict and none is still marked broken.",
+    "instructions": "**Goal.** Tell hard items from broken ones. An item that no baseline run passed in 10 tries is either a real stretch or cannot be passed at all, and the scores look identical either way. Until someone looks, it is treated as broken.\n\n**What to do.** Open the queue with read_review_queue (queue `dead_items`). For each item:\n1. Run its reference solution through the grader again. If it fails now, the item is broken.\n2. Read two or three of the failed attempts. Did they fail on the task itself, or on something outside it (setup, a flaky test, a missing file)?\n3. Read the task as the agent gets it. Is the thing the tests check actually asked for?\n\n**Verdicts.**\n- `hard_but_valid`: with a note saying why you believe it can be done (the reference passes; the attempts failed on the substance).\n- `broken`: with a note saying what is wrong.\n\nA broken item cannot stay: once every item has its verdict, the next task is to fix or drop the broken ones and publish the corrected version. A hard-but-valid item stays: a few of those are what leaves room for better systems.",
+    "done_when": "Every never-passed item has its verdict.",
     "calls": [
       {
         "tool": "read_review_queue",

@@ -76,7 +76,7 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `model_required` | POST /benchmarks/{id}/score with no `model`: it answers for one model and never picks a default; `details.models` lists the models with data on `details.benchmark_id` |
 | `unknown_standard` | create_benchmark_build: no build standard of that name; the reason lists the known ones |
 | `unknown_theory` | create_benchmark_build: theory_id names no theory; amend_experiment_plan: `add_wave` names no theory of the question; `details.theory_id` |
-| `unknown_criterion` | read_benchmark_build: criterion_id names no check of the build standard |
+| `unknown_criterion` | read_benchmark_build: criterion_id names no check of the build standard. submit_review: a finding names no criterion of a fair item; the reason lists them; `details.entry_id` |
 | `missing_markdown` | submit_writeup: markdown is empty |
 | `missing_commit` | submit_writeup: the benchmark has a repo, so the commit that holds the file is required |
 | `unknown_commit` | submit_writeup: the benchmark's repo has no such commit; `details.repo` and `details.commit` |
@@ -99,7 +99,9 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `no_reviews` | submit_review: reviews is empty |
 | `unknown_entry` | submit_review: the queue has no such entry on the current version; `details.entry_id` |
 | `unknown_verdict` | submit_review: the queue does not take that verdict; the reason lists those it takes; `details.entry_id` |
-| `note_required` | submit_review: a verdict that blocks, or that keeps a doubtful item, needs a note; `details.entry_id` |
+| `note_required` | submit_review: a verdict that blocks, or that keeps a doubtful item, needs a note, and so does a finding; `details.entry_id` |
+| `finding_required` | submit_review: an unfair item needs a finding that names the criterion it fails and the severity; the reason lists both; `details.entry_id` |
+| `unknown_severity` | submit_review: a finding has a severity there is not; the reason lists them; `details.entry_id` |
 | `not_challenger` | withdraw_challenge: only the person who raised a challenge may withdraw it; details.raised_by and details.caller |
 | `challenge_closed` | answer_challenge / withdraw_challenge: the challenge is answered or withdrawn already (details.status); create_benchmark_version: an earlier version fixed it (details.fixed_in_rev) |
 | `unknown_challenge` | answer_challenge / withdraw_challenge: no challenge of that id; create_benchmark_version: fixes_challenges names one that is not on the benchmark; details.challenge_id |

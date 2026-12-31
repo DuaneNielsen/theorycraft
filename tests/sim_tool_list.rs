@@ -73,22 +73,66 @@ fn the_instructions_are_the_sims() {
     assert!(sim.contains(&format!("    instructions: '{}',\n", ours.trim())), "src/v2/instructions.md is not the sim's mcp.instructions");
 }
 
-/// Whoever waits for the person's approval asks on the page: the task text and both skills say so, on the server and in the sim.
-#[test]
-fn an_agent_that_waits_for_approval_is_told_to_ask_on_the_page() {
+/// The one sentence of a text with all of `marks`. The sim says it too.
+fn told(name: &str, text: &str, marks: &[&str]) -> String {
+    let sim = std::fs::read_to_string(root().join("emcp-results.sim.js")).unwrap();
+    let said = text.split('\n').flat_map(|line| line.split(". ")).find(|s| marks.iter().all(|m| s.contains(m)));
+    let said = said.unwrap_or_else(|| panic!("{name} has no sentence with {marks:?}"));
+    assert!(sim.contains(&said.replace('\'', "\\'")) || sim.contains(said), "the sim's {name} text does not say: {said}");
+    said.to_string()
+}
+
+/// The task that fixes unfair items and the two skills its worker and coordinator read.
+fn fixing_texts() -> [(&'static str, String); 3] {
     let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
     let tasks: Value = serde_json::from_str(&read("src/build_tasks.json")).unwrap();
-    let texts = [
-        ("ITEM-REVIEW", tasks["ITEM-REVIEW"]["instructions"].as_str().unwrap().to_string()),
+    [
+        ("FIX-ITEMS", tasks["FIX-ITEMS"]["instructions"].as_str().unwrap_or_default().to_string()),
         ("coordinator", read("plugins/theorycraft/skills/coordinator/SKILL.md")),
         ("build-benchmark", read("plugins/theorycraft/skills/build-benchmark/SKILL.md")),
-    ];
-    let sim = read("emcp-results.sim.js");
-    for (name, text) in texts {
-        let told = text.split(['\n']).flat_map(|line| line.split(". ")).find(|s| s.contains("approval") && s.contains("publishing"));
-        let told = told.unwrap_or_else(|| panic!("{name} does not say what to do while waiting for approval"));
-        assert!(told.contains("ask on the page with `ask_build_question`") && told.contains("never just stop"), "{name}: {told}");
-        assert!(sim.contains(&told.replace('\'', "\\'")) || sim.contains(told), "the sim's {name} text does not say: {told}");
+    ]
+}
+
+/// Seen live on 31 December: the task said push, a skill said only the person can give a right to push, and the agent asked.
+#[test]
+fn an_agent_is_told_to_fix_push_and_publish_without_asking() {
+    for (name, text) in fixing_texts() {
+        told(name, &text, &["ommitting, pushing to", "get_repo_push_token", "never ask"]);
+        told(name, &text, &["push that was refused"]);
+        told(name, &text, &["ublishing", "corrected version", "on hold"]);
+    }
+    let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
+    let everything = ["src/build_tasks.json", "src/inbox.rs", "emcp-results.sim.js", "plugins/theorycraft/skills/coordinator/SKILL.md", "plugins/theorycraft/skills/build-benchmark/SKILL.md"];
+    for file in everything {
+        for gone in ["right to push", "approval for anything", "publishing included", "for these fixes"] {
+            assert!(!read(file).contains(gone), "{file} still says {gone:?}");
+        }
+    }
+}
+
+/// The criteria are said in the same words in the data the server returns, in the skill and in the simulator.
+#[test]
+fn the_criteria_of_a_fair_item_are_the_same_words_everywhere() {
+    let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
+    let data: Value = serde_json::from_str(&read("src/item_criteria.json")).unwrap();
+    let (skill, sim) = (read("plugins/theorycraft/skills/build-benchmark/SKILL.md"), read("emcp-results.sim.js"));
+    let entries = ["criteria", "severities"].into_iter().flat_map(|k| data[k].as_array().unwrap());
+    for said in entries.flat_map(|e| ["id", "name", "passes", "fails", "means"].into_iter().filter_map(|k| e[k].as_str())) {
+        assert!(skill.contains(said), "the skill does not say: {said}");
+        assert!(sim.contains(said), "the sim does not say: {said}");
+    }
+    for file in ["src/build_tasks.json", "src/build_standard.rs", "src/v2/review.rs", "emcp-results.sim.js", "plugins/theorycraft/skills/build-benchmark/SKILL.md"] {
+        for gone in ["Review every item", "items reviewed", "item review"] {
+            assert!(!read(file).contains(gone), "{file} still says {gone:?}");
+        }
+    }
+}
+
+/// What only the person can decide is asked on the page.
+#[test]
+fn a_decision_of_the_persons_is_asked_on_the_page() {
+    for (name, text) in &fixing_texts()[1..] {
+        told(name, text, &["`ask_build_question", "never just stop"]);
     }
 }
 
