@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use emcp_ledger::builds::SignedOut;
 use emcp_ledger::db::{LedgerDb, WebSessionRecord};
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -147,6 +148,45 @@ async fn an_agent_that_signs_in_again_is_no_longer_signed_out() {
 
     s.call("rae", "read_benchmark_build", json!({"benchmark_id": "lit-review"})).await;
     assert_eq!(now(&s, "lit-review").await["state"], "agent_working");
+}
+
+/// The page of a build whose agent stopped still says what is unmet, and its review queue why.
+#[tokio::test]
+async fn an_agent_that_stops_leaves_what_is_unmet_on_the_page() {
+    let s = world(9).await;
+    let note = "Question 1: the tests require a label the task never names.";
+    let reviews = json!([{"entry_id": "hid_01", "verdict": "unfair", "note": note}, {"entry_id": "hid_02", "verdict": "unfair", "note": "Question 3"}]);
+    let sent = s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": reviews})).await;
+    assert_eq!(sent["recorded"], 2, "{sent}");
+    let unmet = json!("unfair items still in this version: hid_01, hid_02");
+    let working = now(&s, B).await;
+    assert_eq!((&working["state"], &working["doing"]), (&json!("agent_working"), &unmet), "{working}");
+
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    let is_gone = |reason: &'static str, at: Value| (at["state"] == "no_agent" && at["reason"] == reason, at["action"].clone());
+    db.update_build(B, |b| Ok(b.agent.as_mut().unwrap().last_seen = "2026-01-01T00:00:00Z".into())).unwrap();
+    assert_eq!(is_gone("quiet", now(&s, B).await), (true, unmet.clone()));
+    db.update_build(B, |b| Ok(b.signed_out = Some(SignedOut { at: "2026-01-01T00:00:00Z".into(), refused: 1 }))).unwrap();
+    assert_eq!(is_gone("signed_out", now(&s, B).await), (true, unmet.clone()));
+    db.update_build(B, |b| Ok((b.signed_out, b.agent) = (None, None))).unwrap();
+    assert_eq!(is_gone("never", now(&s, B).await), (true, unmet));
+}
+
+/// A recorded verdict is read back with its note, over MCP and as the page reads it; one given without a note has none.
+#[tokio::test]
+async fn the_review_queue_returns_the_note_of_each_verdict() {
+    let s = world(9).await;
+    let note = "Question 1: the tests require a label the task never names.";
+    let review = json!([{"entry_id": "hid_01", "verdict": "unfair", "note": note}]);
+    s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "item_review", "reviews": review})).await;
+    let over_mcp = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "item_review"})).await;
+    let page = rest(&s, Via::Nobody, "GET", &format!("/api/v1/benchmarks/{B}/build/reviews/item_review"), None).await;
+    for read in [over_mcp, page] {
+        let entries = read["queues"][0]["entries"].as_array().unwrap();
+        let of = |id: &str| entries.iter().find(|e| e["entry_id"] == id).unwrap();
+        assert_eq!((&of("hid_01")["verdict"], &of("hid_01")["note"]), (&json!("unfair"), &json!(note)), "{read}");
+        assert_eq!((&of("vis_01")["verdict"], of("vis_01").get("note")), (&json!("fair"), Some(&Value::Null)), "{read}");
+    }
 }
 
 #[tokio::test]

@@ -117,6 +117,7 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
                 out["reviewed"] = json!(given.is_some());
                 if let Some(r) = given {
                     out["verdict"] = json!(r.verdict);
+                    out["note"] = json!(r.note);
                     out["by"] = json!(r.by);
                     out["by_kind"] = json!(r.by_kind);
                     if let Some(s) = revealed.get(n) {
