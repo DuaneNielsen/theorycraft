@@ -99,7 +99,7 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `no_reviews` | submit_review: reviews is empty |
 | `unknown_entry` | submit_review: the queue has no such entry on the current version; `details.entry_id` |
 | `unknown_verdict` | submit_review: the queue does not take that verdict; the reason lists those it takes; `details.entry_id` |
-| `note_required` | submit_review: a verdict that blocks, or that keeps a doubtful item, needs a note, and so does a finding; `details.entry_id` |
+| `note_required` | submit_review: a verdict that blocks, or that keeps a doubtful item, needs a note, and so does a finding. On item_review an agent sends a note with every item, on what it tried or read to judge it; a person need not; `details.entry_id` |
 | `finding_required` | submit_review: an unfair item needs a finding that names the criterion it fails and the severity; the reason lists both; `details.entry_id` |
 | `unknown_severity` | submit_review: a finding has a severity there is not; the reason lists them; `details.entry_id` |
 | `not_challenger` | withdraw_challenge: only the person who raised a challenge may withdraw it; details.raised_by and details.caller |

@@ -26,6 +26,10 @@ pub struct Build {
     /// The model the pilot CONTROL runs use.
     #[serde(default)]
     pub pilot_model: Option<String>,
+    /// The owner's choice of that model, when it was made on a page that said what the runs send. None for any other choice,
+    /// also for every one made before the page said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_model_choice: Option<PilotChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<Purpose>,
     /// Criterion id -> its evidence: the fields that criterion asks for, with benchmark_rev, recorded_by and revision.
@@ -57,6 +61,17 @@ pub struct Build {
     /// Set while the agent's calls are refused because its sign-in ended.
     #[serde(default)]
     pub signed_out: Option<SignedOut>,
+}
+
+/// The pilot model as its owner chose it, knowing what the runs send and to whom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PilotChoice {
+    /// A server from before this was kept changes only the build's pilot_model, so the choice names its own.
+    pub model: String,
+    pub by: String,
+    pub at: String,
+    /// The text the page showed.
+    pub notice: String,
 }
 
 /// What the build was started for.
@@ -250,8 +265,14 @@ pub(crate) fn build_questions(tx: &mut MigrationTx<'_>) -> DbResult<()> {
     Ok(())
 }
 
+/// Migration 49: the owner's choice of the pilot model. Expand-only: a server from before it leaves the column alone.
+pub(crate) fn pilot_model_choice(tx: &mut MigrationTx<'_>) -> DbResult<()> {
+    tx.add_column_if_missing("benchmark_builds", "pilot_model_choice_json", "TEXT")?;
+    Ok(())
+}
+
 const COLUMNS: &str = "benchmark_id, standard, measures, pilot_model, purpose_json, evidence_json, partial_json, history_json, \
-    waivers_json, reviews_json, handed_json, writeup_json, agent_json, signed_out_json, questions_json";
+    waivers_json, reviews_json, handed_json, writeup_json, agent_json, signed_out_json, questions_json, pilot_model_choice_json";
 
 fn json_of<T: Serialize>(v: &T) -> TxResult<String> {
     Ok(serde_json::to_string(v)?)
@@ -285,6 +306,7 @@ fn build_of(r: &Row) -> TxResult<Build> {
         agent: opt_part(r, "agent_json")?,
         signed_out: opt_part(r, "signed_out_json")?,
         questions: part(r, "questions_json")?,
+        pilot_model_choice: opt_part(r, "pilot_model_choice_json")?,
     })
 }
 
@@ -315,7 +337,7 @@ impl LedgerDb {
     pub fn create_build(&self, benchmark_id: &str, build: &Build) -> LedgerResult<bool> {
         let now = crate::db::now_iso8601();
         self.tx(|tx| {
-            let marks = ["?"; 17].join(", ");
+            let marks = ["?"; 18].join(", ");
             let n = tx.execute(
                 &format!("INSERT INTO benchmark_builds ({COLUMNS}, created_at, updated_at) VALUES ({marks}) ON CONFLICT(benchmark_id) DO NOTHING"),
                 args![
@@ -334,6 +356,7 @@ impl LedgerDb {
                     opt_json_of(&build.agent)?,
                     opt_json_of(&build.signed_out)?,
                     json_of(&build.questions)?,
+                    opt_json_of(&build.pilot_model_choice)?,
                     &now,
                     &now,
                 ],
@@ -353,7 +376,8 @@ impl LedgerDb {
             tx.execute(
                 "UPDATE benchmark_builds SET standard = ?, measures = ?, pilot_model = ?, purpose_json = ?, evidence_json = ?,
                     partial_json = ?, history_json = ?, waivers_json = ?, reviews_json = ?, handed_json = ?, writeup_json = ?,
-                    agent_json = ?, signed_out_json = ?, questions_json = ?, updated_at = ?
+                    agent_json = ?, signed_out_json = ?, questions_json = ?, pilot_model_choice_json = ?,
+                    updated_at = ?
                  WHERE benchmark_id = ?",
                 args![
                     &build.standard,
@@ -370,6 +394,7 @@ impl LedgerDb {
                     opt_json_of(&build.agent)?,
                     opt_json_of(&build.signed_out)?,
                     json_of(&build.questions)?,
+                    opt_json_of(&build.pilot_model_choice)?,
                     &now,
                     benchmark_id,
                 ],

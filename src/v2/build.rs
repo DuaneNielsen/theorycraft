@@ -13,8 +13,8 @@ use serde_json::Map;
 use super::Shared;
 use super::handlers::{Reg, remember_caller, signed_in_name};
 use super::refusal::lift;
-use crate::build_standard::{BuildCaller, BuildState, STANDARD, criterion, has};
-use crate::builds::{Build, BuildAnswer, BuildQuestion, EvidenceRevision, Purpose, Waiver, Writeup, WriteupChange};
+use crate::build_standard::{BuildCaller, BuildState, PILOT_NOTICE, STANDARD, criterion, has};
+use crate::builds::{Build, BuildAnswer, BuildQuestion, EvidenceRevision, PilotChoice, Purpose, Waiver, Writeup, WriteupChange};
 use crate::db::now_iso8601;
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
@@ -185,7 +185,14 @@ fn configure(s: &LedgerService, c: &BuildCaller, i: ConfigureIn) -> LedgerResult
             return Err(refused("FIELD_REQUIRED", "pilot_model or measures is required", json!({"field": "pilot_model"})));
         }
         c.touch(&mut b.build);
-        if model.is_some() {
+        if let Some(chosen) = &model {
+            // only a person who was shown the notice says yes to it; the same model sent again takes nothing back
+            if c.person && i.pilot_model_notice_shown == Some(true) {
+                b.build.pilot_model_choice =
+                    Some(PilotChoice { model: chosen.clone(), by: c.who.clone(), at: now_iso8601(), notice: PILOT_NOTICE.into() });
+            } else {
+                b.build.pilot_model_choice = b.build.pilot_model_choice.take().filter(|c| c.model == *chosen);
+            }
             b.build.pilot_model = model.clone();
         }
         if measures.is_some() {
@@ -451,8 +458,13 @@ pub struct ConfigureIn {
     benchmark_id: String,
     /// The model the trial runs use.
     pilot_model: Option<String>,
+    /// The app sends true with pilot_model when the page showed the owner pilot_model_notice (read_benchmark_build, detail "full") where they chose. The pilot task then says that the owner knew what the runs send. From an agent it counts for nothing.
+    pilot_model_notice_shown: Option<bool>,
     /// The owner's one line on what the benchmark should measure.
     measures: Option<String>,
+    /// Who is choosing. Default agent; the app sends human.
+    #[serde(rename = "as")]
+    asker: Option<Asker>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -611,7 +623,7 @@ pub(super) use build_handler;
 build_handler!(true, CreateBuild, "create_benchmark_build", "Owner only: start a build for a benchmark that exists (create_benchmark), against a standard (default mvb-v1). Say what it is for when it is built to test something: question_id, and theory_id when one theory prompted it; the build keeps them as its purpose, and when you also own the question the benchmark is linked to it (purpose.linked). Optional: measures, one sentence on what the benchmark should measure, which the agent drafting the write-up starts from; pilot_model, the model the pilot CONTROL runs use. Answers like read_benchmark_build: the task for the first step and the seven steps. (REST: POST /api/v1/benchmarks/{benchmark_id}/build)", CREATED, CreateIn,
     |s, c, i| create(s, c, i));
 build_handler!(true, ConfigureBuild, "configure_benchmark_build", "Owner only: choose the model the pilot CONTROL runs use (pilot_model), and optionally restate what the benchmark should measure (measures). Everything else in the scoring step is the benchmark's own configuration and is set with the existing tools: update_benchmark (official_scorer), update_benchmark (inference_engine), update_benchmark (delta_min), and the REST routes PATCH /api/v1/benchmarks/{benchmark_id}/class and /control-type. (REST: PATCH /api/v1/benchmarks/{benchmark_id}/build)", OK, ConfigureIn,
-    |s, c, i| configure(s, c, i));
+    |s, c, i| configure(s, &c.acting_as(i.asker.as_ref()), i));
 build_handler!(false, ReadBuild, "read_benchmark_build", "Read a build and get the task to do now. Three things come back: steps (the seven step titles, marked done or now), turn (agent or owner) and task, for the step in hand only. task has what_you_need_to_know (the goal and why it matters, what to do, what every field means with examples, what a bad one looks like), success (what done looks like) and calls_to_make (the calls expected, filled in with a worked example). Calls that record work answer with a short receipt and no task: call this again for the next one. Optional: criterion_id for one check with its evidence; detail: \"full\" for everything the app's screen shows (who is on the build, the write-up's history, readiness and every check). (REST: GET /api/v1/benchmarks/{benchmark_id}/build)", OK, ReadIn,
     |s, c, i| read(s, c, i));
 build_handler!(true, SetActivity, "set_build_activity", "Say in a few words what you are doing on the current step. The app shows it in the agent-working box. (REST: PUT /api/v1/benchmarks/{benchmark_id}/build/activity)", OK, ActivityIn,

@@ -136,7 +136,7 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
         let fix = fix_or_drop(&b.to_fix(q.criterion()));
         if fix.is_none() {
             how["then"] = json!(if q.name == ITEMS {
-                "Send your findings with submit_review { benchmark_id, queue: \"item_review\", reviews: [{ entry_id, findings: [{ criterion, severity, note }] }] }, as you go or in batches. findings is [] when nothing is wrong.".into()
+                "Send each item when you have judged it, with submit_review { benchmark_id, queue: \"item_review\", reviews: [{ entry_id, note, findings: [{ criterion, severity, note }] }] }. The item's own note is one sentence on what you tried or read to judge it, also when nothing is wrong. findings is [] then.".into()
             } else {
                 format!("Send verdicts with submit_review {{ benchmark_id, queue: \"{}\", reviews: [{{ entry_id, verdict, note }}] }}, as you go or in batches.", q.name)
             });
@@ -164,8 +164,9 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     Ok(json!({"benchmark_id": id, "benchmark_rev": b.bench.rev, "queues": queues}))
 }
 
-/// The verdict on each of these entries, or why they cannot be taken.
-fn verdicts(b: &BuildState, q: &Queue, reviews: &[ReviewIn]) -> Result<Vec<String>, Refused> {
+/// The verdict on each of these entries, or why they cannot be taken. An agent says of each item what it did to judge it; a
+/// person need not.
+fn verdicts(b: &BuildState, q: &Queue, person: bool, reviews: &[ReviewIn]) -> Result<Vec<String>, Refused> {
     if reviews.is_empty() {
         return Err(refused("no_reviews", "reviews is empty", json!({})));
     }
@@ -182,7 +183,15 @@ fn verdicts(b: &BuildState, q: &Queue, reviews: &[ReviewIn]) -> Result<Vec<Strin
             return Err(refused("unknown_verdict", format!("{} takes: {}", q.name, q.verdicts.join(", ")), at));
         };
         if q.name == ITEMS {
-            return verdict_on_item(verdict, r.findings.as_deref().unwrap_or_default(), at);
+            let verdict = verdict_on_item(verdict, r.findings.as_deref().unwrap_or_default(), at.clone())?;
+            if !person && r.note.as_deref().is_none_or(blank) {
+                let reason = format!(
+                    "{} needs a note: one sentence on what you tried or read to judge it, for example \"Ran a second right answer, sorted the other way: the grader passed it.\" Send a note with every item, also when findings is []",
+                    r.entry_id
+                );
+                return Err(refused("note_required", reason, at));
+            }
+            return Ok(verdict);
         }
         if q.needs_note.contains(&verdict) && r.note.as_deref().is_none_or(blank) {
             return Err(refused("note_required", format!("a {verdict} verdict needs a note"), at));
@@ -228,7 +237,7 @@ fn submit(s: &LedgerService, c: &BuildCaller, i: SubmitIn) -> LedgerResult<Value
             let reason = "the judge check compares the judge with a person, so only a person labels it, in the app. Tell the owner it is waiting on them; when 30 are labelled, read the disagreements with read_review_queue";
             return Err(refused("person_only", reason, json!({"queue": q.name})));
         }
-        let verdicts = verdicts(b, q, &i.reviews)?;
+        let verdicts = verdicts(b, q, c.person, &i.reviews)?;
         let given = b.build.reviews.entry(q.name.to_string()).or_default();
         for (r, verdict) in i.reviews.iter().zip(&verdicts) {
             let review = Review {
@@ -303,7 +312,7 @@ pub struct ReviewIn {
     entry_id: String,
     /// pilot_audit: outcome_right, grader_error, infra_error. dead_items: hard_but_valid, broken. judge_labels: pass, fail, cant_tell. On item_review leave it out: it follows from findings.
     verdict: Option<String>,
-    /// Why. Required for grader_error, infra_error, hard_but_valid and broken.
+    /// Why. Required for grader_error, infra_error, hard_but_valid and broken. On item_review an agent sends it with every item: one sentence on what it tried or read to judge the item, also when nothing is wrong.
     note: Option<String>,
     /// item_review only: what is wrong with the item, [] when nothing is. A severe or major finding makes it unfair; with only minor or nit it is fair.
     findings: Option<Vec<Finding>>,
@@ -338,7 +347,7 @@ pub struct HandIn {
 
 build_handler!(false, ReadQueue, "read_review_queue", "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, ReadIn,
     |s, c, i| read(s, c, i));
-build_handler!(true, SubmitReview, "submit_review", "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send findings [{criterion, severity, note}] instead: the verdict follows from them, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, SubmitIn,
+build_handler!(true, SubmitReview, "submit_review", "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send for each item a note, one sentence on what you tried or read to judge it, and findings [{criterion, severity, note}] instead of a verdict: the verdict follows from the findings, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, SubmitIn,
     |s, c, i| submit(s, &c.acting_as(i.asker.as_ref()), i));
 build_handler!(true, HandReview, "hand_review_to_agent", "Owner only: hand one review queue to an agent (\"Hand to an agent\" in the app). That review is then the agent's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)", OK, HandIn,
     |s, c, i| hand(s, &c.acting_as(i.asker.as_ref()), i));

@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "b1bfc55d0ec581e6c34fc39e1501556ee4a188af8d0231bcad400be186b7153d",
+  "sim_sha256": "34a0e834bcbf92c20c728e835d26f039c5d2c20b3f3abd8a03bb98737f97dd9f",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -1144,9 +1144,21 @@
             "type": "string",
             "description": "The model the trial runs use."
           },
+          "pilot_model_notice_shown": {
+            "type": "boolean",
+            "description": "The app sends true with pilot_model when the page showed the owner pilot_model_notice (read_benchmark_build, detail \"full\") where they chose. The pilot task then says that the owner knew what the runs send. From an agent it counts for nothing."
+          },
           "measures": {
             "type": "string",
             "description": "The owner's one line on what the benchmark should measure."
+          },
+          "as": {
+            "type": "string",
+            "description": "Who is choosing. Default agent; the app sends human.",
+            "enum": [
+              "human",
+              "agent"
+            ]
           }
         }
       }
@@ -1388,7 +1400,7 @@
     },
     {
       "name": "submit_review",
-      "doc": "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send findings [{criterion, severity, note}] instead: the verdict follows from them, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
+      "doc": "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send for each item a note, one sentence on what you tried or read to judge it, and findings [{criterion, severity, note}] instead of a verdict: the verdict follows from the findings, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -1430,7 +1442,7 @@
                 },
                 "note": {
                   "type": "string",
-                  "description": "Why. Required for grader_error, infra_error, hard_but_valid and broken."
+                  "description": "Why. Required for grader_error, infra_error, hard_but_valid and broken. On item_review an agent sends it with every item: one sentence on what it tried or read to judge the item, also when nothing is wrong."
                 },
                 "findings": {
                   "type": "array",
