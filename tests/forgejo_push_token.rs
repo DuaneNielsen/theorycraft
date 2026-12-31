@@ -51,7 +51,7 @@ fn init_test_logs() -> &'static LogBuf {
 }
 
 #[tokio::test]
-async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_and_never_logs_secret() {
+async fn resolves_existing_user_by_verified_email_clears_expired_push_tokens_and_never_logs_secret() {
     let mock = ForgejoMock::start(Some("token admin-secret-tok".into()), true).await;
     {
         let mut st = mock.state.lock().unwrap();
@@ -125,10 +125,11 @@ async fn resolves_existing_user_by_verified_email_revokes_previous_push_tokens_a
     assert!(st.teams.is_empty(), "must never create a write team on upstream");
 
     let user_tokens = st.tokens.get("existing-alice").unwrap();
-    assert_eq!(user_tokens.len(), 2);
+    assert_eq!(user_tokens.len(), 3);
     assert!(user_tokens.iter().any(|t| t.name == "personal-unrelated-token"));
-    let push_tokens: Vec<&MockToken> = user_tokens.iter().filter(|t| t.name.starts_with("tc-push-")).collect();
-    assert_eq!(push_tokens.len(), 1);
+    assert!(user_tokens.iter().any(|t| t.id == 11), "another agent of the same person still pushes with it");
+    let push_tokens: Vec<&MockToken> = user_tokens.iter().filter(|t| t.name.starts_with("tc-push-") && t.id != 11).collect();
+    assert_eq!(push_tokens.len(), 1, "the expired one is gone");
     assert_eq!(push_tokens[0].scopes, vec!["write:repository"]);
     let minted_id = push_tokens[0].id;
 
@@ -498,4 +499,52 @@ async fn makes_a_private_repo_in_the_callers_own_account_and_refuses_a_public_on
         assert!(matches!(err, ForgejoPushError::InvalidInput(_)), "{name:?} {upstream:?}: {err}");
     }
     assert_eq!((tokens(), creations()), (held, 1));
+}
+
+/// Forgejo 17 gives an access token no expiry of its own, so a push token ends when the server deletes it. Two agents of one
+/// person each keep theirs until then.
+#[tokio::test]
+async fn a_push_token_works_until_it_expires_and_the_sweep_ends_it_for_everyone() {
+    let _ = init_test_logs();
+    let mock = ForgejoMock::start(Some("token admin-secret-tok".into()), true).await;
+    let token = |id: i64, name: &str| MockToken { id, name: name.into(), scopes: vec!["write:repository".into()], sha1: format!("secret-{id}") };
+    {
+        let mut st = mock.state.lock().unwrap();
+        for (id, login) in [(7, "erin"), (8, "frank")] {
+            st.users.push(MockUser {
+                id,
+                login: login.into(),
+                login_name: format!("kc-{login}"),
+                email: format!("{login}@example.com"),
+                full_name: login.into(),
+                source_id: 1,
+            });
+            st.repos.insert(format!("{login}/research"));
+        }
+        st.tokens.insert("frank".into(), vec![token(20, "tc-push-exp1000-old"), token(21, "tc-push-exp9999999999-live"), token(22, "his-own")]);
+    }
+    let cfg = ForgejoPushConfig {
+        base_url: mock.url.clone(),
+        admin_token: Some("admin-secret-tok".into()),
+        admin_basic: None,
+        org: "theorycraft".into(),
+        repo: "research".into(),
+        read_team: None,
+        oidc_source_id: Some(1),
+    };
+    let prov = ForgejoPushProvisioner::new(cfg).unwrap();
+    let erin = CallerIdentity { subject: "user_01ERIN".into(), oidc_sub: Some("kc-erin".into()), email: None, email_verified: false };
+    let ask = || ForgejoPushTokenReq { ttl_hours: None, upstream_repo: None, new_private_repo: None };
+    let held = |login: &str| mock.state.lock().unwrap().tokens[login].iter().map(|t| (t.id, t.sha1.clone())).collect::<Vec<_>>();
+
+    let one = prov.mint_push_token(&erin, &ask()).await.unwrap();
+    let two = prov.mint_push_token(&erin, &ask()).await.unwrap();
+    assert_ne!(one.token, two.token);
+    let erins = held("erin");
+    assert_eq!(erins.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), [one.token.as_str(), two.token.as_str()], "both agents can push");
+    assert_eq!(held("frank").len(), 3, "another person's tokens are not looked at");
+
+    assert_eq!(prov.remove_expired_push_tokens().await.unwrap(), 1);
+    assert_eq!(held("frank").iter().map(|t| t.0).collect::<Vec<_>>(), [21, 22], "his live one and his own stay");
+    assert_eq!(held("erin"), erins);
 }

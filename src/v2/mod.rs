@@ -369,6 +369,7 @@ impl Shared {
 struct Lifecycle {
     shared: Shared,
     forwarder: tokio::sync::Mutex<Option<(Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>)>>,
+    token_sweep: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl AppLifecycle for Lifecycle {
@@ -433,6 +434,7 @@ impl AppLifecycle for Lifecycle {
             }
         });
         *self.forwarder.lock().await = Some((stop, task));
+        *self.token_sweep.lock().await = crate::forgejo_push::sweep_expired_push_tokens();
         let _ = self.shared.0.clarity_judge.set(crate::clarity::judge_from_env());
         let _ = self
             .shared
@@ -448,6 +450,9 @@ impl AppLifecycle for Lifecycle {
     }
 
     async fn shutdown(&self, _sc: &StartContext) {
+        if let Some(sweep) = self.token_sweep.lock().await.take() {
+            sweep.abort();
+        }
         // Requests have drained: flush the queued events into the stream before the framework closes its store.
         if let Some((stop, task)) = self.forwarder.lock().await.take() {
             stop.notify_one();
@@ -624,7 +629,7 @@ pub fn build_app_with(shared: Shared) -> App {
     b = b.resource("emcp://openapi", "openapi", "Route index: OpenAPI 3.1 document of every REST route", "application/json", move || index.openapi().to_string());
     let flags = shared.clone();
     let openapi_shared = shared.clone();
-    let app = b.lifecycle(Lifecycle { shared, forwarder: Default::default() })
+    let app = b.lifecycle(Lifecycle { shared, forwarder: Default::default(), token_sweep: Default::default() })
         .http_router(move |ctx| {
             let multi_user = ctx.config().framework.auth.enabled;
             if flags.0.multi_user.set(multi_user).is_ok() && multi_user {

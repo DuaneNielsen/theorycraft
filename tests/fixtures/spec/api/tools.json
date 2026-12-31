@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "d4c861161550e98572835e0bd7e71d1f98fab74ce5cdd632df45f9585dc70d48",
+  "sim_sha256": "904282f5de4da0ecddccbb00f38a65a3a4b46f6a18d9df3d872e37141f3b992f",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -2502,7 +2502,7 @@
     },
     {
       "name": "get_repo_push_token",
-      "doc": "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, revoke any previous push token, and mint a short-lived write:repository push token. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. When upstream_repo is a research question's repo that does not exist yet, it is made first. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
+      "doc": "Provision the authenticated caller's Forgejo account and personal fork (<username>/<upstream_repo>, defaulting to theorycraft/research), or with new_private_repo a private repository of their own, and mint a short-lived write:repository push token. Tokens asked for earlier keep working until they expire (expires_at), so several agents of one person can push at the same time. Accepts optional upstream_repo (\"<owner>/<repo>\" or bare \"<repo>\") or new_private_repo (a repository name alone), not both. When upstream_repo is a research question's repo that does not exist yet, it is made first. The answer's repo_url is where to push. Requires an interactive signed-in OAuth session (API/runner tokens are refused with RUNNER_TOKEN_FORBIDDEN); fails closed if unauthenticated. Never grants write access to upstream repositories. (REST: POST /api/v1/forgejo/push-token)",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -11,7 +11,7 @@ use super::Shared;
 use super::build::{Asker, Refused, build_caller, build_handler, state_of, write, write_with};
 use super::handlers::{Reg, remember_caller, signed_in_name};
 use super::refusal::lift;
-use crate::build_standard::{BuildCaller, BuildState, Criterion, JudgeSample, criterion};
+use crate::build_standard::{BuildCaller, BuildState, Criterion, JudgeSample, criterion, fix_or_drop};
 use crate::builds::Review;
 use crate::db::now_iso8601;
 use crate::models::{LedgerResult, refused};
@@ -128,10 +128,13 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
             })
             .collect();
         let mut how = q.criterion().how_to();
-        how["then"] = json!(format!(
-            "Send verdicts with submit_review {{ benchmark_id, queue: \"{}\", reviews: [{{ entry_id, verdict, note }}] }}, as you go or in batches.",
-            q.name
-        ));
+        let fix = fix_or_drop(&b.to_fix(q.criterion()));
+        if fix.is_none() {
+            how["then"] = json!(format!(
+                "Send verdicts with submit_review {{ benchmark_id, queue: \"{}\", reviews: [{{ entry_id, verdict, note }}] }}, as you go or in batches.",
+                q.name
+            ));
+        }
         let mut out = json!({
             "queue": q.name,
             "criterion_id": q.criterion,
@@ -142,6 +145,11 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
             "entries": entries,
         });
         out.as_object_mut().unwrap().extend(state.observed());
+        if let Some(fix) = fix {
+            out["next"] = json!(format!(
+                "Every entry has its verdict. What is left is not more review but work: {fix}. Call read_benchmark_build {{ benchmark_id: \"{id}\" }} for your task."
+            ));
+        }
         queues.push(out);
     }
     Ok(json!({"benchmark_id": id, "benchmark_rev": b.bench.rev, "queues": queues}))
@@ -200,10 +208,11 @@ fn submit(s: &LedgerService, c: &BuildCaller, i: SubmitIn) -> LedgerResult<Value
     write_with(s, c, id, change, |b| receipt(b, &i.queue))
 }
 
-/// A review that is not finished sends the reviewer back to its queue, not on to another task.
+/// A review that is not finished sends the reviewer back to its queue, not on to another task. One that has every verdict
+/// goes on, also when items have to be fixed.
 fn receipt(b: &BuildState, queue: &str) -> Map<String, Value> {
     let mut out = b.receipt();
-    let left = Queue::named(queue).ok().map(|q| b.row(q.criterion())).filter(|r| r.blocks());
+    let left = Queue::named(queue).ok().map(|q| b.row(q.criterion())).filter(|r| r.blocks() && b.to_fix(r.criterion).is_empty());
     if let Some(row) = left {
         out.remove("next_task");
         out.insert(
