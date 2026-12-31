@@ -223,14 +223,23 @@ async function fetchAllRuns(filters = {}, fields = 'all') {
   }
 }
 
-// Answers a plan decision with the option of the button pressed. A refusal is shown beside the buttons.
+// Notes half typed on open plan decisions, by question/decision: the queue is drawn again whenever its plan changes.
+const planDecisionNotes = new Map();
+function keepPlanDecisionNote(input) {
+  planDecisionNotes.set(input.dataset.planDecisionNote, input.value);
+}
+
+// Answers a plan decision with the option of the button pressed, and the person's note when they wrote one. A refusal is
+// shown beside the buttons.
 async function answerPlanDecision(btn) {
   const { planAnswerQ: qid, planAnswerId: did, planAnswerKey: key } = btn.dataset;
   const msgEl = btn.closest('.plan-decision-actions')?.querySelector('[data-plan-decision-msg]');
+  const note = btn.closest('.plan-decision-card')?.querySelector('[data-plan-decision-note]')?.value.trim();
   if (msgEl) msgEl.textContent = '';
   btn.disabled = true;
   try {
-    await apiPost(`/api/v1/questions/${encodeURIComponent(qid)}/plan/decisions/${encodeURIComponent(did)}/answer`, { answer_key: key, answer_note: 'Approved in UI' });
+    await apiPost(`/api/v1/questions/${encodeURIComponent(qid)}/plan/decisions/${encodeURIComponent(did)}/answer`, { answer_key: key, ...(note ? { answer_note: note } : {}) });
+    planDecisionNotes.delete(`${qid}/${did}`);
     await renderRunsLedgerView();
   } catch (err) {
     if (msgEl) msgEl.textContent = err.message;
@@ -1767,6 +1776,7 @@ function runsPlannedQueueHtml(plans, { questionId = '', benchmarkId = '', arm = 
                   return `<button type="button" class="plan-decision-btn${isRec ? ' recommended' : ''}" data-plan-answer-q="${esc(qid)}" data-plan-answer-id="${esc(d.decision_id)}" data-plan-answer-key="${esc(o.key)}" title="${esc(o.text || o.label)}">${esc(o.label || o.key)}${isRec ? ' ★' : ''}</button>`;
                 })
                 .join('');
+              const noteKey = `${qid}/${d.decision_id}`;
               return `<div class="plan-decision-card" data-plan-decision="${esc(d.decision_id)}">
                 <div class="plan-decision-head">
                   <span class="plan-decision-badge">Decision Needed</span>
@@ -1774,6 +1784,7 @@ function runsPlannedQueueHtml(plans, { questionId = '', benchmarkId = '', arm = 
                   <span class="mono muted">${esc(d.decision_id)} · ${esc(d.node_id)}</span>
                 </div>
                 <div class="plan-decision-prompt">${esc(d.question_text)}</div>
+                <input type="text" class="plan-decision-note" data-plan-decision-note="${esc(noteKey)}" placeholder="Add a note (optional)" aria-label="Note for ${esc(d.decision_id)} (optional)" value="${esc(planDecisionNotes.get(noteKey) || '')}">
                 <div class="plan-decision-actions">${btns}<span class="plan-decision-msg muted" data-plan-decision-msg="${esc(d.decision_id)}"></span></div>
               </div>`;
             })
@@ -5217,6 +5228,9 @@ function bindEvents() {
     state.runsScope = e.target.value;
     syncUrl(true);
     renderRunsLedgerView();
+  });
+  document.getElementById('runs-planned-queue')?.addEventListener('input', (e) => {
+    if (e.target.matches('[data-plan-decision-note]')) keepPlanDecisionNote(e.target);
   });
   document.getElementById('runs-planned-queue')?.addEventListener('click', async (e) => {
     const openQ = e.target.closest('[data-open-question]');
