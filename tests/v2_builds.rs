@@ -314,9 +314,16 @@ async fn an_agent_says_of_each_item_what_it_tried_and_a_person_need_not() {
     assert!(then.contains("entry_id, note, findings") && then.contains("one sentence"), "{then}");
     let task = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await["task"].clone();
     let text = task["what_you_need_to_know"].as_str().unwrap();
-    assert!(text.contains("one by one") && text.contains("Every item gets a `note`"), "{text}");
-    for review in task["calls_to_make"][1]["args"]["reviews"].as_array().unwrap() {
-        assert!(review["note"].as_str().unwrap().starts_with("EXAMPLE: "), "{review}");
+    for part in ["one by one", "Every item gets a `note`", "in a call of its own", "Name only what you did for that item"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // the example says the same: one item in a call, a fair one and an unfair one
+    let sends: Vec<&Value> = task["calls_to_make"].as_array().unwrap().iter().filter(|c| c["tool"] == "submit_review").collect();
+    assert_eq!(sends.len(), 2, "{task}");
+    for send in sends {
+        let reviews = send["args"]["reviews"].as_array().unwrap();
+        assert_eq!(reviews.len(), 1, "{send}");
+        assert!(reviews[0]["note"].as_str().unwrap().starts_with("EXAMPLE: "), "{send}");
     }
 
     assert_eq!(send(json!([said])).await["recorded"], 1);

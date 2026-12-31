@@ -136,7 +136,7 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
         let fix = fix_or_drop(&b.to_fix(q.criterion()));
         if fix.is_none() {
             how["then"] = json!(if q.name == ITEMS {
-                "Send each item when you have judged it, with submit_review { benchmark_id, queue: \"item_review\", reviews: [{ entry_id, note, findings: [{ criterion, severity, note }] }] }. The item's own note is one sentence on what you tried or read to judge it, also when nothing is wrong. findings is [] then.".into()
+                "Send each item in a call of its own when you have judged it, with submit_review { benchmark_id, queue: \"item_review\", reviews: [{ entry_id, note, findings: [{ criterion, severity, note }] }] }. The item's own note is one sentence on what you tried or read to judge it, also when nothing is wrong. findings is [] then.".into()
             } else {
                 format!("Send verdicts with submit_review {{ benchmark_id, queue: \"{}\", reviews: [{{ entry_id, verdict, note }}] }}, as you go or in batches.", q.name)
             });
