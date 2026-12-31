@@ -275,7 +275,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
     assert_eq!(nf_st, 404, "expected 404 for missing upstream: {nf_body}");
     assert_eq!(nf_body["error"]["code"], "NOT_FOUND", "{nf_body}");
 
-    // Verify Forgejo state: still ONLY the 1 original user (0 auto-created!), 0 write teams, 1 active push token
+    // Verify Forgejo state: still ONLY the 1 original user (0 auto-created!), 0 write teams, and every push token of the calls above still live
     {
         let st = mock.state.lock().unwrap();
         assert_eq!(st.users.len(), 1, "must NEVER auto-create Forgejo users");
@@ -284,7 +284,7 @@ async fn jwt_persists_oidc_link_and_subsequent_api_token_resolves_linked_forgejo
         assert!(st.repos.contains("alice-jones/research"));
         assert!(st.repos.contains("alice-jones/Q4"));
         assert!(st.repos.contains("alice-jones/theory-yield-q4"));
-        assert_eq!(st.tokens.get("alice-jones").unwrap().len(), 1);
+        assert_eq!(st.tokens.get("alice-jones").unwrap().len(), 4);
     }
 
     s.stop().await;
