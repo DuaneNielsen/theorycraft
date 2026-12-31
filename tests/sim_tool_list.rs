@@ -73,6 +73,25 @@ fn the_instructions_are_the_sims() {
     assert!(sim.contains(&format!("    instructions: '{}',\n", ours.trim())), "src/v2/instructions.md is not the sim's mcp.instructions");
 }
 
+/// Whoever waits for the person's approval asks on the page: the task text and both skills say so, on the server and in the sim.
+#[test]
+fn an_agent_that_waits_for_approval_is_told_to_ask_on_the_page() {
+    let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
+    let tasks: Value = serde_json::from_str(&read("src/build_tasks.json")).unwrap();
+    let texts = [
+        ("ITEM-REVIEW", tasks["ITEM-REVIEW"]["instructions"].as_str().unwrap().to_string()),
+        ("coordinator", read("plugins/theorycraft/skills/coordinator/SKILL.md")),
+        ("build-benchmark", read("plugins/theorycraft/skills/build-benchmark/SKILL.md")),
+    ];
+    let sim = read("emcp-results.sim.js");
+    for (name, text) in texts {
+        let told = text.split(['\n']).flat_map(|line| line.split(". ")).find(|s| s.contains("approval") && s.contains("publishing"));
+        let told = told.unwrap_or_else(|| panic!("{name} does not say what to do while waiting for approval"));
+        assert!(told.contains("ask on the page with `ask_build_question`") && told.contains("never just stop"), "{name}: {told}");
+        assert!(sim.contains(&told.replace('\'', "\\'")) || sim.contains(told), "the sim's {name} text does not say: {told}");
+    }
+}
+
 /// The words of a text that could be a field, a tool or a value.
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty())
