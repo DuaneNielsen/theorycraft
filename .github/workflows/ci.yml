@@ -37,7 +37,7 @@ jobs:
         run: cargo test --locked
 
   # The server in-process: the wire suite, ledger_integration and the v2_* suites. emcp-testkit needs one process per
-  # test, so these run under nextest.
+  # test, so these run under nextest. tests/ci_suites.rs fails when a file marked `test = false` is named in no job.
   nextest-sqlite:
     name: nextest-sqlite
     runs-on: [self-hosted, linux, x64]
@@ -51,6 +51,9 @@ jobs:
           cargo nextest run --locked --no-fail-fast
           --test wire --test ledger_integration --test v2_protocol --test v2_auth --test v2_mcp_read_tools
           --test v2_pooled_lift --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges --test v2_waiters --test v2_stars --test v2_inbox
+          --test v2_marketplace --test v2_planner --test v2_planner_redesign --test v2_collab --test v2_forgejo_push_token --test v2_question_repo
+          --test v2_pr_review --test v2_issues --test v2_clarity_gate --test v2_browser_auth --test v2_share_and_answer --test v2_onboarding_funnel
+          --test v2_reanalysis --test v2_question_tools --test v2_runs_and_questions
 
   # The same suites on PostgreSQL 16 (docs/postgres.md). The pg profile's fixture uses the runner's own database, not podman,
   # because the runner sets THEORYCRAFT_TEST_PG_URL.
@@ -69,13 +72,16 @@ jobs:
           cargo nextest run --locked --profile pg --lib --bins
           --test ledger_integration --test concurrent_writers --test multi_user_leaderboard --test multi_user_migration
           --test multi_user_ownership --test multi_user_submission --test model_scope --test runs_paging
-          --test multi_user_names --test run_code_required --test backfill_run_code
+          --test multi_user_names --test run_code_required --test backfill_run_code --test ledger_pg_copy
       - name: Server suites on PostgreSQL
         if: ${{ !cancelled() }}
         run: >-
           cargo nextest run --locked --profile pg
           --test wire --test v2_protocol --test v2_auth --test v2_mcp_read_tools --test v2_pooled_lift
           --test v2_compare_benchmarks --test v2_runner_tokens --test v2_run_code --test v2_challenges --test v2_waiters --test v2_stars --test v2_inbox
+          --test v2_planner --test v2_planner_redesign --test v2_collab --test v2_forgejo_push_token --test v2_question_repo --test v2_pr_review
+          --test v2_issues --test v2_clarity_gate --test v2_browser_auth --test v2_share_and_answer --test v2_onboarding_funnel --test v2_reanalysis
+          --test v2_question_tools --test v2_runs_and_questions
 
   node:
     name: node
