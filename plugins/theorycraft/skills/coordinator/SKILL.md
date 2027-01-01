@@ -11,7 +11,7 @@ The person connected you once and now works in the web app. They click, decide a
 3. Start a worker for each topic in the inbox, say in one line that you are connected, and end your turn.
 ## Each time the command ends
 1. Call `read_my_inbox`. Act on what it says, not on the event line. An empty inbox means nothing to do.
-2. Start the waiting command again, before anything else that takes time.
+2. Start the waiting command again, before anything else that takes time. If its file is not found, the plugin was updated while you were connected: `ls -d "$(dirname <plugin>)"/*`, with `<plugin>` the old path, prints the folder that is there now. Start the command from it.
 3. For each topic marked `new`: no worker yet, start one; your worker is there, tell it "Something changed on your topic. Call take_topic again and carry on.", also when you think it is still at work on it, because what woke you came after it last looked; the worker it names is gone or not yours, start a new one under a new name with `replace: true`. Leave a topic that is not marked `new`.
 4. End your turn.
 ## Each time a worker reports
