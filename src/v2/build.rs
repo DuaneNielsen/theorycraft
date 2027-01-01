@@ -14,7 +14,7 @@ use super::Shared;
 use super::handlers::{Reg, remember_caller, signed_in_name};
 use super::refusal::lift;
 use crate::build_standard::{BuildCaller, BuildState, PILOT_NOTICE, STANDARD, criterion, has};
-use crate::builds::{Build, BuildAnswer, BuildQuestion, EvidenceRevision, PilotChoice, Purpose, Waiver, Writeup, WriteupChange};
+use crate::builds::{AppApproval, Build, BuildAnswer, BuildQuestion, EvidenceRevision, PilotChoice, Purpose, Waiver, Writeup, WriteupChange};
 use crate::db::now_iso8601;
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
@@ -220,17 +220,37 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
         }
         now.extend(listening);
     }
+    if let Some(left) = s.agent_stopped(&state, c)? {
+        view.insert("turn".into(), json!("owner"));
+        if let Some(now) = view.get_mut("now") {
+            *now = left;
+        }
+    }
     Ok(Value::Object(view))
 }
 
 fn activity(s: &LedgerService, c: &BuildCaller, i: ActivityIn) -> LedgerResult<Value> {
     let (id, note) = (i.benchmark_id.as_str(), i.note.unwrap_or_default());
-    state_of(s, c, id)?;
+    let state = state_of(s, c, id)?;
+    let wanted = i.waits_in_app.as_deref().and_then(text).and_then(|app| {
+        let criterion_id = state.rows().iter().find(|r| r.blocks())?.criterion.id.to_string();
+        Some(AppApproval { criterion_id, app, what: note.trim().to_string(), by: c.who.clone() })
+    });
     // a person has no activity of their own to show; what they say goes on the agent that is there, if one is
     let shown = s.db.update_build(id, |b| {
         c.touch(b);
+        if !c.person {
+            if wanted.is_some() {
+                // an answer on the page would settle nothing
+                b.questions.pop_if(|q| q.answer.is_none());
+            }
+            b.agent.as_mut().expect("the agent that calls").waits_in_app = wanted.clone();
+        }
         Ok(b.agent.as_mut().map(|a| a.note = note.clone()).is_some())
     })?;
+    if !c.person {
+        s.goes_on_with(id, c)?;
+    }
     s.build_changed(id);
     Ok(json!({"ok": true, "applied": shown, "benchmark_id": id, "note": note}))
 }
@@ -374,6 +394,10 @@ fn ask(s: &LedgerService, c: &BuildCaller, i: AskIn) -> LedgerResult<Value> {
         let Some(criterion_id) = b.rows().iter().find(|r| r.blocks()).map(|r| r.criterion.id.to_string()) else {
             return Err(refused("build_done", "nothing is left to decide: all seven steps are done", json!({})));
         };
+        // the page asks for one thing at a time, the last
+        if let Some(a) = &mut b.build.agent {
+            a.waits_in_app = None;
+        }
         let asked = &mut b.build.questions;
         asked.pop_if(|q| q.answer.is_none());
         let options = i.options.iter().flatten().filter_map(|o| self::text(o)).collect();
@@ -484,6 +508,8 @@ pub struct ActivityIn {
     benchmark_id: String,
     /// One line on what you are doing now. Shown to the owner in the app.
     note: Option<String>,
+    /// The name of the app you run in, such as Codex, when that app refused what you were about to do and wants the person's approval there. The build is then the owner's turn, and the page sends them to that app; note says what there is to approve. It ends with your next note without it, or when a run starts or reports.
+    waits_in_app: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

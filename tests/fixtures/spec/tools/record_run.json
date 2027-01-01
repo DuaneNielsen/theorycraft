@@ -158,7 +158,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "2. Creating a benchmark and its controls",
@@ -337,7 +338,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -606,7 +608,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -951,7 +954,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -1279,7 +1283,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -1460,7 +1465,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "approved",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -1641,7 +1647,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "changed since approval",
       "world": "4. Adding a theory to a question and tracking progress",
@@ -2001,7 +2008,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
@@ -2481,7 +2489,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
@@ -3040,7 +3049,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",
@@ -3678,7 +3688,8 @@
         "HIGH-RES-OUTCOMES",
         "REST-API",
         "BUILD-FILTER",
-        "BUILD-RUN-STATUS"
+        "BUILD-RUN-STATUS",
+        "BUILD-PILOT-MODEL"
       ],
       "review": "changed since approval",
       "world": "7. Collaborating on a question (Forgejo paper dump, shared plan & notable results)",

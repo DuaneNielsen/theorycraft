@@ -3945,6 +3945,9 @@ impl LedgerService {
         let tag = |key: &str| req.tags.get(key).and_then(Value::as_str).map(str::to_owned);
         let question = tag("question").or_else(|| req.question.clone()).or_else(|| theory.as_ref().and_then(|t| t.owner_question_id.clone()));
         let stage = tag("stage");
+        if control && let Some(refusal) = self.wrong_pilot_model(&b.benchmark_id, stage.as_deref(), &req.model)? {
+            return Ok(refusal);
+        }
         let code = match self.run_code(req.code_ref.as_ref(), caller, &b.benchmark_id, req.theory_id.as_deref(), question.as_deref()).await? {
             Ok(code) => code,
             Err(refusal) => return Ok(refusal),
@@ -4204,6 +4207,9 @@ impl LedgerService {
         let run_id = req.run_id.trim().to_string();
         if !run_id.is_empty() && !run_id.eq_ignore_ascii_case("auto") && self.db.get_run(&run_id)?.is_some() {
             return Ok(run_exists(&run_id));
+        }
+        if theory.is_none() && let Some(refusal) = self.wrong_pilot_model(&b.benchmark_id, req.tags.get("stage").and_then(Value::as_str), &req.model)? {
+            return Ok(refusal);
         }
         let theory_ref = theory.as_ref().map(|t| t.theory_id.clone());
         let question = req.tags.get("question").and_then(Value::as_str).map(str::to_owned).or_else(|| theory.as_ref().and_then(|t| t.owner_question_id.clone()));

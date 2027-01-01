@@ -66,7 +66,7 @@ impl LedgerService {
 
     /// What `now` says of a waiter while the step is the owner's: agent_listening is true, false with the line to paste, or
     /// null while it is too early to say. The owner's own agent, connected for everything of theirs, listens too; it also
-    /// picks up a step nobody works on. None on any other step.
+    /// picks up a step nobody works on. None on any other step, and when the owner answers in the agent's own app.
     pub fn listening(&self, state: &BuildState, single_user: bool) -> LedgerResult<Option<Json>> {
         let turn = state.turn_now();
         if turn["state"] != "your_turn" && turn["state"] != "no_agent" {
@@ -76,7 +76,8 @@ impl LedgerService {
         if owner.map(|o| self.db.agent_connected(o)).transpose()? == Some(true) {
             return Ok(Some(json!({"agent_listening": true})));
         }
-        if turn["state"] == "no_agent" {
+        // what the agent's app wants approved is answered there, and a line to paste here would not help
+        if turn["state"] == "no_agent" || turn["waits_in_app"].is_string() {
             return Ok(None);
         }
         let id = &state.bench.id;

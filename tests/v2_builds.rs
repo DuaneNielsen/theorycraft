@@ -410,6 +410,134 @@ async fn the_choice_of_the_pilot_model_covers_sending_the_tasks_only_when_the_pa
     assert_eq!(full().await["pilot_model_choice"], Value::Null);
 }
 
+/// Seen live on 1 January: the owner had chosen one model, and the agent was about to run ten pilots on another. The run is
+/// refused when it is started, before it costs anything.
+#[tokio::test]
+async fn a_pilot_run_on_another_model_than_the_owner_chose_is_refused_at_its_start() {
+    let s = world(9).await;
+    let code = json!({"repo": "rae/promql-fix", "commit": "a1b2c3d"});
+    let pilot = |id: &str, more: Value| {
+        let mut run = json!({"run_id": id, "benchmark_id": B, "arm": "CONTROL", "model": "claude-sonnet-5", "status": "running", "tags": {"stage": "pilot"}, "code_ref": code});
+        run.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        run
+    };
+    let controls = async || {
+        let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "criterion_id": "CONTROL-N"})).await;
+        read["criterion"]["observed"]["controls"].clone()
+    };
+    let choose = |model: &str| s.call("rae", "configure_benchmark_build", json!({"benchmark_id": B, "pilot_model": model}));
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    let before = controls().await;
+    assert!(before.as_i64().unwrap() > 0, "{before}");
+    choose("claude-sonnet-5-5").await;
+
+    let refused = |out: &Value, sent: &str| {
+        assert_eq!((&out["ok"], &out["applied"], &out["code"]), (&json!(false), &json!(false), &json!("wrong_pilot_model")), "{out}");
+        assert_eq!(out["details"], json!({"benchmark_id": B, "pilot_model": "claude-sonnet-5-5", "model": sent}), "{out}");
+        let reason = out["reason"].as_str().unwrap();
+        assert!(reason.contains("the owner chose `claude-sonnet-5-5`") && reason.contains("run that one"), "{reason}");
+    };
+    refused(&s.call("rae", "record_run", pilot("wrong-1", json!({}))).await, "claude-sonnet-5");
+    // a finished one, one that leaves the arm out, and the same over REST, which answers 200
+    refused(&s.call("rae", "record_run", pilot("wrong-1", json!({"status": "ok", "arm": ""}))).await, "claude-sonnet-5");
+    let answer = reqwest::Client::new().post(s.url("/api/v1/runs")).bearer_auth(s.token("rae")).json(&pilot("wrong-1", json!({}))).send().await.unwrap();
+    assert_eq!(answer.status(), 200);
+    refused(&answer.json().await.unwrap(), "claude-sonnet-5");
+    let whole = json!({"run_id": "wrong-1", "benchmark_id": B, "control": true, "model": "claude-sonnet-5", "tags": {"stage": "pilot"}, "code_ref": code, "outcomes": []});
+    refused(&rest(&s, Via::Token("rae"), "POST", "/api/v1/runs/submit", Some(whole)).await, "claude-sonnet-5");
+    assert!(db.get_run("wrong-1").unwrap().is_none());
+
+    // the owner's model runs; so do another stage and another arm on any model
+    for (id, more) in [
+        ("right-1", json!({"model": "claude-sonnet-5-5"})),
+        ("smoke-1", json!({"tags": {"stage": "smoke"}})),
+        ("no-stage-1", json!({"tags": {}})),
+        ("theory-1", json!({"arm": "TH-104", "theory_id": "TH-104"})),
+    ] {
+        let out = s.call("rae", "record_run", pilot(id, more)).await;
+        assert_eq!(out["ok"], true, "{id}: {out}");
+    }
+    // what was recorded before the choice still counts for its model
+    choose("claude-sonnet-5").await;
+    assert_eq!(controls().await, before);
+    // nobody chose: any model runs
+    db.update_build(B, |b| Ok(b.pilot_model = None)).unwrap();
+    let free = s.call("rae", "record_run", pilot("free-1", json!({"model": "claude-haiku-5"}))).await;
+    assert_eq!(free["ok"], true, "{free}");
+}
+
+/// Seen live on 1 January: the agent's own app refused to send the tasks, the agent asked on the page, and the owner's yes
+/// there did not reach the app. The page sends the owner to the app, until the run goes on.
+#[tokio::test]
+async fn a_run_the_agents_own_app_refused_waits_for_the_owner_in_the_app() {
+    let s = world(9).await;
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    db.update_build(B, |b| Ok(b.pilot_model = Some("claude-opus-5".into()))).unwrap();
+    let read = || s.call("rae", "read_benchmark_build", json!({"benchmark_id": B}));
+    let activity = |args: Value| {
+        let mut all = json!({"benchmark_id": B});
+        all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        s.call("rae", "set_build_activity", all)
+    };
+
+    // the task says so, before the first run and after it
+    for run in 1..=2 {
+        let text = read().await["task"]["what_you_need_to_know"].as_str().unwrap().to_string();
+        for part in ["**If your own app refuses a run.**", "a yes on the page does not settle it", "Do not ask it with ask_build_question", "`waits_in_app`",
+            "the model, its provider, what is sent and how many runs", "coordinator", "do not look for a way round it"] {
+            assert!(text.contains(part), "before run {run}: {part}: {text}");
+        }
+        let out = s.call("rae", "record_run", json!({"run_id": format!("opus-{run}"), "benchmark_id": B, "arm": "CONTROL", "model": "claude-opus-5", "tags": {"stage": "pilot"},
+            "code_ref": {"repo": "rae/promql-fix", "commit": "a1b2c3d"}})).await;
+        assert_eq!(out["ok"], true, "{out}");
+    }
+
+    // a question on the page gives way: an answer to it would settle nothing
+    s.call("rae", "ask_build_question", json!({"benchmark_id": B, "question": "May the tasks be sent?"})).await;
+    let note = "Approve 8 pilot runs on claude-opus-5: each sends all six tasks, the hidden ones included, to Anthropic.";
+    let set = activity(json!({"note": note, "waits_in_app": "Codex"})).await;
+    assert_eq!((&set["applied"], &set["note"]), (&json!(true), &json!(note)), "{set}");
+    let waits = now(&s, B).await;
+    assert_eq!((&waits["state"], &waits["waits_in_app"], &waits["can_hand_to_agent"]), (&json!("your_turn"), &json!("Codex"), &json!(false)), "{waits}");
+    let action = waits["action"].as_str().unwrap();
+    assert!(action.contains("Answer in Codex, where your agent runs, not on this page") && action.ends_with(note), "{action}");
+    assert!(waits.get("paste").is_none() && waits.get("agent_listening").is_none(), "no line to paste: they answer in the app: {waits}");
+    let brief = read().await;
+    assert_eq!((&brief["turn"], brief.get("question")), (&json!("owner"), None), "{brief}");
+
+    // it stays when the agent is long quiet, and a read by another does not end it
+    db.update_build(B, |b| Ok(b.agent.as_mut().unwrap().last_seen = "2026-01-01T00:00:00Z".into())).unwrap();
+    read().await;
+    let still = now(&s, B).await;
+    assert_eq!((&still["state"], &still["action"]), (&json!("your_turn"), &waits["action"]), "{still}");
+
+    // a run of somebody else does not end it
+    let theirs = s.call("kim", "record_run", json!({"run_id": "kim-1", "benchmark_id": B, "arm": "CONTROL", "model": "claude-opus-5", "status": "running", "tags": {"stage": "smoke"},
+        "code_ref": {"repo": "rae/promql-fix", "commit": "a1b2c3d"}})).await;
+    assert_eq!((&theirs["ok"], &now(&s, B).await["state"]), (&json!(true), &json!("your_turn")), "{theirs}");
+
+    // the next note ends it, and so does a run that starts or reports
+    activity(json!({"note": "Running pilot 3"})).await;
+    assert_eq!(now(&s, B).await["state"], "agent_working");
+    for (tool, args) in [
+        ("record_run", json!({"run_id": "opus-3", "benchmark_id": B, "arm": "CONTROL", "model": "claude-opus-5", "status": "running", "tags": {"stage": "pilot"},
+            "code_ref": {"repo": "rae/promql-fix", "commit": "a1b2c3d"}})),
+        ("report_run_progress", json!({"run_id": "opus-3", "phase": "agent working", "items_done": 1})),
+    ] {
+        activity(json!({"note": note, "waits_in_app": "Codex"})).await;
+        assert_eq!(now(&s, B).await["state"], "your_turn", "{tool}");
+        let out = s.call("rae", tool, args).await;
+        assert!(out["ok"] != json!(false) && out.get("error").is_none(), "{tool}: {out}");
+        assert_eq!(now(&s, B).await["state"], "agent_working", "{tool}");
+    }
+
+    // the same for an agent that only left the topic
+    let left = s.call("rae", "leave_topic", json!({"topic": format!("benchmark:{B}"), "reason": "The pilot requires direct approval in Codex."})).await;
+    assert_eq!((&left["ok"], &now(&s, B).await["state"]), (&json!(true), &json!("your_turn")), "{left}");
+    s.call("rae", "report_run_progress", json!({"run_id": "opus-3", "phase": "agent working", "items_done": 2})).await;
+    assert_eq!(now(&s, B).await["state"], "agent_working");
+}
+
 /// The task that fixes what a review found: it names each item with its note, and ends with the corrected version published.
 fn is_the_fixing_task(task: &Value, title: &str, items: &[(&str, &str)]) {
     assert_eq!(task["title"], title, "{task}");

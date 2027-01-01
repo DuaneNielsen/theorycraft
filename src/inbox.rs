@@ -25,6 +25,9 @@ const GONE_AFTER: i64 = 2;
 const CARRY_ON: &str = "After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner's, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or access to a repository that refused your push, say on the page what is missing and stop: do not look for another way in.";
 const NOT_YOURS: &str = "These are the person's to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message asks for one of them in so many words (\"certify her two runs\"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.";
 const ACT: &str = "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.";
+/// What the coordinator does about an approval the agent's own app wants. Said here and not only in the skill, for one that
+/// connected before the skill said it.
+const ASK_IN_THE_APP: &str = "Your app refused this and wants to hear the person's yes in the app; a yes on the page does not settle it. Ask them in the app, where you are, in one message that says what there is to approve, then call leave_topic. When they say yes, tell the worker to go on. What there is to approve:";
 const NOTHING_NEW: &str = "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.";
 const LEFT: &str = "It stays in your inbox and is not marked new until something on it changes or the person writes there. Its page shows your reason. Keep your waiting command running.";
 const NOTHING: &str = "Nothing waits for you. Keep your waiting command running.";
@@ -118,7 +121,7 @@ pub struct Message {
 /// One thing that waits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Waiting {
-    /// build_task, experiment_task, challenge or message.
+    /// build_task, app_approval, experiment_task, challenge or message.
     pub kind: &'static str,
     pub id: String,
     pub about: String,
@@ -165,6 +168,8 @@ struct Stand {
     /// whoever did that, it is a change; that its agent went quiet is none.
     left: String,
     waiting: Vec<Waiting>,
+    /// The coordinator has to ask the person for something in its own app: that the topic's worker knows of it is not enough.
+    ask_in_app: bool,
 }
 
 /// What the holder of a topic had seen.
@@ -259,6 +264,11 @@ impl LedgerDb {
         })
     }
 
+    /// The agent works on a topic again that it had left as it is.
+    pub fn no_longer_left(&self, person: &str, topic: &str) -> LedgerResult<bool> {
+        Ok(self.db().execute("DELETE FROM topics_left WHERE person = ? AND topic = ?", args![person, topic])? > 0)
+    }
+
     fn topics_left(&self, person: &str) -> LedgerResult<BTreeMap<String, Left>> {
         let rows = self.db().query("SELECT topic, reason, left_at, seen FROM topics_left WHERE person = ?", args![person])?;
         let left = |r: &Row| Ok((r.get("topic")?, Left { reason: r.get("reason")?, at: r.get("left_at")?, seen: r.get("seen")? }));
@@ -349,7 +359,7 @@ impl LedgerService {
     /// The topic as it stands for `p`. `said` is their conversation on it. What waits on a benchmark or a question is its
     /// owner's.
     fn stand(&self, p: &Person, topic: &str, said: &[Message], mine: bool) -> LedgerResult<Stand> {
-        let (mut waiting, mut quiet_since) = (Vec::new(), None);
+        let (mut waiting, mut quiet_since, mut ask_in_app) = (Vec::new(), None, false);
         let theirs: Vec<&Message> = said.iter().filter(|m| m.answered.is_some()).collect();
         let mut done = Vec::new();
         let mut news = vec![json!(theirs.iter().map(|m| &m.message_id).collect::<Vec<_>>())];
@@ -369,6 +379,12 @@ impl LedgerService {
                         }
                         quiet_since = now["last_seen"].as_str().or(now["since"].as_str().filter(|_| now["reason"] == "signed_out")).map(str::to_owned);
                         waiting.push(Waiting { kind: "build_task", id: id.into(), about });
+                    }
+                    if now["waits_in_app"].is_string() {
+                        ask_in_app = true;
+                        let what = b.agent.as_ref().and_then(|a| a.waits_in_app.as_ref()).map_or("", |w| w.what.as_str());
+                        done.push(json!(["waits_in_app", what]));
+                        waiting.push(Waiting { kind: "app_approval", id: id.into(), about: format!("{ASK_IN_THE_APP} {what}").trim_end().into() });
                     }
                     let by_person: Vec<Json> = b
                         .reviews
@@ -397,7 +413,7 @@ impl LedgerService {
             _ => {}
         }
         waiting.extend(theirs.iter().filter(|m| m.answered == Some(false)).map(|m| Waiting { kind: "message", id: m.message_id.clone(), about: m.text.clone() }));
-        Ok(Stand { left: digest(&json!([news, done])), news: digest(&json!(news)), quiet: quiet_since, waiting })
+        Ok(Stand { left: digest(&json!([news, done])), news: digest(&json!(news)), quiet: quiet_since, waiting, ask_in_app })
     }
 
     fn owned_topics(&self, p: &Person) -> LedgerResult<Vec<String>> {
@@ -436,7 +452,7 @@ impl LedgerService {
             let held = held.remove(&topic);
             let left = left.remove(&topic).filter(|l| l.seen == stand.left);
             // an agent that is back is no news
-            let new = left.is_none() && held.as_ref().is_none_or(|h| h.seen != stand.news || stand.quiet.is_some() && h.seen_quiet != stand.quiet);
+            let new = left.is_none() && held.as_ref().is_none_or(|h| stand.ask_in_app || h.seen != stand.news || stand.quiet.is_some() && h.seen_quiet != stand.quiet);
             let (worker, taken_at) = held.map(|h| (h.worker, h.taken_at)).unzip();
             out.push(Topic { topic, worker, new, left, waiting: stand.waiting, taken_at });
         }
@@ -513,6 +529,10 @@ impl LedgerService {
              ON CONFLICT (person, topic) DO UPDATE SET reason = excluded.reason, left_at = excluded.left_at, seen = excluded.seen",
             args![&p.id, topic, reason, now_iso8601(), &stand.left],
         )?;
+        // the page of a build says that its agent stopped
+        if let Some(id) = topic.strip_prefix("benchmark:") {
+            self.build_changed(id);
+        }
         Ok(json!({"ok": true, "applied": true, "topic": topic, "reason": reason, "waiting": stand.waiting, "next": LEFT}))
     }
 

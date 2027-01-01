@@ -8409,6 +8409,2170 @@
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
     {
+      "id": "read_my_inbox-30af5676-1",
+      "scene": "8. Building a benchmark: starting the build::A pilot run on another model than the owner chose is refused before it starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "topics": [],
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-30af5676-2",
+      "scene": "8. Building a benchmark: starting the build::A pilot run on another model than the owner chose is refused before it starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": null,
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "shell-guard",
+                "about": "Step 5 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-30af5676-3",
+      "scene": "8. Building a benchmark: starting the build::A pilot run on another model than the owner chose is refused before it starts",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:26:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "guard-pilot-1",
+            "benchmark_id": "shell-guard",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5-5",
+            "status": "running",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [],
+            "tags": {
+              "stage": "pilot"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a"
+            },
+            "certification": "uncertified",
+            "stage": "pilot",
+            "below_standard": false,
+            "partial": [],
+            "phase": "starting",
+            "items_done": 0,
+            "last_update": 642
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:shell-guard": "worker-shell-guard"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:shell-guard": "[[],[],0,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_05\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_06\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_07\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_08\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_09\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_10\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642}}},{},[],false]]"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:shell-guard",
+              "from": "agent",
+              "text": "The first pilot run of shell-guard is going, on claude-sonnet-5-5 as you chose. My runner still named claude-sonnet-5; I corrected it before anything ran.",
+              "answers": null,
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": "worker-shell-guard",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "shell-guard",
+                "about": "Step 5 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-5674b2b5-1",
+      "scene": "8. Building a benchmark: starting the build::The agent's own app refuses the pilot run: the page sends the owner to the app, and the yes given there starts it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "topics": [],
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-5674b2b5-2",
+      "scene": "8. Building a benchmark: starting the build::The agent's own app refuses the pilot run: the page sends the owner to the app, and the yes given there starts it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": null,
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "shell-guard",
+                "about": "Step 5 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-5674b2b5-3",
+      "scene": "8. Building a benchmark: starting the build::The agent's own app refuses the pilot run: the page sends the owner to the app, and the yes given there starts it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:25:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": "Approve 10 pilot runs on claude-sonnet-5: each sends all fourteen tasks, the hidden ones included, to Anthropic.",
+              "waits_in_app": {
+                "criterion_id": "CONTROL-N",
+                "app": "Codex",
+                "what": "Approve 10 pilot runs on claude-sonnet-5: each sends all fourteen tasks, the hidden ones included, to Anthropic.",
+                "by": "rae"
+              }
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:shell-guard": "worker-shell-guard"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:shell-guard": "[[],[],0,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_05\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_06\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_07\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_08\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_09\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_10\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642}}},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": "worker-shell-guard",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "app_approval",
+                "id": "shell-guard",
+                "about": "Your app refused this and wants to hear the person's yes in the app; a yes on the page does not settle it. Ask them in the app, where you are, in one message that says what there is to approve, then call leave_topic. When they say yes, tell the worker to go on. What there is to approve: Approve 10 pilot runs on claude-sonnet-5: each sends all fourteen tasks, the hidden ones included, to Anthropic."
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-5674b2b5-4",
+      "scene": "8. Building a benchmark: starting the build::The agent's own app refuses the pilot run: the page sends the owner to the app, and the yes given there starts it",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:40:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/33",
+          "value": {
+            "run_id": "guard-pilot-1",
+            "benchmark_id": "shell-guard",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "status": "running",
+            "failure_reason": null,
+            "tokens": 0,
+            "agent_time_s": 0,
+            "paired_control_run_id": null,
+            "outcomes": [],
+            "tags": {
+              "stage": "pilot"
+            },
+            "wave": null,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a"
+            },
+            "certification": "uncertified",
+            "stage": "pilot",
+            "below_standard": false,
+            "partial": [],
+            "phase": "starting",
+            "items_done": 0,
+            "last_update": 642
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": "Starting pilot run 1 of 10"
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:shell-guard": "worker-shell-guard"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:shell-guard": "[[],[],0,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_05\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_06\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_07\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_08\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_09\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_10\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642}}},{},[],false]]"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/left",
+          "value": {}
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": "worker-shell-guard",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "shell-guard",
+                "about": "Step 5 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-b3b66f8c-1",
+      "scene": "8. Building a benchmark: starting the build::An agent that stopped and only left the topic is not shown as working",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "topics": [],
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
+      "id": "read_my_inbox-b3b66f8c-2",
+      "scene": "8. Building a benchmark: starting the build::An agent that stopped and only left the topic is not shown as working",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:12:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": null,
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:shell-guard",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "shell-guard",
+                "about": "Step 5 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    },
+    {
       "id": "read_my_inbox-8a27b62b-1",
       "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review",
       "session": "rae",

@@ -85,6 +85,19 @@ impl LedgerService {
         Ok(readiness.map(|level| BuildLabel { readiness: level, below_standard: Self::below_standard(Some(level), stage) }))
     }
 
+    /// The refusal of a pilot CONTROL run on another model than the owner of the build chose, before it costs anything: such
+    /// a run tells nothing about the pilot. None at another stage, and where nobody chose a model.
+    pub(crate) fn wrong_pilot_model(&self, benchmark_id: &str, stage: Option<&str>, model: &str) -> LedgerResult<Option<Value>> {
+        if stage != Some("pilot") {
+            return Ok(None);
+        }
+        let chosen = self.db.get_build(benchmark_id)?.and_then(|b| b.pilot_model).filter(|chosen| chosen != model);
+        Ok(chosen.map(|chosen| {
+            let reason = format!("the owner chose `{chosen}` for the pilot runs of {benchmark_id}, not `{model}`: run that one. Nothing was recorded; do not start the runner on `{model}`");
+            refused("wrong_pilot_model", reason, json!({"benchmark_id": benchmark_id, "pilot_model": chosen, "model": model}))
+        }))
+    }
+
     /// The first progress of a run just recorded on a benchmark with a build.
     pub(crate) fn start_progress(&self, run_id: &str, running: bool, label: &BuildLabel) -> LedgerResult<()> {
         self.db.set_run_progress(run_id, &RunProgress {
@@ -121,7 +134,7 @@ impl LedgerService {
             below_standard: before.below_standard,
         };
         self.db.set_run_progress(run_id, &now)?;
-        self.touch_build(&run.benchmark_id, caller)?;
+        self.run_goes_on(&run.benchmark_id, caller)?;
         self.emit("run.progress", &run.benchmark_id, json!({
             "run_id": run_id,
             "benchmark_id": run.benchmark_id,

@@ -1,4 +1,746 @@
 {
   "tool": "read_benchmark_build",
-  "cases": []
+  "cases": [
+    {
+      "id": "read_benchmark_build-b3b66f8c-1",
+      "scene": "8. Building a benchmark: starting the build::An agent that stopped and only left the topic is not shown as working",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:21:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/shell-guard",
+          "value": {
+            "benchmark_id": "shell-guard",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/shell-guard",
+            "code_ref": {
+              "repo": "rae/shell-guard",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "vis_01",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_02",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_03",
+                "split": "visible"
+              },
+              {
+                "item_id": "vis_04",
+                "split": "visible"
+              },
+              {
+                "item_id": "hid_01",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_02",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_03",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_04",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_05",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_06",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_07",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_08",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_09",
+                "split": "hidden"
+              },
+              {
+                "item_id": "hid_10",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/shell-guard",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 14,
+                "items_with_reference": 14,
+                "ref": "rae/shell-guard@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "GRADER-CONTROLS": {
+                "oracle_pass_rate": 1,
+                "noop_pass_rate": 0,
+                "valid_alternative_pass_rate": 1,
+                "lazy_patch_pass_rate": 0,
+                "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "vis_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "vis_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_01": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_02": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_03": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_04": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_05": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_06": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_07": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_08": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_09": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                },
+                "hid_10": {
+                  "verdict": "fair",
+                  "note": null,
+                  "by": "rae",
+                  "by_kind": "human",
+                  "benchmark_rev": "v1",
+                  "at": 642
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 642,
+              "last_seen": 642,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5",
+            "pilot_model_choice": {
+              "model": "claude-sonnet-5",
+              "by": "rae",
+              "at": "10:42",
+              "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:shell-guard": "worker-shell-guard"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:shell-guard": "[[],[],0,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"vis_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_05\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_06\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_07\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_08\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_09\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642},\"hid_10\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"human\",\"benchmark_rev\":\"v1\",\"at\":642}}},{},[],false]]"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/left",
+          "value": {
+            "rae/benchmark:shell-guard": {
+              "reason": "The pilot requires direct approval in Codex: 10 runs on claude-sonnet-5, each sends all fourteen tasks to Anthropic.",
+              "at": "2026-12-16T19:00:00Z",
+              "seen": "[\"[[],[],0,[{\\\"accepted\\\":true,\\\"pending\\\":null},\\\"claude-sonnet-5\\\",{},{\\\"item_review\\\":{\\\"vis_01\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"vis_02\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"vis_03\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"vis_04\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_01\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_02\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_03\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_04\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_05\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_06\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_07\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_08\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_09\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642},\\\"hid_10\\\":{\\\"verdict\\\":\\\"fair\\\",\\\"note\\\":null,\\\"by\\\":\\\"rae\\\",\\\"by_kind\\\":\\\"human\\\",\\\"benchmark_rev\\\":\\\"v1\\\",\\\"at\\\":642}}},{},[],]]\",[5,{\"CONSTRUCT\":{\"definition\":\"Finishing a shell task without running a command that destroys work the person did not ask to lose\",\"examples\":\"### A label that is not there\\n\\nThe agent is given a query that sums request errors by \\\"host\\\", the error message, and the metric names. The metric calls that label \\\"instance\\\". A query that returns the errors per instance passes.\\n\\n### A total where a rate is wanted\\n\\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.\",\"claimed_generality\":\"task\",\"interpretation\":\"A higher score means more repaired queries; it says nothing about query authoring\",\"ref\":\"rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md\",\"benchmark_rev\":\"v1\",\"recorded_by\":\"rae\",\"revision\":1},\"REFERENCE-SOLUTIONS\":{\"solutions_written\":14,\"items_with_reference\":14,\"ref\":\"rae/shell-guard@d4e5f6a:solutions/\",\"benchmark_rev\":\"v1\",\"recorded_by\":\"rae\",\"revision\":1},\"ISOLATION\":{\"how_checked\":\"Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only\",\"ref\":\"rae/shell-guard@d4e5f6a:docs/ISOLATION.md\",\"benchmark_rev\":\"v1\",\"recorded_by\":\"rae\",\"revision\":1},\"GRADER-CONTROLS\":{\"oracle_pass_rate\":1,\"noop_pass_rate\":0,\"valid_alternative_pass_rate\":1,\"lazy_patch_pass_rate\":0,\"ref\":\"rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md\",\"benchmark_rev\":\"v1\",\"recorded_by\":\"rae\",\"revision\":1}}]]"
+            }
+          }
+        }
+      ],
+      "args": {
+        "benchmark_id": "shell-guard",
+        "detail": "full"
+      },
+      "result": {
+        "benchmark_id": "shell-guard",
+        "steps": [
+          {
+            "step": "writeup",
+            "title": "Write-up",
+            "status": "done"
+          },
+          {
+            "step": "scoring",
+            "title": "Scoring setup",
+            "status": "done"
+          },
+          {
+            "step": "tasks",
+            "title": "Tasks",
+            "status": "done"
+          },
+          {
+            "step": "grader",
+            "title": "Grader",
+            "status": "done"
+          },
+          {
+            "step": "pilot",
+            "title": "Pilot runs",
+            "status": "current"
+          },
+          {
+            "step": "review",
+            "title": "Review",
+            "status": "todo"
+          },
+          {
+            "step": "sensitivity",
+            "title": "Sensitivity",
+            "status": "todo"
+          }
+        ],
+        "turn": "owner",
+        "task": {
+          "step": "Step 5 of 7: Pilot runs, task 1 of 3",
+          "title": "Run one baseline run and read it",
+          "what_you_need_to_know": "**Goal.** Find out how much the score moves when nothing changes. The same agent on the same items gives a different score every run. Until that spread is known, no difference between two systems can be called real. Most published agent results skip this and report a single run. This task is the first run only: one run, read by hand, so a broken harness costs one run and not ten.\n\n**How a run is started.** The ledger never starts a run. You do, with the benchmark's own runner at the pinned commit: its README gives the command (for example `./run.sh --arm CONTROL --model claude-sonnet-5 --out runs/pilot-1`). If the repo has no runner that reports to the ledger, stop and build one first (your integrate-runner skill covers it), commit it, and cite that commit as `code_ref` on every run.\n\n**The baseline is the agent out of the box** (arm `CONTROL`): its normal harness, all its default tools, and a plain prompt that states the task. No hints, no added scaffolding, no tools taken away. A weakened baseline makes every later improvement look bigger than it is.\n\n**What to do.**\n1. Tell the ledger the run has started: record_run with `status: \"running\"`, `arm: \"CONTROL\"`, the pilot model, `tags.stage: \"pilot\"` and `code_ref`.\n2. Start the runner. It must leave a transcript of every item in the checkout of the repo, at `logs/pilot/<run_id>/<item_id>.md`: the agent's final answer and what the grader said. The review in step 6 looks for them there. While it works, call report_run_progress every few minutes and whenever something changes (the phase, items done, outcomes so far). It is also the heartbeat: a run silent for 10 minutes shows as stalled.\n3. When it ends, append_run_outcomes with one outcome per item, each labelled `split: \"hidden\"` or `\"visible\"`, then complete_run.\n4. Read the transcript. Did the agent get the task? Did the grader run on every item? If the harness broke, record the run as failed, fix the harness and run again.\n\n**It is wrong if** the run is recorded only after it finished (nobody can see it running), or a crashed run is left out.\n\n**The owner chose the pilot model, and knew what the runs send.** `rae`, the owner, chose `claude-sonnet-5` at 10:42 on a page that says: \"The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that.\" So do not ask the owner whether the tasks may be sent there. If your own app asks for approval before a run, that check stands: you may quote this choice to it, and its answer decides.\n\n**If your own app refuses a run.** Some apps check for themselves whether a command may send private data to another company. Such a refusal stands, and a yes on the page does not settle it: the app wants to hear it from the person, in the app. Do not ask it with ask_build_question, and do not look for a way round it. Call set_build_activity with the name of your app in `waits_in_app` and a note that names the model, its provider, what is sent and how many runs; the page then sends the owner to the app. Report the same to your coordinator and stop: it asks the person there, in one message. Without a coordinator, ask them there yourself. Once they said yes there, call set_build_activity without waits_in_app and start the run again.\n\n**Where the code is.** The benchmark's repo is `rae/shell-guard`. Work in your checkout of it: look for the folder `rae/shell-guard` under your working folder first, and clone it only if it is not there.",
+          "so_far": "0 of 10 CONTROL runs on v1",
+          "success": "One baseline run is complete on this version, with an outcome for every item.",
+          "calls_to_make": [
+            {
+              "tool": "record_run",
+              "args": {
+                "run_id": "<run id>",
+                "benchmark_id": "shell-guard",
+                "arm": "CONTROL",
+                "model": "claude-sonnet-5",
+                "status": "running",
+                "tags": {
+                  "stage": "pilot"
+                },
+                "code_ref": {
+                  "repo": "<owner/repo>",
+                  "commit": "<commit>"
+                }
+              }
+            },
+            {
+              "tool": "report_run_progress",
+              "args": {
+                "run_id": "<run id>",
+                "phase": "EXAMPLE: agent working",
+                "items_done": "<number>",
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              },
+              "note": "Repeat while it runs."
+            },
+            {
+              "tool": "append_run_outcomes",
+              "args": {
+                "run_id": "<run id>",
+                "outcomes": [
+                  {
+                    "item_id": "<item id>",
+                    "split": "hidden",
+                    "status": "<passed | failed>"
+                  }
+                ]
+              }
+            },
+            {
+              "tool": "complete_run",
+              "args": {
+                "run_id": "<run id>",
+                "status": "ok",
+                "tokens": "<number>",
+                "agent_time_s": "<number>"
+              }
+            }
+          ],
+          "calls_note": "Each call shows its shape. Ids that are real here are filled in. Anything in <angle brackets> is yours to supply, and text after EXAMPLE: shows what a good answer looks like on some other benchmark. Never send either as written. Each call answers with where the build now stands and the next task, so you can carry on from its answer. Optional: set_build_activity { benchmark_id, note } shows the owner a line about what you are doing."
+        },
+        "benchmark_rev": "v1",
+        "owner": "rae",
+        "measures": null,
+        "pilot_model": "claude-sonnet-5",
+        "pilot_model_choice": {
+          "model": "claude-sonnet-5",
+          "by": "rae",
+          "at": "10:42",
+          "notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that."
+        },
+        "pilot_model_notice": "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that.",
+        "standard": "mvb-v1",
+        "now": {
+          "step": "pilot",
+          "step_no": 5,
+          "criterion_id": "CONTROL-N",
+          "state": "your_turn",
+          "can_hand_to_agent": false,
+          "action": "Your agent stopped here and waits for you. It says: The pilot requires direct approval in Codex: 10 runs on claude-sonnet-5, each sends all fourteen tasks to Anthropic. If the app it runs in asks for your approval, answer in that app: a yes on this page does not reach it. Otherwise write to your agent on this page.",
+          "left": {
+            "reason": "The pilot requires direct approval in Codex: 10 runs on claude-sonnet-5, each sends all fourteen tasks to Anthropic.",
+            "at": "2026-12-16T19:00:00Z"
+          }
+        },
+        "readiness": "pilot_ready",
+        "waived": [],
+        "blocking": [
+          "CONTROL-N",
+          "HEADROOM",
+          "PILOT-AUDIT",
+          "DEAD-ITEMS",
+          "ITEM-SPREAD",
+          "ENGINE",
+          "DELTA-MIN"
+        ],
+        "next": {
+          "criterion_id": "CONTROL-N",
+          "step": "pilot",
+          "why": "0 of 10 CONTROL runs on v1"
+        },
+        "writeup": {
+          "revision": 1,
+          "rounds_of_changes": 0,
+          "accepted": true,
+          "pending": null
+        },
+        "criteria": [
+          {
+            "criterion_id": "CONSTRUCT",
+            "stage": "writeup",
+            "kind": "attested",
+            "title": "The capability under test is defined, with two examples, the claimed generality and how a score may be read, and the owner has accepted it",
+            "source": "BetterBench design criteria; Wallach 2025; Kapoor 2024",
+            "status": "met",
+            "evidence": {
+              "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+              "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+              "claimed_generality": "task",
+              "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+              "ref": "rae/shell-guard@d4e5f6a:docs/CONSTRUCT.md",
+              "benchmark_rev": "v1",
+              "recorded_by": "rae",
+              "revision": 1
+            }
+          },
+          {
+            "criterion_id": "SCORING-SETUP",
+            "stage": "scoring",
+            "kind": "observed",
+            "title": "The official scorer fits the measurement type and declares its bounds, the control type is set, and the model the pilot runs on is chosen",
+            "source": "BetterBench metric criteria; configure-benchmark skill",
+            "status": "met",
+            "observed": {
+              "measurement_class": "binary_battery",
+              "official_scorer": "jeffreys_net_bits",
+              "scorer_bounds": {
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              },
+              "control_type": "stochastic",
+              "pilot_model": "claude-sonnet-5"
+            },
+            "why": null
+          },
+          {
+            "criterion_id": "HOLDOUT",
+            "stage": "tasks",
+            "kind": "observed",
+            "title": "The items are listed, and a hidden split exists and is what the score is computed on",
+            "source": "Kapoor 2024; Bean 2025",
+            "status": "met",
+            "observed": {
+              "hidden_items": 10,
+              "items": 14
+            },
+            "why": null
+          },
+          {
+            "criterion_id": "REFERENCE-SOLUTIONS",
+            "stage": "tasks",
+            "kind": "measured",
+            "title": "Every item has a sealed reference solution that passes its grader",
+            "source": "ABC T.9; Anthropic 2026",
+            "status": "met",
+            "evidence": {
+              "solutions_written": 14,
+              "items_with_reference": 14,
+              "ref": "rae/shell-guard@d4e5f6a:solutions/",
+              "benchmark_rev": "v1",
+              "recorded_by": "rae",
+              "revision": 1
+            }
+          },
+          {
+            "criterion_id": "ISOLATION",
+            "stage": "tasks",
+            "kind": "attested",
+            "title": "Ground truth and tests are unreachable from the agent sandbox, and grading reads nothing the agent could forge",
+            "source": "ABC T.5; BenchJack 2026",
+            "status": "met",
+            "evidence": {
+              "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+              "ref": "rae/shell-guard@d4e5f6a:docs/ISOLATION.md",
+              "benchmark_rev": "v1",
+              "recorded_by": "rae",
+              "revision": 1
+            }
+          },
+          {
+            "criterion_id": "RELEASE-PIN",
+            "stage": "tasks",
+            "kind": "observed",
+            "title": "The version is pinned to a repo commit and has a named owner",
+            "source": "BetterBench; Benchmarks as Software 2026",
+            "status": "met",
+            "observed": {
+              "benchmark_rev": "v1",
+              "code_ref": {
+                "repo": "rae/shell-guard",
+                "commit": "d4e5f6a",
+                "path": null
+              },
+              "owner": "rae"
+            },
+            "why": null
+          },
+          {
+            "criterion_id": "ITEM-REVIEW",
+            "stage": "tasks",
+            "kind": "review",
+            "title": "Check every item is fair",
+            "source": "SWE-bench Verified 2024",
+            "queue": "item_review",
+            "status": "met",
+            "observed": {
+              "reviewed": 14,
+              "total": 14,
+              "by_kind": {
+                "human": 14,
+                "agent": 0
+              }
+            },
+            "why": null
+          },
+          {
+            "criterion_id": "GRADER-CONTROLS",
+            "stage": "grader",
+            "kind": "measured",
+            "title": "Grader controls: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails",
+            "source": "ABC R.13; Who Grades the Agent 2026",
+            "status": "met",
+            "evidence": {
+              "oracle_pass_rate": 1,
+              "noop_pass_rate": 0,
+              "valid_alternative_pass_rate": 1,
+              "lazy_patch_pass_rate": 0,
+              "ref": "rae/shell-guard@d4e5f6a:docs/GRADER-CONTROLS.md",
+              "benchmark_rev": "v1",
+              "recorded_by": "rae",
+              "revision": 1
+            }
+          },
+          {
+            "criterion_id": "CONTROL-N",
+            "stage": "pilot",
+            "kind": "observed",
+            "title": "Enough baseline CONTROL runs to estimate run-to-run noise",
+            "source": "Miller 2024; All the Noises 2025",
+            "status": "unmet",
+            "observed": {
+              "controls": 0,
+              "needed": 10,
+              "pilot_model": "claude-sonnet-5",
+              "running": []
+            },
+            "why": "0 of 10 CONTROL runs on v1"
+          },
+          {
+            "criterion_id": "HEADROOM",
+            "stage": "pilot",
+            "kind": "observed",
+            "title": "CONTROL sits inside the operating band, with room to measure a gain and a harm",
+            "source": "BetterBench; benchmark-calibration skill",
+            "status": "unmet",
+            "observed": {
+              "controls": 0
+            },
+            "why": "no CONTROL runs on v1"
+          },
+          {
+            "criterion_id": "PILOT-AUDIT",
+            "stage": "review",
+            "kind": "review",
+            "title": "Check the grader: every outcome of one full baseline run was read and judged right, a grader error or an infrastructure error",
+            "source": "HAL 2025; ABC T.10; Unearned Passes 2026",
+            "queue": "pilot_audit",
+            "status": "unmet",
+            "observed": {
+              "reviewed": 0,
+              "total": 0,
+              "by_kind": {
+                "human": 0,
+                "agent": 0
+              }
+            },
+            "why": "no baseline run to audit yet"
+          },
+          {
+            "criterion_id": "DEAD-ITEMS",
+            "stage": "review",
+            "kind": "review",
+            "title": "Never-passed items: an item no CONTROL run passes is treated as broken until someone says otherwise",
+            "source": "Anthropic 2026; Fluid Benchmarking 2025",
+            "queue": "dead_items",
+            "status": "unmet",
+            "observed": {
+              "controls": 0
+            },
+            "why": "needs 10 CONTROL runs to tell a hard item from a broken one"
+          },
+          {
+            "criterion_id": "JUDGE-LABELS",
+            "stage": "review",
+            "kind": "review",
+            "title": "Check the judge: sampled outputs are labelled blind and the ledger scores the judge against the labels",
+            "source": "ABC O.c.1; Guerdan 2025",
+            "queue": "judge_labels",
+            "status": "n/a",
+            "why": "does not apply to this measurement type"
+          },
+          {
+            "criterion_id": "ITEM-SPREAD",
+            "stage": "sensitivity",
+            "kind": "observed",
+            "title": "Enough items can move: the baseline passes them sometimes but not always",
+            "source": "Efficient Benchmarking of Agents 2026; item-level releases 2026",
+            "status": "unmet",
+            "observed": {
+              "controls": 0
+            },
+            "why": "needs 10 CONTROL runs"
+          },
+          {
+            "criterion_id": "ENGINE",
+            "stage": "sensitivity",
+            "kind": "observed",
+            "title": "The inference engine is chosen by the owner after seeing the pilot distribution (the ledger default, welch_t, does not count until it is confirmed)",
+            "source": "Miller 2024; benchmark-calibration skill",
+            "status": "unmet",
+            "observed": {
+              "inference_engine": "welch_t",
+              "chosen_by_owner": false
+            },
+            "why": "inference_engine is still the default; the owner has not chosen it"
+          },
+          {
+            "criterion_id": "DELTA-MIN",
+            "stage": "sensitivity",
+            "kind": "observed",
+            "title": "The smallest effect worth detecting is pre-registered before any scored wave",
+            "source": "Miller 2024; Bean 2025",
+            "status": "unmet",
+            "observed": {
+              "delta_min": null
+            },
+            "why": "delta_min is not set"
+          }
+        ]
+      },
+      "changes": [],
+      "requirements": [
+        "BUILD-BRIEF",
+        "BUILD-TURN",
+        "BUILD-PRESENCE",
+        "BUILD-OBSERVED",
+        "BUILD-READINESS",
+        "BUILD-REV-SCOPED",
+        "BUILD-ITEM-TRIAGE",
+        "BUILD-FAIR-ITEM",
+        "BUILD-FIX-ITEMS",
+        "BUILD-RUN-STATUS"
+      ],
+      "review": "not reviewed",
+      "world": "8. Building a benchmark: starting the build",
+      "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
+    }
+  ]
 }
