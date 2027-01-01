@@ -46,7 +46,7 @@ impl LedgerDb {
 
 impl LedgerService {
     /// Keeps since when the build's step is the owner's: from the last change of the build when it has just become so.
-    /// Called with the state after a change, and before an agent's read counts as one.
+    /// Called with the state after a change, and at a read: a step becomes the owner's with time alone as well.
     pub fn note_turn(&self, state: &BuildState) -> LedgerResult<()> {
         let (id, owners) = (state.bench.id.as_str(), state.waits_for_owner());
         if owners == self.db.waiter(id)?.1.is_some() {

@@ -75,7 +75,7 @@ assert.deepEqual(personal, [], 'signed out, nothing personal is asked for');
 
 await cdp('Network.setCookie', { url: origin, name: 'tc_session', value: 'session-of-rae', httpOnly: true, sameSite: 'Lax' });
 await open('/?tab=benchmarks&benchmark=promql');
-await until('signed in, with the line to paste', says('.agent-status', 'not connected') + ' && ' + says('.agent-status', 'Connect to Theorycraft and look after my work there.'));
+await until('signed in, with the line to paste', says('.agent-status', 'not connected') + ' && ' + says('.agent-status', "Connect to Theorycraft and look after my work there. You may commit and push to my benchmarks' own repositories."));
 await shot('not-connected');
 
 const { listen_key } = await agent('read_my_inbox');

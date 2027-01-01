@@ -148,6 +148,19 @@ pub struct BuildQuestion {
     pub by: String,
     pub at: String,
     pub answer: Option<BuildAnswer>,
+    /// How the check stood when the owner answered. While it stands so, the answer is not applied yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stood: Option<serde_json::Value>,
+    /// The agent left the answered check to the owner (leave_topic).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
+}
+
+impl BuildQuestion {
+    /// The question as the page and the agent see it.
+    pub fn shown(&self) -> serde_json::Value {
+        serde_json::json!(Self { stood: None, left: false, ..self.clone() })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

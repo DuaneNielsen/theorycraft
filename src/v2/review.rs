@@ -95,13 +95,11 @@ fn about(b: &BuildState, queue: &str, transcripts: Option<(String, String)>) -> 
 
 fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     let id = i.benchmark_id.as_str();
-    state_of(s, c, id)?;
-    s.touch_build(id, c)?;
+    let b = state_of(s, c, id)?;
     let q = match Queue::named(&i.queue) {
         Ok(q) => q,
         Err(refusal) => return Ok(refusal),
     };
-    let b = state_of(s, c, id)?;
     let mut queues = Vec::new();
     if q.criterion().applies(&b.bench) {
         let audited = b.controls.first().filter(|_| q.name == "pilot_audit");

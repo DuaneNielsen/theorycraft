@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 mod backend;
 
 const B: &str = "promql-fix";
-const PASTE: &str = "Connect to Theorycraft and look after my work there.";
+const PASTE: &str = "Connect to Theorycraft and look after my work there. You may commit and push to my benchmarks' own repositories.";
 
 /// One database, and as many copies of the server on it as a test starts.
 struct Live(Arc<TestDb>);

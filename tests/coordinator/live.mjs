@@ -17,7 +17,7 @@ import { ROOT, pause, startWorld } from './world.mjs';
 const { loadSim } = await import(pathToFileURL(join(process.env.REHEARSAL_DIR, 'build.mjs')));
 const value = (flag, or) => { const i = process.argv.indexOf(flag); return i < 0 ? or : process.argv[i + 1]; };
 const { def } = loadSim(join(ROOT, 'emcp-results.sim.js'));
-const CONNECT = 'Connect to Theorycraft and look after my work there.';
+const CONNECT = "Connect to Theorycraft and look after my work there. You may commit and push to my benchmarks' own repositories.";
 
 // The person's browser. A click is the REST route of its tool.
 const REST = Object.fromEntries(Object.entries(def.tools).map(([name, t]) => [name, /\(REST: (\w+) (\/\S+?)\)/.exec(t.doc)?.slice(1)]));

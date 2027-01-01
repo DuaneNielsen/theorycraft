@@ -2,7 +2,8 @@
 //! and how a build stands against it are in src/build_standard.rs, the write-up's lint in src/build_writeup.rs, the storage
 //! in src/builds.rs.
 //!
-//! An agent's call is its sign of life on the build; a person's is not, and the two are told apart by how they signed in.
+//! An agent's call that does something is its sign of life on the build. A read is not, whoever reads, and neither is anything
+//! a person does; the two are told apart by how they signed in.
 use std::sync::Arc;
 
 use emcp::http::StatusCode;
@@ -204,13 +205,13 @@ fn configure(s: &LedgerService, c: &BuildCaller, i: ConfigureIn) -> LedgerResult
 
 fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     let id = i.benchmark_id.as_str();
-    s.note_turn(&state_of(s, c, id)?)?;
-    s.touch_build(id, c)?;
+    let state = state_of(s, c, id)?;
+    s.note_turn(&state)?;
     let one = i.criterion_id.as_deref().filter(|x| !x.is_empty());
     if let Some(x) = one.filter(|x| criterion(x).is_none()) {
         return Ok(refused("unknown_criterion", format!("no criterion {x} in {STANDARD}"), json!({})));
     }
-    let (state, full) = (state_of(s, c, id)?, i.detail.as_deref() == Some("full"));
+    let full = i.detail.as_deref() == Some("full");
     let mut view = state.view(full, one);
     if full
         && let (Some(now), Some(Value::Object(listening))) = (view.get_mut("now").and_then(Value::as_object_mut), s.listening(&state, c.single_user)?)
@@ -225,6 +226,10 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
         if let Some(now) = view.get_mut("now") {
             *now = left;
         }
+    } else if let Some(action) = s.left_to_owner(&state, c)?
+        && let Some(now) = view.get_mut("now")
+    {
+        now["action"] = json!(action);
     }
     Ok(Value::Object(view))
 }
@@ -401,7 +406,7 @@ fn ask(s: &LedgerService, c: &BuildCaller, i: AskIn) -> LedgerResult<Value> {
         let asked = &mut b.build.questions;
         asked.pop_if(|q| q.answer.is_none());
         let options = i.options.iter().flatten().filter_map(|o| self::text(o)).collect();
-        asked.push(BuildQuestion { criterion_id, text, options, by: c.who.clone(), at: now_iso8601(), answer: None });
+        asked.push(BuildQuestion { criterion_id, text, options, by: c.who.clone(), at: now_iso8601(), answer: None, stood: None, left: false });
         Ok(json!({}))
     })
 }
@@ -420,7 +425,10 @@ fn answer(s: &LedgerService, c: &BuildCaller, i: AnswerIn) -> LedgerResult<Value
         c.touch(&mut b.build);
         let by_kind = if c.person { "human" } else { "agent" }.to_string();
         let given = BuildAnswer { text, by: c.who.clone(), by_kind, at: now_iso8601() };
-        b.build.questions.last_mut().expect("the question found above").answer = Some(given);
+        let question = b.build.questions.last().expect("the question found above");
+        let stood = b.standing(criterion(&question.criterion_id).expect("a criterion of the standard"));
+        let question = b.build.questions.last_mut().expect("the question found above");
+        (question.answer, question.stood) = (Some(given), Some(stood));
         Ok(json!({}))
     })
 }

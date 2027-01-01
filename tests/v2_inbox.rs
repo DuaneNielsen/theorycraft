@@ -13,7 +13,7 @@ mod backend;
 mod issuer;
 use issuer::{Issuer, RESOURCE};
 
-const CONNECT: &str = "Connect to Theorycraft and look after my work there.";
+const CONNECT: &str = "Connect to Theorycraft and look after my work there. You may commit and push to my benchmarks' own repositories.";
 
 struct World {
     s: TestServer,
