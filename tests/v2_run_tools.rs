@@ -236,7 +236,9 @@ async fn a_run_on_a_benchmark_with_a_build_is_labelled_and_is_a_sign_of_life() {
     assert_ne!(after, before);
     assert_eq!(after.as_ref().map(|(by, _)| by.as_str()), Some("kim"));
 
-    let r = s.call("kim", "record_run", run("pilot-9", "pilot")).await;
+    let mut pilot = run("pilot-9", "pilot");
+    pilot["model"] = json!(build(&s).pilot_model);
+    let r = s.call("kim", "record_run", pilot).await;
     assert_eq!(r["below_standard"], false, "{r}");
     for (who, tool, args) in [
         ("ana", "report_run_progress", json!({"run_id": "pilot-9", "phase": "grading"})),

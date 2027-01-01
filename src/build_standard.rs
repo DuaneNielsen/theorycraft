@@ -12,11 +12,11 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::builds::{BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, PilotChoice, Review};
+use crate::builds::{AppApproval, BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, PilotChoice, Review};
 use crate::db::now_iso8601;
-use crate::inbox::CONNECT;
+use crate::inbox::{CONNECT, Person};
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
-use crate::service::{LedgerService, MEASUREMENT_CLASSES};
+use crate::service::{LOCAL_USER, LedgerService, MEASUREMENT_CLASSES};
 
 pub const STANDARD: &str = "mvb-v1";
 /// CONTROL runs a pilot needs when two runs can differ, as in the benchmark-calibration skill.
@@ -372,6 +372,16 @@ const JUDGED_RUNS: &str = "\n\n**A judge scores this benchmark,** so each outcom
 
 const READ_THE_DRAFT: &str = "**Goal.** Agree what this benchmark measures before anything is built. Everything later is judged against it.\n\n**Read the draft and ask yourself:**\n- Is the definition the skill you actually care about, and specific enough to decide whether a new item belongs?\n- Do the two examples show you what is being tested? Could you say what a third one would look like?\n- Is the claimed generality the smallest one the items support? (distribution: only items like these; task: this kind of task anywhere; domain: the wider field; general: a broad ability.)\n- Would you read a score the way it says?\n\n**If you are the agent, stop here.** Tell the owner the draft is ready to read and wait: accepting is the owner's decision, and you make the calls below only when the owner has told you, in their own words, to accept or what to change.\n\n**Then** accept it, or say what to change in your own words. The agent revises it and it comes back to you. Take as many rounds as it needs: this is the cheapest point to change your mind.";
 
+/// Where the owner answers what the agent's own app, $APP, wants approved: `now.action`, before what there is to approve.
+const ANSWER_IN_THE_APP: &str = "Answer in $APP, where your agent runs, not on this page: $APP wants your approval before this goes on, and a yes here does not reach it.";
+
+/// What the owner does about an agent that stopped and only said why ($WHY) with leave_topic.
+const AGENT_STOPPED: &str = "Your agent stopped here and waits for you.$WHY If the app it runs in asks for your approval, answer in that app: a yes on this page does not reach it. Otherwise write to your agent on this page.";
+
+/// Seen live on 1 January: an app's own check refused to send the tasks, the agent asked on the page, and the yes there did
+/// not count for the app.
+const APP_REFUSES: &str = "\n\n**If your own app refuses a run.** Some apps check for themselves whether a command may send private data to another company. Such a refusal stands, and a yes on the page does not settle it: the app wants to hear it from the person, in the app. Do not ask it with ask_build_question, and do not look for a way round it. Call set_build_activity with the name of your app in `waits_in_app` and a note that names the model, its provider, what is sent and how many runs; the page then sends the owner to the app. Report the same to your coordinator and stop: it asks the person there, in one message. Without a coordinator, ask them there yourself. Once they said yes there, call set_build_activity without waits_in_app and start the run again.";
+
 /// What choosing the pilot model means, for the page to show where the owner chooses it. A choice keeps the text it was made
 /// with, so this can be reworded without changing what an owner agreed to.
 pub const PILOT_NOTICE: &str = "The pilot runs send every task of this benchmark, the hidden ones included, to the provider of the model you choose, and they use your account with that provider. Choosing a model here says yes to that.";
@@ -608,13 +618,15 @@ struct Profile<'a> {
     movable: usize,
 }
 
-/// Records that an agent called: it is the agent on the build, and it is signed in. True when it was not there before.
+/// Records that an agent called: it is the agent on the build, and it is signed in. True when it was not there before. What
+/// waits for the person's approval in the app waits on, however long the agent was quiet.
 fn touch(build: &mut Build, who: &str) -> bool {
     let now = now_iso8601();
+    let waits_in_app = build.agent.as_mut().and_then(|a| a.waits_in_app.take());
     let still = build.agent.take().filter(|a| build.signed_out.is_none() && !quiet(&a.last_seen, crate::clock::now(), QUIET_AFTER));
     let fresh = still.is_none();
     let (since, note) = still.map_or_else(|| (now.clone(), String::new()), |a| (a.since, a.note));
-    build.agent = Some(BuildAgent { by: who.to_string(), since, last_seen: now, note });
+    build.agent = Some(BuildAgent { by: who.to_string(), since, last_seen: now, note, waits_in_app });
     build.signed_out = None;
     fresh
 }
@@ -961,7 +973,9 @@ impl BuildState {
         }
         let step = step_no(c.step);
         let mut out = json!({"step": c.step, "step_no": step, "criterion_id": c.id});
-        let more = if let Some(q) = self.question(current).filter(|q| q.answer.is_none()) {
+        let more = if let Some(w) = self.waits_in_app(current) {
+            json!({"state": "your_turn", "waits_in_app": w.app, "action": format!("{} {}", ANSWER_IN_THE_APP.replace("$APP", &w.app), w.what).trim_end(), "can_hand_to_agent": false})
+        } else if let Some(q) = self.question(current).filter(|q| q.answer.is_none()) {
             json!({"state": "your_turn", "action": q.text, "can_hand_to_agent": false})
         } else if owners {
             json!({"state": "your_turn", "action": action, "can_hand_to_agent": c.who == Who::Reviewer})
@@ -999,6 +1013,11 @@ impl BuildState {
         self.build.questions.last().filter(|q| current.is_some_and(|r| r.criterion.id == q.criterion_id))
     }
 
+    /// What the agent's own app wants the person to approve there, while the check it was about is still the one in hand.
+    fn waits_in_app(&self, current: Option<&Row>) -> Option<&AppApproval> {
+        self.build.agent.as_ref()?.waits_in_app.as_ref().filter(|w| current.is_some_and(|r| r.criterion.id == w.criterion_id))
+    }
+
     /// Whether a criterion is the owner's to work, the write-up's rounds aside.
     pub fn owners_turn(&self, c: &Criterion) -> bool {
         match c.who {
@@ -1014,9 +1033,9 @@ impl BuildState {
     }
 
     /// Whether the tasks may be sent to the pilot model's provider: what the owner chose, or that the agent has to ask. Once
-    /// a run is in there is nothing left to ask.
+    /// a run is in there is nothing left to ask. The agent's own app may still refuse a run.
     fn may_send_tasks(&self) -> String {
-        match (self.pilot_choice(), self.build.pilot_model.as_deref()) {
+        let asked = match (self.pilot_choice(), self.build.pilot_model.as_deref()) {
             (Some(c), _) => format!(
                 "\n\n**The owner chose the pilot model, and knew what the runs send.** `{}`, the owner, chose `{}` at {} on a page that says: \"{}\" So do not ask the owner whether the tasks may be sent there. If your own app asks for approval before a run, that check stands: you may quote this choice to it, and its answer decides.",
                 c.by, c.model, c.at, c.notice
@@ -1025,7 +1044,8 @@ impl BuildState {
                 "\n\n**Ask before the first run.** The runs send every task of this benchmark, the hidden ones included, to the provider of `{model}`, and they use the owner's account with that provider. Nothing here shows that the owner knew this when the model was chosen. Ask once with ask_build_question whether it is all right, and wait for the answer. If `question` already holds the owner's answer to this, go by it and do not ask again."
             ),
             _ => String::new(),
-        }
+        };
+        asked + APP_REFUSES
     }
 
     /// The task in hand, written so that it can be done cold.
@@ -1349,11 +1369,58 @@ impl LedgerService {
     /// Marks an agent's call on a benchmark as its sign of life on the build. A person's call is not one, and a benchmark
     /// without a build has nothing to mark.
     pub fn touch_build(&self, benchmark_id: &str, caller: &BuildCaller) -> LedgerResult<()> {
+        self.touch_build_with(benchmark_id, caller, |_| false)
+    }
+
+    /// [`LedgerService::touch_build`] for a run that starts or reports: what the same person's app had refused goes on.
+    pub fn run_goes_on(&self, benchmark_id: &str, caller: &BuildCaller) -> LedgerResult<()> {
+        self.touch_build_with(benchmark_id, caller, |b| {
+            b.agent.as_mut().is_some_and(|a| a.waits_in_app.take_if(|w| w.by == caller.who).is_some())
+        })?;
+        if caller.person { Ok(()) } else { self.goes_on_with(benchmark_id, caller) }
+    }
+
+    /// The owner as the one whose agent may leave the build as it is; None for a benchmark nobody owns.
+    fn build_person(&self, owner: Option<&str>, single_user: bool) -> Option<Person> {
+        let id = if single_user { Some(LOCAL_USER) } else { owner };
+        id.map(|id| Person { id: id.to_string(), single_user })
+    }
+
+    /// The owner's agent works on a build again that it had left as it is.
+    pub fn goes_on_with(&self, benchmark_id: &str, caller: &BuildCaller) -> LedgerResult<()> {
+        let who = if caller.single_user { LOCAL_USER } else { &caller.who };
+        if self.db.no_longer_left(who, &format!("benchmark:{benchmark_id}"))? {
+            self.build_changed(benchmark_id);
+        }
+        Ok(())
+    }
+
+    /// `now` of a build whose agent stopped and said so with leave_topic: it is not at work, whatever it read since, and the
+    /// owner has to do something. The reason is the owner's to read, as on the topic's page.
+    pub fn agent_stopped(&self, state: &BuildState, caller: &BuildCaller) -> LedgerResult<Option<Value>> {
+        let now = state.turn_now();
+        if now["state"] != "agent_working" && (now["state"] != "no_agent" || now["reason"] == "signed_out") {
+            return Ok(None);
+        }
+        let Some(p) = self.build_person(state.bench.owner.as_deref(), caller.single_user) else { return Ok(None) };
+        let Some(left) = self.topic_left(&p, &format!("benchmark:{}", state.bench.id))? else { return Ok(None) };
+        let mut out = json!({"step": now["step"], "step_no": now["step_no"], "criterion_id": now["criterion_id"], "state": "your_turn", "can_hand_to_agent": false});
+        if p.single_user || caller.who == p.id {
+            let why = left.reason.trim_end_matches('.');
+            out["action"] = json!(AGENT_STOPPED.replace("$WHY", &format!(" It says: {why}.")));
+            out["left"] = json!(left);
+        } else {
+            out["action"] = json!(AGENT_STOPPED.replace("$WHY", ""));
+        }
+        Ok(Some(out))
+    }
+
+    fn touch_build_with(&self, benchmark_id: &str, caller: &BuildCaller, more: impl Fn(&mut Build) -> bool) -> LedgerResult<()> {
         if caller.person || self.db.get_build(benchmark_id)?.is_none() {
             return Ok(());
         }
-        // only an agent that was not there changes what the page says
-        if self.db.update_build(benchmark_id, |b| Ok(caller.touch(b)))? {
+        // only an agent that was not there, or that no longer waits, changes what the page says
+        if self.db.update_build(benchmark_id, |b| Ok(caller.touch(b) | more(b)))? {
             self.build_changed(benchmark_id);
         }
         Ok(())

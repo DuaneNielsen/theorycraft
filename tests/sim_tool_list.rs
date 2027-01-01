@@ -136,6 +136,16 @@ fn a_decision_of_the_persons_is_asked_on_the_page() {
     }
 }
 
+/// Seen live on 1 January: an approval that the agent's own app wanted was asked on the page, where the app does not hear it.
+#[test]
+fn an_approval_the_app_wants_is_asked_in_the_app() {
+    for (name, text) in &fixing_texts()[1..] {
+        told(name, text, &["a yes on the page does not settle it"]);
+        told(name, text, &["the model, its provider, what is sent and how many runs"]);
+        told(name, text, &["way round"]);
+    }
+}
+
 /// The words of a text that could be a field, a tool or a value.
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| !w.is_empty())

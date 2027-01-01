@@ -165,6 +165,22 @@ pub struct BuildAgent {
     pub since: String,
     pub last_seen: String,
     pub note: String,
+    /// What the agent's own app refused until the person approves it in the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_in_app: Option<AppApproval>,
+}
+
+/// An approval the agent's own app wants. It takes the person's word in the app and nothing from the page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppApproval {
+    /// The check that was in hand. Once another one is, the approval no longer counts.
+    pub criterion_id: String,
+    /// The app's name; empty when the agent did not know it.
+    pub app: String,
+    /// What to approve, in the agent's words.
+    pub what: String,
+    /// Whose agent it is.
+    pub by: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

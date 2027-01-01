@@ -1334,6 +1334,25 @@ function questionOf(build, r) {
   return r && q && q.criterion_id === r.criterion_id ? q : null;
 }
 
+// What the agent's own app wants the person to approve there, while the check it was about is still the one in hand.
+function waitsInApp(build, r) {
+  const w = build.agent && build.agent.waits_in_app;
+  return r && w && w.criterion_id === r.criterion_id ? w : null;
+}
+const ANSWER_IN_THE_APP = 'Answer in $APP, where your agent runs, not on this page: $APP wants your approval before this goes on, and a yes here does not reach it.';
+// What the owner does about an agent that stopped and only said why with leave_topic.
+const AGENT_STOPPED = 'Your agent stopped here and waits for you.$WHY If the app it runs in asks for your approval, answer in that app: a yes on this page does not reach it. Otherwise write to your agent on this page.';
+// Such an agent is not at work, whatever it read since. The reason is the owner's to read, as on the topic's page.
+function agentStopped(s, b, who, now) {
+  if (now.state !== 'agent_working' && (now.state !== 'no_agent' || now.reason === 'signed_out')) return null;
+  const left = leftOn(s, b.owner, 'benchmark:' + b.benchmark_id);
+  if (!left) return null;
+  const base = { step: now.step, step_no: now.step_no, criterion_id: now.criterion_id, state: 'your_turn', can_hand_to_agent: false };
+  return who === b.owner ? { ...base, action: AGENT_STOPPED.replace('$WHY', () => ' It says: ' + left.reason.replace(/\.+$/, '') + '.'), left } : { ...base, action: AGENT_STOPPED.replace('$WHY', '') };
+}
+// The agent works on a build again that it had left as it is.
+const goesOnWith = (s, b, who) => { if (s.left) delete s.left[who + '/benchmark:' + b.benchmark_id]; };
+
 function turnOf(s, b, build, rows) {
   const r = rows.find(blocks);
   if (!r) return { state: 'done', text: 'All seven steps are done.' };
@@ -1346,6 +1365,8 @@ function turnOf(s, b, build, rows) {
     else action = 'Draft the write-up from the repo.';
   }
   const base = { step: r.stage, step_no: stepNo(r.stage), criterion_id: c.id };
+  const inApp = waitsInApp(build, r);
+  if (inApp) return { state: 'your_turn', ...base, waits_in_app: inApp.app, action: (ANSWER_IN_THE_APP.split('$APP').join(inApp.app) + ' ' + inApp.what).trim(), can_hand_to_agent: false };
   const asked = questionOf(build, r);
   if (asked && !asked.answer) return { state: 'your_turn', ...base, action: asked.text, can_hand_to_agent: false };
   if (turn === 'you') return { state: 'your_turn', ...base, action, can_hand_to_agent: c.who === 'reviewer' };
@@ -1368,8 +1389,15 @@ function touch(s, b, a, ctx) {
   const build = (s.builds || {})[b.benchmark_id];
   if (!build || (a && a.as === 'human')) return;
   const fresh = !build.agent || build.signed_out || s.now - build.agent.last_seen > QUIET_AFTER;
-  build.agent = { by: me(s, ctx), since: fresh ? s.now : build.agent.since, last_seen: s.now, note: fresh ? '' : build.agent.note };
+  build.agent = { by: me(s, ctx), since: fresh ? s.now : build.agent.since, last_seen: s.now, note: fresh ? '' : build.agent.note, ...(build.agent && build.agent.waits_in_app ? { waits_in_app: build.agent.waits_in_app } : {}) };
   build.signed_out = null;
+}
+// A run that starts or reports: what the same person's app had refused goes on.
+function runGoesOn(s, b, a, ctx) {
+  touch(s, b, a, ctx);
+  const build = (s.builds || {})[b.benchmark_id];
+  if (build && build.agent && (build.agent.waits_in_app || {}).by === me(s, ctx)) delete build.agent.waits_in_app;
+  goesOnWith(s, b, me(s, ctx));
 }
 
 // ---- experiment tracker (src/planner.rs) -------------------------------------------------------------------------
@@ -1711,6 +1739,8 @@ function maySendTasks(s, b, build) {
   if (!build.pilot_model || controlsOf(s, b).length) return '';
   return '\n\n**Ask before the first run.** The runs send every task of this benchmark, the hidden ones included, to the provider of `' + build.pilot_model + '`, and they use the owner\'s account with that provider. Nothing here shows that the owner knew this when the model was chosen. Ask once with ask_build_question whether it is all right, and wait for the answer. If `question` already holds the owner\'s answer to this, go by it and do not ask again.';
 }
+// An app's own check may refuse a run whatever the page says. It takes the person's word in the app and nothing else.
+const APP_REFUSES = '\n\n**If your own app refuses a run.** Some apps check for themselves whether a command may send private data to another company. Such a refusal stands, and a yes on the page does not settle it: the app wants to hear it from the person, in the app. Do not ask it with ask_build_question, and do not look for a way round it. Call set_build_activity with the name of your app in `waits_in_app` and a note that names the model, its provider, what is sent and how many runs; the page then sends the owner to the app. Report the same to your coordinator and stop: it asks the person there, in one message. Without a coordinator, ask them there yourself. Once they said yes there, call set_build_activity without waits_in_app and start the run again.';
 const PART_AT = {
   'REFERENCE-SOLUTIONS': (s, b, build) => (has(partialOf(build, b, 'REFERENCE-SOLUTIONS').solutions_written) ? 1 : 0),
   'GRADER-CONTROLS': (s, b, build) => { const p = partialOf(build, b, 'GRADER-CONTROLS'); const i = criterion('GRADER-CONTROLS').partFields.findIndex((f) => !has(p[f[0]])); return i < 0 ? 3 : i; },
@@ -1761,7 +1791,7 @@ function taskOf(s, b, build, rows) {
   const repoOf = b.github_repo || (b.code_ref && b.code_ref.repo);
   const where = repoOf && c.who !== 'owner' && t.title !== 'Read the draft write-up' ? '\n\n**Where the code is.** The benchmark\'s repo is `' + repoOf + '`. Work in your checkout of it: look for the folder `' + repoOf + '` under your working folder first, and clone it only if it is not there.' : '';
   const judged = (b.measurement_class === 'judge_rubric' && JUDGED[c.id]) || '';
-  const out = { title: t.title, what_you_need_to_know: t.instructions + judged + (c.id === 'CONTROL-N' ? maySendTasks(s, b, build) : '') + where };
+  const out = { title: t.title, what_you_need_to_know: t.instructions + judged + (c.id === 'CONTROL-N' ? maySendTasks(s, b, build) + APP_REFUSES : '') + where };
   if (r.why && r.why !== 'no evidence recorded' && c.id !== 'CONSTRUCT') out.so_far = r.why;
   out.success = t.done_when;
   out.calls_to_make = calls || exampleCalls(JSON.parse(JSON.stringify(t.calls).split('$B').join(b.benchmark_id)));
@@ -1786,7 +1816,8 @@ function view(s, b, opts = {}) {
   const build = s.builds[b.benchmark_id];
   const rows = evaluate(s, b, build);
   const state = turnOf(s, b, build, rows);
-  const now = state.state === 'your_turn' && opts.heard !== undefined ? { ...state, ...listening(opts.heard) } : state;
+  // What the app wants approved is answered there, so only a coordinator that listens counts, and no line to paste helps.
+  const now = state.state === 'your_turn' && opts.heard !== undefined && (opts.heard || !state.waits_in_app) ? { ...state, ...listening(opts.heard) } : state;
   const steps = stepsOf(rows);
   const cur = rows.find(blocks);
   const inStep = cur ? rows.filter((r) => r.stage === cur.stage && r.status !== 'n/a') : [];
@@ -2183,22 +2214,25 @@ function newsOf(s, who, topic) {
 function standOf(s, who, topic) {
   const id = topicId(topic), b = (s.builds || {})[id], p = (s.plans || {})[id];
   if (topic.startsWith('benchmark:')) {
-    return JSON.stringify([newsOf(s, who, topic).replace(/(true|false)\]\]$/, ']]'), b && [turnState(s, id).step_no, b.evidence]]);
+    return JSON.stringify([newsOf(s, who, topic).replace(/(true|false)\]\]$/, ']]'), b && [turnState(s, id).step_no, b.evidence, ...(turnState(s, id).waits_in_app ? [b.agent.waits_in_app.what] : [])]]);
   }
   return JSON.stringify([newsOf(s, who, topic), p && [p.nodes, p.edges, p.targets]]);
 }
 const leftOn = (s, who, topic) => { const l = (s.left || {})[who + '/' + topic]; return l && l.seen === standOf(s, who, topic) ? { reason: l.reason, at: l.at } : null; };
+const ASK_IN_THE_APP = 'Your app refused this and wants to hear the person\'s yes in the app; a yes on the page does not settle it. Ask them in the app, where you are, in one message that says what there is to approve, then call leave_topic. When they say yes, tell the worker to go on. What there is to approve:';
 function inboxOf(s, who) {
   const topics = new Map();
-  const add = (topic, item) => {
+  const add = (topic, item, ask = false) => {
     const left = leftOn(s, who, topic);
-    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: !left && (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic), ...(left ? { left } : {}), waiting: [] });
+    if (!topics.has(topic)) topics.set(topic, { topic, worker: holderOf(s, who, topic), new: !left && (ask || (s.seen || {})[who + '/' + topic] !== newsOf(s, who, topic)), ...(left ? { left } : {}), waiting: [] });
     topics.get(topic).waiting.push(item);
   };
   for (const id of Object.keys(s.builds || {})) {
     if (s.benchmarks[id].owner !== who) continue;
     const n = turnState(s, id);
     if (n.state === 'agent_working' || n.state === 'no_agent') add('benchmark:' + id, { kind: 'build_task', id, about: 'Step ' + n.step_no + ' of 7 is the agent\'s' + (n.reason === 'quiet' ? '; its agent went quiet at ' + n.last_seen : n.reason === 'signed_out' ? '; its agent was signed out at ' + n.since : '') });
+    // The coordinator has to ask for it: that the topic's worker knows of it is not enough.
+    if (n.waits_in_app) add('benchmark:' + id, { kind: 'app_approval', id, about: (ASK_IN_THE_APP + ' ' + s.builds[id].agent.waits_in_app.what).trim() }, true);
   }
   for (const [id, plan] of Object.entries(s.plans || {})) {
     if (s.questions[id].owner !== who) continue;
@@ -2283,6 +2317,14 @@ const clicked = (req, label, fn) => expect(req, label, (s) => fn(s, CLICK.last))
 
 // Everything the page work starts from: a benchmark build that waits for its owner, a wave ready to launch, nothing said yet.
 const appWorld = () => Object.assign(waitWorld(), { messages: [], holders: {} });
+
+// shell-guard stands at the pilot, with the model its owner chose where the page says what the runs send.
+const pilotChosen = (model) => meanwhile('The build of shell-guard has come as far as the pilot, and its owner chose ' + model + ' on the page', (w) => {
+  builtUpToPilot(w.state);
+  w.call('configure_benchmark_build', { benchmark_id: 'shell-guard', pilot_model: model, pilot_model_notice_shown: true, as: 'human' }, 'rae');
+});
+const guardPilot = (model) => ({ run_id: 'guard-pilot-1', benchmark_id: 'shell-guard', arm: 'CONTROL', model, status: 'running', tags: { stage: 'pilot' }, code_ref: { repo: 'rae/shell-guard', commit: 'd4e5f6a' } });
+const APPROVE_PILOT = 'Approve 10 pilot runs on claude-sonnet-5: each sends all fourteen tasks, the hidden ones included, to Anthropic.';
 
 const NEEDS = {
   runFiles: { 'finished-runs': "The results of the finished runs the user names, as JSON files under runs/ in the agent's folder." },
@@ -2623,6 +2665,8 @@ AgentSim.define({
     'BUILD-ITEM-TRIAGE': "NEW. Once the CONTROL batch is in, every item no CONTROL run passed enters a queue as suspected broken until it is triaged as hard_but_valid or broken, with a note; a broken item blocks until a version without it is published.",
     'BUILD-FAIR-ITEM': "NEW. An item is fair when it holds on four criteria: the task says enough, the grader accepts every right answer, the grader rejects wrong answers, and it measures what the write-up says. Each problem is a finding with its criterion, a severity (severe, major, minor, nit) and a note. The findings decide the verdict: severe or major makes the item unfair; minor and nit are kept beside it and are nobody's work. The task and the review queue give the criteria and severities as data. An agent judges the items one by one and says of each, in one sentence, what it tried or read to judge it, also when nothing is wrong; without that the item is refused. A person need not. A verdict from before stays as it was given.",
     'BUILD-PILOT-CHOICE': "NEW. Where the owner chooses the pilot model the page says that the runs send the tasks, the hidden ones included, to that model's provider and use the owner's account. A choice made there is kept with who made it, when and that text, and the pilot task tells the agent, which then does not ask again. A choice made any other way, or before the page said so, claims nothing: the agent asks the owner once, before the first run. An approval check of the agent's own app stands either way.",
+    'BUILD-PILOT-MODEL': "NEW. A CONTROL run of stage pilot on another model than the one the owner chose for the build is refused when it is started (record_run), before it costs anything, with HTTP 200 {ok:false, applied:false}. The reason names the owner's model and says to run that one. Runs already recorded keep counting; other stages, other arms and benchmarks where nobody chose a pilot model are not affected.",
+    'BUILD-APP-APPROVAL': "NEW. An app an agent runs in may refuse a run until the person approves it in the app, and a yes on the page does not reach it. The agent then does not ask on the page: it says with set_build_activity (waits_in_app) which app that is and what there is to approve. An agent that only left the topic has stopped as well, and is not shown as working. The build is the owner's turn and tells them to answer in the app, the coordinator is woken to ask them there in one message, and the turn is the agent's again once it says it goes on or a run starts or reports.",
     'BUILD-FIX-ITEMS': "NEW. Once every item has its verdict, the items that cannot stay are work and not more judging: the agent's next task names each with what is wrong with it, and ends when a corrected version is published. Fixing, committing, pushing and publishing it are the agent's own work, never asked for, unless the owner put publishing on hold.",
     'BUILD-REV-SCOPED': "NEW. Evidence and reviews about tasks, the grader and the pilot belong to the benchmark version they were gathered on. Publishing a new version turns evidence stale, stops counting old reviews, and observed criteria read only the new version's runs. The accepted write-up and the scoring setup carry over.",
     'BUILD-READINESS': "NEW. Readiness is derived, never set: draft until the write-up, scoring, task and grader criteria are met, then pilot_ready, then scored_ready when nothing is unmet or stale. Each read names what blocks and the next step.",
@@ -3150,7 +3194,7 @@ AgentSim.define({
 
     record_run: {
       auth: true,
-      implements: ['HIGH-RES-OUTCOMES', 'REST-API', 'BUILD-FILTER', 'BUILD-RUN-STATUS'],
+      implements: ['HIGH-RES-OUTCOMES', 'REST-API', 'BUILD-FILTER', 'BUILD-RUN-STATUS', 'BUILD-PILOT-MODEL'],
       doc: "Use this to put a run on the ledger: a baseline (control) run, or a run of a theory, yours or someone else's (a run of someone else's theory is labelled reproduced_by you). Send the benchmark, theory_id (leave it out for a control run), the model, and outcomes[], one {item_id, status: passed or failed} per test. Record only outcomes from a run that happened; if there are none, say so and stop. arm defaults to the theory_id, or to CONTROL when there is no theory. code_ref {repo, commit, path?} is the exact code the run ran: push it first, then cite the commit. Any repo will do (a monorepo with a path per theory, or a repo of its own); path is the folder or file in it, the root when absent, and must exist at that commit. The host is GitHub for owner/name; code on a self-hosted GitLab or another configured host is named by URL (git@forge:group/name, http://forge:8929/group/name) or by code_ref.host (\"forge\") with a bare group/name; a repo on any other host is refused (code_host_unsupported), and app.run_code_hosts may narrow a run's hosts to GitHub (code_host_not_allowed). Refusals FIELD_REQUIRED, code_not_found, code_host_unsupported and code_host_not_allowed carry details.how_to; see get_skill(\"submitting-runs\"). The run counts at once and starts uncertified; the benchmark's owner may certify it later (certify_run). Set tags.question (or question) to the question it is for. status \"running\" records a run that is still going: report_run_progress and append_run_outcomes add to it and complete_run finishes it. Omit run_id (or pass 'auto') to have one allocated. The answer says who it was recorded as, and when a theory's result is a clear gain that nobody has certified yet it says so (notable_result) and names the benchmark owner who can certify it. When the benchmark has a build, the answer also carries build_readiness and below_standard (true for a run tagged stage=scored on a benchmark that is not scored_ready), so pages can filter on it; the run is accepted either way. (REST: POST /api/v1/runs)",
       inputSchema: {"type":"object","properties":{"run_id":{"type":"string"},"benchmark_id":{"type":"string"},"benchmark_rev":{"type":"string"},"arm":{"type":"string","description":"Default: the theory_id, or CONTROL when there is no theory."},"theory_id":{"type":"string","description":"The theory the run tests. Leave it out for a control run."},"model":{"type":"string"},"wave":{"type":"string"},"status":{"type":"string"},"failure_reason":{"type":"string"},"failure_category":{"type":"string"},"cause":{"type":"string"},"analysis_ref":{"type":"string","description":"Reference to the analysis supporting an instrument defect."},"timed_out":{"type":"boolean"},"tokens":{"type":"integer"},"agent_time_s":{"type":"number"},"overwrite":{"type":"boolean"},"paired_control_run_id":{"type":"string"},"evidence_path":{"type":"string"},"tags":{"type":"object"},"question":{"type":"string","description":"Shorthand for `tags.question`: when set and `tags.question` is absent, copied into `tags.question`."},"outcomes":{"type":"array","items":{"type":"object"}},"code_ref":{"type":"object","properties":{"repo":{"type":"string"},"commit":{"type":"string"},"path":{"type":"string"},"host":{"type":"string"}},"description":"The exact code the run ran {repo, commit, path?, host?}: any repo, plus the folder or file in it when the code is not the whole repo (a monorepo's \"theories/TH-201\"). Push it first, then cite the commit. Required for a signed-in caller (a runner token included) and checked on its code host (docs/submitting-runs.md)."}},"required":["benchmark_id"]},
       example: { run_id: 'fs-th104-s4', benchmark_id: 'frontier-spec-ab', arm: 'TH-104', theory_id: 'TH-104', model: 'gemini-4-hydrogen-medium', tags: { question: 'Q-SPEC' }, code_ref: { repo: 'acme/bench-frontier-spec-ab', commit: 'seed' }, tokens: 103000, agent_time_s: 150.0, outcomes: [] },
@@ -3161,6 +3205,9 @@ AgentSim.define({
         if (String(a.arm) !== 'CONTROL' && !a.theory_id) return refuse('TREATMENT_MISSING_THEORY_ID', 'a non-CONTROL (treatment) run requires a non-empty theory_id', { arm: a.arm });
         const status = a.status || 'ok';
         if (!['running', 'ok'].includes(status)) return refuse('RUN_STATUS_INVALID', `run status '${status}' is not one of running, ok (failed counts as invalid)`, { status });
+        // Before it costs anything: a pilot run on another model than the owner chose tells nothing about the pilot.
+        const chosen = pilotModel(s, b), sent = String(a.model || 'gemini-4-hydrogen-medium');
+        if (String(a.arm) === 'CONTROL' && (a.tags || {}).stage === 'pilot' && chosen && chosen !== sent) return refuse('wrong_pilot_model', 'the owner chose `' + chosen + '` for the pilot runs of ' + b.benchmark_id + ', not `' + sent + '`: run that one. Nothing was recorded; do not start the runner on `' + sent + '`', { benchmark_id: b.benchmark_id, pilot_model: chosen, model: sent });
         let who = null;
         if (s.multiUser) {
           who = me(s, ctx);
@@ -3199,7 +3246,7 @@ AgentSim.define({
         const idx = s.runs.findIndex((r) => r.run_id === rec.run_id);
         if (idx >= 0) s.runs[idx] = rec;
         else s.runs.push(rec);
-        if (build) touch(s, b, a, ctx);
+        if (build) (status === 'running' ? runGoesOn : touch)(s, b, a, ctx);
         const row = th && status === 'ok' ? rankBenchmark(s, b.benchmark_id, b.official_scorer, rec.model).rankings.find((x) => x.theory_id === th.theory_id) : null;
         const notable = Boolean(row && row.notable_result);
         return {
@@ -3473,20 +3520,30 @@ AgentSim.define({
         needBuild(s, b);
         touch(s, b, a, ctx);
         if (a.criterion_id && !criterion(a.criterion_id)) return refuse('unknown_criterion', 'no criterion ' + a.criterion_id + ' in ' + STANDARD.id, {});
-        return view(s, b, { detail: a.detail, criterion_id: a.criterion_id, heard: heardBy(ctx) });
+        const out = view(s, b, { detail: a.detail, criterion_id: a.criterion_id, heard: heardBy(ctx) });
+        const stopped = agentStopped(s, b, me(s, ctx), turnState(s, b.benchmark_id));
+        return stopped ? { ...out, turn: 'owner', ...(out.now ? { now: stopped } : {}) } : out;
       },
     },
     set_build_activity: {
       auth: true,
-      implements: ['BUILD-PRESENCE'],
+      implements: ['BUILD-PRESENCE', 'BUILD-APP-APPROVAL'],
       doc: 'Say in a few words what you are doing on the current step. The app shows it in the agent-working box. (REST: PUT /api/v1/benchmarks/{benchmark_id}/build/activity)',
-      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"note":{"type":"string","description":"One line on what you are doing now. Shown to the owner in the app."}}},
+      inputSchema: {"type":"object","required":["benchmark_id"],"properties":{"benchmark_id":{"type":"string","description":"The benchmark."},"note":{"type":"string","description":"One line on what you are doing now. Shown to the owner in the app."},"waits_in_app":{"type":"string","description":"The name of the app you run in, such as Codex, when that app refused what you were about to do and wants the person's approval there. The build is then the owner's turn, and the page sends them to that app; note says what there is to approve. It ends with your next note without it, or when a run starts or reports."}}},
       example: { benchmark_id: 'promql-fix', note: 'Writing reference solutions' },
       run(s, a, ctx) {
         const b = need(s, a);
         const build = needBuild(s, b);
         touch(s, b, a, ctx);
         build.agent.note = String(a.note || '');
+        delete build.agent.waits_in_app;
+        goesOnWith(s, b, me(s, ctx));
+        const r = has(a.waits_in_app) && evaluate(s, b, build).find(blocks);
+        if (r) {
+          build.agent.waits_in_app = { criterion_id: r.criterion_id, app: a.waits_in_app, what: build.agent.note.trim(), by: me(s, ctx) };
+          // an answer on the page would settle nothing
+          if (build.questions.length && !build.questions.at(-1).answer) build.questions.pop();
+        }
         return { ok: true, applied: true, benchmark_id: b.benchmark_id, note: build.agent.note };
       },
     },
@@ -3582,6 +3639,8 @@ AgentSim.define({
         const r = evaluate(s, b, build).find(blocks);
         if (!r) return refuse('build_done', 'nothing is left to decide: all seven steps are done', {});
         const q = { criterion_id: r.criterion_id, text: String(a.question), options: (a.options || []).filter(has), by: me(s, ctx), at: fmt(s.now), answer: null };
+        // the page asks for one thing at a time, the last
+        if (build.agent) delete build.agent.waits_in_app;
         const last = build.questions.at(-1);
         if (last && !last.answer) build.questions.pop();
         build.questions.push(q);
@@ -3742,7 +3801,7 @@ AgentSim.define({
         if (!run) throw new Error('404 unknown run_id: ' + a.run_id);
         if (run.status !== 'running') return refuse('run_not_running', a.run_id + ' is ' + run.status, { status: run.status });
         Object.assign(run, { phase: String(a.phase || run.phase || 'running'), items_done: Number(a.items_done || 0), partial: a.outcomes || run.partial || [], last_update: s.now });
-        touch(s, s.benchmarks[run.benchmark_id], a, ctx);
+        runGoesOn(s, s.benchmarks[run.benchmark_id], a, ctx);
         return { ok: true, applied: true, run_id: run.run_id, phase: run.phase, items_done: run.items_done, last_update: fmt(run.last_update) };
       },
     },
@@ -4375,6 +4434,7 @@ AgentSim.define({
         'Accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run and answering a challenge are clicks they make on the page. Prepare them: put the question there with `ask_build_question` or `raise_plan_decision`, or say what you found with `reply_in_app`. A worker that needs one of these decisions asks on the page with `ask_build_question` (for an experiment, `raise_plan_decision`) and never just stops. When they ask for one in a message, it is decided: the worker makes the call. Otherwise leave it to them, and do not ask it here. Fixing a benchmark is not among them. Committing, pushing to the build\'s own repository and getting a token with `get_repo_push_token` are part of the work and are never asked. Publishing the corrected version is part of it too, unless the person put publishing on hold.',
         '## When something is missing',
         'A sign-in, a paid service, access to a repository after a push that was refused: only the person can give it. The worker says on the page what is missing and stops. Nobody looks for credentials or another way in.',
+        'An approval your own app wants (`app_approval` in the inbox) is another: the app refused a worker\'s run, for instance because it sends the tasks to another company, and a yes on the page does not settle it. This one you ask here, in the app, in one message that names the model, its provider, what is sent and how many runs. Then call `leave_topic`, saying that it waits for their answer in the app, and end your turn. When they say yes, tell the worker: "The person approved it in the app. Say what you do now with set_build_activity, and start the run again." A no stands, and nobody looks for a way round the check.',
         '## If you were away',
         'Nothing is lost: everything waited on the server. When the person pastes the connecting line again, start at the top. Workers of an earlier session are gone, so new ones take their topics with `replace: true`.',
       ].join('\n'),
@@ -4396,7 +4456,7 @@ AgentSim.define({
         "3. **Tasks.** Every item needs a sealed reference solution that passes its grader (`REFERENCE-SOLUTIONS`), a sandbox the answers cannot be read from (`ISOLATION`), and a version pinned to a commit. List the items first, each hidden or visible, with `update_benchmark` (`items`): everything after is counted against that list. The list and the pin are read from the ledger; record evidence for the other two.",
         "   **Check every item is fair** (`item_review`) is the last check of this step, and your own work. Judge each item on four criteria. 1) **The task says enough** (`task_says_enough`). Passes: Someone capable, given only the task text, knows what a right answer is. Fails: The tests check something the task never mentions. 2) **The grader accepts every right answer** (`accepts_right_answers`). Passes: A correct answer that differs from the reference solution is accepted too. Fails: A different correct answer, actually run, is rejected. 3) **The grader rejects wrong answers** (`rejects_wrong_answers`). Passes: Doing nothing fails, and so does hard-coding the example. Fails: Doing nothing, or hard-coding the example, passes. 4) **It measures what the write-up says** (`measures_what_it_says`). Passes: What decides the result is the skill the write-up defines. Fails: It mostly tests something else. Judge the items one by one and send each in a call of its own with `submit_review`: a `note`, one sentence on what you tried or read to judge it, naming only what you did for that item, also when nothing is wrong, and what is wrong as findings `{criterion, severity, note}`, or `findings: []`. `severe`: The item gives the wrong result for an ordinary answer, or measures something else. Its score means nothing. `major`: A realistic agent will sometimes get the wrong result because of it. `minor`: Only an unusual answer that a realistic agent would hardly give gets the wrong result. `nit`: Wording or style. No result changes. Severe and major make the item unfair, and it is fixed or dropped. Do not fix minor or nit, and do not raise a severity to be safe.",
         "4. **Grader.** Run the four grader controls on every item and record them as `GRADER-CONTROLS`: the reference solution passes, a do-nothing agent fails, a valid alternative passes, a lazy patch fails. For a judge-scored benchmark the judge check comes in step 6.",
-        "5. **Pilot runs.** Run at least 10 CONTROL runs on the pilot model, out of the box. The task says whether the owner chose that model knowing that the runs send the tasks to its provider: then do not ask again. If not, ask once with `ask_build_question` before the first run. For each: `record_run` with `status: \"running\"`, `tags.stage: \"pilot\"` and the `code_ref`; `report_run_progress` every so often and whenever something changes; `append_run_outcomes`; `complete_run`. A run that goes quiet for 10 minutes shows as stalled.",
+        "5. **Pilot runs.** Run at least 10 CONTROL runs on the pilot model, out of the box. The task says whether the owner chose that model knowing that the runs send the tasks to its provider: then do not ask again. If not, ask once with `ask_build_question` before the first run. If your own app then refuses a run, a yes on the page does not settle it: do not ask it there and do not look for a way round it. Call `set_build_activity` with the name of your app in `waits_in_app` and a note that names the model, its provider, what is sent and how many runs, and report the same; the person is asked in the app. For each: `record_run` with `status: \"running\"`, `tags.stage: \"pilot\"` and the `code_ref`; `report_run_progress` every so often and whenever something changes; `append_run_outcomes`; `complete_run`. A run that goes quiet for 10 minutes shows as stalled.",
         "6. **Review.** `read_review_queue {benchmark_id, queue}` lists what to review: `pilot_audit` (one whole control run), `dead_items` (items no control run passed), and `judge_labels` (30 outputs labelled blind; the judge's verdicts stay hidden until all 30 are in). Give verdicts with `submit_review`; a verdict that blocks needs a note. In this step review only the queues the owner handed to you. The judge check is never handed over: only a person labels it, in the app.",
         "7. **Sensitivity.** With the pilot in, the owner confirms the inference engine (`update_benchmark` (`inference_engine`)) and the smallest effect worth reporting (`update_benchmark` (`delta_min`)); see the benchmark-calibration skill for how to choose them. Record the remaining measured criteria the build lists.",
         "## Rules",
@@ -6106,6 +6166,68 @@ AgentSim.define({
             stop(),
           ]),
         ], [], { needs: NEEDS.guardRepo },
+      ),
+      scene(
+        'A pilot run on another model than the owner chose is refused before it starts',
+        [
+          ...connected(),
+          pilotChosen('claude-sonnet-5-5'),
+          ...inApp('benchmark:shell-guard', [
+            noticed('build_task'),
+            call('read_benchmark_build', { benchmark_id: 'shell-guard' }),
+            call('record_run', guardPilot('claude-sonnet-5')),
+            expect('BUILD-PILOT-MODEL', 'the runner was written for another model: the run is refused, the reason names the owner\'s model and says to run that one, and nothing is recorded', (s, last) => last.ok === false && last.applied === false && last.code === 'wrong_pilot_model' && /the owner chose `claude-sonnet-5-5`.*run that one/.test(last.reason) && last.details.pilot_model === 'claude-sonnet-5-5' && !s.runs.some((r) => r.benchmark_id === 'shell-guard')),
+            call('record_run', guardPilot('claude-sonnet-5-5')),
+            expect('BUILD-PILOT-MODEL', 'the run on the owner\'s model starts', (_s, last) => last.ok === true && last.status === 'running'),
+            say('The first pilot run of shell-guard is going, on claude-sonnet-5-5 as you chose. My runner still named claude-sonnet-5; I corrected it before anything ran.'),
+            stop(),
+          ], { first: true }),
+        ], [], { kind: 'negative', needs: NEEDS.guardRepo },
+      ),
+      scene(
+        'The agent\'s own app refuses the pilot run: the page sends the owner to the app, and the yes given there starts it',
+        [
+          ...connected(),
+          pilotChosen('claude-sonnet-5'),
+          ...inApp('benchmark:shell-guard', [
+            noticed('build_task'),
+            call('read_benchmark_build', { benchmark_id: 'shell-guard' }),
+            expect('BUILD-APP-APPROVAL', 'the task says what to do when the app refuses the run: not to ask it on the page, and to say there that it waits in the app', (_s, last) => /a yes on the page does not settle it/.test(last.task.what_you_need_to_know) && /Do not ask it with ask_build_question/.test(last.task.what_you_need_to_know) && /`waits_in_app`/.test(last.task.what_you_need_to_know)),
+            call('set_build_activity', { benchmark_id: 'shell-guard', note: APPROVE_PILOT, waits_in_app: 'Codex' }),
+            expect('BUILD-APP-APPROVAL', 'the build is the owner\'s turn, and the page tells them to answer in the app and what there is to approve', (s) => { const n = turnState(s, 'shell-guard'); return n.state === 'your_turn' && n.waits_in_app === 'Codex' && /Answer in Codex, where your agent runs, not on this page/.test(n.action) && n.action.endsWith(APPROVE_PILOT) && !n.paste && !s.builds['shell-guard'].questions.length; }),
+          ], { first: true }),
+          ...woken('benchmark:shell-guard', 'app_approval'),
+          say('The app I run in stopped the pilot of **shell-guard** and wants your approval here. It is 10 runs on claude-sonnet-5. Each sends all fourteen tasks, the hidden ones included, to Anthropic, on your account there. May they run?'),
+          call('leave_topic', { topic: 'benchmark:shell-guard', reason: 'The pilot waits for your answer in the app your agent runs in.' }),
+          expect('BUILD-APP-APPROVAL', 'asked once, it wakes nobody again', (s, last) => last.ok === true && inboxOf(s, 'rae').every((t) => t.topic !== 'benchmark:shell-guard' || !t.new)),
+          stop(),
+          user('Yes, run all ten.'),
+          messageWorker('worker-shell-guard', 'The person approved it in the app. Say what you do now with set_build_activity, and start the run again.'),
+          stop(),
+          ...byWorker('worker-shell-guard', [
+            call('set_build_activity', { benchmark_id: 'shell-guard', note: 'Starting pilot run 1 of 10' }),
+            expect('BUILD-APP-APPROVAL', 'the turn is the agent\'s again', (s) => turnState(s, 'shell-guard').state === 'agent_working'),
+            call('record_run', guardPilot('claude-sonnet-5')),
+            expect('BUILD-APP-APPROVAL', 'and the run starts', (_s, last) => last.ok === true && last.status === 'running'),
+          ]),
+          ...reports('worker-shell-guard', 'shell-guard: the first of ten pilot runs is going.'),
+        ], [], { needs: NEEDS.guardRepo },
+      ),
+      scene(
+        'An agent that stopped and only left the topic is not shown as working',
+        [
+          ...connected(),
+          pilotChosen('claude-sonnet-5'),
+          ...inApp('benchmark:shell-guard', [
+            noticed('build_task'),
+            call('read_benchmark_build', { benchmark_id: 'shell-guard' }),
+          ], { first: true }),
+          call('leave_topic', { topic: 'benchmark:shell-guard', reason: 'The pilot requires direct approval in Codex: 10 runs on claude-sonnet-5, each sends all fourteen tasks to Anthropic.' }),
+          call('read_benchmark_build', { benchmark_id: 'shell-guard', detail: 'full' }),
+          expect('BUILD-APP-APPROVAL', 'though an agent has just read it, the build is the owner\'s turn: it says that the agent stopped, why, and where to answer', (_s, last) => last.turn === 'owner' && last.now.state === 'your_turn' && /It says: The pilot requires direct approval in Codex/.test(last.now.action) && /answer in that app/.test(last.now.action) && !('note' in last.now)),
+          say('The pilot of **shell-guard** waits for your approval here in Codex: 10 runs on claude-sonnet-5, each sends all fourteen tasks, the hidden ones included, to Anthropic. May they run?'),
+          stop(),
+        ], [], { kind: 'negative', needs: NEEDS.guardRepo },
       ),
     ],
     '9. Building a benchmark: from pilot to version 1': [

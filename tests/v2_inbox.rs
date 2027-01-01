@@ -319,3 +319,65 @@ async fn a_build_left_as_it_is_is_new_again_with_a_challenge() {
     w.done("kim", "POST", "/api/v1/benchmarks/bm/challenges", json!({"about": "benchmark", "title": "Wrong key", "text": "How I know."})).await;
     assert_eq!(w.inbox("rae").await[0]["new"], json!(true));
 }
+
+/// An agent's own app wants the person's yes in the app. The coordinator sits there, so that is what wakes it, once.
+#[tokio::test]
+async fn an_approval_the_app_wants_wakes_the_coordinator_to_ask_for_it_there() {
+    let w = World::start().await;
+    w.tool("rae", "create_benchmark_build", json!({"benchmark_id": "bm"})).await;
+    w.tool("rae", "take_topic", json!({"topic": "benchmark:bm", "worker": "worker-bm"})).await;
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(false));
+
+    let note = "Approve 10 pilot runs on m-1: each sends every task to its provider.";
+    w.tool("rae", "set_build_activity", json!({"benchmark_id": "bm", "note": note, "waits_in_app": "Codex"})).await;
+    let topic = w.inbox("rae").await.remove(0);
+    assert_eq!((&topic["new"], &topic["worker"], waits(&topic)), (&json!(true), &json!("worker-bm"), vec![("app_approval", "bm")]), "{topic}");
+    let about = topic["waiting"][0]["about"].as_str().unwrap();
+    assert!(about.contains("Ask them in the app") && about.contains("leave_topic") && about.ends_with(note), "{about}");
+
+    // asked, it is left until the worker goes on, and that is no news either
+    let left = w.tool("rae", "leave_topic", json!({"topic": "benchmark:bm", "reason": "It waits for your answer in the app."})).await;
+    assert_eq!(left["ok"], true, "{left}");
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(false));
+    w.tool("rae", "set_build_activity", json!({"benchmark_id": "bm", "note": "Running the pilot"})).await;
+    let topic = w.inbox("rae").await.remove(0);
+    assert_eq!((&topic["new"], waits(&topic)), (&json!(false), vec![("build_task", "bm")]), "{topic}");
+}
+
+/// Seen live on 1 January: the worker had stopped for an approval in its app and had only said so with leave_topic. The page
+/// went on saying that an agent is working, and the owner could not tell what was wrong.
+#[tokio::test]
+async fn an_agent_that_stopped_and_left_the_topic_is_not_shown_as_working() {
+    let w = World::start().await;
+    w.tool("rae", "create_benchmark_build", json!({"benchmark_id": "bm"})).await;
+    w.tool("rae", "take_topic", json!({"topic": "benchmark:bm", "worker": "worker-bm"})).await;
+    let read = async |who: &str| w.tool(who, "read_benchmark_build", json!({"benchmark_id": "bm", "detail": "full"})).await;
+    let why = "The pilot requires direct approval in Codex: 10 runs on m-1, each sends every task to its provider.";
+    let leave = async || assert_eq!(w.tool("rae", "leave_topic", json!({"topic": "benchmark:bm", "reason": why})).await["ok"], true);
+    assert_eq!(read("rae").await["now"]["state"], "agent_working");
+
+    leave().await;
+    // a read by an agent comes after it, as it did live
+    for _ in 0..2 {
+        let build = read("rae").await;
+        let now = &build["now"];
+        assert_eq!((&now["state"], &build["turn"], &now["can_hand_to_agent"]), (&json!("your_turn"), &json!("owner"), &json!(false)), "{build}");
+        let action = now["action"].as_str().unwrap();
+        assert!(action.contains(why) && action.contains("answer in that app"), "{action}");
+        assert_eq!((&now["left"]["reason"], now.get("paste"), now.get("note")), (&json!(why), None, None), "{now}");
+    }
+    // the reason was written to its owner: others see that it waits, and not why
+    let (_, theirs) = w.rest("", "GET", "/api/v1/benchmarks/bm/build?detail=full", Value::Null).await;
+    assert_eq!(theirs["now"]["state"], "your_turn", "{theirs}");
+    assert!(!theirs.to_string().contains("direct approval"), "{theirs}");
+    assert_eq!(w.inbox("rae").await[0]["new"], json!(false), "it stays left");
+
+    // what ends it: the agent says what it does now, or the owner writes to it
+    w.tool("rae", "set_build_activity", json!({"benchmark_id": "bm", "note": "Going on"})).await;
+    let build = read("rae").await;
+    assert_eq!((&build["now"]["state"], &build["now"]["note"], &build["turn"]), (&json!("agent_working"), &json!("Going on"), &json!("agent")), "{build}");
+    leave().await;
+    assert_eq!(read("rae").await["now"]["state"], "your_turn");
+    w.write("rae", "benchmark:bm", "Go on.").await;
+    assert_eq!(read("rae").await["now"]["state"], "agent_working");
+}

@@ -648,7 +648,9 @@ impl Handler for RecordRun {
         let out = lift(svc.record_run_as(input, caller.as_deref()).await)?;
         if out["ok"] == true && let Some(benchmark_id) = out["benchmark_id"].as_str() {
             // recording a run is a sign of life from the agent building the benchmark
-            lift(svc.touch_build(benchmark_id, &build_caller(ctx, &self.0)).map(|()| Value::Null))?;
+            let caller = build_caller(ctx, &self.0);
+            let touched = if out["status"] == "running" { svc.run_goes_on(benchmark_id, &caller) } else { svc.touch_build(benchmark_id, &caller) };
+            lift(touched.map(|()| Value::Null))?;
         }
         Ok(out)
     }

@@ -63,6 +63,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("model_required", "a read that answers for one model (POST /benchmarks/{id}/score) was given none; details.models lists the models with data on details.benchmark_id"),
     ("RUNS_QUERY_INVALID", "list_runs: an unknown field name in fields, or an order other than asc or desc"),
     ("TREATMENT_MISSING_THEORY_ID", "record_run: a non-CONTROL (treatment) run requires a non-empty theory_id"),
+    ("wrong_pilot_model", "record_run / submit_run: a CONTROL run of stage pilot on another model than the benchmark's owner chose for the pilot; details.pilot_model is theirs, details.model the one sent"),
     ("run_not_running", "report_run_progress: the run has ended; details.status"),
     ("unknown_standard", "create_benchmark_build: no build standard of that name; the reason lists the known ones"),
     ("unknown_theory", "create_benchmark_build: theory_id names no theory; amend_experiment_plan: add_wave names no theory of the question; details.theory_id"),
@@ -105,7 +106,7 @@ pub const TYPED_CODES: &[&str] = &[
     "already_certified", "code_not_found", "model_required", "code_host_unsupported", "code_host_not_allowed",
     "TREATMENT_MISSING_THEORY_ID", "run_not_running", "plugin_path_not_allowed", "INVALID_QUESTION_UPDATE",
     // benchmark builds
-    "unknown_standard", "unknown_theory", "unknown_criterion", "missing_markdown", "missing_commit",
+    "wrong_pilot_model", "unknown_standard", "unknown_theory", "unknown_criterion", "missing_markdown", "missing_commit",
     "unknown_commit", "lint_failed", "not_applicable", "writeup_criterion", "review_criterion",
     "observed_criterion", "no_code", "missing_evidence_fields", "evidence_fails_criterion",
     "no_draft", "missing_text", "change_pending", "missing_reason", "build_done", "no_question",

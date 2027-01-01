@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "3874a9b156e912ae4b82489d890dd8db5be301b49c63ee556f5a78a17ba23678",
+  "sim_sha256": "2908b6068a2fae111389c3058696a8554bd68d40515b3c37f48899e5ec1105dd",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -1206,6 +1206,10 @@
           "note": {
             "type": "string",
             "description": "One line on what you are doing now. Shown to the owner in the app."
+          },
+          "waits_in_app": {
+            "type": "string",
+            "description": "The name of the app you run in, such as Codex, when that app refused what you were about to do and wants the person's approval there. The build is then the owner's turn, and the page sends them to that app; note says what there is to approve. It ends with your next note without it, or when a run starts or reports."
           }
         }
       }

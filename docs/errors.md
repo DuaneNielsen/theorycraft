@@ -44,6 +44,7 @@ Source of truth: `CODES` in `src/v2/refusal.rs` (a unit test keeps it and the cl
 | `question_required` | tags.question is missing on v2 with app.require_run_question on (default); never for a benchmark that has a build |
 | `unknown_question` | supplied tags.question does not name a row in questions, including during rollout; also update_research_question on a missing question (`details.question_id`) |
 | `TREATMENT_MISSING_THEORY_ID` | record_run: an arm other than CONTROL with no theory_id (`details.arm`) |
+| `wrong_pilot_model` | record_run: a CONTROL run of stage pilot on another model than the benchmark's owner chose for the pilot. Nothing is recorded: run `details.pilot_model`, not `details.model`. Runs already recorded keep counting |
 | `run_not_running` | report_run_progress: the run has ended (`details.status`) |
 | `invalid_stage` | tags.stage is present and is not screener, pilot, smoke or scored |
 | `RUN_STATUS_INVALID` | run status not in running, ok, invalid, timeout |
