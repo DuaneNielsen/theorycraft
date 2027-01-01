@@ -4,9 +4,11 @@
 //! The sim's build clock counts minutes since midnight (642 is 10:42); the server keeps instants. [`to_instants`] and
 //! [`to_minutes`] move the times of these parts between the two, given the instant of the sim's midnight.
 use chrono::{DateTime, Duration, NaiveTime, SecondsFormat, Utc};
+use emcp_ledger::build_standard::criterion;
 use emcp_ledger::builds::{BenchmarkItem, Build};
 use emcp_ledger::db::LedgerDb;
 use emcp_ledger::run_progress::RunProgress;
+use emcp_ledger::service::LedgerService;
 use serde_json::{Map, Value, json};
 
 use super::{diff, from, object};
@@ -71,6 +73,34 @@ pub fn to_minutes(state: &mut Value, midnight: DateTime<Utc>, now: Option<i64>) 
         let minutes = now.map_or(minutes, |n| minutes.min(n));
         *v = if clock { json!(format!("{:02}:{:02}", minutes / 60, minutes % 60)) } else { json!(minutes) };
     });
+}
+
+/// How a check stood when the owner answered, in the server's own words: the sim keeps a text of its own. In the sim's worlds
+/// an answer that was not applied left the check as it was, and one that was applied met it, so it is how the check stands now.
+pub fn answers_stood(service: &LedgerService, fixture: &Value) {
+    for (id, b) in object(&fixture["builds"], "/builds") {
+        if !b["questions"].as_array().is_some_and(|qs| qs.iter().any(|q| q.get("stood").is_some())) {
+            continue;
+        }
+        let state = service.build_state(service.build_bench(id, None).unwrap()).unwrap().unwrap();
+        let change = |build: &mut Build| {
+            for q in build.questions.iter_mut().filter(|q| q.stood.is_some()) {
+                q.stood = Some(state.standing(criterion(&q.criterion_id).unwrap()));
+            }
+            Ok(())
+        };
+        service.db.update_build(id, change).unwrap();
+    }
+}
+
+/// Who was last there, as the sim has it: seeding the workers of the topics counts as a sign of life on the server.
+pub fn agents_as_they_were(ledger: &LedgerDb, fixture: &Value) {
+    let mut fixture = fixture.clone();
+    to_instants(&mut fixture, midnight());
+    for (id, b) in object(&fixture["builds"], "/builds") {
+        let was: Build = from(b, &format!("/builds/{id}"));
+        ledger.update_build(id, |build| Ok(build.agent = was.agent.clone())).unwrap();
+    }
 }
 
 /// Writes the builds, items and run progress of `fixture`; its benchmarks and runs are there already.

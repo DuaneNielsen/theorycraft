@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use emcp_ledger::builds::SignedOut;
+use emcp_ledger::builds::{SignedOut, Waiver};
 use emcp_ledger::db::{LedgerDb, WebSessionRecord};
 use emcp_ledger::scorers::ScorerEngine;
 use emcp_ledger::service::LedgerService;
@@ -105,9 +105,49 @@ async fn a_person_in_the_web_app_is_no_sign_of_an_agent() {
     assert_eq!(s.call("rae", "request_writeup_change", change).await["applied"], true);
     assert_eq!(now(&s, B).await["reason"], "quiet");
 
-    rest(&s, Via::Token("rae"), "GET", &path, None).await;
+    rest(&s, Via::Token("rae"), "PATCH", &path, Some(json!({"measures": "Query repair."}))).await;
     let back = now(&s, B).await;
     assert_eq!((&back["state"], &back["by"], &back["note"]), (&json!("agent_working"), &json!("rae"), &json!("")), "{back}");
+}
+
+/// Seen in the practice run of 31 December: one read from another session made the page say that an agent was working. It hid
+/// the line to paste for ten minutes, and where an agent had really stopped it erased what that one had been doing.
+#[tokio::test]
+async fn a_read_is_no_sign_of_life_and_taking_the_topic_is() {
+    let s = world(10).await;
+    let quiet = now(&s, B).await;
+    let signed_out = now(&s, "lit-review").await;
+    assert_eq!((&quiet["reason"], &signed_out["reason"]), (&json!("quiet"), &json!("signed_out")), "{quiet} {signed_out}");
+    let db = LedgerDb::open(s.db_file()).unwrap();
+    let path = format!("/api/v1/benchmarks/{B}/build");
+    let reads = async || {
+        for id in [B, "lit-review"] {
+            s.call("rae", "read_benchmark_build", json!({"benchmark_id": id})).await;
+            s.call("rae", "read_benchmark_build", json!({"benchmark_id": id, "detail": "full", "criterion_id": "ENGINE"})).await;
+            s.call("rae", "read_review_queue", json!({"benchmark_id": id, "queue": "item_review"})).await;
+            s.call("rae", "get_benchmark", json!({"benchmark_id": id})).await;
+        }
+        rest(&s, Via::Token("rae"), "GET", &path, None).await;
+        s.call("rae", "read_my_inbox", json!({})).await;
+    };
+    reads().await;
+    assert_eq!((now(&s, B).await, now(&s, "lit-review").await), (quiet, signed_out), "the reads left both as they were");
+    db.update_build(B, |b| Ok(b.agent = None)).unwrap();
+    reads().await;
+    let never = now(&s, B).await;
+    assert_eq!((&never["state"], &never["reason"]), (&json!("no_agent"), &json!("never")), "{never}");
+    assert!(never["paste"].is_string(), "the page shows the line to paste: {never}");
+
+    let topic = |id: &str| json!({"topic": format!("benchmark:{id}"), "worker": "worker-1"});
+    for id in [B, "lit-review"] {
+        assert_eq!(s.call("rae", "take_topic", topic(id)).await["ok"], true);
+        let at = now(&s, id).await;
+        assert_eq!((&at["state"], &at["by"]), (&json!("agent_working"), &json!("rae")), "{at}");
+    }
+    // one that is not its owner's agent holds the topic for messages only
+    db.update_build(B, |b| Ok(b.agent = None)).unwrap();
+    assert_eq!(s.call("kim", "take_topic", topic(B)).await["ok"], true);
+    assert_eq!(now(&s, B).await["reason"], "never");
 }
 
 #[tokio::test]
@@ -128,12 +168,12 @@ async fn a_person_in_a_listed_web_app_is_no_sign_of_an_agent() {
     assert_eq!(now(&s, B).await, quiet, "the owner's clicks and reads left the agent as quiet as it was");
 
     // over MCP the same token is an agent's, and so is a token of any other client over REST
-    let mcp = s.post("read_benchmark_build", json!({"benchmark_id": B}), Some(&s.token_of("rae", "theorycraft-studio"))).await;
+    let mcp = s.post("set_build_activity", json!({"benchmark_id": B, "note": "Reading"}), Some(&s.token_of("rae", "theorycraft-studio"))).await;
     assert!(mcp.status().is_success());
     mcp.text().await.unwrap();
     assert_eq!(now(&s, B).await["state"], "agent_working");
     let s = world(10).await;
-    rest(&s, Via::Client("rae", "some-agent"), "GET", &path, None).await;
+    rest(&s, Via::Client("rae", "some-agent"), "PUT", &format!("{path}/activity"), Some(json!({"note": "Reading"}))).await;
     assert_eq!(now(&s, B).await["state"], "agent_working");
 }
 
@@ -146,7 +186,7 @@ async fn an_agent_that_signs_in_again_is_no_longer_signed_out() {
     assert!(refused.contains("sign in first"), "{refused}");
     assert_eq!(now(&s, "lit-review").await, out);
 
-    s.call("rae", "read_benchmark_build", json!({"benchmark_id": "lit-review"})).await;
+    s.call("rae", "set_build_activity", json!({"benchmark_id": "lit-review", "note": "Back"})).await;
     assert_eq!(now(&s, "lit-review").await["state"], "agent_working");
 }
 
@@ -768,7 +808,10 @@ async fn the_owner_hands_a_review_on_and_working_it_in_the_app_is_no_sign_of_an_
 
     let read = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "pilot_audit"})).await;
     assert_eq!((&read["queues"][0]["handed_to_agent"], &read["queues"][0]["by_kind"]), (&json!(true), &json!({"human": 1, "agent": 0})), "{read}");
-    assert_ne!(seen(), before, "an agent's read is its sign of life");
+    assert_eq!(seen(), before, "a read is nobody's sign of life");
+    let one = json!({"benchmark_id": B, "queue": "pilot_audit", "reviews": [{"entry_id": "pilot-1/vis_02", "verdict": "outcome_right"}]});
+    assert_eq!(s.call("rae", "submit_review", one).await["by_kind"], "agent");
+    assert_ne!(seen(), before, "an agent's verdict is its sign of life");
     assert_eq!(now(&s, B).await["state"], "agent_working");
 }
 
@@ -1144,4 +1187,208 @@ async fn an_agent_asks_the_owner_on_the_build() {
     assert_eq!(read["question"]["answer"]["text"], "Replace", "{read}");
     let kept = LedgerDb::open(s.db_file()).unwrap().get_build(B).unwrap().unwrap().questions;
     assert_eq!(kept.len(), 1, "a question asked again before the answer replaces the first");
+}
+
+/// The build of world 9 with this check in hand: what comes before it is waived.
+async fn at_check(id: &str) -> (Server, &'static str) {
+    let s = world(9).await;
+    let bench = if id == "JUDGE-LABELS" { "lit-review" } else { B };
+    LedgerDb::open(s.db_file())
+        .unwrap()
+        .update_build(bench, |b| {
+            let before: &[&str] = match id {
+                "CONSTRUCT" => {
+                    b.writeup.accepted = false;
+                    &[]
+                }
+                "SCORING-SETUP" => {
+                    b.pilot_model = None;
+                    &[]
+                }
+                "DEAD-ITEMS" => &["PILOT-AUDIT"],
+                "ENGINE" => &["PILOT-AUDIT", "DEAD-ITEMS", "ITEM-SPREAD"],
+                "DELTA-MIN" => &["PILOT-AUDIT", "DEAD-ITEMS", "ITEM-SPREAD", "ENGINE"],
+                _ => &[],
+            };
+            for w in before {
+                b.waivers.insert(w.to_string(), Waiver { by: "rae".into(), reason: "Not what is tested.".into() });
+            }
+            b.agent = None;
+            Ok(())
+        })
+        .unwrap();
+    let at = now(&s, bench).await;
+    assert_eq!((&at["criterion_id"], &at["state"]), (&json!(id), &json!("your_turn")), "{at}");
+    (s, bench)
+}
+
+/// The agent asks on the page, and the owner answers there and does nothing else. The topic's worker had seen everything before.
+async fn asked_and_answered(s: &Server, bench: &str, question: &str, answer: &str) -> Value {
+    let asked = s.call("rae", "ask_build_question", json!({"benchmark_id": bench, "question": question})).await;
+    assert_eq!(asked["turn"], "owner", "{asked}");
+    let topic = json!({"topic": format!("benchmark:{bench}"), "worker": "worker-1"});
+    assert_eq!(s.call("rae", "take_topic", topic).await["ok"], true);
+    assert_eq!(inbox_of(s, bench).await, None, "the step is the owner's");
+    let path = format!("/api/v1/benchmarks/{bench}/build/question/answer");
+    rest(s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": answer}))).await
+}
+
+/// The benchmark in the inbox of its owner's agent.
+async fn inbox_of(s: &Server, bench: &str) -> Option<Value> {
+    let topics = s.call("rae", "read_my_inbox", json!({})).await["topics"].clone();
+    topics.as_array().unwrap().iter().find(|t| t["topic"] == json!(format!("benchmark:{bench}"))).cloned()
+}
+
+/// Seen in the practice run of 31 December: the owner answered the agent's question about the comparison method, and for eight
+/// minutes the page said it was the owner's turn while the agent slept.
+#[tokio::test]
+async fn an_answer_on_a_check_of_the_owners_is_the_agents_to_apply() {
+    for (id, answer) in [
+        ("CONSTRUCT", "Yes, I accept it."),
+        ("SCORING-SETUP", "claude-opus-5"),
+        ("PILOT-AUDIT", "You do the review."),
+        ("DEAD-ITEMS", "You do the review."),
+        ("JUDGE-LABELS", "Ana labels them."),
+        ("ENGINE", "hodges_lehmann (recommended)"),
+        ("DELTA-MIN", "0.05 absolute"),
+    ] {
+        let (s, bench) = at_check(id).await;
+        let answered = asked_and_answered(&s, bench, "What do you want here?", answer).await;
+        assert_eq!((&answered["applied"], &answered["turn"]), (&json!(true), &json!("agent")), "{id}: {answered}");
+        assert_eq!(answered["next_task"]["title"], "Apply the owner's answer", "{id}: {answered}");
+        let at = now(&s, bench).await;
+        assert_eq!((&at["state"], &at["doing"]), (&json!("agent_working"), &json!(format!("Apply the owner's answer: {answer}"))), "{id}: {at}");
+        // it wakes the coordinator, whose worker had seen the build before the answer
+        let topic = inbox_of(&s, bench).await.unwrap_or_else(|| panic!("{id}: nothing waits for the agent"));
+        assert_eq!((&topic["new"], &topic["waiting"][0]["kind"]), (&json!(true), &json!("build_task")), "{id}: {topic}");
+
+        let read = s.call("rae", "read_benchmark_build", json!({"benchmark_id": bench})).await;
+        let text = read["task"]["what_you_need_to_know"].as_str().unwrap();
+        for part in ["What do you want here?", answer, "Do exactly what the answer says", "Ask again with ask_build_question only when the answer does not settle", "leave_topic"] {
+            assert!(text.contains(part), "{id}: {part}: {text}");
+        }
+        assert!(!text.contains("If you are the agent, stop here"), "{id}: {text}");
+        assert!(read["question"].get("stood").is_none() && read["question"].get("left").is_none(), "{id}: {read}");
+        // what was seen is no news, so it does not wake the agent again and again
+        s.call("rae", "take_topic", json!({"topic": format!("benchmark:{bench}"), "worker": "worker-1"})).await;
+        assert_eq!(inbox_of(&s, bench).await.unwrap()["new"], false, "{id}");
+    }
+}
+
+/// Seen in the practice run of 1 January: the owner answered on the page, and the agent's own app then refused to let it make the
+/// call in the owner's name, so that they had to say the same again there. An option can carry the decision.
+#[tokio::test]
+async fn an_option_the_owner_picks_is_carried_out_as_their_own_decision() {
+    for (id, option, sets, next) in [
+        ("CONSTRUCT", "Accept the draft", json!({"accept_writeup": true}), "REFERENCE-SOLUTIONS"),
+        ("SCORING-SETUP", "Use claude-opus-5 for the pilot", json!({"pilot_model": "claude-opus-5"}), ""),
+        ("PILOT-AUDIT", "You do the review", json!({"hand_review": true}), "PILOT-AUDIT"),
+        ("ENGINE", "hodges_lehmann, and 0.9 bits as the smallest effect", json!({"inference_engine": "hodges_lehmann", "delta_min": 0.9}), ""),
+        ("DELTA-MIN", "0.9 bits", json!({"delta_min": 0.9, "delta_min_mode": "absolute"}), ""),
+    ] {
+        let (s, _) = at_check(id).await;
+        let ask = json!({"benchmark_id": B, "question": "What do you want here?", "options": [option, "I will decide later"], "sets": [sets, {}]});
+        let asked = s.call("rae", "ask_build_question", ask.clone()).await;
+        assert_eq!(asked["turn"], "owner", "{id}: {asked}");
+        let question = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await["question"].clone();
+        assert_eq!(question["sets"][0], sets, "{id}: {question}");
+        // the page shows the question, so the owner knows what the runs send
+        assert_eq!(question["text"].as_str().unwrap().contains("to the provider of the model you choose"), id == "SCORING-SETUP", "{question}");
+
+        let path = format!("/api/v1/benchmarks/{B}/build/question/answer");
+        let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": option}))).await;
+        assert_eq!((&answered["applied"], &answered["set"]), (&json!(true), &sets), "{id}: {answered}");
+        assert_ne!(answered["next_task"]["title"], "Apply the owner's answer", "{id}: {answered}");
+        let build = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "detail": "full"})).await;
+        if !next.is_empty() && id != "CONSTRUCT" {
+            assert_eq!((&build["now"]["criterion_id"], &build["turn"]), (&json!(next), &json!("agent")), "{id}: {build}");
+        } else {
+            assert_ne!(build["now"]["criterion_id"], id, "{id}: {build}");
+        }
+        if id == "SCORING-SETUP" {
+            assert_eq!((&build["pilot_model"], &build["pilot_model_choice"]["by"]), (&json!("claude-opus-5"), &json!("rae")), "{build}");
+        }
+        if id == "ENGINE" {
+            let b = s.call("rae", "get_benchmark", json!({"benchmark_id": B})).await;
+            assert_eq!((&b["inference_engine"], &b["delta_min"]), (&json!("hodges_lehmann"), &json!(0.9)), "{b}");
+        }
+
+        // in their own words, or an option that sets nothing, it is the agent's to act on
+        let (s, _) = at_check(id).await;
+        s.call("rae", "ask_build_question", ask).await;
+        let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": "I will decide later"}))).await;
+        assert_eq!((answered.get("set"), &answered["next_task"]["title"]), (None, &json!("Apply the owner's answer")), "{id}: {answered}");
+    }
+
+    // an option says what it sets, and sets what is decided at this step
+    let (s, _) = at_check("ENGINE").await;
+    for (options, sets) in [
+        (json!(["The robust one"]), json!([{"inference_engine": "hodges_lehmann"}])),
+        (json!(["hodges_lehmann", "welch_t"]), json!([{"inference_engine": "hodges_lehmann"}])),
+        (json!(["Use claude-opus-5"]), json!([{"pilot_model": "claude-opus-5"}])),
+        (json!(["The best_one"]), json!([{"inference_engine": "best_one"}])),
+    ] {
+        let refused = s.call("rae", "ask_build_question", json!({"benchmark_id": B, "question": "Which?", "options": options, "sets": sets})).await;
+        assert_eq!(refused["code"], "option_sets_invalid", "{options}: {refused}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_is_applied_once_and_what_it_leaves_open_is_the_owners_again() {
+    // the engine: applying it ends the step
+    let (s, _) = at_check("ENGINE").await;
+    asked_and_answered(&s, B, "Which comparison?", "hodges_lehmann").await;
+    s.call("rae", "update_benchmark", json!({"benchmark_id": B, "inference_engine": "hodges_lehmann"})).await;
+    let at = now(&s, B).await;
+    assert_eq!((&at["criterion_id"], &at["state"], &at["action"]), (&json!("DELTA-MIN"), &json!("your_turn"), &json!("delta_min is not set")), "{at}");
+
+    // the scoring setup has more than one setting: the scorer is applied, the model is still the owner's to choose
+    let (s, _) = at_check("SCORING-SETUP").await;
+    let scorer = async |id: &str| {
+        let set = s.call("rae", "update_benchmark", json!({"benchmark_id": B, "official_scorer": id, "reason": "The owner chose it."})).await;
+        assert_ne!(set["ok"], false, "{set}");
+    };
+    scorer("overall_pass_rate").await;
+    asked_and_answered(&s, B, "That scorer does not fit. Which one?", "jeffreys_net_bits").await;
+    scorer("jeffreys_net_bits").await;
+    let at = now(&s, B).await;
+    assert_eq!((&at["criterion_id"], &at["state"]), (&json!("SCORING-SETUP"), &json!("your_turn")), "{at}");
+    assert_eq!(at["action"], "the pilot model is not chosen", "{at}");
+    assert_eq!(inbox_of(&s, B).await, None);
+    // and a new question starts over
+    let answered = asked_and_answered(&s, B, "Which model?", "claude-opus-5").await;
+    assert_eq!(answered["turn"], "agent", "{answered}");
+    s.call("rae", "configure_benchmark_build", json!({"benchmark_id": B, "pilot_model": "claude-opus-5"})).await;
+    assert_ne!(now(&s, B).await["criterion_id"], "SCORING-SETUP");
+
+    // the write-up: a new draft goes back to the owner
+    let (s, _) = at_check("CONSTRUCT").await;
+    asked_and_answered(&s, B, "Is the claim too wide?", "Yes, say task.").await;
+    LedgerDb::open(s.db_file()).unwrap().update_build(B, |b| Ok(b.evidence.get_mut("CONSTRUCT").unwrap()["revision"] = json!(9))).unwrap();
+    let at = now(&s, B).await;
+    assert_eq!((&at["state"], &at["action"]), (&json!("your_turn"), &json!("Read the draft write-up: ask for a change, or accept it.")), "{at}");
+}
+
+#[tokio::test]
+async fn an_answer_the_agent_cannot_act_on_goes_back_to_the_owner_with_why() {
+    let (s, _) = at_check("PILOT-AUDIT").await;
+    asked_and_answered(&s, B, "Shall I do the review?", "No, I do it myself tonight.").await;
+    let why = "You said you review the run yourself.";
+    let left = s.call("rae", "leave_topic", json!({"topic": format!("benchmark:{B}"), "reason": why})).await;
+    assert_eq!(left["ok"], true, "{left}");
+    assert!(left["next"].as_str().unwrap().contains("the owner's turn"), "{left}");
+    let page = async |via| rest(&s, via, "GET", &format!("/api/v1/benchmarks/{B}/build?detail=full"), None).await;
+    let hers = page(Via::Client("rae", "theorycraft-studio")).await;
+    let at = &hers["now"];
+    assert_eq!((&hers["turn"], &at["state"], &at["can_hand_to_agent"]), (&json!("owner"), &json!("your_turn"), &json!(true)), "{hers}");
+    let action = at["action"].as_str().unwrap();
+    assert!(action.contains("outcomes reviewed") && action.contains(why), "{action}");
+    let theirs = page(Via::Nobody).await;
+    assert_eq!(theirs["now"]["state"], "your_turn", "{theirs}");
+    assert!(!theirs.to_string().contains(why), "the reason was written to the owner: {theirs}");
+    assert_eq!(inbox_of(&s, B).await, None, "nothing waits for the agent");
+    // her own verdicts do not wake it
+    let one = json!({"reviews": [{"entry_id": "pilot-1/vis_01", "verdict": "outcome_right"}]});
+    rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &format!("/api/v1/benchmarks/{B}/build/reviews/pilot_audit"), Some(one)).await;
+    assert_eq!((inbox_of(&s, B).await, &now(&s, B).await["state"]), (None, &json!("your_turn")));
 }

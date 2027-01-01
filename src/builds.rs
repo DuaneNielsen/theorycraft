@@ -145,9 +145,56 @@ pub struct BuildQuestion {
     pub criterion_id: String,
     pub text: String,
     pub options: Vec<String>,
+    /// What picking each option sets, one for one with `options`; empty when picking one sets nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<OptionSets>,
     pub by: String,
     pub at: String,
     pub answer: Option<BuildAnswer>,
+    /// How the check stood when the owner answered. While it stands so, the answer is not applied yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stood: Option<serde_json::Value>,
+    /// The agent left the answered check to the owner (leave_topic).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
+}
+
+impl BuildQuestion {
+    /// The question as the page and the agent see it.
+    pub fn shown(&self) -> serde_json::Value {
+        serde_json::json!(Self { stood: None, left: false, ..self.clone() })
+    }
+}
+
+/// A decision of the owner's that an option of a question stands for. The ledger carries it out when the owner picks the option.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OptionSets {
+    /// Scoring setup: the model of the pilot runs. The question then ends with the notice on what those runs send.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pilot_model: Option<String>,
+    /// Step 7: how results are compared, as in update_benchmark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_engine: Option<String>,
+    /// Step 7: the smallest effect worth reporting, as in update_benchmark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_min: Option<f64>,
+    /// With delta_min: absolute (default) or relative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_min_mode: Option<String>,
+    /// The write-up: true accepts the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_writeup: Option<bool>,
+    /// A review of the owner's (pilot_audit, dead_items): true hands it to the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_review: Option<bool>,
+}
+
+impl OptionSets {
+    /// Nothing is set: an option such as "I will decide later".
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -95,13 +95,11 @@ fn about(b: &BuildState, queue: &str, transcripts: Option<(String, String)>) -> 
 
 fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
     let id = i.benchmark_id.as_str();
-    state_of(s, c, id)?;
-    s.touch_build(id, c)?;
+    let b = state_of(s, c, id)?;
     let q = match Queue::named(&i.queue) {
         Ok(q) => q,
         Err(refusal) => return Ok(refusal),
     };
-    let b = state_of(s, c, id)?;
     let mut queues = Vec::new();
     if q.criterion().applies(&b.bench) {
         let audited = b.controls.first().filter(|_| q.name == "pilot_audit");
@@ -330,6 +328,11 @@ pub struct SubmitIn {
     /// Who is reviewing. Default agent; the app sends human.
     #[serde(rename = "as")]
     asker: Option<Asker>,
+}
+
+/// The review handed over by the owner's answer to a question.
+pub(super) fn hand_to_agent(s: &LedgerService, c: &BuildCaller, benchmark_id: &str, queue: &str) -> LedgerResult<Value> {
+    hand(s, c, HandIn { benchmark_id: benchmark_id.into(), queue: queue.into(), asker: None })
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -131,6 +131,36 @@ mod tests {
         ]);
     }
 
+    /// Seen in the practice run of 31 December: the app the agent ran in refused every push, because only the skill allowed it
+    /// and the person had not. The connecting line is the person's own word for it, and the worker has to hear it as well.
+    #[test]
+    fn the_connecting_line_allows_the_push_and_the_skills_pass_it_on() {
+        let line = crate::inbox::CONNECT;
+        assert!(line.contains("You may commit and push to my benchmarks' own repositories."), "{line}");
+        let (_, watch) = get_skill_body("watch-events").expect("shipped");
+        assert!(watch.contains(&format!("\"{line}\"")), "watch-events quotes another line");
+        let (_, coordinator) = get_skill_body("coordinator").expect("shipped");
+        assert!(coordinator.contains("the line the person connected you with, word for word"), "the worker's brief has no word of the person's");
+    }
+
+    /// Seen in the practice run of 31 December: the pilot task sent the agent to build a runner that reports to the ledger, and
+    /// it looked for a token on the machine, found one and sent it. The tools it was signed in with were enough.
+    #[test]
+    fn a_pilot_needs_no_runner_token_and_nobody_looks_for_one() {
+        let tasks: serde_json::Value = serde_json::from_str(include_str!("build_tasks.json")).unwrap();
+        let text = tasks["CONTROL-N"]["parts"][0]["instructions"].as_str().unwrap();
+        for needle in ["The runner does not have to talk to the ledger", "the tools you are signed in with", "No runner token is needed", "never search the machine for one"] {
+            assert!(text.contains(needle), "the pilot task lacks: {needle}");
+        }
+        assert!(!text.contains("no runner that reports to the ledger"), "{text}");
+        for name in ["build-benchmark", "integrate-runner"] {
+            let (_, body) = get_skill_body(name).expect("shipped");
+            for needle in ["signed-in tools are enough to record runs", "no runner token is needed", "Never search the machine for a token"] {
+                assert!(body.contains(needle), "{name} lacks: {needle}");
+            }
+        }
+    }
+
     // every skill names the route index and the unauthenticated whoami probe.
     #[test]
     fn every_skill_names_the_route_index_and_the_whoami_probe() {

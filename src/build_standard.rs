@@ -2,7 +2,7 @@
 //! whose turn it is, and the one task in hand. Everything is worked out from the ledger at each read; the build's own row
 //! (src/builds.rs) holds only what cannot be measured. The tools are in src/v2/build.rs.
 //!
-//! What other tools need of a build: [`LedgerService::touch_build`] (an agent's call is its sign of life),
+//! What other tools need of a build: [`LedgerService::touch_build`] (an agent's call that does something is its sign of life),
 //! [`LedgerService::build_receipt`] (where the build is now and the next task), [`LedgerService::build_readiness`] and
 //! [`LedgerService::below_standard`] (the mark on a scored run), and [`LedgerService::build_on_new_version`].
 use std::collections::{BTreeMap, HashSet};
@@ -12,7 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::builds::{AppApproval, BenchmarkItem, Build, BuildAgent, BuildQuestion, Finding, PilotChoice, Review};
+use crate::builds::{AppApproval, BenchmarkItem, Build, BuildAgent, BuildAnswer, BuildQuestion, Finding, PilotChoice, Review};
 use crate::db::now_iso8601;
 use crate::inbox::{CONNECT, Person};
 use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
@@ -377,6 +377,12 @@ const ANSWER_IN_THE_APP: &str = "Answer in $APP, where your agent runs, not on t
 
 /// What the owner does about an agent that stopped and only said why ($WHY) with leave_topic.
 const AGENT_STOPPED: &str = "Your agent stopped here and waits for you.$WHY If the app it runs in asks for your approval, answer in that app: a yes on this page does not reach it. Otherwise write to your agent on this page.";
+
+/// What opens the task of an owner's check once the owner answered the agent's question on it: $ASKED and $ANSWER are quotes.
+const APPLY_THE_ANSWER: &str = "**The owner answered your question.** You asked:\n\n> $ASKED\n\nThe answer:\n\n> $ANSWER\n\n**Your task is to apply it.** Do exactly what the answer says and nothing more, with the calls below. Where the decision is the owner's to make, the answer is that decision: do not ask them to confirm it, and add no choice of your own. Ask again with ask_build_question only when the answer does not settle what to do, and say what is still open. If what is left is something the owner does, such as a review they want to do themselves, call leave_topic { topic: \"benchmark:$B\", reason }: the step is then theirs again.";
+/// A review the owner may give to the agent in words.
+const APPLY_TO_REVIEW: &str = " If they told you to do the review, call hand_review_to_agent first, and then do it as described here.";
+const APPLY_TO_WRITEUP: &str = "\n\n**What to do.** If they accept the draft in so many words, call accept_writeup. If they want something changed, edit BENCHMARK.md to do what they said and nothing else, commit it, and file the whole file again with submit_writeup: it goes back to the owner.\n\n";
 
 /// Seen live on 1 January: an app's own check refused to send the tasks, the agent asked on the page, and the yes there did
 /// not count for the app.
@@ -954,6 +960,30 @@ impl BuildState {
         }
     }
 
+    /// How a check stands, to tell whether anything was done about it since.
+    pub fn standing(&self, c: &Criterion) -> Value {
+        if c.id == "CONSTRUCT" {
+            let w = &self.build.writeup;
+            return json!([self.build.evidence.get(c.id).map(|e| &e["revision"]), w.accepted, w.pending]);
+        }
+        if c.observed() { self.observe(c).0 } else { json!(self.build.evidence.get(c.id)) }
+    }
+
+    /// The agent's question on an owner's check that the owner answered and nobody acted on yet. Applying the answer changes
+    /// how the check stands; what is open after that is the owner's again.
+    fn answered(&self, current: Option<&Row>) -> Option<(&BuildQuestion, &BuildAnswer)> {
+        let c = current?.criterion;
+        let q = self.question(current)?;
+        let owners = self.owners_turn(c) || c.id == "CONSTRUCT" && self.drafted() && self.build.writeup.pending.is_none();
+        let open = owners && self.to_fix(c).is_empty() && q.stood.as_ref() == Some(&self.standing(c));
+        q.answer.as_ref().filter(|_| open).map(|a| (q, a))
+    }
+
+    /// [`BuildState::answered`], while it is the agent's to apply.
+    fn to_apply(&self, current: Option<&Row>) -> Option<(&BuildQuestion, &BuildAnswer)> {
+        self.answered(current).filter(|(q, _)| !q.left)
+    }
+
     /// Whose turn it is, or that nobody is there: agent_working, your_turn, no_agent or done. Each says what is unmet: with
     /// no agent there, `action` is what waits for one.
     fn now(&self, current: Option<&Row>) -> Value {
@@ -970,6 +1000,10 @@ impl BuildState {
             } else {
                 "Draft the write-up from the repo.".into()
             });
+        }
+        if let Some((_, answer)) = self.to_apply(current) {
+            owners = false;
+            action = Some(format!("Apply the owner's answer: {}", answer.text));
         }
         let step = step_no(c.step);
         let mut out = json!({"step": c.step, "step_no": step, "criterion_id": c.id});
@@ -1100,6 +1134,25 @@ impl BuildState {
                 }
             }
         }
+        if let Some((q, answer)) = self.to_apply(Some(r)) {
+            title = "Apply the owner's answer".into();
+            let quote = |t: &str| t.trim().replace('\n', "\n> ");
+            let mut first = APPLY_THE_ANSWER.replace("$B", &b.id).replace("$ASKED", &quote(&q.text)).replace("$ANSWER", &quote(&answer.text));
+            if c.id == "CONSTRUCT" {
+                let file = &whole.instructions[whole.instructions.find("**The file.**").expect("the write-up task has this heading")..];
+                instructions = format!("{first}{APPLY_TO_WRITEUP}{file}");
+                let filing: Value = serde_json::from_str(&whole.calls.to_string().replace("$B", &b.id)).expect("a benchmark id needs no escape in JSON");
+                calls = json!([{"tool": "accept_writeup", "args": {"benchmark_id": b.id}, "note": "Only if they accepted it."}]);
+                calls.as_array_mut().unwrap().extend(filing.as_array().unwrap().clone());
+                note = Some(CALLS_NOTE);
+            } else {
+                if let Some(queue) = c.queue.filter(|_| c.who == Who::Reviewer) {
+                    first += APPLY_TO_REVIEW;
+                    calls.as_array_mut().unwrap().insert(0, json!({"tool": "hand_review_to_agent", "args": {"benchmark_id": b.id, "queue": queue}, "note": "Only if they told you to do the review."}));
+                }
+                instructions = format!("{first}\n\n**About this step.**\n\n{instructions}");
+            }
+        }
         if b.judged() {
             instructions += match c.id {
                 "HOLDOUT" => JUDGED_ITEMS,
@@ -1190,7 +1243,7 @@ impl BuildState {
             .collect();
         let mut out = object(json!({"benchmark_id": self.bench.id, "steps": short, "turn": turn, "task": task}));
         if let Some(q) = self.question(current) {
-            out.insert("question".into(), json!(q));
+            out.insert("question".into(), q.shown());
         }
         if let Some(id) = one {
             out.insert("criterion".into(), json!(rows.iter().find(|r| r.criterion.id == id).map(Row::json)));
@@ -1236,7 +1289,7 @@ impl BuildState {
         };
         let mut out = object(json!({"benchmark_id": self.bench.id, "now_at": place, "turn": turn, "next": next}));
         if let Some(q) = question {
-            out.insert("question".into(), json!(q));
+            out.insert("question".into(), q.shown());
         }
         if let Some(task) = task {
             out.insert("next_task".into(), task);
@@ -1366,8 +1419,8 @@ impl LedgerService {
         Ok(())
     }
 
-    /// Marks an agent's call on a benchmark as its sign of life on the build. A person's call is not one, and a benchmark
-    /// without a build has nothing to mark.
+    /// Marks an agent's call on a benchmark as its sign of life on the build, for a call that does something: reading is none.
+    /// A person's call is not one, and a benchmark without a build has nothing to mark.
     pub fn touch_build(&self, benchmark_id: &str, caller: &BuildCaller) -> LedgerResult<()> {
         self.touch_build_with(benchmark_id, caller, |_| false)
     }
@@ -1413,6 +1466,35 @@ impl LedgerService {
             out["action"] = json!(AGENT_STOPPED.replace("$WHY", ""));
         }
         Ok(Some(out))
+    }
+
+    /// The agent leaves an answer it was to apply: the step is the owner's again. True when there was one.
+    pub fn leave_answer(&self, benchmark_id: &str) -> LedgerResult<bool> {
+        let state = || LedgerResult::Ok(self.build_state(self.build_bench(benchmark_id, None)?)?);
+        let Some(before) = state()? else { return Ok(false) };
+        if before.to_apply(before.rows().iter().find(|r| r.blocks())).is_none() {
+            return Ok(false);
+        }
+        self.db.update_build(benchmark_id, |b| Ok(if let Some(q) = b.questions.last_mut() { q.left = true }))?;
+        if let Some(after) = state()? {
+            self.note_turn(&after)?;
+        }
+        Ok(true)
+    }
+
+    /// What the owner has to do on a step the agent left to them after their answer, with the agent's reason. The reason is
+    /// theirs to read, so None for anybody else.
+    pub fn left_to_owner(&self, state: &BuildState, caller: &BuildCaller) -> LedgerResult<Option<String>> {
+        let (rows, now) = (state.rows(), state.turn_now());
+        if now["state"] != "your_turn" || !state.answered(rows.iter().find(|r| r.blocks())).is_some_and(|(q, _)| q.left) {
+            return Ok(None);
+        }
+        let Some(p) = self.build_person(state.bench.owner.as_deref(), caller.single_user).filter(|p| p.single_user || caller.who == p.id) else {
+            return Ok(None);
+        };
+        let left = self.db.topics_left(&p.id)?.remove(&format!("benchmark:{}", state.bench.id));
+        let action = now["action"].as_str().unwrap_or_default().trim_end_matches('.');
+        Ok(left.map(|l| format!("{action}. Your agent says: {}", l.reason)))
     }
 
     fn touch_build_with(&self, benchmark_id: &str, caller: &BuildCaller, more: impl Fn(&mut Build) -> bool) -> LedgerResult<()> {

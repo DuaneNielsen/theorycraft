@@ -411,9 +411,11 @@ pub async fn load_into(fixture: &Value, ledger: LedgerDb) -> SimWorld {
     drop(clock);
     sim_plans::load(&world.service.db, fixture, &known_keys);
     sim_builds::load(&world.service.db, fixture);
+    sim_builds::answers_stood(&world.service, fixture);
     seed_challenges(&mut world, &fixture["challenges"]);
     seed_stars(&mut world, &fixture["stars"]);
     seed_inbox(&mut world, fixture);
+    sim_builds::agents_as_they_were(&world.service.db, fixture);
     world
 }
 
@@ -445,8 +447,8 @@ fn seed_inbox(world: &mut SimWorld, fixture: &Value) {
         let (person, topic) = key.split_once('/').unwrap();
         let who = emcp_ledger::inbox::Person { id: person.into(), single_user: false };
         let done = world.service.leave_topic(&who, topic, left["reason"].as_str().unwrap()).unwrap();
-        if done["code"] == "message_waits" {
-            // the person wrote there after it was left: it is not how it was
+        if done["code"] == "message_waits" || done["code"] == "nothing_waits" {
+            // the person wrote there after it was left, or leaving it gave the step back to them: it is not how it was
             let sql = "INSERT INTO topics_left (person, topic, reason, left_at, seen) VALUES (?, ?, ?, ?, 'something else')";
             let values = [person.into(), topic.into(), left["reason"].as_str().unwrap().into(), left["at"].as_str().unwrap().into()];
             world.service.db.db().execute(sql, &values).unwrap();

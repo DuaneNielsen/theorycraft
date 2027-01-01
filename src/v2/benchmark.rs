@@ -13,7 +13,7 @@ use super::question::{Page, list_handler};
 use super::refusal::{lift, refusal};
 use super::star::{Sort, viewer};
 use crate::build_standard::BuildCaller;
-use crate::builds::{BenchmarkItem, item_count, read_items};
+use crate::builds::{BenchmarkItem, OptionSets, item_count, read_items};
 use crate::models::{
     BenchmarkRecord, CodeRef, CreateBenchmarkReq, CreateBenchmarkVersionReq, LedgerError, LedgerResult, QuestionRecord, RegisterScorerReq, SetBenchmarkStatusReq,
     SetDeltaMinReq, SetInferenceEngineReq, SetOfficialScorerReq, refused,
@@ -432,6 +432,24 @@ async fn update(s: &LedgerService, c: &BuildCaller, i: UpdateBenchmarkIn) -> Led
     let out = Value::Object(out);
     s.owner_set(id, c, &out)?;
     Ok(out)
+}
+
+/// The settings of step 7 that the owner picked as the answer to a question.
+pub(super) async fn set_sensitivity(s: &LedgerService, c: &BuildCaller, benchmark_id: &str, set: &OptionSets) -> LedgerResult<Value> {
+    let change = UpdateBenchmarkIn {
+        benchmark_id: benchmark_id.into(),
+        description: None,
+        status: None,
+        official_scorer: None,
+        inference_engine: set.inference_engine.clone(),
+        delta_min: set.delta_min.map(Some),
+        delta_min_mode: set.delta_min_mode.clone(),
+        items: None,
+        code_ref: None,
+        reason: None,
+        model: None,
+    };
+    update(s, c, change).await
 }
 
 /// Sets the items of the current version. Once something rests on the items it has, other items need a new version; the

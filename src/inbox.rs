@@ -11,25 +11,27 @@ use serde::Serialize;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
-use crate::build_standard::quiet;
+use crate::build_standard::{BuildCaller, quiet};
 use crate::challenges::Status;
 use crate::db::{LedgerDb, args, now_iso8601, number_taken};
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
 
-/// The one line a person pastes into their agent, whatever the topic.
-pub const CONNECT: &str = "Connect to Theorycraft and look after my work there.";
+/// The one line a person pastes into their agent, whatever the topic. It allows the push itself: the app an agent runs in may
+/// refuse one that only our skills allow, because it counts the person's own words and nothing else.
+pub const CONNECT: &str = "Connect to Theorycraft and look after my work there. You may commit and push to my benchmarks' own repositories.";
 /// The agent is gone once nothing was heard of its waiting command for this many minutes.
 const GONE_AFTER: i64 = 2;
 
 const CARRY_ON: &str = "After each task call the tool in read_next again and do the next one. Stop only when the turn is the owner's, or the step waits for runs or for something else you cannot do; then say on the page what it waits for, and report in one sentence. A plan or a build you started is not done when it exists. When you lack something only the owner can give, such as a sign-in or access to a repository that refused your push, say on the page what is missing and stop: do not look for another way in.";
-const NOT_YOURS: &str = "These are the person's to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message asks for one of them in so many words (\"certify her two runs\"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.";
+const NOT_YOURS: &str = "These are the person's to decide: accepting a write-up, choosing the pilot model, waiving a check, launching a wave, certifying a run, answering a challenge. When a message, or their answer to your question, asks for one of them in so many words (\"certify her two runs\"), it is decided: make the call. When none does, say what you found and what you recommend, and leave it to them.";
 const ACT: &str = "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.";
 /// What the coordinator does about an approval the agent's own app wants. Said here and not only in the skill, for one that
 /// connected before the skill said it.
 const ASK_IN_THE_APP: &str = "Your app refused this and wants to hear the person's yes in the app; a yes on the page does not settle it. Ask them in the app, where you are, in one message that says what there is to approve, then call leave_topic. When they say yes, tell the worker to go on. What there is to approve:";
 const NOTHING_NEW: &str = "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.";
 const LEFT: &str = "It stays in your inbox and is not marked new until something on it changes or the person writes there. Its page shows your reason. Keep your waiting command running.";
+const LEFT_TO_OWNER: &str = "It is the owner's turn again, and the page shows them your reason. Keep your waiting command running.";
 const NOTHING: &str = "Nothing waits for you. Keep your waiting command running.";
 /// Said here and not only in the skills: an agent that connected before an update of the plugin still has the old skills.
 const WAITING_COMMAND: &str = "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.";
@@ -269,7 +271,7 @@ impl LedgerDb {
         Ok(self.db().execute("DELETE FROM topics_left WHERE person = ? AND topic = ?", args![person, topic])? > 0)
     }
 
-    fn topics_left(&self, person: &str) -> LedgerResult<BTreeMap<String, Left>> {
+    pub(crate) fn topics_left(&self, person: &str) -> LedgerResult<BTreeMap<String, Left>> {
         let rows = self.db().query("SELECT topic, reason, left_at, seen FROM topics_left WHERE person = ?", args![person])?;
         let left = |r: &Row| Ok((r.get("topic")?, Left { reason: r.get("reason")?, at: r.get("left_at")?, seen: r.get("seen")? }));
         Ok(rows.iter().map(left).collect::<DbResult<_>>()?)
@@ -487,6 +489,10 @@ impl LedgerService {
                 return Ok(refused("topic_held", format!("{topic} is held by {holder}. Stop, and tell the coordinator."), json!({"topic": topic, "worker": holder})));
             }
         };
+        // it has the topic and is about to work on it; a read says nothing of that
+        if let Some(id) = topic.strip_prefix("benchmark:").filter(|_| mine) {
+            self.touch_build(id, &BuildCaller { who: p.id.clone(), person: false, single_user: p.single_user })?;
+        }
         let read_next = match named(topic) {
             Some(("benchmark", id)) => {
                 let tool = if self.db.get_build(id)?.is_some() { "read_benchmark_build" } else { "get_benchmark" };
@@ -529,11 +535,15 @@ impl LedgerService {
              ON CONFLICT (person, topic) DO UPDATE SET reason = excluded.reason, left_at = excluded.left_at, seen = excluded.seen",
             args![&p.id, topic, reason, now_iso8601(), &stand.left],
         )?;
+        let mut next = LEFT;
         // the page of a build says that its agent stopped
         if let Some(id) = topic.strip_prefix("benchmark:") {
+            if mine && self.leave_answer(id)? {
+                next = LEFT_TO_OWNER;
+            }
             self.build_changed(id);
         }
-        Ok(json!({"ok": true, "applied": true, "topic": topic, "reason": reason, "waiting": stand.waiting, "next": LEFT}))
+        Ok(json!({"ok": true, "applied": true, "topic": topic, "reason": reason, "waiting": stand.waiting, "next": next}))
     }
 
     /// Whether the person's agent leaves a topic as it is, for its page.
