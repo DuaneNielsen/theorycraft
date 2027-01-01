@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "25de92df155845fb54a678cbe6ba8084a8d97f0a683b30dc6ade4a980fb2250b",
+  "sim_sha256": "7adc3e3df8b01be0896a3deebbb4e1c1e296d92c862af56c2a724e643591ed2f",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -1325,6 +1325,40 @@
             "description": "The answers to choose from. Leave out for a question to be answered in words.",
             "items": {
               "type": "string"
+            }
+          },
+          "sets": {
+            "type": "array",
+            "description": "What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, hand_review, inference_engine, delta_min. The option must name the model, the engine or the number it sets.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "pilot_model": {
+                  "type": "string",
+                  "description": "Scoring setup: the model of the pilot runs. The question then ends with the notice on what those runs send."
+                },
+                "inference_engine": {
+                  "type": "string",
+                  "description": "Step 7: how results are compared, as in update_benchmark."
+                },
+                "delta_min": {
+                  "type": "number",
+                  "description": "Step 7: the smallest effect worth reporting, as in update_benchmark."
+                },
+                "delta_min_mode": {
+                  "type": "string",
+                  "description": "With delta_min: absolute (default) or relative."
+                },
+                "accept_writeup": {
+                  "type": "boolean",
+                  "description": "The write-up: true accepts the draft."
+                },
+                "hand_review": {
+                  "type": "boolean",
+                  "description": "A review of the owner's (pilot_audit, dead_items): true hands it to the agent."
+                }
+              }
             }
           }
         }

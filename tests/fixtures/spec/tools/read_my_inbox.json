@@ -13371,6 +13371,528 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
+      "id": "read_my_inbox-610acfe8-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:32:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "What is left before promql-fix is version 1?",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-2",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "answers": "MSG-1",
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-3",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "Ask me for what is mine.",
+              "answered": false,
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:promql-fix": "worker-promql-fix"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:promql-fix": "[[\"MSG-1\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "message",
+                "id": "MSG-3",
+                "about": "Ask me for what is mine."
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-610acfe8-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:43:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/questions/0",
+          "value": {
+            "criterion_id": "PILOT-AUDIT",
+            "text": "Shall I check the grader against one whole run?",
+            "options": [
+              "You do it",
+              "I do it myself"
+            ],
+            "sets": [
+              {
+                "hand_review": true
+              },
+              {}
+            ],
+            "by": "rae",
+            "at": "13:00",
+            "answer": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "What is left before promql-fix is version 1?",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-2",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "answers": "MSG-1",
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-3",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "Ask me for what is mine.",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-4",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "My question is on the page.",
+              "answers": "MSG-3",
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:promql-fix": "worker-promql-fix"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [],
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-610acfe8-3",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:49:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/handed/pilot_audit",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/questions/0",
+          "value": {
+            "criterion_id": "PILOT-AUDIT",
+            "text": "Shall I check the grader against one whole run?",
+            "options": [
+              "You do it",
+              "I do it myself"
+            ],
+            "sets": [
+              {
+                "hand_review": true
+              },
+              {}
+            ],
+            "by": "rae",
+            "at": "13:00",
+            "answer": {
+              "text": "You do it",
+              "by": "rae",
+              "by_kind": "human",
+              "at": "13:00"
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "What is left before promql-fix is version 1?",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-2",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "answers": "MSG-1",
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-3",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "Ask me for what is mine.",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-4",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "My question is on the page.",
+              "answers": "MSG-3",
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:promql-fix": "worker-promql-fix"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-610acfe8-4",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T10:03:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/pilot_audit",
+          "value": {
+            "pilot-1/vis_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/vis_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_01": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_02": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_03": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            },
+            "pilot-1/hid_04": {
+              "verdict": "outcome_right",
+              "note": null,
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/reviews/dead_items",
+          "value": {
+            "hid_04": {
+              "verdict": "hard_but_valid",
+              "note": "Reference solution passes; needs a subquery rewrite no baseline run attempted",
+              "by": "rae",
+              "by_kind": "agent",
+              "benchmark_rev": "v1",
+              "at": 780
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/handed/pilot_audit",
+          "value": true
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/questions/0",
+          "value": {
+            "criterion_id": "PILOT-AUDIT",
+            "text": "Shall I check the grader against one whole run?",
+            "options": [
+              "You do it",
+              "I do it myself"
+            ],
+            "sets": [
+              {
+                "hand_review": true
+              },
+              {}
+            ],
+            "by": "rae",
+            "at": "13:00",
+            "answer": {
+              "text": "You do it",
+              "by": "rae",
+              "by_kind": "human",
+              "at": "13:00"
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-fix/questions/1",
+          "value": {
+            "criterion_id": "ENGINE",
+            "text": "How should results be compared, and what is the smallest effect worth reporting? I recommend the first.",
+            "options": [
+              "hodges_lehmann, and 0.9 bits",
+              "welch_t, and 0.9 bits"
+            ],
+            "sets": [
+              {
+                "inference_engine": "hodges_lehmann",
+                "delta_min": 0.9
+              },
+              {
+                "inference_engine": "welch_t",
+                "delta_min": 0.9
+              }
+            ],
+            "by": "rae",
+            "at": "13:00",
+            "answer": null
+          }
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "What is left before promql-fix is version 1?",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-2",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "answers": "MSG-1",
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-3",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "person",
+              "text": "Ask me for what is mine.",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-4",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "My question is on the page.",
+              "answers": "MSG-3",
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-5",
+              "for": "rae",
+              "topic": "benchmark:promql-fix",
+              "from": "agent",
+              "text": "Both reviews are done. My last question is on the page.",
+              "answers": null,
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:promql-fix": "worker-promql-fix"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{\"pilot_audit\":true},[{\"text\":\"You do it\",\"by\":\"rae\",\"by_kind\":\"human\",\"at\":\"13:00\"}],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [],
+        "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
       "id": "read_my_inbox-21c326e4-1",
       "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner hands the grader check to an agent from the app",
       "session": "rae",
