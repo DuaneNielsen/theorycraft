@@ -28,6 +28,8 @@ const ACT: &str = "Act on each topic marked new: start a worker when worker is n
 const NOTHING_NEW: &str = "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.";
 const LEFT: &str = "It stays in your inbox and is not marked new until something on it changes or the person writes there. Its page shows your reason. Keep your waiting command running.";
 const NOTHING: &str = "Nothing waits for you. Keep your waiting command running.";
+/// Said here and not only in the skills: an agent that connected before an update of the plugin still has the old skills.
+const WAITING_COMMAND: &str = "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.";
 
 /// Migration 47: the messages, the workers of topics and the listening agents. Expand-only: tables of their own, which a
 /// server from before them neither reads nor writes.
@@ -445,7 +447,7 @@ impl LedgerService {
     pub fn read_inbox(&self, p: &Person) -> LedgerResult<Json> {
         let topics = self.inbox(p)?;
         let next = if topics.is_empty() { NOTHING } else if topics.iter().any(|t| t.new) { ACT } else { NOTHING_NEW };
-        let mut out = json!({"topics": topics, "next": next});
+        let mut out = json!({"topics": topics, "next": next, "waiting_command": WAITING_COMMAND});
         if !p.single_user {
             out["listen_key"] = json!(self.db.listen_key(&p.id)?);
         }

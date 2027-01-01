@@ -25,6 +25,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -95,6 +96,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -188,6 +190,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -306,6 +309,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -447,6 +451,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -598,6 +603,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -749,6 +755,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -890,6 +897,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1037,6 +1045,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1178,6 +1187,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1354,6 +1364,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1532,6 +1543,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1685,6 +1697,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -1840,6 +1853,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2013,6 +2027,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2192,6 +2207,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2288,6 +2304,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2384,6 +2401,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2483,6 +2501,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2638,6 +2657,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2673,6 +2693,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2755,6 +2776,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2794,6 +2816,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-ben"
       },
       "changes": [],
@@ -2843,6 +2866,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-ben"
       },
       "changes": [],
@@ -2865,6 +2889,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -2916,6 +2941,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3114,6 +3140,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3136,6 +3163,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3242,6 +3270,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3391,6 +3420,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3413,6 +3443,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3464,6 +3495,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3573,6 +3605,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3699,6 +3732,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3823,6 +3857,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -3980,6 +4015,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4309,6 +4345,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4440,6 +4477,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4567,6 +4605,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4698,6 +4737,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4825,6 +4865,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -4956,6 +4997,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5083,6 +5125,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5214,6 +5257,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5341,6 +5385,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5472,6 +5517,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5623,6 +5669,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5754,6 +5801,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5881,6 +5929,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -5903,6 +5952,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6095,6 +6145,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6491,6 +6542,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6513,6 +6565,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6705,6 +6758,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6942,6 +6996,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -6964,6 +7019,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7281,6 +7337,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7616,6 +7673,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -7969,6 +8027,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8337,6 +8396,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8359,6 +8419,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8410,6 +8471,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8471,6 +8533,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8554,6 +8617,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -8788,6 +8852,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9044,6 +9109,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9336,6 +9402,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9419,6 +9486,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9783,6 +9851,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -9866,6 +9935,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10024,6 +10094,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10103,6 +10174,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10232,6 +10304,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10315,6 +10388,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10408,6 +10482,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10491,6 +10566,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10570,6 +10646,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10653,6 +10730,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10797,6 +10875,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -10819,6 +10898,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11135,6 +11215,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11461,6 +11542,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11508,6 +11590,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11555,6 +11638,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11675,6 +11759,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11697,6 +11782,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -11748,6 +11834,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -12164,6 +12251,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -12594,6 +12682,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13028,6 +13117,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -13678,6 +13768,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14343,6 +14434,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14365,6 +14457,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14416,6 +14509,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14823,6 +14917,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14858,6 +14953,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -14930,6 +15026,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15009,6 +15106,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15141,6 +15239,7 @@
           }
         ],
         "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15241,6 +15340,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15337,6 +15437,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15384,6 +15485,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15447,6 +15549,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15510,6 +15613,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15619,6 +15723,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15757,6 +15862,7 @@
       "result": {
         "topics": [],
         "next": "Nothing waits for you. Keep your waiting command running.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15804,6 +15910,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15885,6 +15992,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
@@ -15983,6 +16091,7 @@
           }
         ],
         "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
       "changes": [],
