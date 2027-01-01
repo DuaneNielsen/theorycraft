@@ -38,7 +38,7 @@
     },
     {
       "id": "minor",
-      "means": "Only an unusual answer that a realistic agent would hardly give gets the wrong result.",
+      "means": "Only an unusual answer that a realistic agent would hardly give gets the wrong result. An answer written on purpose to slip past the tests is such an answer.",
       "must_fix": false
     },
     {

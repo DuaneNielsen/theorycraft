@@ -330,6 +330,11 @@ pub struct SubmitIn {
     asker: Option<Asker>,
 }
 
+/// The review handed over by the owner's answer to a question.
+pub(super) fn hand_to_agent(s: &LedgerService, c: &BuildCaller, benchmark_id: &str, queue: &str) -> LedgerResult<Value> {
+    hand(s, c, HandIn { benchmark_id: benchmark_id.into(), queue: queue.into(), asker: None })
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct HandIn {
     /// The benchmark.

@@ -1275,6 +1275,64 @@ async fn an_answer_on_a_check_of_the_owners_is_the_agents_to_apply() {
     }
 }
 
+/// Seen in the practice run of 1 January: the owner answered on the page, and the agent's own app then refused to let it make the
+/// call in the owner's name, so that they had to say the same again there. An option can carry the decision.
+#[tokio::test]
+async fn an_option_the_owner_picks_is_carried_out_as_their_own_decision() {
+    for (id, option, sets, next) in [
+        ("CONSTRUCT", "Accept the draft", json!({"accept_writeup": true}), "REFERENCE-SOLUTIONS"),
+        ("SCORING-SETUP", "Use claude-opus-5 for the pilot", json!({"pilot_model": "claude-opus-5"}), ""),
+        ("PILOT-AUDIT", "You do the review", json!({"hand_review": true}), "PILOT-AUDIT"),
+        ("ENGINE", "hodges_lehmann, and 0.9 bits as the smallest effect", json!({"inference_engine": "hodges_lehmann", "delta_min": 0.9}), ""),
+        ("DELTA-MIN", "0.9 bits", json!({"delta_min": 0.9, "delta_min_mode": "absolute"}), ""),
+    ] {
+        let (s, _) = at_check(id).await;
+        let ask = json!({"benchmark_id": B, "question": "What do you want here?", "options": [option, "I will decide later"], "sets": [sets, {}]});
+        let asked = s.call("rae", "ask_build_question", ask.clone()).await;
+        assert_eq!(asked["turn"], "owner", "{id}: {asked}");
+        let question = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B})).await["question"].clone();
+        assert_eq!(question["sets"][0], sets, "{id}: {question}");
+        // the page shows the question, so the owner knows what the runs send
+        assert_eq!(question["text"].as_str().unwrap().contains("to the provider of the model you choose"), id == "SCORING-SETUP", "{question}");
+
+        let path = format!("/api/v1/benchmarks/{B}/build/question/answer");
+        let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": option}))).await;
+        assert_eq!((&answered["applied"], &answered["set"]), (&json!(true), &sets), "{id}: {answered}");
+        assert_ne!(answered["next_task"]["title"], "Apply the owner's answer", "{id}: {answered}");
+        let build = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "detail": "full"})).await;
+        if !next.is_empty() && id != "CONSTRUCT" {
+            assert_eq!((&build["now"]["criterion_id"], &build["turn"]), (&json!(next), &json!("agent")), "{id}: {build}");
+        } else {
+            assert_ne!(build["now"]["criterion_id"], id, "{id}: {build}");
+        }
+        if id == "SCORING-SETUP" {
+            assert_eq!((&build["pilot_model"], &build["pilot_model_choice"]["by"]), (&json!("claude-opus-5"), &json!("rae")), "{build}");
+        }
+        if id == "ENGINE" {
+            let b = s.call("rae", "get_benchmark", json!({"benchmark_id": B})).await;
+            assert_eq!((&b["inference_engine"], &b["delta_min"]), (&json!("hodges_lehmann"), &json!(0.9)), "{b}");
+        }
+
+        // in their own words, or an option that sets nothing, it is the agent's to act on
+        let (s, _) = at_check(id).await;
+        s.call("rae", "ask_build_question", ask).await;
+        let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": "I will decide later"}))).await;
+        assert_eq!((answered.get("set"), &answered["next_task"]["title"]), (None, &json!("Apply the owner's answer")), "{id}: {answered}");
+    }
+
+    // an option says what it sets, and sets what is decided at this step
+    let (s, _) = at_check("ENGINE").await;
+    for (options, sets) in [
+        (json!(["The robust one"]), json!([{"inference_engine": "hodges_lehmann"}])),
+        (json!(["hodges_lehmann", "welch_t"]), json!([{"inference_engine": "hodges_lehmann"}])),
+        (json!(["Use claude-opus-5"]), json!([{"pilot_model": "claude-opus-5"}])),
+        (json!(["The best_one"]), json!([{"inference_engine": "best_one"}])),
+    ] {
+        let refused = s.call("rae", "ask_build_question", json!({"benchmark_id": B, "question": "Which?", "options": options, "sets": sets})).await;
+        assert_eq!(refused["code"], "option_sets_invalid", "{options}: {refused}");
+    }
+}
+
 #[tokio::test]
 async fn an_answer_is_applied_once_and_what_it_leaves_open_is_the_owners_again() {
     // the engine: applying it ends the step

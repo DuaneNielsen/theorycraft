@@ -14,8 +14,8 @@ use serde_json::Map;
 use super::Shared;
 use super::handlers::{Reg, remember_caller, signed_in_name};
 use super::refusal::lift;
-use crate::build_standard::{BuildCaller, BuildState, PILOT_NOTICE, STANDARD, criterion, has};
-use crate::builds::{AppApproval, Build, BuildAnswer, BuildQuestion, EvidenceRevision, PilotChoice, Purpose, Waiver, Writeup, WriteupChange};
+use crate::build_standard::{BuildCaller, BuildState, Criterion, PILOT_NOTICE, STANDARD, criterion, has};
+use crate::builds::{AppApproval, Build, BuildAnswer, BuildQuestion, EvidenceRevision, OptionSets, PilotChoice, Purpose, Waiver, Writeup, WriteupChange};
 use crate::db::now_iso8601;
 use crate::models::{LedgerError, LedgerResult, refused};
 use crate::service::LedgerService;
@@ -399,24 +399,114 @@ fn ask(s: &LedgerService, c: &BuildCaller, i: AskIn) -> LedgerResult<Value> {
         let Some(criterion_id) = b.rows().iter().find(|r| r.blocks()).map(|r| r.criterion.id.to_string()) else {
             return Err(refused("build_done", "nothing is left to decide: all seven steps are done", json!({})));
         };
+        let options: Vec<String> = i.options.iter().flatten().filter_map(|o| self::text(o)).collect();
+        let sets = i.sets.clone().unwrap_or_default();
+        if let Some(problem) = sets_problem(criterion(&criterion_id).expect("a criterion of the standard"), &options, &sets) {
+            return Err(refused("option_sets_invalid", problem, json!({"field": "sets"})));
+        }
         // the page asks for one thing at a time, the last
         if let Some(a) = &mut b.build.agent {
             a.waits_in_app = None;
         }
         let asked = &mut b.build.questions;
         asked.pop_if(|q| q.answer.is_none());
-        let options = i.options.iter().flatten().filter_map(|o| self::text(o)).collect();
-        asked.push(BuildQuestion { criterion_id, text, options, by: c.who.clone(), at: now_iso8601(), answer: None, stood: None, left: false });
+        asked.push(BuildQuestion {
+            criterion_id,
+            text: if sets.iter().any(|s| s.pilot_model.is_some()) { format!("{text}\n\n{PILOT_NOTICE}") } else { text },
+            options: options.clone(),
+            sets: sets.clone(),
+            by: c.who.clone(),
+            at: now_iso8601(),
+            answer: None,
+            stood: None,
+            left: false,
+        });
         Ok(json!({}))
     })
 }
 
-fn answer(s: &LedgerService, c: &BuildCaller, i: AnswerIn) -> LedgerResult<Value> {
+/// What is wrong with what the options of a question set: the page shows the option, so it has to say what it sets.
+fn sets_problem(c: &Criterion, options: &[String], sets: &[OptionSets]) -> Option<String> {
+    if sets.is_empty() {
+        return None;
+    }
+    if sets.len() != options.len() {
+        return Some(format!("sets needs one entry for each option, {{}} for one that sets nothing: {} options, {} entries", options.len(), sets.len()));
+    }
+    let allowed: &[&str] = match c.id {
+        "CONSTRUCT" => &["accept_writeup"],
+        "SCORING-SETUP" => &["pilot_model"],
+        "ENGINE" => &["inference_engine", "delta_min", "delta_min_mode"],
+        "DELTA-MIN" => &["delta_min", "delta_min_mode"],
+        "PILOT-AUDIT" | "DEAD-ITEMS" => &["hand_review"],
+        _ => &[],
+    };
+    for (option, set) in options.iter().zip(sets) {
+        for (field, value) in json!(set).as_object().unwrap() {
+            if !allowed.contains(&field.as_str()) {
+                return Some(format!("{field} is not what the owner decides at {}; there it is {}", c.id, if allowed.is_empty() { "nothing".into() } else { allowed.join(", ") }));
+            }
+            let said = match (field.as_str(), value) {
+                ("pilot_model" | "inference_engine", Value::String(name)) => !name.trim().is_empty() && option.contains(name.as_str()),
+                ("delta_min", _) => set.delta_min.is_some_and(|d| option.contains(&d.to_string()) || option.contains(&format!("{}%", d * 100.0))),
+                _ => true,
+            };
+            if !said {
+                return Some(format!("the option \"{option}\" sets {field} to {value} and does not say so: the owner sees only the option"));
+            }
+        }
+        if set.inference_engine.as_deref().is_some_and(|e| !crate::inference::ENGINES.contains(&e)) {
+            return Some(format!("inference_engine must be one of {}", crate::inference::ENGINES.join(", ")));
+        }
+        if set.delta_min_mode.as_deref().is_some_and(|m| !["absolute", "relative"].contains(&m)) || (set.delta_min_mode.is_some() && set.delta_min.is_none()) {
+            return Some("delta_min_mode is absolute or relative, and goes with delta_min".into());
+        }
+    }
+    None
+}
+
+/// Carries out what the option the owner picked sets: their click on the page, so it is theirs and no agent's call. None when
+/// it was done, or the refusal that stopped it.
+async fn carry_out(s: &LedgerService, c: &BuildCaller, id: &str, queue: Option<&str>, set: &OptionSets) -> LedgerResult<Option<Refused>> {
+    let benchmark_id = id.to_string();
+    let done = if set.accept_writeup == Some(true) {
+        accept(s, c, BenchmarkIn { benchmark_id })?
+    } else if let Some(model) = &set.pilot_model {
+        let notice = Some(true); // the question ends with it
+        configure(s, c, ConfigureIn { benchmark_id, pilot_model: Some(model.clone()), pilot_model_notice_shown: notice, measures: None, asker: None })?
+    } else if let (Some(true), Some(queue)) = (set.hand_review, queue) {
+        super::review::hand_to_agent(s, c, id, queue)?
+    } else if set.inference_engine.is_some() || set.delta_min.is_some() {
+        super::benchmark::set_sensitivity(s, c, id, set).await?
+    } else {
+        json!({})
+    };
+    Ok((done["ok"] == false).then_some(done))
+}
+
+async fn answer(s: &LedgerService, c: &BuildCaller, i: AnswerIn) -> LedgerResult<Value> {
+    let mut extra = json!({});
+    let state = state_of(s, c, &i.benchmark_id)?;
+    let rows = state.rows();
+    let asked = state.question(rows.iter().find(|r| r.blocks())).filter(|q| q.answer.is_none());
+    if let Some(q) = asked.filter(|_| c.person && c.not_owner(&state.bench, "answers").is_none())
+        && let Some(set) = q.options.iter().position(|o| o.trim() == i.text.trim()).and_then(|n| q.sets.get(n)).filter(|s| !s.is_empty())
+    {
+        let queue = criterion(&q.criterion_id).and_then(|c| c.queue);
+        match carry_out(s, c, &i.benchmark_id, queue, set).await? {
+            None => extra["set"] = json!(set),
+            // the answer stands all the same, and is the agent's to apply
+            Some(refusal) => extra["not_set"] = refusal,
+        }
+    }
+    let carried_out = extra.get("set").is_some();
     write(s, c, &i.benchmark_id, |b| {
         if let Some(r) = c.not_owner(&b.bench, "answers a question about this build") {
             return Err(r);
         }
-        if b.question(b.rows().iter().find(|r| r.blocks())).is_none_or(|q| q.answer.is_some()) {
+        let open = |q: &BuildQuestion| q.answer.is_none();
+        // with the decision carried out, another check may be in hand
+        if !b.question(b.rows().iter().find(|r| r.blocks())).is_some_and(open) && !(carried_out && b.build.questions.last().is_some_and(open)) {
             return Err(refused("no_question", "no question is waiting for an answer on this build", json!({})));
         }
         let Some(text) = text(&i.text) else {
@@ -428,8 +518,8 @@ fn answer(s: &LedgerService, c: &BuildCaller, i: AnswerIn) -> LedgerResult<Value
         let question = b.build.questions.last().expect("the question found above");
         let stood = b.standing(criterion(&question.criterion_id).expect("a criterion of the standard"));
         let question = b.build.questions.last_mut().expect("the question found above");
-        (question.answer, question.stood) = (Some(given), Some(stood));
-        Ok(json!({}))
+        (question.answer, question.stood) = (Some(given), (!carried_out).then_some(stood));
+        Ok(extra.clone())
     })
 }
 
@@ -528,6 +618,8 @@ pub struct AskIn {
     question: String,
     /// The answers to choose from. Leave out for a question to be answered in words.
     options: Option<Vec<String>>,
+    /// What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, hand_review, inference_engine, delta_min. The option must name the model, the engine or the number it sets.
+    sets: Option<Vec<OptionSets>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -671,7 +763,7 @@ build_handler!(true, RequestChange, "request_writeup_change", "Owner only: ask f
 build_handler!(true, AskQuestion, "ask_build_question", "Ask the owner to decide something you cannot, about the step in hand: one question in plain words, with options when there are a few clear answers. The build becomes the owner's turn and shows them your question; the answer is in question when you read the build. Ask here, not only in the chat or in a plan of your own. Asking again before the answer replaces the question. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question)", OK, AskIn,
     |s, c, i| ask(s, c, i));
 build_handler!(true, AnswerQuestion, "answer_build_question", "Owner only: answer the question an agent asked on the build. The app sends this when the owner answers there. An agent calls it only to pass on what the owner said in the chat, in the owner's own words, never with an answer of its own. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/question/answer)", OK, AnswerIn,
-    |s, c, i| answer(s, &c.acting_as(i.asker.as_ref()), i));
+    async |s, c, i| answer(&s, &c.acting_as(i.asker.as_ref()), i));
 build_handler!(true, AcceptWriteup, "accept_writeup", "Owner only: accept the current draft write-up. The write-up step is then done. Call it only when the owner has read the draft and said it is right, in their own words (\"looks right\", \"accept it\"). \"Go ahead\" or silence is not an acceptance, and an agent never accepts a draft on its own judgment: after submit_writeup, stop and show the owner the draft. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/writeup/accept)", OK, BenchmarkIn,
     |s, c, i| accept(s, c, i));
 build_handler!(true, WaiveCriterion, "waive_build_criterion", "Owner only: waive one criterion with a reason. It stops blocking and reads as waived. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/criteria/{criterion_id}/waive)", OK, WaiveIn,
