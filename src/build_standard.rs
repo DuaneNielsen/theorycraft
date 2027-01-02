@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::builds::{AppApproval, BenchmarkItem, Build, BuildAgent, BuildAnswer, BuildQuestion, Finding, PilotChoice, Review};
 use crate::db::now_iso8601;
 use crate::inbox::{CONNECT, Person};
-use crate::models::{CodeRef, LedgerError, LedgerResult, ScorerRecord};
+use crate::models::{CodeRef, LedgerError, LedgerResult, RunRecord, ScorerRecord};
 use crate::service::{LOCAL_USER, LedgerService, MEASUREMENT_CLASSES};
 
 pub const STANDARD: &str = "mvb-v1";
@@ -27,6 +27,12 @@ const BAND: [f64; 2] = [0.2, 0.75];
 pub const MIN_JUDGE_LABELS: usize = 30;
 /// Outputs offered beyond that, for those the person cannot call.
 const JUDGE_SPARES: usize = 4;
+/// Outcomes of the first control run the grader check reads: 60 right out of 60 means it is very likely wrong on fewer than 1 in 20.
+const MAX_AUDITED: usize = 60;
+/// Items the check that every item is fair reads: 100 fair out of 100 means fewer than about 1 in 30 are unfair.
+const MAX_ITEMS_CHECKED: usize = 100;
+/// Entries of the grader check named for the owner to look over, if they want to.
+const SPOT_CHECK: usize = 5;
 /// Share of items the baseline must pass sometimes but not always.
 const MIN_MOVABLE: f64 = 0.5;
 /// Minutes without a call before an agent counts as gone quiet, or a running run as stalled.
@@ -52,8 +58,6 @@ pub enum Who {
     /// Read off the runs on the ledger; the agent makes them.
     Ledger,
     Owner,
-    /// The owner, who may hand it to an agent.
-    Reviewer,
 }
 
 /// One check of the standard.
@@ -202,9 +206,9 @@ pub const CRITERIA: &[Criterion] = &[
         id: "PILOT-AUDIT",
         step: "review",
         kind: "review",
-        who: Who::Reviewer,
+        who: Who::Builder,
         source: "HAL 2025; ABC T.10; Unearned Passes 2026",
-        title: "Check the grader: every outcome of one full baseline run was read and judged right, a grader error or an infrastructure error",
+        title: "Check the grader: the outcomes of one baseline run, or a random sample of 60 of them, were read and judged right, a grader error or an infrastructure error",
         queue: Some("pilot_audit"),
         fields: &[],
         parts: &[],
@@ -214,7 +218,7 @@ pub const CRITERIA: &[Criterion] = &[
         id: "DEAD-ITEMS",
         step: "review",
         kind: "review",
-        who: Who::Reviewer,
+        who: Who::Builder,
         source: "Anthropic 2026; Fluid Benchmarking 2025",
         title: "Never-passed items: an item no CONTROL run passes is treated as broken until someone says otherwise",
         queue: Some("dead_items"),
@@ -379,9 +383,7 @@ const ANSWER_IN_THE_APP: &str = "Answer in $APP, where your agent runs, not on t
 const AGENT_STOPPED: &str = "Your agent stopped here and waits for you.$WHY If the app it runs in asks for your approval, answer in that app: a yes on this page does not reach it. Otherwise write to your agent on this page.";
 
 /// What opens the task of an owner's check once the owner answered the agent's question on it: $ASKED and $ANSWER are quotes.
-const APPLY_THE_ANSWER: &str = "**The owner answered your question.** You asked:\n\n> $ASKED\n\nThe answer:\n\n> $ANSWER\n\n**Your task is to apply it.** Do exactly what the answer says and nothing more, with the calls below. Where the decision is the owner's to make, the answer is that decision: do not ask them to confirm it, and add no choice of your own. Ask again with ask_build_question only when the answer does not settle what to do, and say what is still open. If what is left is something the owner does, such as a review they want to do themselves, call leave_topic { topic: \"benchmark:$B\", reason }: the step is then theirs again.";
-/// A review the owner may give to the agent in words.
-const APPLY_TO_REVIEW: &str = " If they told you to do the review, call hand_review_to_agent first, and then do it as described here.";
+const APPLY_THE_ANSWER: &str = "**The owner answered your question.** You asked:\n\n> $ASKED\n\nThe answer:\n\n> $ANSWER\n\n**Your task is to apply it.** Do exactly what the answer says and nothing more, with the calls below. Where the decision is the owner's to make, the answer is that decision: do not ask them to confirm it, and add no choice of your own. Ask again with ask_build_question only when the answer does not settle what to do, and say what is still open. If what is left is something the owner does, such as a setting they want to choose themselves, call leave_topic { topic: \"benchmark:$B\", reason }: the step is then theirs again.";
 const APPLY_TO_WRITEUP: &str = "\n\n**What to do.** If they accept the draft in so many words, call accept_writeup. If they want something changed, edit BENCHMARK.md to do what they said and nothing else, commit it, and file the whole file again with submit_writeup: it goes back to the owner.\n\n";
 
 /// Seen live on 1 January: an app's own check refused to send the tasks, the agent asked on the page, and the yes there did
@@ -460,11 +462,25 @@ fn mixed(id: &str) -> u32 {
     h ^ (h >> 15)
 }
 
+/// All of these when there are at most `most`, as they are; else a simple random sample of that many, the same on every read.
+/// `key` is what the draw goes by: an entry keeps its place whatever else there is.
+fn sample<T>(mut all: Vec<T>, most: usize, key: impl Fn(&T) -> String) -> Vec<T> {
+    if all.len() > most {
+        all.sort_by_cached_key(|x| {
+            let key = key(x);
+            (mixed(&key), key)
+        });
+        all.truncate(most);
+    }
+    all
+}
+
 /// A build with the parts of the ledger it is judged on.
 #[derive(Debug, Clone)]
 pub struct BuildState {
     pub bench: Bench,
     pub build: Build,
+    /// The run the grader check reads is the first.
     pub controls: Vec<ControlRun>,
     /// What the judge graded in the control runs after the first, whose verdicts the grader check shows; in sampling order.
     /// Empty when no judge scores the benchmark.
@@ -535,6 +551,8 @@ pub struct QueueState<'a> {
     pub entries: Vec<String>,
     /// The verdicts given on this version, by entry.
     pub reviews: BTreeMap<&'a str, &'a Review>,
+    /// How many there are to take a sample of; None for a queue that is no sample.
+    in_all: Option<usize>,
 }
 
 impl QueueState<'_> {
@@ -551,10 +569,19 @@ impl QueueState<'_> {
         self.entries.len() - self.open().len()
     }
 
-    /// How many entries have a verdict, and who gave them.
+    /// How many entries have a verdict, and who gave them; with `in_all` a page can say "60 of 5,000".
     pub fn observed(&self) -> Map<String, Value> {
         let by = |kind: &str| self.reviews.values().filter(|r| r.by_kind == kind).count();
-        object(json!({"reviewed": self.reviewed(), "total": self.entries.len(), "by_kind": {"human": by("human"), "agent": by("agent")}}))
+        let mut out = object(json!({"reviewed": self.reviewed(), "total": self.entries.len(), "by_kind": {"human": by("human"), "agent": by("agent")}}));
+        if let Some(n) = self.in_all {
+            out.insert("in_all".into(), json!(n));
+        }
+        out
+    }
+
+    /// What to add to a count of the entries when they are a sample.
+    fn of_all(&self) -> String {
+        self.in_all.filter(|n| *n > self.entries.len()).map(|n| format!(", a random sample of the {n}")).unwrap_or_default()
     }
 }
 
@@ -691,13 +718,40 @@ impl BuildState {
     /// A review queue on the current version: what there is to review, by id, and the verdicts so far.
     pub fn queue(&self, queue: &str) -> QueueState<'_> {
         let entries = match queue {
-            "item_review" => self.bench.items.iter().map(|i| i.item_id.clone()).collect(),
-            "pilot_audit" => self.controls.first().map(|r| r.outcomes.iter().map(|(i, _)| format!("{}/{i}", r.run_id)).collect()).unwrap_or_default(),
+            "item_review" => self.items_checked().iter().map(|i| i.item_id.clone()).collect(),
+            "pilot_audit" => self.audited().iter().map(|(run, (item, _))| format!("{run}/{item}")).collect(),
             "dead_items" => self.profile().dead.into_iter().map(str::to_owned).collect(),
             "judge_labels" => self.judge_sample().into_iter().map(|s| s.entry_id.clone()).collect(),
             _ => Vec::new(),
         };
-        QueueState { entries, reviews: self.reviews_on(queue) }
+        let in_all = match queue {
+            "item_review" => Some(self.bench.items.len()),
+            "pilot_audit" => Some(self.controls.first().map_or(0, |r| r.outcomes.len())),
+            _ => None,
+        };
+        QueueState { entries, reviews: self.reviews_on(queue), in_all }
+    }
+
+    /// The items the check that every item is fair reads. A new version has a draw of its own.
+    pub fn items_checked(&self) -> Vec<&BenchmarkItem> {
+        sample(self.bench.items.iter().collect(), MAX_ITEMS_CHECKED, |i| format!("{}/{}", self.bench.rev, i.item_id))
+    }
+
+    /// The outcomes the grader check reads, each (run, (item, status)).
+    pub fn audited(&self) -> Vec<(&str, &(String, String))> {
+        let all = self.controls.first().map(|r| r.outcomes.iter().map(|o| (r.run_id.as_str(), o)).collect()).unwrap_or_default();
+        sample(all, MAX_AUDITED, |(run, (item, _))| format!("{run}/{item}"))
+    }
+
+    /// A few entries of the grader check for the owner to look over if they want to: what was judged wrong first, then others
+    /// from all over the queue.
+    fn spot_check(&self, q: &QueueState) -> Vec<String> {
+        let mut out: Vec<String> = ["grader_error", "infra_error"].into_iter().flat_map(|v| q.with_verdict(v)).map(str::to_owned).collect();
+        let others = q.entries.iter().filter(|e| !out.contains(e)).cloned().collect();
+        let others = sample(others, SPOT_CHECK.saturating_sub(out.len()), String::clone);
+        out.extend(others);
+        out.truncate(SPOT_CHECK);
+        out
     }
 
     /// The items that cannot stay as they are, each with the note that says why, once a review of items has every verdict:
@@ -798,7 +852,7 @@ impl BuildState {
             "ITEM-REVIEW" => {
                 let q = self.queue("item_review");
                 let why = if q.entries.is_empty() || !q.open().is_empty() {
-                    Some(format!("{} of {} items checked", q.reviewed(), q.entries.len()))
+                    Some(format!("{} of {} items checked{}", q.reviewed(), q.entries.len(), q.of_all()))
                 } else {
                     fix_or_drop(&self.to_fix(c))
                 };
@@ -821,7 +875,7 @@ impl BuildState {
                 }
                 let wrong = q.with_verdict("grader_error");
                 let why = match wrong.len() {
-                    0 => (!q.open().is_empty()).then(|| format!("{} of {} outcomes reviewed", q.reviewed(), q.entries.len())),
+                    0 => (!q.open().is_empty()).then(|| format!("{} of {} outcomes reviewed{}", q.reviewed(), q.entries.len(), q.of_all())),
                     n => Some(format!(
                         "{n} outcome{} ({}): fix the grader and publish a version",
                         if n == 1 { " was a grader error" } else { "s were grader errors" },
@@ -831,6 +885,7 @@ impl BuildState {
                 observed.insert("grader_right".into(), json!(q.with_verdict("outcome_right").len()));
                 observed.insert("grader_errors".into(), json!(wrong));
                 observed.insert("infra_errors".into(), json!(q.with_verdict("infra_error")));
+                observed.insert("spot_check".into(), json!(self.spot_check(&q)));
                 (Value::Object(observed), why)
             }
             "DEAD-ITEMS" | "ITEM-SPREAD" if p.n < MIN_CONTROLS => {
@@ -1012,7 +1067,7 @@ impl BuildState {
         } else if let Some(q) = self.question(current).filter(|q| q.answer.is_none()) {
             json!({"state": "your_turn", "action": q.text, "can_hand_to_agent": false})
         } else if owners {
-            json!({"state": "your_turn", "action": action, "can_hand_to_agent": c.who == Who::Reviewer})
+            json!({"state": "your_turn", "action": action, "can_hand_to_agent": false})
         } else {
             match (&build.signed_out, &build.agent) {
                 (Some(s), _) => json!({"state": "no_agent", "reason": "signed_out", "since": s.at, "refused_calls": s.refused, "action": action, "paste": CONNECT}),
@@ -1054,11 +1109,7 @@ impl BuildState {
 
     /// Whether a criterion is the owner's to work, the write-up's rounds aside.
     pub fn owners_turn(&self, c: &Criterion) -> bool {
-        match c.who {
-            Who::Owner => true,
-            Who::Reviewer => !c.queue.is_some_and(|q| self.build.handed.get(q) == Some(&true)),
-            Who::Builder | Who::Ledger => false,
-        }
+        c.who == Who::Owner
     }
 
     /// The owner's choice of the pilot model, when it was made with PILOT_NOTICE in view and is still the model in use.
@@ -1137,7 +1188,7 @@ impl BuildState {
         if let Some((q, answer)) = self.to_apply(Some(r)) {
             title = "Apply the owner's answer".into();
             let quote = |t: &str| t.trim().replace('\n', "\n> ");
-            let mut first = APPLY_THE_ANSWER.replace("$B", &b.id).replace("$ASKED", &quote(&q.text)).replace("$ANSWER", &quote(&answer.text));
+            let first = APPLY_THE_ANSWER.replace("$B", &b.id).replace("$ASKED", &quote(&q.text)).replace("$ANSWER", &quote(&answer.text));
             if c.id == "CONSTRUCT" {
                 let file = &whole.instructions[whole.instructions.find("**The file.**").expect("the write-up task has this heading")..];
                 instructions = format!("{first}{APPLY_TO_WRITEUP}{file}");
@@ -1146,10 +1197,6 @@ impl BuildState {
                 calls.as_array_mut().unwrap().extend(filing.as_array().unwrap().clone());
                 note = Some(CALLS_NOTE);
             } else {
-                if let Some(queue) = c.queue.filter(|_| c.who == Who::Reviewer) {
-                    first += APPLY_TO_REVIEW;
-                    calls.as_array_mut().unwrap().insert(0, json!({"tool": "hand_review_to_agent", "args": {"benchmark_id": b.id, "queue": queue}, "note": "Only if they told you to do the review."}));
-                }
                 instructions = format!("{first}\n\n**About this step.**\n\n{instructions}");
             }
         }
@@ -1315,6 +1362,14 @@ pub fn readiness(rows: &[Row]) -> &'static str {
     }
 }
 
+/// Which of these runs the grader check reads, so that it stays the same when more come in: the one that has verdicts, else
+/// the one that was in first.
+fn first_in(build: &Build, rev: &str, runs: &[RunRecord]) -> Option<usize> {
+    let given: Vec<&String> = build.reviews.get("pilot_audit").into_iter().flatten().filter(|(_, r)| r.benchmark_rev == rev).map(|(e, _)| e).collect();
+    let read = |r: &RunRecord| given.iter().any(|e| e.strip_prefix(&r.run_id).is_some_and(|rest| rest.starts_with('/')));
+    runs.iter().position(read).or_else(|| (0..runs.len()).min_by_key(|n| runs[*n].completed_at.as_ref().unwrap_or(&runs[*n].created_at)))
+}
+
 impl LedgerService {
     /// A benchmark as the standard sees it; NotFound for an unknown one. `one_user` is who owns a benchmark that has no
     /// owner on record, with auth off.
@@ -1348,7 +1403,11 @@ impl LedgerService {
         if let Some(model) = build.pilot_model.as_deref() {
             let place: BTreeMap<&str, usize> = bench.items.iter().enumerate().map(|(n, i)| (i.item_id.as_str(), n)).collect();
             let runs = |status| self.db.list_runs(Some(&bench.id), Some(&bench.rev), Some(model), Some("CONTROL"), None, Some(status), None);
-            for r in runs("ok")? {
+            let mut finished = runs("ok")?;
+            if let Some(n) = first_in(&build, &bench.rev, &finished) {
+                finished[..=n].rotate_right(1);
+            }
+            for r in finished {
                 let mut outcomes = Vec::new();
                 for o in self.db.query_outcomes(&r.run_id, None, None, None)? {
                     let verdict = match o.status.as_str() {

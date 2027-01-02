@@ -596,7 +596,8 @@
               "by_kind": {
                 "human": 14,
                 "agent": 0
-              }
+              },
+              "in_all": 14
             },
             "why": null
           },
@@ -649,7 +650,7 @@
             "criterion_id": "PILOT-AUDIT",
             "stage": "review",
             "kind": "review",
-            "title": "Check the grader: every outcome of one full baseline run was read and judged right, a grader error or an infrastructure error",
+            "title": "Check the grader: the outcomes of one baseline run, or a random sample of 60 of them, were read and judged right, a grader error or an infrastructure error",
             "source": "HAL 2025; ABC T.10; Unearned Passes 2026",
             "queue": "pilot_audit",
             "status": "unmet",
@@ -659,7 +660,8 @@
               "by_kind": {
                 "human": 0,
                 "agent": 0
-              }
+              },
+              "in_all": 0
             },
             "why": "no baseline run to audit yet"
           },

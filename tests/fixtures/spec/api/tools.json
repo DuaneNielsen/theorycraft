@@ -1,5 +1,5 @@
 {
-  "sim_sha256": "7adc3e3df8b01be0896a3deebbb4e1c1e296d92c862af56c2a724e643591ed2f",
+  "sim_sha256": "e48580db61234f5315b0bb1e21237d147529d2bccd513a74a64e569c83936d03",
   "tools": [
     {
       "name": "read_my_inbox",
@@ -1329,7 +1329,7 @@
           },
           "sets": {
             "type": "array",
-            "description": "What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, hand_review, inference_engine, delta_min. The option must name the model, the engine or the number it sets.",
+            "description": "What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, inference_engine, delta_min. The option must name the model, the engine or the number it sets.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -1356,7 +1356,7 @@
                 },
                 "hand_review": {
                   "type": "boolean",
-                  "description": "A review of the owner's (pilot_audit, dead_items): true hands it to the agent."
+                  "description": "Kept for older plugins: the reviews (pilot_audit, dead_items) are the agent's own work already."
                 }
               }
             }
@@ -1411,7 +1411,7 @@
     },
     {
       "name": "read_review_queue",
-      "doc": "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
+      "doc": "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. item_review holds at most 100 items and pilot_audit at most 60 outcomes of one baseline run: when there are more, a random sample that stays the same, with in_all saying how many there are. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -1524,7 +1524,7 @@
     },
     {
       "name": "hand_review_to_agent",
-      "doc": "Owner only: hand one review queue to an agent (\"Hand to an agent\" in the app). That review is then the agent's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)",
+      "doc": "Kept for older apps. Owner only: hand one review queue to an agent. item_review, pilot_audit and dead_items are the agent's own work already, so this changes nobody's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)",
       "inputSchema": {
         "type": "object",
         "required": [

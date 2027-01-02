@@ -75,12 +75,11 @@ const SCENARIOS = {
       ['promql-fix has its items', (s) => (s.benchmarks['promql-fix'].items || []).length > 0],
     ],
   },
-  // A review handed to the agent with a button, then the person's own labels and a question about them.
+  // The agent does the reviews that are its own, with nobody handing them over, then the person's own labels and a question about them.
   review: {
     world: '9.',
     steps: [
-      ['the agent is connected', (_s, live) => live.waiting, 'hands the grader check of promql-fix to the agent', click('hand_review_to_agent', { benchmark_id: 'promql-fix', queue: 'pilot_audit', as: 'human' })],
-      ['the grader check is done', async (s) => Object.keys(s.builds['promql-fix'].reviews.pilot_audit || {}).length > 0 && (await page.build(s, 'promql-fix')).now.state === 'your_turn', 'labels 31 outputs of lit-review and asks how the judge did', all(async (s) => {
+      ['the grader check and the never-passed item are done', async (s) => ['pilot_audit', 'dead_items'].every((q) => Object.keys(s.builds['promql-fix'].reviews[q] || {}).length > 0) && (await page.build(s, 'promql-fix')).now.state === 'your_turn', 'labels 31 outputs of lit-review and asks how the judge did', all(async (s) => {
         const { entries } = (await click('read_review_queue', { benchmark_id: 'lit-review', queue: 'judge_labels' })()).queues[0];
         return click('submit_review', { benchmark_id: 'lit-review', queue: 'judge_labels', as: 'human', reviews: entries.slice(0, 31).map((e, i) => ({ entry_id: e.entry_id, verdict: i === 30 ? 'cant_tell' : 'pass' })) })(s);
       }, write('benchmark:lit-review', 'How did the judge do?'))],
