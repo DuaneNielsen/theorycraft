@@ -367,7 +367,10 @@ impl LedgerService {
         let mut news = vec![json!(theirs.iter().map(|m| &m.message_id).collect::<Vec<_>>())];
         match named(topic).filter(|_| mine) {
             Some(("benchmark", id)) => {
-                if self.db.get_build(id)?.is_some()
+                // nobody works on a build whose benchmark was taken out of service
+                let in_service = self.db.get_benchmark(id)?.is_some_and(|b| !matches!(b.status.as_str(), "quarantined" | "invalidated"));
+                if in_service
+                    && self.db.get_build(id)?.is_some()
                     && let Some(state) = self.build_state(self.build_bench(id, None)?)?
                 {
                     let (now, b) = (state.turn_now(), &state.build);

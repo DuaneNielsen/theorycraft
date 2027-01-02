@@ -320,6 +320,19 @@ async fn a_build_left_as_it_is_is_new_again_with_a_challenge() {
     assert_eq!(w.inbox("rae").await[0]["new"], json!(true));
 }
 
+/// Seen live on 2 January: the person had given up five builds, and a new agent was still offered them.
+#[tokio::test]
+async fn a_build_out_of_service_waits_for_nobody_until_it_is_back() {
+    let w = World::start().await;
+    w.tool("rae", "create_benchmark_build", json!({"benchmark_id": "bm"})).await;
+    for status in ["quarantined", "invalidated"] {
+        w.tool("rae", "update_benchmark", json!({"benchmark_id": "bm", "status": status, "reason": "Started over."})).await;
+        assert_eq!(w.inbox("rae").await, Vec::<Value>::new(), "{status}");
+    }
+    w.tool("rae", "update_benchmark", json!({"benchmark_id": "bm", "status": "active", "reason": "Back."})).await;
+    assert_eq!(waits(&w.inbox("rae").await[0]), [("build_task", "bm")]);
+}
+
 /// An agent's own app wants the person's yes in the app. The coordinator sits there, so that is what wakes it, once.
 #[tokio::test]
 async fn an_approval_the_app_wants_wakes_the_coordinator_to_ask_for_it_there() {
