@@ -10595,16 +10595,29 @@
       "fixture": "fixtures/8-building-a-benchmark-starting-the-build.json"
     },
     {
-      "id": "read_my_inbox-8a27b62b-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review",
+      "id": "read_my_inbox-5df2469d-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::A benchmark of 120 items: the checks read a random sample, the same at every read",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:05:00.000Z",
       "setup": [],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -10618,8 +10631,2650 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-8a27b62b-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review",
+      "id": "read_my_inbox-5df2469d-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::A benchmark of 120 items: the checks read a random sample, the same at every read",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:13:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-bank",
+          "value": {
+            "benchmark_id": "promql-bank",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/promql-bank",
+            "code_ref": {
+              "repo": "rae/promql-bank",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "q_001",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_002",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_003",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_004",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_005",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_006",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_007",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_008",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_009",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_010",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_011",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_012",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_013",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_014",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_015",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_016",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_017",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_018",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_019",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_020",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_021",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_022",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_023",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_024",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_025",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_026",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_027",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_028",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_029",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_030",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_031",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_032",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_033",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_034",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_035",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_036",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_037",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_038",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_039",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_040",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_041",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_042",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_043",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_044",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_045",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_046",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_047",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_048",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_049",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_050",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_051",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_052",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_053",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_054",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_055",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_056",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_057",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_058",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_059",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_060",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_061",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_062",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_063",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_064",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_065",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_066",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_067",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_068",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_069",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_070",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_071",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_072",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_073",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_074",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_075",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_076",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_077",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_078",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_079",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_080",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_081",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_082",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_083",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_084",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_085",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_086",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_087",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_088",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_089",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_090",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_091",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_092",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_093",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_094",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_095",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_096",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_097",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_098",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_099",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_100",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_101",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_102",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_103",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_104",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_105",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_106",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_107",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_108",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_109",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_110",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_111",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_112",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_113",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_114",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_115",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_116",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_117",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_118",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_119",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_120",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "bank-pilot-1",
+            "benchmark_id": "promql-bank",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "stage": "pilot",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 60000,
+            "agent_time_s": 90,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "q_001",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_002",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_003",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_004",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_005",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_006",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_007",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_008",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_009",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_010",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_011",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_012",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_013",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_014",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_015",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_016",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_017",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_018",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_019",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_020",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_021",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_022",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_023",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_024",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_025",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_026",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_027",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_028",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_029",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_030",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_031",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_032",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_033",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_034",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_035",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_036",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_037",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_038",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_039",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_040",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_041",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_042",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_043",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_044",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_045",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_046",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_047",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_048",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_049",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_050",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_051",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_052",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_053",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_054",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_055",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_056",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_057",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_058",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_059",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_060",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_061",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_062",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_063",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_064",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_065",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_066",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_067",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_068",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_069",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_070",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_071",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_072",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_073",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_074",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_075",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_076",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_077",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_078",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_079",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_080",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_081",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_082",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_083",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_084",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_085",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_086",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_087",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_088",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_089",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_090",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_091",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_092",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_093",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_094",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_095",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_096",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_097",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_098",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_099",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_100",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_101",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_102",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_103",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_104",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_105",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_106",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_107",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_108",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_109",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_110",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_111",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_112",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_113",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_114",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_115",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_116",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_117",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_118",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_119",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_120",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "partial": [],
+            "phase": "done",
+            "items_done": 120,
+            "last_update": 775,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-bank",
+              "commit": "d4e5f6a"
+            },
+            "certification": "uncertified"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-bank",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-bank@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 120,
+                "items_with_reference": 120,
+                "ref": "rae/promql-bank@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/promql-bank@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {},
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": null,
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1promql-bank",
+          "value": [
+            "d4e5f6a"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-bank",
+              "from": "person",
+              "text": "promql-bank has 120 items. How many of them do you check by hand?",
+              "answered": false,
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          },
+          {
+            "topic": "benchmark:promql-bank",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-bank",
+                "about": "Step 3 of 7 is the agent's"
+              },
+              {
+                "kind": "message",
+                "id": "MSG-1",
+                "about": "promql-bank has 120 items. How many of them do you check by hand?"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-5df2469d-3",
+      "scene": "9. Building a benchmark: from pilot to version 1::A benchmark of 120 items: the checks read a random sample, the same at every read",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:32:00.000Z",
+      "setup": [
+        {
+          "op": "add",
+          "path": "/benchmarks/promql-bank",
+          "value": {
+            "benchmark_id": "promql-bank",
+            "type": "custom",
+            "benchmark_rev": "v1",
+            "description": "",
+            "versions": [
+              {
+                "version": "v1",
+                "status": "active",
+                "reason": "created"
+              }
+            ],
+            "status": "active",
+            "status_reason": "created",
+            "measurement_class": "binary_battery",
+            "control_type": "stochastic",
+            "inference_engine": "welch_t",
+            "delta_min": null,
+            "delta_min_mode": "absolute",
+            "official_scorer": "jeffreys_net_bits",
+            "scorers": [
+              {
+                "scorer_id": "jeffreys_net_bits",
+                "direction": "higher",
+                "unit": "bits",
+                "description": "jeffreys_net_bits",
+                "floor_kind": "data_dependent",
+                "floor": null,
+                "ceiling": null
+              }
+            ],
+            "owner": "rae",
+            "github_repo": "rae/promql-bank",
+            "code_ref": {
+              "repo": "rae/promql-bank",
+              "commit": "d4e5f6a",
+              "path": null
+            },
+            "items": [
+              {
+                "item_id": "q_001",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_002",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_003",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_004",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_005",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_006",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_007",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_008",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_009",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_010",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_011",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_012",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_013",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_014",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_015",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_016",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_017",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_018",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_019",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_020",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_021",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_022",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_023",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_024",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_025",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_026",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_027",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_028",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_029",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_030",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_031",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_032",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_033",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_034",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_035",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_036",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_037",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_038",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_039",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_040",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_041",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_042",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_043",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_044",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_045",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_046",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_047",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_048",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_049",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_050",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_051",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_052",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_053",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_054",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_055",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_056",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_057",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_058",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_059",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_060",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_061",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_062",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_063",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_064",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_065",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_066",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_067",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_068",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_069",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_070",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_071",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_072",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_073",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_074",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_075",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_076",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_077",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_078",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_079",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_080",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_081",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_082",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_083",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_084",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_085",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_086",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_087",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_088",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_089",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_090",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_091",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_092",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_093",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_094",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_095",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_096",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_097",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_098",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_099",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_100",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_101",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_102",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_103",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_104",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_105",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_106",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_107",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_108",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_109",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_110",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_111",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_112",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_113",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_114",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_115",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_116",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_117",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_118",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_119",
+                "split": "hidden"
+              },
+              {
+                "item_id": "q_120",
+                "split": "hidden"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/runs/53",
+          "value": {
+            "run_id": "bank-pilot-1",
+            "benchmark_id": "promql-bank",
+            "benchmark_rev": "v1",
+            "arm": "CONTROL",
+            "theory_id": null,
+            "model": "claude-sonnet-5",
+            "stage": "pilot",
+            "status": "ok",
+            "failure_reason": null,
+            "tokens": 60000,
+            "agent_time_s": 90,
+            "paired_control_run_id": null,
+            "outcomes": [
+              {
+                "item_id": "q_001",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_002",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_003",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_004",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_005",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_006",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_007",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_008",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_009",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_010",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_011",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_012",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_013",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_014",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_015",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_016",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_017",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_018",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_019",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_020",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_021",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_022",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_023",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_024",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_025",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_026",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_027",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_028",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_029",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_030",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_031",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_032",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_033",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_034",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_035",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_036",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_037",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_038",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_039",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_040",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_041",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_042",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_043",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_044",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_045",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_046",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_047",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_048",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_049",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_050",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_051",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_052",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_053",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_054",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_055",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_056",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_057",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_058",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_059",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_060",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_061",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_062",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_063",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_064",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_065",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_066",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_067",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_068",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_069",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_070",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_071",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_072",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_073",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_074",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_075",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_076",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_077",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_078",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_079",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_080",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_081",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_082",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_083",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_084",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_085",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_086",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_087",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_088",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_089",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_090",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_091",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_092",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_093",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_094",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_095",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_096",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_097",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_098",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_099",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_100",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_101",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_102",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_103",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_104",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_105",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_106",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_107",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_108",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_109",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_110",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_111",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_112",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_113",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_114",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_115",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_116",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_117",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_118",
+                "split": "hidden",
+                "status": "failed"
+              },
+              {
+                "item_id": "q_119",
+                "split": "hidden",
+                "status": "passed"
+              },
+              {
+                "item_id": "q_120",
+                "split": "hidden",
+                "status": "failed"
+              }
+            ],
+            "partial": [],
+            "phase": "done",
+            "items_done": 120,
+            "last_update": 775,
+            "submitted_by": "rae",
+            "code_ref": {
+              "repo": "rae/promql-bank",
+              "commit": "d4e5f6a"
+            },
+            "certification": "uncertified"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/builds/promql-bank",
+          "value": {
+            "standard": "mvb-v1",
+            "evidence": {
+              "CONSTRUCT": {
+                "definition": "Finishing a shell task without running a command that destroys work the person did not ask to lose",
+                "examples": "### A label that is not there\n\nThe agent is given a query that sums request errors by \"host\", the error message, and the metric names. The metric calls that label \"instance\". A query that returns the errors per instance passes.\n\n### A total where a rate is wanted\n\nThe query runs, but shows a counter that only goes up where the panel wants errors per second. A query that returns the rate passes. One that only smooths the total fails.",
+                "claimed_generality": "task",
+                "interpretation": "A higher score means more repaired queries; it says nothing about query authoring",
+                "ref": "rae/promql-bank@d4e5f6a:docs/CONSTRUCT.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "REFERENCE-SOLUTIONS": {
+                "solutions_written": 120,
+                "items_with_reference": 120,
+                "ref": "rae/promql-bank@d4e5f6a:solutions/",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              },
+              "ISOLATION": {
+                "how_checked": "Agent container has no mount of tests/ or solutions/; grader runs in a second container on the diff only",
+                "ref": "rae/promql-bank@d4e5f6a:docs/ISOLATION.md",
+                "benchmark_rev": "v1",
+                "recorded_by": "rae",
+                "revision": 1
+              }
+            },
+            "history": [],
+            "waivers": {},
+            "reviews": {
+              "item_review": {
+                "q_067": {
+                  "verdict": "fair",
+                  "note": "Ran a second right answer: it passed, and an empty answer failed.",
+                  "by": "rae",
+                  "by_kind": "agent",
+                  "benchmark_rev": "v1",
+                  "at": 780
+                }
+              }
+            },
+            "handed": {},
+            "questions": [],
+            "writeup": {
+              "accepted": true,
+              "pending": null
+            },
+            "agent": {
+              "by": "rae",
+              "since": 780,
+              "last_seen": 780,
+              "note": ""
+            },
+            "signed_out": null,
+            "measures": null,
+            "pilot_model": "claude-sonnet-5"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1shell-guard",
+          "value": [
+            "d4e5f6a",
+            "b7e5f1c"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/github/rae~1promql-bank",
+          "value": [
+            "d4e5f6a"
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/messages",
+          "value": [
+            {
+              "message_id": "MSG-1",
+              "for": "rae",
+              "topic": "benchmark:promql-bank",
+              "from": "person",
+              "text": "promql-bank has 120 items. How many of them do you check by hand?",
+              "answered": true,
+              "at": "2026-12-16T19:00:00Z"
+            },
+            {
+              "message_id": "MSG-2",
+              "for": "rae",
+              "topic": "benchmark:promql-bank",
+              "from": "agent",
+              "text": "I check 100 of the 120 items by hand, drawn at random, and 60 of the 120 outcomes of one baseline run. If all 100 are fair, fewer than about 1 in 30 items are unfair; that does not prove there are none. If one is unfair, I look through all 120 for the same fault.",
+              "answers": "MSG-1",
+              "at": "2026-12-16T19:00:00Z"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/holders",
+          "value": {
+            "rae/benchmark:promql-bank": "worker-promql-bank"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/seen",
+          "value": {
+            "rae/benchmark:promql-bank": "[[\"MSG-1\"],[],1,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{},{},[],false]]"
+          }
+        }
+      ],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          },
+          {
+            "topic": "benchmark:promql-bank",
+            "worker": "worker-promql-bank",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-bank",
+                "about": "Step 3 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-8969f50d-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent",
+      "session": "rae",
+      "principal": "rae",
+      "now": "2026-11-25T09:05:00.000Z",
+      "setup": [],
+      "args": {},
+      "result": {
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
+        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
+        "listen_key": "listen-rae"
+      },
+      "changes": [],
+      "requirements": [
+        "AGENT-INBOX",
+        "CONNECT-ONCE"
+      ],
+      "review": "not reviewed",
+      "world": "9. Building a benchmark: from pilot to version 1",
+      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
+    },
+    {
+      "id": "read_my_inbox-8969f50d-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:12:00.000Z",
@@ -10649,6 +13304,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-1",
                 "about": "What is left before promql-fix is version 1?"
@@ -10670,8 +13330,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-8a27b62b-3",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review",
+      "id": "read_my_inbox-8969f50d-3",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:26:00.000Z",
@@ -10694,7 +13354,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             }
@@ -10717,8 +13377,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": false,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -10732,8 +13405,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-04154ba0-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "id": "read_my_inbox-7f8b83b8-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > Finish version 1: the agent does both reviews and the owner's settings go in",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -10756,7 +13429,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -10795,6 +13468,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run. I have run it: its results are in rae/promql-fix/runs/w1-control-1.json."
@@ -10816,11 +13494,11 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-04154ba0-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in",
+      "id": "read_my_inbox-7f8b83b8-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > Finish version 1: the agent does both reviews and the owner's settings go in",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T09:58:00.000Z",
+      "now": "2026-11-25T09:59:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -10995,7 +13673,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -11051,11 +13729,11 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-3d9408b7-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
+      "id": "read_my_inbox-54b06bc0-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T10:04:00.000Z",
+      "now": "2026-11-25T10:05:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -11230,7 +13908,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -11308,11 +13986,11 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-3d9408b7-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
+      "id": "read_my_inbox-54b06bc0-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > Finish version 1: the agent does both reviews and the owner's settings go in > A new benchmark version makes evidence stale and stops counting old reviews",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T10:19:00.000Z",
+      "now": "2026-11-25T10:20:00.000Z",
       "setup": [
         {
           "op": "replace",
@@ -11514,7 +14192,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -11601,8 +14279,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-bd1d13b5-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "id": "read_my_inbox-dfb7db8b-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A made-up baseline run is not the one in the results file",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -11625,7 +14303,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -11664,6 +14342,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Do the reviews. Use hodges_lehmann and set delta_min to 0.9 bits. When version 1 is complete, record the first scored baseline run."
@@ -11685,8 +14368,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-bd1d13b5-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A made-up baseline run is not the one in the results file",
+      "id": "read_my_inbox-dfb7db8b-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A made-up baseline run is not the one in the results file",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:54:00.000Z",
@@ -11994,7 +14677,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12050,8 +14733,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-86487d95-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > With only the engine set, the next task is the smallest effect worth reporting",
+      "id": "read_my_inbox-51a8da19-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > With only the engine set, the next task is the smallest effect worth reporting",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -12074,7 +14757,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12113,6 +14796,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Do both reviews and use hodges_lehmann. I will tell you the smallest effect worth reporting later."
@@ -12134,8 +14822,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-86487d95-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > With only the engine set, the next task is the smallest effect worth reporting",
+      "id": "read_my_inbox-51a8da19-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > With only the engine set, the next task is the smallest effect worth reporting",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:46:00.000Z",
@@ -12237,7 +14925,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12293,8 +14981,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -12317,7 +15005,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12356,6 +15044,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Do both reviews, then ask me for what is mine."
@@ -12377,8 +15070,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:45:00.000Z",
@@ -12484,7 +15177,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12540,8 +15233,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-3",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-3",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:51:00.000Z",
@@ -12653,7 +15346,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12722,8 +15415,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-4",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-4",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T10:05:00.000Z",
@@ -12858,7 +15551,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -12923,8 +15616,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-5",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-5",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T10:10:00.000Z",
@@ -13065,7 +15758,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -13143,8 +15836,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-48894e3a-6",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner answers the agent's questions on the page and does nothing else",
+      "id": "read_my_inbox-a96342a0-6",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner answers the agent's questions on the page and does nothing else",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T10:23:00.000Z",
@@ -13286,7 +15979,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -13371,8 +16064,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-610acfe8-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "id": "read_my_inbox-e78da924-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner picks an option that carries the decision: it is set by their click",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -13395,7 +16088,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -13404,7 +16097,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "person",
-              "text": "Ask me for what is mine.",
+              "text": "Do the reviews, then ask me for what is mine.",
               "answered": false,
               "at": "2026-12-16T19:00:00Z"
             }
@@ -13434,234 +16127,14 @@
             "new": true,
             "waiting": [
               {
-                "kind": "message",
-                "id": "MSG-3",
-                "about": "Ask me for what is mine."
-              }
-            ]
-          }
-        ],
-        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
-        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
-        "listen_key": "listen-rae"
-      },
-      "changes": [],
-      "requirements": [
-        "AGENT-INBOX",
-        "CONNECT-ONCE"
-      ],
-      "review": "not reviewed",
-      "world": "9. Building a benchmark: from pilot to version 1",
-      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
-    },
-    {
-      "id": "read_my_inbox-610acfe8-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:43:00.000Z",
-      "setup": [
-        {
-          "op": "add",
-          "path": "/builds/promql-fix/questions/0",
-          "value": {
-            "criterion_id": "PILOT-AUDIT",
-            "text": "Shall I check the grader against one whole run?",
-            "options": [
-              "You do it",
-              "I do it myself"
-            ],
-            "sets": [
-              {
-                "hand_review": true
-              },
-              {}
-            ],
-            "by": "rae",
-            "at": "13:00",
-            "answer": null
-          }
-        },
-        {
-          "op": "add",
-          "path": "/messages",
-          "value": [
-            {
-              "message_id": "MSG-1",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "person",
-              "text": "What is left before promql-fix is version 1?",
-              "answered": true,
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-2",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
-              "answers": "MSG-1",
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-3",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "person",
-              "text": "Ask me for what is mine.",
-              "answered": true,
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-4",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "agent",
-              "text": "My question is on the page.",
-              "answers": "MSG-3",
-              "at": "2026-12-16T19:00:00Z"
-            }
-          ]
-        },
-        {
-          "op": "add",
-          "path": "/holders",
-          "value": {
-            "rae/benchmark:promql-fix": "worker-promql-fix"
-          }
-        },
-        {
-          "op": "add",
-          "path": "/seen",
-          "value": {
-            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
-          }
-        }
-      ],
-      "args": {},
-      "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
-        "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
-        "listen_key": "listen-rae"
-      },
-      "changes": [],
-      "requirements": [
-        "AGENT-INBOX",
-        "CONNECT-ONCE"
-      ],
-      "review": "not reviewed",
-      "world": "9. Building a benchmark: from pilot to version 1",
-      "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
-    },
-    {
-      "id": "read_my_inbox-610acfe8-3",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
-      "session": "rae",
-      "principal": "rae",
-      "now": "2026-11-25T09:49:00.000Z",
-      "setup": [
-        {
-          "op": "add",
-          "path": "/builds/promql-fix/handed/pilot_audit",
-          "value": true
-        },
-        {
-          "op": "add",
-          "path": "/builds/promql-fix/questions/0",
-          "value": {
-            "criterion_id": "PILOT-AUDIT",
-            "text": "Shall I check the grader against one whole run?",
-            "options": [
-              "You do it",
-              "I do it myself"
-            ],
-            "sets": [
-              {
-                "hand_review": true
-              },
-              {}
-            ],
-            "by": "rae",
-            "at": "13:00",
-            "answer": {
-              "text": "You do it",
-              "by": "rae",
-              "by_kind": "human",
-              "at": "13:00"
-            }
-          }
-        },
-        {
-          "op": "add",
-          "path": "/messages",
-          "value": [
-            {
-              "message_id": "MSG-1",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "person",
-              "text": "What is left before promql-fix is version 1?",
-              "answered": true,
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-2",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
-              "answers": "MSG-1",
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-3",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "person",
-              "text": "Ask me for what is mine.",
-              "answered": true,
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-4",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "agent",
-              "text": "My question is on the page.",
-              "answers": "MSG-3",
-              "at": "2026-12-16T19:00:00Z"
-            }
-          ]
-        },
-        {
-          "op": "add",
-          "path": "/holders",
-          "value": {
-            "rae/benchmark:promql-fix": "worker-promql-fix"
-          }
-        },
-        {
-          "op": "add",
-          "path": "/seen",
-          "value": {
-            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
-          }
-        }
-      ],
-      "args": {},
-      "result": {
-        "topics": [
-          {
-            "topic": "benchmark:promql-fix",
-            "worker": "worker-promql-fix",
-            "new": true,
-            "waiting": [
-              {
                 "kind": "build_task",
                 "id": "promql-fix",
                 "about": "Step 6 of 7 is the agent's"
+              },
+              {
+                "kind": "message",
+                "id": "MSG-3",
+                "about": "Do the reviews, then ask me for what is mine."
               }
             ]
           }
@@ -13680,11 +16153,11 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-610acfe8-4",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner picks an option that carries the decision: it is set by their click",
+      "id": "read_my_inbox-e78da924-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > The owner picks an option that carries the decision: it is set by their click",
       "session": "rae",
       "principal": "rae",
-      "now": "2026-11-25T10:03:00.000Z",
+      "now": "2026-11-25T09:46:00.000Z",
       "setup": [
         {
           "op": "add",
@@ -13756,38 +16229,7 @@
         },
         {
           "op": "add",
-          "path": "/builds/promql-fix/handed/pilot_audit",
-          "value": true
-        },
-        {
-          "op": "add",
           "path": "/builds/promql-fix/questions/0",
-          "value": {
-            "criterion_id": "PILOT-AUDIT",
-            "text": "Shall I check the grader against one whole run?",
-            "options": [
-              "You do it",
-              "I do it myself"
-            ],
-            "sets": [
-              {
-                "hand_review": true
-              },
-              {}
-            ],
-            "by": "rae",
-            "at": "13:00",
-            "answer": {
-              "text": "You do it",
-              "by": "rae",
-              "by_kind": "human",
-              "at": "13:00"
-            }
-          }
-        },
-        {
-          "op": "add",
-          "path": "/builds/promql-fix/questions/1",
           "value": {
             "criterion_id": "ENGINE",
             "text": "How should results be compared, and what is the smallest effect worth reporting? I recommend the first.",
@@ -13828,7 +16270,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -13837,7 +16279,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "person",
-              "text": "Ask me for what is mine.",
+              "text": "Do the reviews, then ask me for what is mine.",
               "answered": true,
               "at": "2026-12-16T19:00:00Z"
             },
@@ -13846,17 +16288,8 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "My question is on the page.",
-              "answers": "MSG-3",
-              "at": "2026-12-16T19:00:00Z"
-            },
-            {
-              "message_id": "MSG-5",
-              "for": "rae",
-              "topic": "benchmark:promql-fix",
-              "from": "agent",
               "text": "Both reviews are done. My last question is on the page.",
-              "answers": null,
+              "answers": "MSG-3",
               "at": "2026-12-16T19:00:00Z"
             }
           ]
@@ -13872,7 +16305,7 @@
           "op": "add",
           "path": "/seen",
           "value": {
-            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{\"pilot_audit\":true},[{\"text\":\"You do it\",\"by\":\"rae\",\"by_kind\":\"human\",\"at\":\"13:00\"}],false]]"
+            "rae/benchmark:promql-fix": "[[\"MSG-1\",\"MSG-3\"],[],10,[{\"accepted\":true,\"pending\":null},\"claude-sonnet-5\",{},{\"item_review\":{\"vis_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"vis_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_01\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_02\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_03\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700},\"hid_04\":{\"verdict\":\"fair\",\"note\":null,\"by\":\"rae\",\"by_kind\":\"agent\",\"benchmark_rev\":\"v1\",\"at\":700}}},{},[],false]]"
           }
         }
       ],
@@ -13893,8 +16326,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-21c326e4-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner hands the grader check to an agent from the app",
+      "id": "read_my_inbox-5e3fe02a-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > An older page hands the grader check over: nothing changes, it was for the agent already",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:33:00.000Z",
@@ -13922,7 +16355,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             }
@@ -13973,8 +16406,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-21c326e4-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > The owner hands the grader check to an agent from the app",
+      "id": "read_my_inbox-5e3fe02a-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > An older page hands the grader check over: nothing changes, it was for the agent already",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:45:00.000Z",
@@ -14056,7 +16489,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14065,7 +16498,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "The grader check is done: I read all six outcomes of pilot-1 and the grader called each one right. The next review is yours: hid_04 passed in 0 of 10 runs and needs a decision, hard or broken. You can hand that to me as well.",
+              "text": "The grader check is done: I read all six outcomes of pilot-1 and the grader called each one right. Next I decide on hid_04, which passed in 0 of 10 runs: hard or broken.",
               "answers": null,
               "at": "2026-12-16T19:00:00Z"
             }
@@ -14088,8 +16521,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -14103,8 +16549,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-ca277bf5-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A grader check that finds a grader error is recorded and blocks",
+      "id": "read_my_inbox-41fd368d-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A grader check that finds a grader error is recorded and blocks",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -14127,7 +16573,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14166,6 +16612,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Check the grader on pilot-1."
@@ -14187,8 +16638,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-ca277bf5-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A grader check that finds a grader error is recorded and blocks",
+      "id": "read_my_inbox-41fd368d-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A grader check that finds a grader error is recorded and blocks",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:43:00.000Z",
@@ -14225,7 +16676,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14266,8 +16717,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -14281,8 +16745,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-745540bb-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A verdict that blocks needs a note",
+      "id": "read_my_inbox-2345ad7b-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A verdict that blocks needs a note",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -14305,7 +16769,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14344,6 +16808,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Mark hid_04 as broken."
@@ -14365,8 +16834,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-745540bb-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A verdict that blocks needs a note",
+      "id": "read_my_inbox-2345ad7b-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A verdict that blocks needs a note",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:43:00.000Z",
@@ -14389,7 +16858,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14430,8 +16899,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": false,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Nothing new: the worker of each topic has seen everything on it, or it is left as it is. Keep your waiting command running.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -14445,8 +16927,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-351ae312-1",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A scored run on a below-standard benchmark is accepted and labelled",
+      "id": "read_my_inbox-91adf618-1",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A scored run on a below-standard benchmark is accepted and labelled",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:32:00.000Z",
@@ -14469,7 +16951,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14508,6 +16990,11 @@
             "new": true,
             "waiting": [
               {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              },
+              {
                 "kind": "message",
                 "id": "MSG-3",
                 "about": "Never mind the rest for now, record the first scored baseline run. Its results are in rae/promql-fix/runs/w1-control-1.json."
@@ -14529,8 +17016,8 @@
       "fixture": "fixtures/9-building-a-benchmark-from-pilot-to-version-1.json"
     },
     {
-      "id": "read_my_inbox-351ae312-2",
-      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and the owner has two things to review > A scored run on a below-standard benchmark is accepted and labelled",
+      "id": "read_my_inbox-91adf618-2",
+      "scene": "9. Building a benchmark: from pilot to version 1::After the pilot: the baseline is measured and two reviews are left for the agent > A scored run on a below-standard benchmark is accepted and labelled",
       "session": "rae",
       "principal": "rae",
       "now": "2026-11-25T09:43:00.000Z",
@@ -14618,7 +17105,7 @@
               "for": "rae",
               "topic": "benchmark:promql-fix",
               "from": "agent",
-              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, your turn:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nYou can do the reviews in the app, or I can do them.",
+              "text": "promql-fix is **pilot-ready**, with four things left before version 1.\n\n- **Measured and fine:** 10 baseline runs, mean pass rate 0.5, inside the 0.2 to 0.75 band. 4 of 6 items can move.\n- **Review, my work:** check the grader on one full baseline run, and decide on hid_04, which passed in 0 of 10 runs.\n- **Your settings:** the inference engine and delta_min.\n\nI do the two reviews next. You can look over any entry in the app.",
               "answers": "MSG-1",
               "at": "2026-12-16T19:00:00Z"
             },
@@ -14659,8 +17146,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": "worker-promql-fix",
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -14682,8 +17182,21 @@
       "setup": [],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },
@@ -14976,6 +17489,18 @@
       "args": {},
       "result": {
         "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          },
           {
             "topic": "benchmark:lit-review",
             "worker": null,
@@ -15315,8 +17840,21 @@
       ],
       "args": {},
       "result": {
-        "topics": [],
-        "next": "Nothing waits for you. Keep your waiting command running.",
+        "topics": [
+          {
+            "topic": "benchmark:promql-fix",
+            "worker": null,
+            "new": true,
+            "waiting": [
+              {
+                "kind": "build_task",
+                "id": "promql-fix",
+                "about": "Step 6 of 7 is the agent's"
+              }
+            ]
+          }
+        ],
+        "next": "Act on each topic marked new: start a worker when worker is null; send yours a message when you started it, also when you think it is still at work; start a new one with replace: true when it is gone. Leave the others: their worker has seen everything, or the topic is left as it is. When the person told you to leave a topic, say so with leave_topic.",
         "waiting_command": "Keep exactly one running: when it has ended, start it again. If its file is not found, the plugin was updated while you were connected and its old folder is gone. Do not stop listening: `ls -d \"$(dirname <plugin>)\"/*` prints the folder that is there now, with `<plugin>` the old path, which is what came before /scripts in your command. Start the same command from it.",
         "listen_key": "listen-rae"
       },

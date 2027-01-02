@@ -630,7 +630,7 @@ async fn once_every_item_is_reviewed_the_task_is_to_fix_the_unfair_ones_and_publ
     assert_ne!(review["task"]["title"], "Fix or drop the unfair items", "{review}");
 }
 
-/// Never-passed items are the owner's to judge, unless handed on. What they found broken is the agent's to fix.
+/// Also when the owner judged it, what was found broken is the agent's to fix.
 #[tokio::test]
 async fn a_never_passed_item_found_broken_is_the_agents_to_fix_and_publish() {
     let s = world(9).await;
@@ -638,7 +638,7 @@ async fn a_never_passed_item_found_broken_is_the_agents_to_fix_and_publish() {
     let outcomes = s.call("rae", "read_review_queue", json!({"benchmark_id": B, "queue": "pilot_audit"})).await["queues"][0]["entries"].clone();
     let right: Vec<Value> = outcomes.as_array().unwrap().iter().map(|e| json!({"entry_id": e["entry_id"], "verdict": "outcome_right"})).collect();
     let audited = send("pilot_audit", json!(right)).await;
-    assert_eq!((&audited["turn"], &audited["next_task"]["title"]), (&json!("owner"), &json!("Decide on the items no baseline run passed")), "{audited}");
+    assert_eq!((&audited["turn"], &audited["next_task"]["title"]), (&json!("agent"), &json!("Decide on the items no baseline run passed")), "{audited}");
 
     let note = "The fixture lacks the metric the task names.";
     let broken = send("dead_items", json!([{"entry_id": "hid_04", "verdict": "broken", "note": note}])).await;
@@ -785,6 +785,7 @@ async fn a_verdict_the_queue_cannot_take_stores_nothing_and_a_second_one_replace
         (&json!({"human": 0, "agent": 1}), &json!("hard_but_valid"), &json!("ana")), "{q}");
 }
 
+/// Older pages and plugins hand a review over, though it is the agent's already: that is accepted and changes nobody's turn.
 #[tokio::test]
 async fn the_owner_hands_a_review_on_and_working_it_in_the_app_is_no_sign_of_an_agent() {
     let s = world(9).await;
@@ -792,7 +793,7 @@ async fn the_owner_hands_a_review_on_and_working_it_in_the_app_is_no_sign_of_an_
     let session = sign_in_browser(&s, "rae");
     let not_hers = s.call("ana", "hand_review_to_agent", json!({"benchmark_id": B, "queue": "pilot_audit"})).await;
     assert_eq!((&not_hers["code"], &not_hers["reason"]), (&json!("not_owner"), &json!("only rae hands a review on")), "{not_hers}");
-    assert_eq!(now(&s, B).await["state"], "your_turn");
+    assert_eq!(now(&s, B).await["state"], "no_agent", "the review is the agent's, and none is there");
 
     let seen = || LedgerDb::open(s.db_file()).unwrap().get_build(B).unwrap().unwrap().agent;
     let before = seen();
@@ -1040,7 +1041,7 @@ const FROM_NOTHING: [&str; 16] = [
     "4 of 7: Grader, task 3 of 4 > Grader control 3 of 4: a valid alternative passes",
     "4 of 7: Grader, task 4 of 4 > Grader control 4 of 4: a lazy patch fails",
     "5 of 7: Pilot runs, task 1 of 3 > Run one baseline run and read it",
-    "6 of 7: Review, task 1 of 2 > Check the grader against one whole run",
+    "6 of 7: Review, task 1 of 2 > Check the grader against one baseline run",
     "7 of 7: Sensitivity, task 2 of 3 > Choose how results are compared",
     "7 of 7: Sensitivity, task 3 of 3 > Set the smallest effect worth reporting",
 ];
@@ -1051,7 +1052,7 @@ async fn a_benchmark_goes_from_nothing_to_version_1_through_tool_calls_alone() {
     assert_eq!(build_from_nothing(&s, "sql-speed", false).await, FROM_NOTHING);
     // the same with a judge, whose outputs a person labels in step 6
     let mut judged = FROM_NOTHING.map(String::from).to_vec();
-    judged[13] = "6 of 7: Review, task 1 of 3 > Check the grader against one whole run".into();
+    judged[13] = "6 of 7: Review, task 1 of 3 > Check the grader against one baseline run".into();
     judged.insert(14, "6 of 7: Review, task 3 of 3 > Label 30 outputs to check the judge".into());
     assert_eq!(build_from_nothing(&s, "sql-review", true).await, judged);
 }
@@ -1167,7 +1168,8 @@ async fn an_agent_asks_the_owner_on_the_build() {
     };
     let queue = |q: &str| s.call("rae", "read_review_queue", on(json!({"queue": q})));
     assert_eq!(queue("item_review").await["queues"][0]["handed_to_agent"], true);
-    assert_eq!(queue("dead_items").await["queues"][0]["handed_to_agent"], false);
+    assert_eq!(queue("dead_items").await["queues"][0]["handed_to_agent"], true);
+    assert_eq!(s.call("rae", "read_review_queue", json!({"benchmark_id": "lit-review", "queue": "judge_labels"})).await["queues"][0]["handed_to_agent"], false);
 
     let none = s.call("rae", "answer_build_question", on(json!({"text": "Yes"}))).await;
     assert_eq!(none["code"], "no_question", "{none}");
@@ -1205,7 +1207,6 @@ async fn at_check(id: &str) -> (Server, &'static str) {
                     b.pilot_model = None;
                     &[]
                 }
-                "DEAD-ITEMS" => &["PILOT-AUDIT"],
                 "ENGINE" => &["PILOT-AUDIT", "DEAD-ITEMS", "ITEM-SPREAD"],
                 "DELTA-MIN" => &["PILOT-AUDIT", "DEAD-ITEMS", "ITEM-SPREAD", "ENGINE"],
                 _ => &[],
@@ -1218,7 +1219,8 @@ async fn at_check(id: &str) -> (Server, &'static str) {
         })
         .unwrap();
     let at = now(&s, bench).await;
-    assert_eq!((&at["criterion_id"], &at["state"]), (&json!(id), &json!("your_turn")), "{at}");
+    let state = if id == "PILOT-AUDIT" { "no_agent" } else { "your_turn" };
+    assert_eq!((&at["criterion_id"], &at["state"]), (&json!(id), &json!(state)), "{at}");
     (s, bench)
 }
 
@@ -1246,8 +1248,6 @@ async fn an_answer_on_a_check_of_the_owners_is_the_agents_to_apply() {
     for (id, answer) in [
         ("CONSTRUCT", "Yes, I accept it."),
         ("SCORING-SETUP", "claude-opus-5"),
-        ("PILOT-AUDIT", "You do the review."),
-        ("DEAD-ITEMS", "You do the review."),
         ("JUDGE-LABELS", "Ana labels them."),
         ("ENGINE", "hodges_lehmann (recommended)"),
         ("DELTA-MIN", "0.05 absolute"),
@@ -1317,7 +1317,9 @@ async fn an_option_the_owner_picks_is_carried_out_as_their_own_decision() {
         let (s, _) = at_check(id).await;
         s.call("rae", "ask_build_question", ask).await;
         let answered = rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &path, Some(json!({"text": "I will decide later"}))).await;
-        assert_eq!((answered.get("set"), &answered["next_task"]["title"]), (None, &json!("Apply the owner's answer")), "{id}: {answered}");
+        // a review is the agent's own work whatever they answer
+        let task = if id == "PILOT-AUDIT" { "Check the grader against one baseline run" } else { "Apply the owner's answer" };
+        assert_eq!((answered.get("set"), &answered["next_task"]["title"]), (None, &json!(task)), "{id}: {answered}");
     }
 
     // an option says what it sets, and sets what is decided at this step
@@ -1371,24 +1373,240 @@ async fn an_answer_is_applied_once_and_what_it_leaves_open_is_the_owners_again()
 
 #[tokio::test]
 async fn an_answer_the_agent_cannot_act_on_goes_back_to_the_owner_with_why() {
-    let (s, _) = at_check("PILOT-AUDIT").await;
-    asked_and_answered(&s, B, "Shall I do the review?", "No, I do it myself tonight.").await;
-    let why = "You said you review the run yourself.";
-    let left = s.call("rae", "leave_topic", json!({"topic": format!("benchmark:{B}"), "reason": why})).await;
-    assert_eq!(left["ok"], true, "{left}");
-    assert!(left["next"].as_str().unwrap().contains("the owner's turn"), "{left}");
-    let page = async |via| rest(&s, via, "GET", &format!("/api/v1/benchmarks/{B}/build?detail=full"), None).await;
-    let hers = page(Via::Client("rae", "theorycraft-studio")).await;
-    let at = &hers["now"];
-    assert_eq!((&hers["turn"], &at["state"], &at["can_hand_to_agent"]), (&json!("owner"), &json!("your_turn"), &json!(true)), "{hers}");
-    let action = at["action"].as_str().unwrap();
-    assert!(action.contains("outcomes reviewed") && action.contains(why), "{action}");
-    let theirs = page(Via::Nobody).await;
-    assert_eq!(theirs["now"]["state"], "your_turn", "{theirs}");
-    assert!(!theirs.to_string().contains(why), "the reason was written to the owner: {theirs}");
-    assert_eq!(inbox_of(&s, B).await, None, "nothing waits for the agent");
-    // her own verdicts do not wake it
-    let one = json!({"reviews": [{"entry_id": "pilot-1/vis_01", "verdict": "outcome_right"}]});
-    rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &format!("/api/v1/benchmarks/{B}/build/reviews/pilot_audit"), Some(one)).await;
-    assert_eq!((inbox_of(&s, B).await, &now(&s, B).await["state"]), (None, &json!("your_turn")));
+    // on a check of the owner's, and on a review the owner wants to do though it is the agent's
+    for (id, left_to) in [("ENGINE", "the owner has not chosen it"), ("PILOT-AUDIT", "Your agent stopped here and waits for you")] {
+        let (s, _) = at_check(id).await;
+        asked_and_answered(&s, B, "Shall I do this?", "No, I do it myself tonight.").await;
+        let why = "You said you do it yourself.";
+        let left = s.call("rae", "leave_topic", json!({"topic": format!("benchmark:{B}"), "reason": why})).await;
+        assert_eq!(left["ok"], true, "{left}");
+        let page = async |via| rest(&s, via, "GET", &format!("/api/v1/benchmarks/{B}/build?detail=full"), None).await;
+        let hers = page(Via::Client("rae", "theorycraft-studio")).await;
+        let at = &hers["now"];
+        assert_eq!((&hers["turn"], &at["state"], &at["can_hand_to_agent"]), (&json!("owner"), &json!("your_turn"), &json!(false)), "{hers}");
+        let action = at["action"].as_str().unwrap();
+        assert!(action.contains(left_to) && action.contains(why.trim_end_matches('.')), "{action}");
+        let theirs = page(Via::Nobody).await;
+        assert_eq!(theirs["now"]["state"], "your_turn", "{theirs}");
+        assert!(!theirs.to_string().contains(why), "the reason was written to the owner: {theirs}");
+        // an agent's own step stays in its inbox, and is not new
+        let quiet = async || inbox_of(&s, B).await.is_none_or(|t| id == "PILOT-AUDIT" && t["new"] == false);
+        assert!(quiet().await, "{id}: nothing new waits for the agent");
+        // her own verdicts do not wake it on a step of hers; on its own step they do, like anything else she does there
+        let one = json!({"reviews": [{"entry_id": "pilot-1/vis_01", "verdict": "outcome_right"}]});
+        rest(&s, Via::Client("rae", "theorycraft-studio"), "POST", &format!("/api/v1/benchmarks/{B}/build/reviews/pilot_audit"), Some(one)).await;
+        let after = if id == "PILOT-AUDIT" { (false, json!("agent_working")) } else { (true, json!("your_turn")) };
+        assert_eq!((quiet().await, page(Via::Client("rae", "theorycraft-studio")).await["now"]["state"].clone()), after, "{id}");
+    }
+}
+
+/// A benchmark with `n` items and a build, whose checks before the review step are waived.
+async fn with_items(s: &Server, id: &str, n: usize) -> Vec<String> {
+    let ids: Vec<String> = (1..=n).map(|i| format!("item-{i:04}")).collect();
+    let items: Vec<Value> = ids.iter().map(|i| json!({"item_id": i, "split": "hidden"})).collect();
+    for (tool, mut args) in [
+        ("create_benchmark", json!({"measurement_class": "binary_battery", "official_scorer": "jeffreys_net_bits"})),
+        ("create_benchmark_build", json!({})),
+        ("configure_benchmark_build", json!({"pilot_model": "claude-sonnet-5"})),
+        ("update_benchmark", json!({"code_ref": {"repo": "rae/lit-review", "commit": "e4f5a6b"}, "items": items})),
+    ] {
+        args["benchmark_id"] = json!(id);
+        let r = s.call("rae", tool, args).await;
+        assert!(r["ok"] != json!(false) && r.get("error").is_none(), "{tool}: {r}");
+    }
+    LedgerDb::open(s.db_file())
+        .unwrap()
+        .update_build(id, |b| {
+            for c in ["CONSTRUCT", "REFERENCE-SOLUTIONS", "ISOLATION", "GRADER-CONTROLS", "CONTROL-N", "HEADROOM"] {
+                b.waivers.insert(c.into(), Waiver { by: "rae".into(), reason: "Not what is tested.".into() });
+            }
+            Ok(())
+        })
+        .unwrap();
+    ids
+}
+
+/// Starts a CONTROL run of the pilot, and ends it: every third item passes.
+async fn start_run(s: &Server, id: &str, run: &str) {
+    let r = s.call("rae", "record_run", json!({"benchmark_id": id, "run_id": run, "arm": "CONTROL", "model": "claude-sonnet-5", "status": "running",
+        "tags": {"stage": "pilot"}, "code_ref": {"repo": "rae/lit-review", "commit": "e4f5a6b"}})).await;
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+async fn end_run(s: &Server, run: &str, ids: &[String]) {
+    let status = |n: usize| if n % 3 == 0 { "passed" } else { "failed" };
+    let outcomes: Vec<Value> = ids.iter().enumerate().map(|(n, i)| json!({"item_id": i, "split": "hidden", "status": status(n)})).collect();
+    for (tool, args) in [("append_run_outcomes", json!({"run_id": run, "outcomes": outcomes})), ("complete_run", json!({"run_id": run}))] {
+        let r = s.call("rae", tool, args).await;
+        assert!(r["ok"] != json!(false) && r.get("error").is_none(), "{tool}: {r}");
+    }
+}
+
+async fn queue_of(s: &Server, id: &str, queue: &str) -> Value {
+    s.call("rae", "read_review_queue", json!({"benchmark_id": id, "queue": queue})).await["queues"][0].clone()
+}
+
+fn entry_ids(queue: &Value) -> Vec<String> {
+    queue["entries"].as_array().unwrap().iter().map(|e| e["entry_id"].as_str().unwrap().to_string()).collect()
+}
+
+async fn check_of(s: &Server, id: &str, check: &str) -> Value {
+    s.call("rae", "read_benchmark_build", json!({"benchmark_id": id, "criterion_id": check})).await["criterion"].clone()
+}
+
+/// Seen live on 2 January: the review asked for every outcome of a run, so a benchmark of 5,000 items would have asked for 5,000.
+#[tokio::test]
+async fn a_review_of_a_large_benchmark_is_a_random_sample_that_stays_the_same() {
+    let s = world(8).await;
+    let ids = with_items(&s, "large", 5000).await;
+
+    let items = queue_of(&s, "large", "item_review").await;
+    assert_eq!((&items["total"], &items["in_all"], &items["pending"]), (&json!(100), &json!(5000), &json!(100)), "{}", items["total"]);
+    let sampled = entry_ids(&items);
+    assert_eq!(sampled.iter().collect::<std::collections::HashSet<_>>().len(), 100);
+    assert!(sampled.iter().all(|i| ids.contains(i)));
+    assert!(ids.chunks(1000).all(|part| sampled.iter().filter(|i| part.contains(i)).count() >= 8), "from all over the list: {sampled:?}");
+    assert_eq!(entry_ids(&queue_of(&s, "large", "item_review").await), sampled, "a second read");
+    assert_eq!(check_of(&s, "large", "ITEM-REVIEW").await["why"], "0 of 100 items checked, a random sample of the 5000");
+    // an item outside the sample is not in the queue
+    let outside = ids.iter().find(|i| !sampled.contains(i)).unwrap();
+    let refused = s.call("rae", "submit_review", json!({"benchmark_id": "large", "queue": "item_review", "reviews": [{"entry_id": outside, "note": TRIED, "findings": []}]})).await;
+    assert_eq!(refused["code"], "unknown_entry", "{refused}");
+
+    // the run that is in first is the one that is read, also when one that started before it comes in later
+    start_run(&s, "large", "slow").await;
+    start_run(&s, "large", "first").await;
+    end_run(&s, "first", &ids).await;
+    let audit = queue_of(&s, "large", "pilot_audit").await;
+    assert_eq!((&audit["total"], &audit["in_all"], &audit["pending"]), (&json!(60), &json!(5000), &json!(60)), "{}", audit["total"]);
+    let outcomes = entry_ids(&audit);
+    assert!(outcomes.iter().all(|e| e.starts_with("first/")), "{outcomes:?}");
+    let passed = audit["entries"].as_array().unwrap().iter().filter(|e| e["outcome"] == "passed").count();
+    assert!((8..=35).contains(&passed), "passes and failures as they come: {passed} of 60");
+    for e in audit["entries"].as_array().unwrap() {
+        let item = e["item_id"].as_str().unwrap();
+        let n = ids.iter().position(|i| i == item).unwrap();
+        assert_eq!((&e["entry_id"], &e["outcome"]), (&json!(format!("first/{item}")), &json!(if n % 3 == 0 { "passed" } else { "failed" })), "{e}");
+    }
+    assert_eq!(entry_ids(&queue_of(&s, "large", "pilot_audit").await), outcomes, "a second read");
+    end_run(&s, "slow", &ids).await;
+    start_run(&s, "large", "third").await;
+    end_run(&s, "third", &ids).await;
+    assert_eq!(entry_ids(&queue_of(&s, "large", "pilot_audit").await), outcomes, "after more runs");
+    assert_eq!(entry_ids(&queue_of(&s, "large", "item_review").await), sampled, "after more runs");
+
+    // verdicts on the sample are all it takes
+    let right: Vec<Value> = outcomes.iter().map(|e| json!({"entry_id": e, "verdict": "outcome_right"})).collect();
+    let fair: Vec<Value> = sampled.iter().map(|e| json!({"entry_id": e, "note": TRIED, "findings": []})).collect();
+    for (queue, reviews) in [("pilot_audit", right), ("item_review", fair)] {
+        let done = s.call("rae", "submit_review", json!({"benchmark_id": "large", "queue": queue, "reviews": reviews})).await;
+        assert_eq!(done["ok"], true, "{done}");
+    }
+    for (check, n) in [("PILOT-AUDIT", 60), ("ITEM-REVIEW", 100)] {
+        let row = check_of(&s, "large", check).await;
+        assert_eq!((&row["status"], &row["observed"]["reviewed"], &row["observed"]["in_all"]), (&json!("met"), &json!(n), &json!(5000)), "{row}");
+    }
+
+    // a corrected version is judged on items of its own
+    let v2 = s.call("rae", "create_benchmark_version", json!({"benchmark_id": "large", "version": "v2", "reason": "Fixed the items that were unfair"})).await;
+    assert_eq!(v2["current_version"], "v2", "{v2}");
+    let fresh = entry_ids(&queue_of(&s, "large", "item_review").await);
+    let again = fresh.iter().filter(|i| sampled.contains(i)).count();
+    assert!(fresh.len() == 100 && again < 15, "{again} of 100 are the same");
+}
+
+/// At or under the limits nothing is left out, and the order is the benchmark's.
+#[tokio::test]
+async fn a_review_of_a_small_benchmark_holds_everything_in_order() {
+    let s = world(8).await;
+    let ids = with_items(&s, "small", 24).await;
+    start_run(&s, "small", "first").await;
+    end_run(&s, "first", &ids).await;
+    let outcomes: Vec<String> = ids.iter().map(|i| format!("first/{i}")).collect();
+    for (queue, check, entries) in [("item_review", "ITEM-REVIEW", ids.clone()), ("pilot_audit", "PILOT-AUDIT", outcomes)] {
+        let read = queue_of(&s, "small", queue).await;
+        assert_eq!((entry_ids(&read), &read["total"], &read["in_all"]), (entries.clone(), &json!(24), &json!(24)), "{read}");
+        let all = check_of(&s, "small", check).await;
+        assert!(!all["why"].as_str().unwrap().contains("sample"), "{all}");
+        let verdict = |n: usize, e: &String| match (queue, n) {
+            ("item_review", 3) => judged(e, "task_says_enough", "minor", "Could say more."),
+            ("item_review", _) => json!({"entry_id": e, "note": format!("{TRIED} {n}"), "findings": []}),
+            (_, 5) => json!({"entry_id": e, "verdict": "infra_error", "note": "The container did not start."}),
+            _ => json!({"entry_id": e, "verdict": "outcome_right", "note": format!("Read it, {n}")}),
+        };
+        let reviews: Vec<Value> = entries.iter().enumerate().map(|(n, e)| verdict(n, e)).collect();
+        let sent = s.call("rae", "submit_review", json!({"benchmark_id": "small", "queue": queue, "reviews": reviews.clone()})).await;
+        assert_eq!(sent["recorded"], 24, "{sent}");
+        let read = queue_of(&s, "small", queue).await;
+        assert_eq!(entry_ids(&read), entries);
+        for (given, kept) in reviews.iter().zip(read["entries"].as_array().unwrap()) {
+            assert_eq!((&kept["reviewed"], &kept["note"]), (&json!(true), &given["note"]), "{kept}");
+            assert_eq!(&kept["verdict"], given.get("verdict").unwrap_or(&json!("fair")), "{kept}");
+        }
+        assert_eq!(check_of(&s, "small", check).await["status"], "met");
+    }
+}
+
+/// Checking the grader and the never-passed items is the agent's own work: nobody hands it over, and the inbox says it waits.
+#[tokio::test]
+async fn the_review_step_is_the_agents_own_work() {
+    let s = world(9).await;
+    assert!(LedgerDb::open(s.db_file()).unwrap().get_build(B).unwrap().unwrap().handed.is_empty());
+    let at = async || {
+        let b = s.call("rae", "read_benchmark_build", json!({"benchmark_id": B, "detail": "full"})).await;
+        (b["turn"].clone(), b["now"]["state"].clone(), b["now"]["criterion_id"].clone())
+    };
+    s.call("rae", "set_build_activity", json!({"benchmark_id": B, "note": "Reading the runs"})).await;
+    assert_eq!(at().await, (json!("agent"), json!("agent_working"), json!("PILOT-AUDIT")));
+    assert_eq!(inbox_of(&s, B).await.unwrap()["waiting"][0]["kind"], "build_task");
+    for queue in ["pilot_audit", "dead_items"] {
+        assert_eq!(queue_of(&s, B, queue).await["handed_to_agent"], true, "{queue}");
+    }
+    let right: Vec<Value> = entry_ids(&queue_of(&s, B, "pilot_audit").await).iter().map(|e| json!({"entry_id": e, "verdict": "outcome_right"})).collect();
+    s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "pilot_audit", "reviews": right})).await;
+    assert_eq!(at().await, (json!("agent"), json!("agent_working"), json!("DEAD-ITEMS")));
+    let hard = json!([{"entry_id": "hid_04", "verdict": "hard_but_valid", "note": "The reference passes."}]);
+    s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "dead_items", "reviews": hard})).await;
+    assert_eq!(at().await, (json!("owner"), json!("your_turn"), json!("ENGINE")));
+    // labelling the judge's outputs stays with a person
+    let judge = s.call("rae", "read_benchmark_build", json!({"benchmark_id": "lit-review", "detail": "full"})).await;
+    assert_eq!((&judge["turn"], &judge["now"]["criterion_id"]), (&json!("owner"), &json!("JUDGE-LABELS")), "{judge}");
+}
+
+/// The owner may look over a few of the agent's verdicts, the doubtful ones first. Nothing waits for it.
+#[tokio::test]
+async fn the_owner_gets_a_few_entries_to_spot_check_and_nothing_waits_for_them() {
+    let s = world(9).await;
+    let spot = async || {
+        let row = check_of(&s, B, "PILOT-AUDIT").await;
+        serde_json::from_value::<Vec<String>>(row["observed"]["spot_check"].clone()).unwrap()
+    };
+    let entries = entry_ids(&queue_of(&s, B, "pilot_audit").await);
+    let send = async |entry: &str, verdict: &str| {
+        let r = s.call("rae", "submit_review", json!({"benchmark_id": B, "queue": "pilot_audit", "reviews": [{"entry_id": entry, "verdict": verdict, "note": "Read it."}]})).await;
+        assert_eq!(r["ok"], true, "{r}");
+    };
+    let before = spot().await;
+    assert!(before.len() == 5 && before.iter().all(|e| entries.contains(e)), "{before:?}");
+    assert_eq!(spot().await, before, "a second read");
+    // what the agent found wrong comes first, whatever else is in the sample
+    let last = entries.iter().find(|e| !before.contains(e)).unwrap();
+    send(last, "infra_error").await;
+    send(&before[3], "grader_error").await;
+    let after = spot().await;
+    assert_eq!((after.len(), &after[0], &after[1]), (5, &before[3], last), "{after:?}");
+    assert_eq!(after.iter().collect::<std::collections::HashSet<_>>().len(), 5, "{after:?}");
+    for e in entries.iter().filter(|e| *e != last) {
+        send(e, "outcome_right").await;
+    }
+    // nobody looked at them, and the build went on
+    let row = check_of(&s, B, "PILOT-AUDIT").await;
+    assert_eq!((&row["status"], &row["observed"]["by_kind"]["human"]), (&json!("met"), &json!(0)), "{row}");
+    assert_eq!(spot().await[0], *last);
+    assert_eq!(now(&s, B).await["criterion_id"], "DEAD-ITEMS");
+    // the owner can still overrule the agent
+    let session = sign_in_browser(&s, "rae");
+    let overruled = json!({"as": "human", "reviews": [{"entry_id": last, "verdict": "grader_error", "note": "The answer was right."}]});
+    rest(&s, Via::Browser(&session), "POST", &format!("/api/v1/benchmarks/{B}/build/reviews/pilot_audit"), Some(overruled)).await;
+    assert_eq!(now(&s, B).await["criterion_id"], "PILOT-AUDIT");
 }

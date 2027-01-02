@@ -65,17 +65,16 @@ impl Queue {
 /// record of an outcome is, for the run the grader check reads.
 fn about(b: &BuildState, queue: &str, transcripts: Option<(String, String)>) -> Vec<Value> {
     match queue {
-        ITEMS => b.bench.items.iter().map(|i| json!({"split": i.split})).collect(),
+        ITEMS => b.items_checked().into_iter().map(|i| json!({"split": i.split})).collect(),
         "pilot_audit" => {
-            let Some(run) = b.controls.first() else { return Vec::new() };
-            let of = |(item, status): &(String, String)| {
-                let mut out = json!({"run_id": run.run_id, "item_id": item, "outcome": status});
+            let of = |(run, (item, status)): (&str, &(String, String))| {
+                let mut out = json!({"run_id": run, "item_id": item, "outcome": status});
                 if let Some((repo, commit)) = &transcripts {
-                    out["transcript"] = json!(format!("logs/pilot/{}/{item}.md, a file in your checkout of {repo} (commit {commit})", run.run_id));
+                    out["transcript"] = json!(format!("logs/pilot/{}/{item}.md, a file in your checkout of {repo} (commit {commit})", run));
                 }
                 out
             };
-            run.outcomes.iter().map(of).collect()
+            b.audited().into_iter().map(of).collect()
         }
         JUDGE => {
             let of = |s: &JudgeSample| {
@@ -154,7 +153,7 @@ fn read(s: &LedgerService, c: &BuildCaller, i: ReadIn) -> LedgerResult<Value> {
         }
         if let Some(fix) = fix {
             out["next"] = json!(format!(
-                "Every item has its verdict. What is left is not more judging but work: {fix}. Call read_benchmark_build {{ benchmark_id: \"{id}\" }} for your task."
+                "Every item in the queue has its verdict. What is left is not more judging but work: {fix}. Call read_benchmark_build {{ benchmark_id: \"{id}\" }} for your task."
             ));
         }
         queues.push(out);
@@ -348,11 +347,11 @@ pub struct HandIn {
     asker: Option<Asker>,
 }
 
-build_handler!(false, ReadQueue, "read_review_queue", "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, ReadIn,
+build_handler!(false, ReadQueue, "read_review_queue", "List what there is to review on the current version, per queue (item_review, pilot_audit, dead_items, judge_labels), with the verdicts allowed and what is already reviewed. item_review holds at most 100 items and pilot_audit at most 60 outcomes of one baseline run: when there are more, a random sample that stays the same, with in_all saying how many there are. For judge_labels the judge's verdicts stay hidden until 30 outputs are labelled. (REST: GET /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, ReadIn,
     |s, c, i| read(s, c, i));
 build_handler!(true, SubmitReview, "submit_review", "Give verdicts on entries of one review queue: reviews [{entry_id, verdict, note}]. On item_review (is every item fair?) send for each item a note, one sentence on what you tried or read to judge it, and findings [{criterion, severity, note}] instead of a verdict: the verdict follows from the findings, and the answer lists the items that are unfair. as is agent (the default over MCP) or human (the app sends this when a person clicks). A verdict that blocks needs a note. Reviewing an entry again replaces the verdict. The judge_labels queue takes a person's labels only: an agent never labels it. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue})", OK, SubmitIn,
     |s, c, i| submit(s, &c.acting_as(i.asker.as_ref()), i));
-build_handler!(true, HandReview, "hand_review_to_agent", "Owner only: hand one review queue to an agent (\"Hand to an agent\" in the app). That review is then the agent's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)", OK, HandIn,
+build_handler!(true, HandReview, "hand_review_to_agent", "Kept for older apps. Owner only: hand one review queue to an agent. item_review, pilot_audit and dead_items are the agent's own work already, so this changes nobody's turn; the owner can still review any entry. (REST: POST /api/v1/benchmarks/{benchmark_id}/build/reviews/{queue}/hand-to-agent)", OK, HandIn,
     |s, c, i| hand(s, &c.acting_as(i.asker.as_ref()), i));
 
 /// Adds this module's handlers, each with `Reg::both`, `Reg::rest` or `Reg::mcp`.

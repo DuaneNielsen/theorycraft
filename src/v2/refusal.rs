@@ -89,7 +89,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("unknown_queue", "read_review_queue / submit_review / hand_review_to_agent: no review queue of that name; the reason lists them"),
     ("person_only", "submit_review / hand_review_to_agent: the judge check is labelled by a person, never by an agent; details.queue"),
     ("no_reviews", "submit_review: reviews is empty"),
-    ("unknown_entry", "submit_review: the queue has no such entry on the current version; details.entry_id"),
+    ("unknown_entry", "submit_review: the queue has no such entry on the current version (a large one holds a sample: see read_review_queue); details.entry_id"),
     ("unknown_verdict", "submit_review: the queue does not take that verdict; the reason lists those it takes; details.entry_id"),
     ("note_required", "submit_review: a verdict that blocks, or that keeps a doubtful item, needs a note, and so does a finding; details.entry_id"),
     ("finding_required", "submit_review: an unfair item needs a finding that names the criterion it fails and the severity; the reason lists both; details.entry_id"),

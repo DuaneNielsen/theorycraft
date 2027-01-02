@@ -618,7 +618,7 @@ pub struct AskIn {
     question: String,
     /// The answers to choose from. Leave out for a question to be answered in words.
     options: Option<Vec<String>>,
-    /// What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, hand_review, inference_engine, delta_min. The option must name the model, the engine or the number it sets.
+    /// What picking each option decides, one entry for each option, {} for one that decides nothing. The owner's click then carries it out at once, as their own decision, and there is nothing for you to apply. Use it whenever the question is for a decision of the owner's: accept_writeup, pilot_model, inference_engine, delta_min. The option must name the model, the engine or the number it sets.
     sets: Option<Vec<OptionSets>>,
 }
 

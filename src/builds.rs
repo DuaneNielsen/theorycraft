@@ -185,7 +185,7 @@ pub struct OptionSets {
     /// The write-up: true accepts the draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_writeup: Option<bool>,
-    /// A review of the owner's (pilot_audit, dead_items): true hands it to the agent.
+    /// Kept for older plugins: the reviews (pilot_audit, dead_items) are the agent's own work already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_review: Option<bool>,
 }
